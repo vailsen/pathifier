@@ -10,14 +10,15 @@ Jede Phase endet mit einem lauffähigen, deploybaren Stand.
 - [x] Synthetischer Testdaten-Generator (1000 Tracks, 5000 Aktivitäten, POIs)
 
 ## Phase 1 – MVP: Library + Karte
-- [ ] Scanner + Watcher + Polling-Rescan, Syncthing-Ignores, Konfliktanzeige
-- [ ] Parser GPX/KML/KMZ/GeoJSON, Stats, Vereinfachung, Typ-Mapping (inkl. Locus-Icons)
-- [ ] `/api/overview` mit Brotli, ETag, Delta und IndexedDB-Cache
-- [ ] MapLibre-Übersichtskarte, clientseitige Anbieter-Tiles
-- [ ] Baum: Ordner-CRUD, Datei-/ZIP-Import, Verschieben, Löschen, GPX-Rückschreiben (Titel/Beschreibung)
-- [ ] Filter: Datums-Slider mit Histogramm, Titel, Länge, Dauer, Typ, live auf der Karte
-- [ ] Detaildialog: Titel, Screenshot-Galerie, Detailkarte, verknüpfte Diagramme, Stats
-- [ ] **Performance-Abnahme mit dem vollen Mengengerüst**
+- [x] Scanner + Watcher + Polling-Rescan, Syncthing-Ignores, Konfliktanzeige
+- [x] Parser GPX/KML/KMZ/GeoJSON, Stats, Vereinfachung, Typ-Mapping (inkl. Locus-Icons)
+- [x] `/api/overview` mit Brotli, ETag, Delta und IndexedDB-Cache
+- [x] MapLibre-Übersichtskarte, clientseitige Anbieter-Tiles
+- [x] Baum: Ordner-CRUD, Datei-/ZIP-Import, Verschieben, Löschen, GPX-Rückschreiben (Titel/Beschreibung)
+- [x] Filter: Datums-Slider mit Histogramm, Titel, Länge, Dauer, Typ, live auf der Karte
+- [x] Detaildialog: Titel, Screenshot-Galerie, Detailkarte, verknüpfte Diagramme, Stats
+- [x] **Performance-Abnahme mit dem vollen Mengengerüst** (Ergebnisse in ARCHITECTURE.md §6a; Kaltstart knapp über Ziel)
+- [ ] Drag & Drop im Baum (Verschieben geht per Dialog/Mehrfachauswahl)
 
 ## Phase 2 – Organisation
 - [ ] Stil-Kaskade: Icons, Farben, Muster mit Vererbung + Overrides
@@ -65,6 +66,6 @@ Entschieden: **Pathifier** (*path* = Weg und Dateipfad). Stand der Prüfung:
 ## Offene Fragen
 - Garmin-Aktivitäten mit Gruppen teilbar oder grundsätzlich privat (Teilen nur über „In Library übernehmen“)?
 - Akzentfarbe: Waldgrün oder Signal-Orange? (vorläufig Waldgrün `#2F6B4F`, eine Konstante in `app/ui/theme.py`)
-- Icon-Set (z. B. Material Symbols, Maki) und Mapping-Tabelle für Locus-Icons
+- Icon-Set (z. B. Material Symbols, Maki) und Mapping-Tabelle für Locus-Icons (vorläufig Material Icons, Mapping per Stichwort in `app/ingest/types.py`)
 - Welche Region für lokale PMTiles (DACH / Europa)?
 - Basemap-Anbieter-Default: OpenFreeMap (ohne Key) oder MapTiler (Outdoor-Style, Key nötig)?

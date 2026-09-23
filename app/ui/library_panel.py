@@ -343,6 +343,9 @@ class LibraryPanel:
 
         async def handle(e: events.UploadEventArguments) -> None:
             name = e.file.name
+            if e.file.size() > max_bytes:  # the client-side limit is only a convenience
+                ui.notify(f"{name}: Datei zu groß.", type="negative")
+                return
             try:
                 if name.lower().endswith(".zip"):
                     with tempfile.TemporaryDirectory() as tmp:

@@ -20,8 +20,9 @@ FORMAT_VERSION = 1
 FIELDS = ["id", "kind", "type", "start", "dist", "dur", "moving", "asc", "name", "geom",
           "lon", "lat", "icon"]  # fmt: skip
 
+# only full payloads are cached (a few MB each); deltas are small and cheap to rebuild
 _cache: OrderedDict[tuple[int, int, int], tuple[bytes, bytes]] = OrderedDict()
-_CACHE_SIZE = 16
+_CACHE_SIZE = 4
 
 
 def _round(value: float | None, digits: int = 0) -> float | int | None:
@@ -99,7 +100,8 @@ def _payload(owner_id: int, since: int) -> tuple[int, int, bytes, bytes]:
         return rev, since, *_cache[key]
     built_rev, raw = build_payload(owner_id, since)
     br, gz = compress(raw)
-    if built_rev == rev:  # a scan may have committed in between; don't cache a mislabeled entry
+    # a scan may have committed in between; never cache a mislabeled entry
+    if since == 0 and built_rev == rev:
         _cache[key] = (br, gz)
         while len(_cache) > _CACHE_SIZE:
             _cache.popitem(last=False)

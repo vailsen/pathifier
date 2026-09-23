@@ -13,10 +13,10 @@ Detaillierte Dokumente:
 |---|---|
 | Sprache | Python 3.12, Paketverwaltung mit `uv` |
 | UI/Server | NiceGUI (FastAPI darunter, eigene HTTP-Routen unter `/api`) |
-| Karte | MapLibre GL JS als eigene NiceGUI-Vue-Komponente |
+| Karte | MapLibre GL JS als eigene NiceGUI-Vue-Komponente (vendored unter `app/static/vendor/`) |
 | Diagramme | ECharts, **clientseitig im selben JS-Modul** wie die Detailkarte |
 | Datenbank | SQLite (WAL-Modus), einziger Ort für Index **und** Nutzer-Metadaten |
-| Parsing | `gpxpy`, `fitdecode` bzw. `garmin-fit-sdk`, KML/KMZ via `fastkml` o. ä. |
+| Parsing | `lxml` (gehärteter Parser) für GPX/KML/KMZ – schnell und verlustfreies GPX-Rückschreiben; GeoJSON via `json`; FIT via `fitdecode` bzw. `garmin-fit-sdk` (Phase 3) |
 | Geometrie | `shapely`, Douglas-Peucker-Vereinfachung beim Import |
 | Integrationen | `garminconnect` (inoffiziell!), Immich-REST via `httpx` |
 | Auth/Krypto | `argon2-cffi` (Passwörter), `cryptography.Fernet` (Tokens) |
@@ -87,6 +87,9 @@ uv run python -m tests.synth --out ./data   # synthetische Testdaten (1000/5000/
 - **NFS:** inotify greift auf NFS-Mounts nicht. Deshalb ist der Polling-Rescan Pflicht und kein bloßer Fallback.
 - **Syncthing:** `.stfolder`, `.stignore`, `.syncthing.*.tmp` ignorieren. `*.sync-conflict-*` nicht importieren, sondern in der UI als Konflikt melden.
 - **MapLibre `line-dasharray`** ist nicht zuverlässig data-driven. Deshalb gibt es einen Layer pro Linienmuster mit Filter.
+- **NiceGUI-Komponenten:** Der JS-Dateiname wird zum JS-Bezeichner – keine Bindestriche (`pathifier_map.js`).
+- **MapLibre-Ausdrücke:** `zoom` nur ganz außen in `interpolate`/`step` – keine `["+", <zoom-interpolate>, n]`-Konstrukte.
+- **Scans:** `LibraryService.scan()` bündelt parallele Anfragen; wer aufruft, wartet, bis ein Scan *nach* seinem Aufruf fertig ist. Die Revision steigt nur bei echten Änderungen (sie ist das ETag der Übersicht).
 - **`garminconnect`** ist inoffiziell und kann durch Garmin-Änderungen oder MFA jederzeit brechen. Der Sync muss robust fehlschlagen und darf den Rest der App nie blockieren.
 - **Garmin Courses-Upload** ist noch ungeprüft (ein anderer Endpoint als Activity-Upload). Vor der Implementierung verifizieren.
 - **Screenshot via `canvas.toDataURL()`** braucht `preserveDrawingBuffer: true` auf der Screenshot-Karteninstanz.

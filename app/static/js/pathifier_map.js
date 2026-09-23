@@ -80,9 +80,12 @@ export function formatDuration(s) {
   return h ? `${h} h ${String(m).padStart(2, "0")} min` : `${m} min`;
 }
 
+// one formatter instance: toLocaleDateString() builds a new one per call (~0.15 ms each)
+const DATE_FORMAT = new Intl.DateTimeFormat("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" });
+
 export function formatDate(ts) {
   if (ts == null) return "ohne Datum";
-  return new Date(ts * 1000).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" });
+  return DATE_FORMAT.format(new Date(ts * 1000));
 }
 
 function niceMax(v) {
@@ -288,6 +291,9 @@ export default {
     this.items = new Map(); // id -> {id, kind, type, start, dist, dur, moving, asc, name, geom, lon, lat, icon}
     this.bboxes = new Map();
     this.rev = 0;
+    this.entries = new Map(); // id -> list entry, built once per data change
+    // data (IndexedDB + delta request) loads while the map and its style initialize
+    const dataPromise = this.fetchData();
     const { style, ok } = await loadStyle(this.styleUrl);
     this.basemapMissing = !ok;
     const view = this.savedView();
@@ -310,7 +316,7 @@ export default {
     await new Promise((resolve) => (this.map.loaded() ? resolve() : this.map.once("load", resolve)));
     this.addLayers();
     this.bindEvents();
-    await this.load(!view);
+    await this.load(!view, dataPromise);
   },
 
   unmounted() {
@@ -321,30 +327,40 @@ export default {
   methods: {
     // ------------------------------------------------------------ data
 
-    async load(fitAll = false) {
-      const cached = this.cacheKey ? await cacheGet(this.cacheKey) : undefined;
-      if (cached && cached.v === 1 && this.items.size === 0) {
-        this.types = cached.types;
-        for (const row of cached.items) this.items.set(row.id, row);
-        this.rev = cached.rev;
-        this.rebuild(fitAll);
+    // Returns {cached, data}: the IndexedDB copy (first call only) and the server delta/full set.
+    async fetchData() {
+      let cached;
+      if (this.items.size === 0 && this.cacheKey) {
+        cached = await cacheGet(this.cacheKey);
+        if (!cached || cached.v !== 1) cached = undefined;
       }
+      const since = cached ? cached.rev : this.rev;
       try {
-        const res = await fetch(`${this.dataUrl}?since=${this.rev || 0}`, { credentials: "same-origin" });
+        const res = await fetch(`${this.dataUrl}?since=${since || 0}`, { credentials: "same-origin" });
         if (res.status === 401) {
           window.location.href = "/login";
-          return;
+          return { cached };
         }
-        if (res.ok) {
-          const data = await res.json();
-          this.apply(data);
-          this.rebuild(fitAll && !cached);
-          if (this.cacheKey) {
-            cachePut(this.cacheKey, { v: 1, rev: this.rev, types: this.types, items: [...this.items.values()] });
-          }
-        }
+        return { cached, data: res.ok ? await res.json() : null };
       } catch (e) {
         console.error("Loading overview failed", e);
+        return { cached };
+      }
+    },
+
+    async load(fitAll = false, pending = null) {
+      try {
+        const { cached, data } = await (pending ?? this.fetchData());
+        if (cached) {
+          this.types = cached.types;
+          for (const row of cached.items) this.items.set(row.id, row);
+          this.rev = cached.rev;
+        }
+        if (data) this.apply(data);
+        if (cached || data) this.rebuild(fitAll && !(cached && this.savedView()));
+        if (data && this.cacheKey && (data.items.length || data.deleted.length || !cached)) {
+          cachePut(this.cacheKey, { v: 1, rev: this.rev, types: this.types, items: [...this.items.values()] });
+        }
       } finally {
         this.loading = false;
         this.$emit("loaded", { total: this.total });
@@ -378,8 +394,10 @@ export default {
       const presentTypes = new Set();
       let maxDist = 0, maxDur = 0, pois = 0;
       this.bboxes.clear();
+      this.entries.clear();
       for (const it of this.items.values()) {
         const search = (it.name || "").toLowerCase();
+        this.entries.set(it.id, this.listEntry(it));
         if (it.kind === "poi") {
           pois++;
           features.push({
@@ -500,7 +518,7 @@ export default {
       // same predicate for the list (the map evaluates its expression on the GPU side)
       const list = [];
       for (const it of this.items.values()) {
-        if (this.matches(it, f)) list.push(this.listEntry(it));
+        if (this.matches(it, f)) list.push(this.entries.get(it.id));
       }
       list.sort((a, b) => (b.start ?? -Infinity) - (a.start ?? -Infinity));
       this.filteredList = Object.freeze(list);

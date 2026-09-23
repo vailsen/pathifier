@@ -2,7 +2,8 @@
 
 > All your tracks, one map – selbstgehosteter Webdienst für GPX-Tracks, Garmin-FIT-Aktivitäten und POIs.
 
-Stand: **Phase 0 (Fundament)** – Login, Benutzerverwaltung, Theme, responsives Grundgerüst.
+Stand: **Phase 1 (MVP: Library + Karte)** – Ordner-Bibliothek mit Watcher/Rescan, Parser für GPX/KML/KMZ/GeoJSON,
+Übersichtskarte mit Live-Filtern, Baum mit Dateioperationen, Detaildialog mit verknüpften Diagrammen.
 Details: [`docs/SPEC.md`](docs/SPEC.md), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 ## Entwicklung
@@ -25,6 +26,12 @@ uv run ruff check . && uv run ruff format .
 | `PATHIFIER_DATA_DIR` | `./data` (Container: `/data`) | SQLite-Index, Benutzerordner, Caches |
 | `PATHIFIER_HOST` / `PATHIFIER_PORT` | `0.0.0.0` / `8080` | Bind-Adresse |
 | `NICEGUI_STORAGE_PATH` | `.nicegui` (Container: `/data/.nicegui`) | Session-Speicher von NiceGUI |
+| `PATHIFIER_MAP_STYLE_URL` | OpenFreeMap „liberty“ | MapLibre-Style der Basiskarte (lädt der Browser direkt beim Anbieter) |
+| `PATHIFIER_WATCH` | `true` | Dateisystem-Watcher (inotify). Auf NFS wirkungslos, dort greift der Rescan. |
+| `PATHIFIER_RESCAN_INTERVAL` | `300` | Sekunden zwischen Polling-Rescans (`0` = aus) |
+| `PATHIFIER_WORKERS` | `min(4, CPUs)` | Prozesse fürs Parsen |
+| `PATHIFIER_MAX_UPLOAD_MB` | `200` | Maximale Größe pro hochgeladener Datei/ZIP |
+| `PATHIFIER_OVERVIEW_TOLERANCE_M` | `10` | Vereinfachung der Übersichtsgeometrie. Größer = kleinere Übersicht. Wirkt auf neu eingelesene Dateien. |
 
 ## Docker
 
@@ -36,6 +43,14 @@ docker compose up --build
 Healthcheck: `GET /healthz`. Im Nginx Proxy Manager Websocket-Support aktivieren.
 Der Container läuft als UID/GID 1000 (Build-Args `UID`/`GID` oder `user:` in `compose.yaml`
 an den Besitzer von `./data` anpassen, wichtig bei NFS).
+
+## Bibliothek
+
+Pro Benutzer liegt die Bibliothek unter `$PATHIFIER_DATA_DIR/users/<benutzer>/library/` – beliebig
+verschachtelte Ordner mit GPX, KML, KMZ und GeoJSON. Befüllen per Upload/ZIP in der WebUI, per
+Syncthing oder direkt im Dateisystem; Änderungen erkennt der Watcher bzw. der Rescan.
+Syncthing-Artefakte (`.stfolder`, `.syncthing.*.tmp`, …) werden ignoriert, `*.sync-conflict-*`
+erscheinen als Konflikt in der Seitenleiste.
 
 ## Testdaten
 

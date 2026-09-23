@@ -23,7 +23,7 @@ Pathifier-Container
   index.sqlite                 # Index + Nutzer-Metadaten (Backup-relevant!)
   users/<user>/library/        # Ordnerbaum des Users (Syncthing-fähig)
   users/<user>/garmin/         # <activityId>.fit, nur vom Sync beschrieben
-  cache/thumbs/<item_id>.webp  # Karten-Screenshots
+  cache/thumbs/<item_id>-<geomhash>.img  # Karten-Screenshots (Hash der Geometrie: nie veraltet)
   cache/streams/<item_id>.bin  # optional: geparste Detail-Streams
   tiles/*.pmtiles              # optionale lokale Basemap/DEM-Extrakte
 ```
@@ -60,9 +60,16 @@ notes(owner_id, target_kind, target_ref, markdown, updated_at)
 smart_folders(id, owner_id, name, icon, filter_json, sort_order)
 series(id, owner_id, name, hidden)
 series_members(series_id, item_id)
-thumbnails(item_id, path, created_at)
-jobs(id, kind, user_id, state, progress, message, created_at, finished_at)
+jobs(id, kind, owner_id, state, done, total, message, created_at, finished_at)
+
+-- umgesetzt ab Phase 1 zusätzlich:
+library_state(owner_id, revision)          -- steigt bei jeder Indexänderung; ETag der Übersicht
+folders(owner_id, rel_path)                -- auch leere Ordner erscheinen im Baum
+item_tombstones(owner_id, item_id, deleted_rev)  -- per Trigger, auch bei CASCADE; für ?since=
+-- files.status: 'pending' | 'ok' | 'error' | 'conflict'; items.updated_rev; items.id AUTOINCREMENT
 ```
+
+Thumbnails brauchen keine Tabelle: Der Dateiname enthält einen Hash der Übersichtsgeometrie.
 
 **Identität von Library-Dateien:** Hash + Pfad als Heuristik.
 - Pfad gleich, Hash neu: Die Datei wurde bearbeitet. Die Metadaten bleiben erhalten, die Items werden neu geparst.
@@ -90,7 +97,7 @@ jobs(id, kind, user_id, state, progress, message, created_at, finished_at)
 
 | Methode | Pfad | Zweck |
 |---|---|---|
-| GET | `/api/overview` | Alle sichtbaren Items des Users als kompaktes GeoJSON (Properties: id, type, date, dist, dur, name, color, icon, pattern, hidden, source). Brotli, ETag, Delta per `?since=` |
+| GET | `/api/overview` | Alle Items des Users als kompaktes Spaltenformat (`fields` + Zeilen), Tracks als Encoded Polyline (1e-5°) statt GeoJSON-Koordinaten (~⅓ der Größe); der Browser baut daraus GeoJSON. Brotli/gzip einmal pro Revision vorberechnet, ETag/304, Delta per `?since=<revision>` inkl. `deleted`-IDs |
 | GET | `/api/items/{id}` | Volle Geometrie + Streams (Höhe, Puls, Speed, Kadenz, Leistung) für den Detaildialog |
 | POST | `/api/items/{id}/thumbnail` | Clientseitig erzeugten Screenshot hochladen |
 | GET | `/api/items/{id}/thumbnail` | Gecachter Screenshot |
@@ -108,11 +115,27 @@ Die Zugriffsprüfung (Owner/ACL) erfolgt in **jeder** Route serverseitig.
   - Layer: Tracks je Muster (durchgezogen/gestrichelt/gepunktet), POIs (Symbol-Layer mit Sprite), Heatmap, Immich-Fotos
   - Filter: eine kombinierte `setFilter`-Expression
   - Python → JS nur über kleine Befehle (`setFilter`, `flyTo`, `setStyleMode`, `setTerrain`)
-- **`pathifier_detail.js`** (Dialog): Karte + ECharts in einem Modul, Hover-/Brush-Sync lokal. Die Screenshot-Instanz läuft mit `preserveDrawingBuffer: true`.
+- **`pathifier_detail.js`** (Dialog): Karte + ECharts in einem Modul, Hover-Sync in beide Richtungen, Zoom-Bereich im Diagramm hebt das Segment hervor. Die Detailkarte selbst läuft mit `preserveDrawingBuffer: true` und liefert beim ersten Öffnen den Screenshot (480×320, WebP) – eine zweite Instanz hätte doppelte Tile-Loads bedeutet. ECharts wird erst beim Öffnen des Dialogs nachgeladen.
 - **Datums-Slider + Histogramm:** als JS-Komponente, entprellt, wirkt direkt auf die Karte.
 - **Responsive:**
   - Desktop: Sidebar links (Baum), Filterleiste oben, Dialog als großes Modal
   - Mobile: Karte im Vollbild, Baum und Filter als Bottom-Sheet, Dialog im Vollbild mit gestapelten Abschnitten, touch-taugliche Slider
+
+## 6a. Performance (Messung Phase 1)
+
+Synthetischer Worst Case (Random-Walk-Tracks vereinfachen schlechter als echte GPS-Tracks):
+6000 Tracks + 1000 POIs, 10-Mbit-Drosselung, Headless-Chromium mit Software-WebGL.
+
+| Messpunkt | Ergebnis | Ziel |
+|---|---|---|
+| Erstimport 4656 Dateien (1,1 GB), 4 Worker | 31 s, UI bleibt bedienbar | Hintergrund |
+| Übersicht roh / Brotli, Aufbau + Kompression | 6,4 MB / 3,8 MB, 0,65 s einmal je Revision | – |
+| Erster Aufruf ohne Cache bis Karte fertig | 6,6 s (Übersicht nach 4,8 s übertragen) | < 5 s |
+| Folgeaufruf (IndexedDB + 304) | 2,4 s, 70 kB | Browser-Cache |
+| Filteränderung (Karte + Liste, 7000 Items) | 5 ms | < 100 ms |
+
+Der Kaltstart liegt knapp über dem Ziel. Hebel: `PATHIFIER_OVERVIEW_TOLERANCE_M=15` (−20 %, ≈ 2,9 MB),
+echte Tracks (deutlich glatter), echte GPU statt Software-Rendering.
 
 ## 7. Auth
 
