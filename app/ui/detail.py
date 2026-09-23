@@ -10,12 +10,14 @@ from app.auth.users import User
 from app.config import get_settings
 from app.db import get_db
 from app.ingest.types import ACTIVITY_TYPES
+from app.integrations.immich_sync import get_immich_service, photos_for_item
 from app.library import ops, organise
 from app.library.access import can_write
 from app.library.organise import Forbidden
 from app.library.service import get_library_service
 from app.ui import format as fmt
 from app.ui.components.map import DetailView
+from app.ui.photos import photo_strip
 
 
 def _stat(label: str, value: str) -> None:
@@ -107,6 +109,13 @@ async def open_detail(
     is_track = item["kind"] == "track"
     color = item["type_color"] or "#2F6B4F"
     db = get_db()
+    immich = get_immich_service()
+    photos, immich_url = [], None
+    if is_track and immich.is_connected(user.id):
+        # the viewer's own photos of that time, also on tours shared with them
+        with db.connect() as conn:
+            photos = photos_for_item(conn, user.id, item)
+        immich_url = immich.status(user.id).url
 
     with (
         ui.dialog().props(':maximized="window.innerWidth < 800"') as dialog,
@@ -144,11 +153,13 @@ async def open_detail(
                 if perm == "r":
                     ui.badge("nur lesen").props("color=grey-6")
 
-            gallery = ui.row().classes("gap-3")
+            with ui.row().classes("w-full no-wrap gap-3 items-start"):
+                gallery = ui.row().classes("gap-3 shrink-0")
+                view_photo = photo_strip(photos, immich_url)
             thumb_exists = is_track and thumbnail_path(item).is_file()
 
             def show_gallery() -> None:
-                # the map screenshot comes first; Immich photos follow in Phase 4
+                # the map screenshot comes first; the Immich photos follow in their strip
                 gallery.clear()
                 with gallery:
                     if is_track and thumbnail_path(item).is_file():
@@ -157,12 +168,22 @@ async def open_detail(
                         )
 
             show_gallery()
+            located = [
+                {"id": p.id, "lon": p.lon, "lat": p.lat} for p in photos if p.lat is not None
+            ]
+            index = {p.id: i for i, p in enumerate(photos)}
+
+            def on_photo(e) -> None:
+                if e.args.get("id") in index:
+                    view_photo(index[e.args["id"]])
+
             DetailView(
                 item_id=item_id,
                 style_url=get_settings().map_style_url,
                 color=color,
                 needs_thumbnail=is_track and not thumb_exists,
-            ).classes("w-full").on("thumbnail", show_gallery)
+                photos=located,
+            ).classes("w-full").on("thumbnail", show_gallery).on("photo", on_photo)
 
             if is_track:
                 _stats(item)

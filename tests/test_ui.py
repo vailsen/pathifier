@@ -20,8 +20,8 @@ async def test_anonymous_is_redirected_to_login(user: User) -> None:
 
 async def test_login_shows_map(user: User) -> None:
     await login(user)
-    await user.should_see("Bibliothek")
-    await user.should_see("Bibliothek")
+    await user.should_see("Bibliothek", retries=30)
+    await user.should_see("Bibliothek", retries=30)
 
 
 async def test_wrong_password(user: User) -> None:
@@ -42,7 +42,7 @@ async def test_login_returns_to_requested_page(user: User) -> None:
 
 async def test_admin_creates_user(user: User) -> None:
     await login(user)
-    await user.should_see("Bibliothek")
+    await user.should_see("Bibliothek", retries=30)
     await user.open("/admin/users")
     user.find("Neuer Benutzer").click()
     user.find("new-username").type("Bob")
@@ -57,15 +57,15 @@ async def test_non_admin_cannot_open_user_admin(user: User) -> None:
     await user.open("/login")  # triggers startup (DB + admin bootstrap)
     users.create_user(get_db(), "bob", "bob-password-1")
     await login(user, "bob", "bob-password-1")
-    await user.should_see("Bibliothek")
+    await user.should_see("Bibliothek", retries=30)
     await user.open("/admin/users")
     await user.should_not_see("Neuer Benutzer")
-    await user.should_see("Bibliothek")
+    await user.should_see("Bibliothek", retries=30)
 
 
 async def test_password_change_elsewhere_ends_session(user: User) -> None:
     await login(user)
-    await user.should_see("Bibliothek")
+    await user.should_see("Bibliothek", retries=30)
     admin = users.list_users(get_db())[0]
     users.set_password(get_db(), admin.id, "brand-new-password")
     await user.open("/")
@@ -74,7 +74,7 @@ async def test_password_change_elsewhere_ends_session(user: User) -> None:
 
 async def test_logout(user: User) -> None:
     await login(user)
-    await user.should_see("Bibliothek")
+    await user.should_see("Bibliothek", retries=30)
     user.find("logout").click()
     await user.should_see("Anmelden")
     await user.open("/")

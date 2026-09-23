@@ -2,7 +2,7 @@
 
 > All your tracks, one map – selbstgehosteter Webdienst für GPX-Tracks, Garmin-FIT-Aktivitäten und POIs.
 
-Stand: **Phase 3 (Garmin)** – dazu Organisation (Stile, Ausblenden, Notizen, Smart Folders, Freigaben, Export) aus Phase 2 und – Ordner-Bibliothek mit Watcher/Rescan, Parser für GPX/KML/KMZ/GeoJSON,
+Stand: **Phase 4 (Immich)** – Fotos zur Tour in der Galerie und als Kartenlayer; Garmin-Sync aus Phase 3, Organisation (Stile, Ausblenden, Notizen, Smart Folders, Freigaben, Export) aus Phase 2 und – Ordner-Bibliothek mit Watcher/Rescan, Parser für GPX/KML/KMZ/GeoJSON,
 Übersichtskarte mit Live-Filtern, Baum mit Dateioperationen, Detaildialog mit verknüpften Diagrammen.
 Details: [`docs/SPEC.md`](docs/SPEC.md), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
@@ -33,6 +33,8 @@ uv run ruff check . && uv run ruff format .
 | `PATHIFIER_MAX_UPLOAD_MB` | `200` | Maximale Größe pro hochgeladener Datei/ZIP |
 | `PATHIFIER_GARMIN_SYNC_INTERVAL` | `21600` | Sekunden zwischen automatischen Garmin-Syncs (`0` = nur manuell) |
 | `PATHIFIER_GARMIN_DOWNLOAD_DELAY_MS` | `1000` | Pause zwischen zwei Aktivitäts-Downloads (schont Garmins Rate-Limit) |
+| `PATHIFIER_IMMICH_URL` | – | Vorschlag für die Immich-Adresse im Konto (jeder User kann eine eigene angeben) |
+| `PATHIFIER_IMMICH_SYNC_INTERVAL` | `900` | Sekunden zwischen Abgleichen des Foto-Index (`0` = nur manuell) |
 | `PATHIFIER_OVERVIEW_TOLERANCE_M` | `10` | Vereinfachung der Übersichtsgeometrie. Größer = kleinere Übersicht. Wirkt auf neu eingelesene Dateien. |
 
 ## Docker
@@ -61,6 +63,16 @@ die OAuth-Tokens, verschlüsselt mit einem aus `PATHIFIER_SECRET_KEY` abgeleitet
 sich der Schlüssel, muss neu verbunden werden. Die Aktivitäten landen als FIT unter
 `$PATHIFIER_DATA_DIR/users/<benutzer>/garmin/` und sind privat. `garminconnect` ist inoffiziell und
 kann bei Änderungen durch Garmin jederzeit brechen; der Rest der App läuft dann unverändert weiter.
+
+## Immich
+
+Unter **Konto → Immich** Adresse und API-Schlüssel eintragen (in Immich: *Kontoeinstellungen →
+API-Schlüssel*, Rechte `user.read`, `asset.read`, `asset.view`, `asset.download`). Der Schlüssel wird
+verschlüsselt gespeichert und verlässt den Server nie: Vorschaubilder laufen über einen Proxy
+(`/api/immich/…`), das Original erst auf Klick. Pathifier merkt sich pro User nur Zeit, Ort und Art
+der Fotos und ordnet sie über den Zeitraum den Touren zu (±10 min). Bei geteilten Touren sieht jeder
+seine **eigenen** Fotos aus dem Zeitraum. Getestet gegen einen Fake-Server (`tests/immich_fake.py`,
+lokal startbar mit `uv run python -m tests.immich_fake --data ./data`), noch nicht gegen ein echtes Immich.
 
 ## Testdaten
 

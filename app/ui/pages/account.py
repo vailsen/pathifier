@@ -6,6 +6,7 @@ from app.auth import session
 from app.auth import users as users_repo
 from app.auth.users import UserError
 from app.db import get_db
+from app.ui.immich_settings import ImmichCard
 from app.ui.layout import frame
 
 
@@ -34,7 +35,7 @@ def account_page(request: Request) -> RedirectResponse | None:
         ui.notify("Passwort geändert. Andere Sitzungen wurden abgemeldet.", type="positive")
 
     with frame(user, title="Konto"):
-        with ui.column().classes("w-full max-w-md mx-auto gap-4 p-2 sm:p-4"):
+        with ui.column().classes("w-full max-w-xl mx-auto gap-4 p-2 sm:p-4"):
             ui.label("Konto").classes("text-2xl font-semibold")
             with ui.card().classes("w-full p-5 gap-3").props("flat bordered"):
                 ui.label("Passwort ändern").classes("text-lg font-medium")
@@ -45,4 +46,5 @@ def account_page(request: Request) -> RedirectResponse | None:
                 repeat = ui.input("Neues Passwort wiederholen", password=True)
                 repeat.props("autocomplete=new-password").classes("w-full")
                 ui.button("Passwort ändern", on_click=change_password).classes("self-end")
+            ImmichCard(user)
     return None

@@ -4,6 +4,7 @@ from starlette.responses import RedirectResponse
 
 from app.auth import session
 from app.config import get_settings
+from app.integrations.immich_sync import get_immich_service
 from app.ui.components.map import OverviewMap
 from app.ui.detail import open_detail
 from app.ui.garmin_panel import GarminPanel
@@ -20,9 +21,18 @@ def home_page(request: Request) -> RedirectResponse | None:
     ui.query(".q-page").classes("flex")
     ui.query(".nicegui-content").classes("p-0 flex-1 relative")
     with frame(user, nav=True) as drawer_slot:
+        immich = get_immich_service()
         overview = OverviewMap(
-            style_url=get_settings().map_style_url, cache_key=f"u{user.id}"
+            style_url=get_settings().map_style_url,
+            cache_key=f"u{user.id}",
+            photos_url="/api/immich/photos" if immich.is_connected(user.id) else "",
         ).classes("absolute inset-0")
+
+        def on_immich(user_id: int) -> None:
+            if user_id == user.id and immich.status(user.id).state == "idle":
+                overview.reload_photos()
+
+        immich.changed.subscribe(on_immich)
 
         async def open_item(item_id: int) -> None:
             await open_detail(user, item_id, on_saved=overview.refresh)

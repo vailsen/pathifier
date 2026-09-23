@@ -34,7 +34,8 @@ async def scan() -> None:
 
 async def logged_in(user: User) -> None:
     await login(user)
-    await user.should_see("Bibliothek")
+    # login + redirect + building the home page takes ~0.4 s; the default wait is 0.3 s
+    await user.should_see("Bibliothek", retries=30)
 
 
 def decode(response) -> dict:

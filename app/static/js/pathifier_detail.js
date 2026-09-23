@@ -82,9 +82,10 @@ export default {
     styleUrl: String,
     color: { type: String, default: "#2F6B4F" },
     needsThumbnail: Boolean,
+    photos: { type: Array, default: () => [] }, // [{id, lon, lat}] of the viewer's Immich photos
   },
 
-  emits: ["thumbnail"],
+  emits: ["thumbnail", "photo"],
 
   data() {
     return { metrics: [], metric: "ele", segment: "", error: "" };
@@ -134,7 +135,13 @@ export default {
       }
     }
     if (this.needsThumbnail && streams.kind === "track") {
-      this.map.once("idle", () => this.captureThumbnail());
+      // photo markers only after the screenshot: the thumbnail shows the route alone
+      this.map.once("idle", async () => {
+        await this.captureThumbnail();
+        this.drawPhotos();
+      });
+    } else {
+      this.drawPhotos();
     }
   },
 
@@ -190,6 +197,22 @@ export default {
         }
         this.setCursor(idx);
         this.chart.dispatchAction({ type: "showTip", seriesIndex: 0, dataIndex: idx });
+      });
+    },
+
+    drawPhotos() {
+      if (!this.photos.length || this.map.getSource("photos")) return;
+      this.map.addSource("photos", { type: "geojson", data: { type: "FeatureCollection", features: this.photos.map((p) => ({
+        type: "Feature", geometry: { type: "Point", coordinates: [p.lon, p.lat] }, properties: { id: p.id } })) } });
+      this.map.addLayer({ id: "photos", type: "circle", source: "photos",
+        paint: { "circle-radius": 7, "circle-color": "#ffffff", "circle-stroke-color": "#1f2937", "circle-stroke-width": 2 } });
+      this.map.addLayer({ id: "photos-dot", type: "circle", source: "photos",
+        paint: { "circle-radius": 2.5, "circle-color": "#1f2937" } });
+      this.map.on("mouseenter", "photos", () => (this.map.getCanvas().style.cursor = "pointer"));
+      this.map.on("mouseleave", "photos", () => (this.map.getCanvas().style.cursor = ""));
+      this.map.on("click", "photos", (e) => {
+        const f = e.features?.[0];
+        if (f) this.$emit("photo", { id: f.properties.id });
       });
     },
 

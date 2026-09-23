@@ -40,6 +40,8 @@ shares(owner_id, target_kind, target_ref, grantee_kind, grantee_id, perm)
                                                           -- Datei oder Ordner an User/Gruppe, 'r' | 'rw'
 
 credentials(user_id, service, ciphertext, updated_at)      -- service: 'garmin' | 'immich'
+immich_state(user_id, url, account, state, message, last_sync_at, last_full_at, cursor, rev)
+immich_assets(id, user_id, asset_id, taken_at, lat, lon, kind, name)   -- Foto-Index, keine Bilder
 
 files(id, owner_id, source, rel_path, sha256, size, mtime,
       format, garmin_activity_id, status, error)          -- source: 'library' | 'garmin'
@@ -110,8 +112,9 @@ Thumbnails brauchen keine Tabelle: Der Dateiname enthält einen Hash der Übersi
 | GET | `/api/items/{id}` | Volle Geometrie + Streams (Höhe, Puls, Speed, Kadenz, Leistung) für den Detaildialog |
 | POST | `/api/items/{id}/thumbnail` | Clientseitig erzeugten Screenshot hochladen |
 | GET | `/api/items/{id}/thumbnail` | Gecachter Screenshot |
-| GET | `/api/items/{id}/photos` | Immich-Assets im Tourzeitraum (Metadaten) |
-| GET | `/api/immich/thumb/{asset}` | Proxy auf Immich-Thumbnail. Der Token bleibt serverseitig |
+| GET | `/api/immich/photos` | Fotos mit Ort aus den Zeiträumen sichtbarer Touren: `[id, lon, lat, item]` (ETag) |
+| GET | `/api/immich/thumb/{id}`, `/preview/{id}` | Proxy auf Immich-Thumbnail (~250 px) bzw. Vorschau (~1440 px); `id` ist die lokale ID aus dem eigenen Index. Der Schlüssel bleibt serverseitig |
+| GET | `/api/immich/original/{id}` | Original, gestreamt, immer als Download |
 | GET | `/api/stats` | Aggregationen für Dashboard und Histogramm |
 | GET | `/api/export/file/{file_id}` | Datei, wie sie auf der Platte liegt |
 | GET | `/api/export/folder?owner=&path=` | Ordner als ZIP mit Struktur |
@@ -156,6 +159,15 @@ echte Tracks (deutlich glatter), echte GPU statt Software-Rendering.
 - **Nachbearbeitung** (im Worker-Prozess, nach jedem Scan mit Änderungen): Dedup GPX↔FIT (Start ±3 min, Dauer ±15 %, Startpunkt < 300 m; die FIT ist primär, die GPX bekommt `duplicate_of`) und Serien (Start/Ende < 300 m, auch vertauscht; Länge ±15 %; mittlere Formabweichung < 250 m; ≥ 3 Touren; IDs, Namen und Ausblenden bleiben bei Neuberechnung erhalten).
 - **Privatsphäre:** Garmin-Daten gehören nur dem Besitzer – Freigaben greifen ausschließlich auf Library-Dateien, auch bei Freigabe der ganzen Bibliothek. Duplikate werden nur beim Besitzer ausgeblendet; andere sehen seine GPX.
 - **Export:** „In Library übernehmen“ wandelt FIT → GPX (mit Puls/Kadenz/Leistung). `/api/export/course/{id}` liefert jeden Track als FIT-Course (für den Ordner `NewFiles` am Gerät oder den Import in Garmin Connect).
+
+## 6c. Immich
+
+- **Verbindung** pro User: Adresse + API-Schlüssel (verschlüsselt in `credentials`), Test über `GET /api/users/me`. Ein anderer Server verwirft den Index.
+- **Index** (`ImmichService`, `immich_assets`): `POST /api/search/metadata` seitenweise, inkl. Papierkorb (`withDeleted`), damit gelöschte Fotos herausfallen. Inkrementell über `updatedAfter` (größtes gesehenes `updatedAt`), einmal täglich voll (erkennt endgültig Gelöschtes). Ausgelassen: Papierkorb, `visibility` hidden (Bewegtteil von Live-Fotos) und locked. Die Revision in `immich_state.rev` steigt nur bei echten Änderungen (ETag des Layers).
+- **Zuordnung:** Foto gehört zur Tour, wenn `taken_at` zwischen Start − 10 min und Ende + 10 min liegt. Es zählen immer die Fotos des **Betrachters**, auch bei geteilten Touren.
+- **Detaildialog:** Thumbnail-Streifen (Lazy Loading, erst 40), Marker auf der Detailkarte (erst nach dem Kartenscreenshot gezeichnet), Viewer mit Vorschaugröße; Original nur auf Klick.
+- **Kartenlayer:** optional (Chip „Fotos“, pro Browser gemerkt), geclustert. Sichtbar ist ein Foto, wenn eine seiner Touren den aktuellen Filter passiert – gerechnet im Browser. Clusterzahlen werden als Bild gezeichnet (der Fallback-Stil hat keine Glyphen).
+- **Proxy-Sicherheit:** nur IDs aus dem eigenen Index, nur Bildtypen (JPEG/WebP/PNG/AVIF) für Thumbnails, `nosniff`, Originale immer mit `Content-Disposition: attachment`.
 
 ## 7. Auth
 

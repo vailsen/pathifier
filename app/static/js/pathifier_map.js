@@ -133,6 +133,27 @@ async function poiImage(icon, color = ACCENT) {
   return { image: ctx.getImageData(0, 0, size, size), pixelRatio: ratio };
 }
 
+// photo clusters: the count on a dark disc (drawn, since the fallback style has no glyphs)
+function countImage(label) {
+  const ratio = 2, size = (label.length > 2 ? 34 : 28) * ratio;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  ctx.beginPath();
+  ctx.arc(size / 2, size / 2, size / 2 - 2 * ratio, 0, Math.PI * 2);
+  ctx.fillStyle = "#1f2937";
+  ctx.fill();
+  ctx.lineWidth = 2 * ratio;
+  ctx.strokeStyle = "#ffffff";
+  ctx.stroke();
+  ctx.fillStyle = "#ffffff";
+  ctx.font = `600 ${11 * ratio}px Inter, system-ui, sans-serif`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(label, size / 2, size / 2 + ratio);
+  return { image: ctx.getImageData(0, 0, size, size), pixelRatio: ratio };
+}
+
 // ---------------------------------------------------------------- component
 
 export default {
@@ -190,6 +211,12 @@ export default {
                     @click="showPois = !showPois">
               <q-icon name="place" size="16px" class="q-mr-xs" />POIs
             </q-chip>
+            <q-chip v-if="photosUrl" clickable dense size="md" :outline="!showPhotos"
+                    :style="showPhotos ? { background: '#1f2937', color: '#fff' } : { color: '#1f2937' }"
+                    @click="showPhotos = !showPhotos" class="pf-photos-chip">
+              <q-icon name="photo_camera" size="16px" class="q-mr-xs" />Fotos<span v-if="showPhotos && photoCount != null">&nbsp;· {{ photoCount }}</span>
+              <q-tooltip>Immich-Fotos der sichtbaren Touren</q-tooltip>
+            </q-chip>
           </div>
         </div>
 
@@ -233,6 +260,7 @@ export default {
     styleUrl: String,
     dataUrl: { type: String, default: "/api/overview" },
     cacheKey: String,
+    photosUrl: { type: String, default: "" }, // set if the user has Immich connected
   },
 
   emits: ["select", "open", "loaded", "save-filter"],
@@ -262,6 +290,8 @@ export default {
       durRange: { min: 0, max: 10 },
       selectedId: null,
       selected: null,
+      showPhotos: false,
+      photoCount: null,
     };
   },
 
@@ -289,6 +319,15 @@ export default {
     dateRange() { this.scheduleFilter(); },
     distRange() { this.scheduleFilter(); },
     durRange() { this.scheduleFilter(); },
+    showPhotos(on) {
+      try {
+        localStorage.setItem(`pf-photos-${this.cacheKey}`, on ? "1" : "0");
+      } catch (e) {
+        /* per-viewer convenience only */
+      }
+      if (on && !this.photos) this.loadPhotos();
+      else this.updatePhotos();
+    },
   },
 
   async mounted() {
@@ -299,6 +338,8 @@ export default {
     this.scope = "";
     this.symbols = {};
     this.entries = new Map(); // id -> list entry, built once per data change
+    this.photos = null; // Map photo id -> {lon, lat, items: [item ids]}, loaded on demand
+    this.visibleIds = new Set();
     // data (IndexedDB + delta request) loads while the map and its style initialize
     const dataPromise = this.fetchData();
     const { style, ok } = await loadStyle(this.styleUrl);
@@ -322,8 +363,14 @@ export default {
     this.resizeObserver.observe(this.$el);
     await new Promise((resolve) => (this.map.loaded() ? resolve() : this.map.once("load", resolve)));
     this.addLayers();
+    this.addPhotoLayers();
     this.bindEvents();
     await this.load(!view, dataPromise);
+    try {
+      if (this.photosUrl && localStorage.getItem(`pf-photos-${this.cacheKey}`) === "1") this.showPhotos = true;
+    } catch (e) {
+      /* storage blocked: the layer just starts hidden */
+    }
   },
 
   unmounted() {
@@ -397,6 +444,86 @@ export default {
 
     async refresh() {
       await this.load(false);
+      if (this.photos) await this.loadPhotos();
+    },
+
+    // ------------------------------------------------------------ photos (Immich)
+
+    async loadPhotos() {
+      if (!this.photosUrl) return;
+      try {
+        // "no-cache" = revalidate: the ETag turns an unchanged layer into a 304
+        const res = await fetch(this.photosUrl, { credentials: "same-origin", cache: "no-cache" });
+        if (!res.ok) throw new Error(res.statusText);
+        const data = await res.json();
+        const photos = new Map();
+        for (const [id, lon, lat, item] of data.photos) {
+          const p = photos.get(id);
+          if (p) p.items.push(item);
+          else photos.set(id, { lon, lat, items: [item] });
+        }
+        this.photos = photos;
+      } catch (e) {
+        console.warn("Loading photos failed", e);
+        this.photos = this.photos || new Map();
+      }
+      this.updatePhotos();
+    },
+
+    async reloadPhotos() {
+      if (this.photos) await this.loadPhotos();
+    },
+
+    // a photo is shown if one of its tours passes the current filter (same logic as the list)
+    updatePhotos() {
+      const source = this.map?.getSource("photos");
+      if (!source) return;
+      const on = this.showPhotos && this.photos;
+      for (const id of ["photos-cluster", "photos-point"]) {
+        this.map.setLayoutProperty(id, "visibility", on ? "visible" : "none");
+      }
+      if (!on) {
+        this.photoCount = null;
+        return;
+      }
+      const features = [];
+      for (const [id, p] of this.photos) {
+        const item = p.items.find((i) => this.visibleIds.has(i));
+        if (item === undefined) continue;
+        features.push({ type: "Feature", geometry: { type: "Point", coordinates: [p.lon, p.lat] },
+                        properties: { id, item } });
+      }
+      source.setData({ type: "FeatureCollection", features });
+      this.photoCount = features.length;
+    },
+
+    photoPopup(feature) {
+      this.popup?.remove();
+      const { id, item } = feature.properties;
+      const it = this.items.get(item);
+      const box = document.createElement("div");
+      box.className = "pf-photo-popup";
+      const img = document.createElement("img");
+      img.src = `/api/immich/thumb/${Number(id)}`;
+      img.alt = "";
+      const title = document.createElement("div");
+      title.className = "pf-photo-popup-title";
+      title.textContent = it ? it.name || "Ohne Titel" : "";
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = "Tour öffnen";
+      const open = () => {
+        this.popup?.remove();
+        this.$emit("open", { id: item });
+      };
+      img.addEventListener("click", open);
+      button.addEventListener("click", open);
+      box.append(img, title, button);
+      this.popup = new maplibregl.Popup({ closeButton: true, maxWidth: "220px", offset: 14 })
+        .setLngLat(feature.geometry.coordinates)
+        .setDOMContent(box)
+        .addTo(this.map);
+      this.selectItem(item);
     },
 
     glyph(symbol) {
@@ -585,6 +712,8 @@ export default {
       list.sort((a, b) => (b.start ?? -Infinity) - (a.start ?? -Infinity));
       this.filteredList = Object.freeze(list);
       this.filteredCount = list.length;
+      this.visibleIds = new Set(list.map((e) => e.id));
+      if (this.showPhotos && this.photos) this.updatePhotos();
     },
 
     matches(it, f) {
@@ -692,7 +821,34 @@ export default {
       });
     },
 
+    addPhotoLayers() {
+      this.map.addSource("photos", {
+        type: "geojson", data: { type: "FeatureCollection", features: [] },
+        cluster: true, clusterRadius: 44, clusterMaxZoom: 15,
+      });
+      this.map.addLayer({
+        id: "photos-cluster", type: "symbol", source: "photos", filter: ["has", "point_count"],
+        layout: {
+          visibility: "none",
+          "icon-image": ["concat", "pcount-",
+            ["case", [">", ["get", "point_count"], 99], "99+", ["to-string", ["get", "point_count"]]]],
+          "icon-allow-overlap": true,
+        },
+      });
+      this.map.addLayer({
+        id: "photos-point", type: "symbol", source: "photos", filter: ["!", ["has", "point_count"]],
+        layout: { visibility: "none", "icon-image": "poi-photo_camera-#1f2937", "icon-allow-overlap": true, "icon-size": 0.8 },
+      });
+    },
+
     async addPoiImage(id) {
+      if (id.startsWith("pcount-")) {
+        if (!this.map.hasImage(id)) {
+          const { image, pixelRatio } = countImage(id.slice(7));
+          this.map.addImage(id, image, { pixelRatio });
+        }
+        return;
+      }
       if (!id.startsWith("poi-") || this.map.hasImage(id)) return;
       const [glyph, color] = id.slice(4).split("-");
       const { image, pixelRatio } = await poiImage(glyph, color);
@@ -707,16 +863,37 @@ export default {
         const hits = this.map.queryRenderedFeatures([[point.x - r, point.y - r], [point.x + r, point.y + r]], { layers });
         return hits.find((h) => h.properties.kind === "poi") || hits[0];
       };
+      const photoAt = (point) => {
+        if (!this.showPhotos) return null;
+        const r = 10;
+        const hits = this.map.queryRenderedFeatures([[point.x - r, point.y - r], [point.x + r, point.y + r]],
+                                                    { layers: ["photos-cluster", "photos-point"] });
+        return hits[0] || null;
+      };
       this.map.on("mousemove", (e) => {
         const hit = featureAt(e.point);
         const id = hit ? hit.properties.id : null;
+        if (photoAt(e.point)) {
+          this.map.getCanvas().style.cursor = "pointer";
+          return;
+        }
         if (id === hovered) return;
         if (hovered != null) this.map.setFeatureState({ source: "items", id: hovered }, { hover: false });
         hovered = id;
         if (id != null) this.map.setFeatureState({ source: "items", id }, { hover: true });
         this.map.getCanvas().style.cursor = id != null ? "pointer" : "";
       });
-      this.map.on("click", (e) => {
+      this.map.on("click", async (e) => {
+        const photo = photoAt(e.point);
+        if (photo && photo.properties.cluster_id != null) {
+          const zoom = await this.map.getSource("photos").getClusterExpansionZoom(photo.properties.cluster_id);
+          this.map.easeTo({ center: photo.geometry.coordinates, zoom });
+          return;
+        }
+        if (photo) {
+          this.photoPopup(photo);
+          return;
+        }
         const hit = featureAt(e.point);
         this.selectItem(hit ? hit.properties.id : null);
       });

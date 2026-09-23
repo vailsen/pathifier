@@ -96,5 +96,6 @@ uv run python -m tests.synth --out ./data   # synthetische Testdaten (1000/5000/
 - **Garmin Courses-Upload** ist noch ungeprüft (ein anderer Endpoint als Activity-Upload). Bis dahin gibt es den FIT-Course-Export (`/api/export/course/{id}`).
 - **Garmin-Login:** MFA-Zwischenzustand hängt an der `Garmin`-Instanz (nur im Speicher). Neue Garmin-Funktionen immer gegen das Fake-Backend in `tests/test_garmin.py` testen; echtes Garmin ist aus der Entwicklungsumgebung nicht erreichbar.
 - **Garmin-Daten sind privat:** Freigaben (`shares`) dürfen nie `files.source = 'garmin'` erfassen – in jeder neuen Abfrage/Route darauf achten.
+- **Immich:** Die Proxy-Routen dienen nur lokale IDs aus dem Index des *anfragenden* Users und nur Bildtypen; nie Asset-UUIDs oder den Schlüssel an den Browser geben. Neue Immich-Funktionen gegen `tests/immich_fake.py` (`httpx.MockTransport`) testen.
 - **Fixture-Reihenfolge in UI-Tests:** Fixtures, die Services patchen, *vor* dem `user`-Fixture aufführen – `user` startet die App und damit die Services.
 - **Screenshot via `canvas.toDataURL()`** braucht `preserveDrawingBuffer: true` auf der Screenshot-Karteninstanz.

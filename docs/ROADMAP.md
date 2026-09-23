@@ -39,9 +39,10 @@ Jede Phase endet mit einem lauffähigen, deploybaren Stand.
 - [x] „An Garmin-Strecken senden“: vorerst als **FIT-Course-Export** (Download für Gerät/Garmin Connect). Der direkte Upload über die inoffizielle API bleibt ungeprüft.
 
 ## Phase 4 – Immich
-- [ ] Token pro User, Verbindungstest
-- [ ] Galerie im Detaildialog (Thumbnail-Proxy)
-- [ ] Optionaler Foto-Layer auf der Karte
+- [x] Token pro User, Verbindungstest (Konto → Immich; Schlüssel verschlüsselt, Foto-Index lokal)
+- [x] Galerie im Detaildialog (Thumbnail-Proxy, Viewer mit Vorschaugröße, Original auf Klick, Marker auf der Detailkarte)
+- [x] Optionaler Foto-Layer auf der Karte (geclustert, folgt den Kartenfiltern)
+- ⚠️ Nur gegen einen Fake-Server getestet (`tests/immich_fake.py`); gegen ein echtes Immich noch zu prüfen
 
 ## Phase 5 – Karten erweitert
 - [ ] 3D-Terrain mit Überhöhungs-Slider, Hillshading

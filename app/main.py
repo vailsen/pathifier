@@ -5,11 +5,12 @@ import sys
 
 from nicegui import app, ui
 
-from app.api import export, health, items, overview
+from app.api import export, health, immich, items, overview
 from app.auth.bootstrap import bootstrap_admin
 from app.config import ConfigError, Settings, get_settings
 from app.db import get_db
 from app.integrations.garmin_sync import get_garmin_service
+from app.integrations.immich_sync import get_immich_service
 from app.library.service import get_library_service
 from app.ui.pages import account, admin_users, home, login  # noqa: F401  (registers pages)
 from app.ui.theme import setup_theme
@@ -25,17 +26,21 @@ def startup(settings: Settings) -> None:
     bootstrap_admin(db, settings)
     get_library_service().start()
     get_garmin_service().start()
+    get_immich_service().start()
 
 
-def shutdown() -> None:
+async def shutdown() -> None:
+    get_immich_service().stop()
     get_garmin_service().stop()
     get_library_service().stop()
+    await get_immich_service().client.close()
 
 
 def main() -> None:
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
+    logging.getLogger("httpx").setLevel(logging.WARNING)  # one line per Immich thumbnail
     try:
         settings = get_settings()
     except ConfigError as e:
@@ -46,6 +51,7 @@ def main() -> None:
     overview.register(app)
     items.register(app)
     export.register(app)
+    immich.register(app)
     app.on_startup(lambda: startup(settings))
     app.on_shutdown(shutdown)
     ui.run(
