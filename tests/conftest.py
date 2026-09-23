@@ -1,0 +1,32 @@
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+from app.config import get_settings
+from app.db import Database, get_db
+
+ADMIN_USER = "admin"
+ADMIN_PASSWORD = "admin-secret-123"
+
+
+@pytest.fixture(autouse=True)
+def pathifier_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    """Every test gets its own data dir and a fresh settings/DB cache."""
+    data_dir = tmp_path / "data"
+    monkeypatch.setenv("PATHIFIER_DATA_DIR", str(data_dir))
+    monkeypatch.setenv("PATHIFIER_SECRET_KEY", "test-secret-key-" + "x" * 32)
+    monkeypatch.setenv("PATHIFIER_ADMIN_USER", ADMIN_USER)
+    monkeypatch.setenv("PATHIFIER_ADMIN_PASSWORD", ADMIN_PASSWORD)
+    get_settings.cache_clear()
+    get_db.cache_clear()
+    yield data_dir
+    get_settings.cache_clear()
+    get_db.cache_clear()
+
+
+@pytest.fixture
+def db() -> Database:
+    database = get_db()
+    database.init()
+    return database

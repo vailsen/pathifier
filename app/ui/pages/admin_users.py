@@ -1,0 +1,184 @@
+from collections.abc import Callable
+
+from nicegui import run, ui
+from starlette.requests import Request
+from starlette.responses import RedirectResponse
+
+from app.auth import session
+from app.auth import users as users_repo
+from app.auth.users import User, UserError
+from app.db import get_db
+from app.ui.layout import frame
+
+
+def _still_admin() -> bool:
+    """Re-check on every action: rights or the session may have changed while the page is open."""
+    user = session.current_user()
+    if user is None or not user.is_admin:
+        ui.navigate.to("/login")
+        return False
+    return True
+
+
+def _run_action(action: Callable[[], object], success: str, refresh: Callable[[], None]) -> None:
+    if not _still_admin():
+        return
+    try:
+        action()
+    except UserError as e:
+        ui.notify(str(e), type="negative")
+        return
+    ui.notify(success, type="positive")
+    refresh()
+
+
+def _confirm(message: str, confirm_label: str, on_confirm: Callable[[], None]) -> None:
+    with ui.dialog() as dialog, ui.card().classes("p-5 gap-4 max-w-sm"):
+        ui.label(message)
+        with ui.row().classes("w-full justify-end gap-2"):
+            ui.button("Abbrechen", on_click=dialog.close).props("flat")
+
+            def confirmed() -> None:
+                dialog.close()
+                on_confirm()
+
+            ui.button(confirm_label, on_click=confirmed).props("color=negative")
+    dialog.open()
+
+
+def _password_dialog(target: User, refresh: Callable[[], None]) -> None:
+    db = get_db()
+    with ui.dialog() as dialog, ui.card().classes("p-5 gap-4 w-full max-w-sm"):
+        ui.label(f"Neues Passwort für {target.username}").classes("text-lg font-medium")
+        password = ui.input("Neues Passwort", password=True, password_toggle_button=True)
+        password.props("autocomplete=new-password").classes("w-full")
+        ui.label("Bestehende Sitzungen des Benutzers werden beendet.").classes("text-sm pf-muted")
+
+        async def save() -> None:
+            if not _still_admin():
+                return
+            try:
+                await run.io_bound(users_repo.set_password, db, target.id, password.value)
+            except UserError as e:
+                ui.notify(str(e), type="negative")
+                return
+            dialog.close()
+            ui.notify("Passwort geändert.", type="positive")
+            refresh()
+
+        with ui.row().classes("w-full justify-end gap-2"):
+            ui.button("Abbrechen", on_click=dialog.close).props("flat")
+            ui.button("Speichern", on_click=save)
+    dialog.open()
+
+
+def _create_dialog(refresh: Callable[[], None]) -> None:
+    db = get_db()
+    with ui.dialog() as dialog, ui.card().classes("p-5 gap-4 w-full max-w-sm"):
+        ui.label("Neuer Benutzer").classes("text-lg font-medium")
+        username = ui.input("Benutzername").props("autocomplete=off").classes("w-full")
+        username.mark("new-username")
+        password = ui.input("Passwort", password=True, password_toggle_button=True)
+        password.props("autocomplete=new-password").classes("w-full").mark("new-password")
+        is_admin = ui.checkbox("Admin")
+
+        async def save() -> None:
+            if not _still_admin():
+                return
+            try:
+                await run.io_bound(
+                    lambda: users_repo.create_user(
+                        db, username.value, password.value, is_admin=is_admin.value
+                    )
+                )
+            except UserError as e:
+                ui.notify(str(e), type="negative")
+                return
+            dialog.close()
+            ui.notify("Benutzer angelegt.", type="positive")
+            refresh()
+
+        with ui.row().classes("w-full justify-end gap-2"):
+            ui.button("Abbrechen", on_click=dialog.close).props("flat")
+            ui.button("Anlegen", on_click=save)
+    dialog.open()
+
+
+def _user_row(target: User, me: User, refresh: Callable[[], None]) -> None:
+    db = get_db()
+    is_me = target.id == me.id
+    with ui.card().classes("w-full px-4 py-3").props("flat bordered"):
+        with ui.row().classes("w-full items-center no-wrap gap-3"):
+            ui.icon("person", size="sm").classes("pf-muted")
+            with ui.column().classes("gap-0 min-w-0 flex-1"):
+                with ui.row().classes("items-center gap-2"):
+                    ui.label(target.username).classes("font-medium truncate")
+                    if is_me:
+                        ui.label("(du)").classes("text-sm pf-muted")
+                with ui.row().classes("gap-1"):
+                    if target.is_admin:
+                        ui.badge("Admin").props("color=primary")
+                    if not target.is_active:
+                        ui.badge("Deaktiviert").props("color=grey-6")
+                    ui.label(f"seit {target.created_at[:10]}").classes("text-xs pf-muted")
+            with ui.button(icon="more_vert").props("flat round").classes("text-grey-8"):
+                with ui.menu():
+                    ui.menu_item("Passwort setzen", lambda: _password_dialog(target, refresh))
+                    if not is_me:
+                        ui.menu_item(
+                            "Admin-Recht entziehen" if target.is_admin else "Zum Admin machen",
+                            lambda: _run_action(
+                                lambda: users_repo.set_admin(db, target.id, not target.is_admin),
+                                "Rechte geändert.",
+                                refresh,
+                            ),
+                        )
+                        ui.menu_item(
+                            "Deaktivieren" if target.is_active else "Aktivieren",
+                            lambda: _run_action(
+                                lambda: users_repo.set_active(db, target.id, not target.is_active),
+                                "Status geändert.",
+                                refresh,
+                            ),
+                        )
+                        ui.separator()
+                        ui.menu_item(
+                            "Löschen",
+                            lambda: _confirm(
+                                f"Benutzer „{target.username}“ wirklich löschen?",
+                                "Löschen",
+                                lambda: _run_action(
+                                    lambda: users_repo.delete_user(db, target.id),
+                                    "Benutzer gelöscht.",
+                                    refresh,
+                                ),
+                            ),
+                        ).classes("text-negative")
+
+
+@ui.page("/admin/users", title="Benutzer · Pathifier")
+def admin_users_page(request: Request) -> RedirectResponse | None:
+    me = session.current_user()
+    if me is None:
+        return session.login_redirect(request)
+    if not me.is_admin:
+        return RedirectResponse("/", status_code=303)
+
+    with frame(me, title="Benutzerverwaltung"):
+        with ui.column().classes("w-full max-w-2xl mx-auto gap-3 p-2 sm:p-4"):
+            with ui.row().classes("w-full items-center"):
+                ui.label("Benutzer").classes("text-2xl font-semibold")
+                ui.space()
+                ui.button(
+                    "Neuer Benutzer",
+                    icon="person_add",
+                    on_click=lambda: _create_dialog(user_list.refresh),
+                )
+
+            @ui.refreshable
+            def user_list() -> None:
+                for target in users_repo.list_users(get_db()):
+                    _user_row(target, me, user_list.refresh)
+
+            user_list()
+    return None

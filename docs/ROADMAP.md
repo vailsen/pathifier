@@ -3,11 +3,11 @@
 Jede Phase endet mit einem lauffähigen, deploybaren Stand.
 
 ## Phase 0 – Fundament
-- [ ] Repo, `uv`, `ruff`, `pytest`, Dockerfile, `compose.yaml`
-- [ ] Config aus Env, SQLite + Migrationsmechanismus
-- [ ] Lokale Auth, Admin-Bootstrap, User-Verwaltung (Admin)
-- [ ] Theme (hell, Akzentfarbe), responsives Layout-Grundgerüst (Desktop + Mobile)
-- [ ] Synthetischer Testdaten-Generator (1000 Tracks, 5000 Aktivitäten, POIs)
+- [x] Repo, `uv`, `ruff`, `pytest`, Dockerfile, `compose.yaml`
+- [x] Config aus Env, SQLite + Migrationsmechanismus
+- [x] Lokale Auth, Admin-Bootstrap, User-Verwaltung (Admin)
+- [x] Theme (hell, Akzentfarbe), responsives Layout-Grundgerüst (Desktop + Mobile)
+- [x] Synthetischer Testdaten-Generator (1000 Tracks, 5000 Aktivitäten, POIs)
 
 ## Phase 1 – MVP: Library + Karte
 - [ ] Scanner + Watcher + Polling-Rescan, Syncthing-Ignores, Konfliktanzeige
@@ -64,7 +64,7 @@ Entschieden: **Pathifier** (*path* = Weg und Dateipfad). Stand der Prüfung:
 
 ## Offene Fragen
 - Garmin-Aktivitäten mit Gruppen teilbar oder grundsätzlich privat (Teilen nur über „In Library übernehmen“)?
-- Akzentfarbe: Waldgrün oder Signal-Orange?
+- Akzentfarbe: Waldgrün oder Signal-Orange? (vorläufig Waldgrün `#2F6B4F`, eine Konstante in `app/ui/theme.py`)
 - Icon-Set (z. B. Material Symbols, Maki) und Mapping-Tabelle für Locus-Icons
 - Welche Region für lokale PMTiles (DACH / Europa)?
 - Basemap-Anbieter-Default: OpenFreeMap (ohne Key) oder MapTiler (Outdoor-Style, Key nötig)?

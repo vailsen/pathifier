@@ -1,0 +1,40 @@
+[project]
+name = "pathifier"
+version = "0.1.0"
+description = "All your tracks, one map – self-hosted GPX, FIT and POI map service"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "nicegui>=2.20",
+    "argon2-cffi>=23.1",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.6",
+    "fitdecode>=0.10",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
+ignore = [
+    "SIM117",  # nested `with` is the NiceGUI layout idiom
+    "RUF001", "RUF002", "RUF003",  # German typography (–, „“) is intended
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "-p nicegui.testing.user_plugin"
+main_file = "app/main.py"

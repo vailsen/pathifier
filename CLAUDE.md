@@ -68,16 +68,18 @@ compose.yaml
 - UI-Texte deutsch, Code und Bezeichner englisch.
 - DB-Migrationen: `app/db/migrations/NNNN_beschreibung.sql`, beim Start in Reihenfolge angewendet.
 - Konfiguration nur über Env-Variablen (`PATHIFIER_*`), Defaults in `config.py`.
-- Testdaten: kleine GPX/FIT/KML-Fixtures in `tests/fixtures/`. Für Performance-Tests einen synthetischen Generator nutzen (1000 Tracks + 5000 Aktivitäten + POIs).
+- Testdaten: kleine GPX/FIT/KML-Fixtures in `tests/fixtures/`. Für Performance-Tests den synthetischen Generator `tests/synth/` nutzen (1000 Tracks + 5000 Aktivitäten + POIs).
+- UI-Tests laufen mit NiceGUIs simuliertem `user`-Fixture (`main_file = app/main.py`); Elemente, die Tests ansprechen, per `.mark("…")` markieren.
 
 ## Befehle
 
 ```bash
 uv sync                          # Abhängigkeiten
-uv run python -m app.main        # Dev-Server
+uv run python -m app.main        # Dev-Server (braucht PATHIFIER_SECRET_KEY, s. README)
 uv run pytest                    # Tests
 uv run ruff check . && uv run ruff format .
 docker compose up --build        # lokal als Container
+uv run python -m tests.synth --out ./data   # synthetische Testdaten (1000/5000/500)
 ```
 
 ## Bekannte Stolpersteine
