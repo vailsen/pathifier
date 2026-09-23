@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2">
+  <Document>
+    <Folder>
+      <Placemark><name>Linie</name><description>Eine Linie</description>
+        <LineString><coordinates>11.0,47.0,500 11.001,47.0,510 11.002,47.0,505</coordinates></LineString>
+      </Placemark>
+      <Placemark><name>Hütte</name><styleUrl>#hut</styleUrl>
+        <Point><coordinates>11.5,47.5,1500</coordinates></Point>
+      </Placemark>
+      <Placemark><name>Aufzeichnung</name>
+        <gx:Track>
+          <when>2023-05-01T10:00:00Z</when><when>2023-05-01T10:00:30Z</when>
+          <gx:coord>11.0 47.1 600</gx:coord><gx:coord>11.0 47.101 610</gx:coord>
+        </gx:Track>
+      </Placemark>
+    </Folder>
+  </Document>
+</kml>

@@ -9,6 +9,7 @@ from functools import lru_cache
 from pathlib import Path
 
 MIN_SECRET_KEY_LENGTH = 32
+DEFAULT_MAP_STYLE = "https://tiles.openfreemap.org/styles/liberty"
 
 
 class ConfigError(RuntimeError):
@@ -23,6 +24,12 @@ class Settings:
     port: int = 8080
     admin_user: str | None = None
     admin_password: str | None = None
+    watch: bool = True
+    rescan_interval_s: int = 300
+    workers: int = 2
+    map_style_url: str = DEFAULT_MAP_STYLE
+    max_upload_mb: int = 200
+    overview_tolerance_m: float = 10.0
 
     @property
     def db_path(self) -> Path:
@@ -32,9 +39,37 @@ class Settings:
     def users_dir(self) -> Path:
         return self.data_dir / "users"
 
+    @property
+    def cache_dir(self) -> Path:
+        return self.data_dir / "cache"
+
     def derive_secret(self, purpose: str) -> str:
         """Derive an independent secret for one purpose, so the root key is never used twice."""
         return hmac.new(self.secret_key.encode(), purpose.encode(), hashlib.sha256).hexdigest()
+
+
+def _int(env: Mapping[str, str], key: str, default: int, minimum: int = 0) -> int:
+    raw = env.get(key)
+    if raw is None or raw == "":
+        return default
+    try:
+        value = int(raw)
+    except ValueError as e:
+        raise ConfigError(f"{key} ist keine Zahl: {raw!r}") from e
+    if value < minimum:
+        raise ConfigError(f"{key} muss mindestens {minimum} sein.")
+    return value
+
+
+def _bool(env: Mapping[str, str], key: str, default: bool) -> bool:
+    raw = env.get(key, "").strip().lower()
+    if not raw:
+        return default
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    if raw in ("0", "false", "no", "off"):
+        return False
+    raise ConfigError(f"{key} muss true oder false sein: {raw!r}")
 
 
 def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
@@ -44,18 +79,18 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
             f"PATHIFIER_SECRET_KEY muss gesetzt und mindestens {MIN_SECRET_KEY_LENGTH} Zeichen "
             'lang sein, z. B.: python -c "import secrets; print(secrets.token_urlsafe(48))"'
         )
-    port_raw = env.get("PATHIFIER_PORT", "8080")
-    try:
-        port = int(port_raw)
-    except ValueError as e:
-        raise ConfigError(f"PATHIFIER_PORT ist keine Zahl: {port_raw!r}") from e
     return Settings(
         data_dir=Path(env.get("PATHIFIER_DATA_DIR", "./data")).resolve(),
         secret_key=secret_key,
         host=env.get("PATHIFIER_HOST", "0.0.0.0"),
-        port=port,
+        port=_int(env, "PATHIFIER_PORT", 8080, minimum=1),
         admin_user=env.get("PATHIFIER_ADMIN_USER") or None,
         admin_password=env.get("PATHIFIER_ADMIN_PASSWORD") or None,
+        watch=_bool(env, "PATHIFIER_WATCH", True),
+        rescan_interval_s=_int(env, "PATHIFIER_RESCAN_INTERVAL", 300),
+        workers=_int(env, "PATHIFIER_WORKERS", min(4, os.cpu_count() or 2), minimum=1),
+        map_style_url=env.get("PATHIFIER_MAP_STYLE_URL") or DEFAULT_MAP_STYLE,
+        max_upload_mb=_int(env, "PATHIFIER_MAX_UPLOAD_MB", 200, minimum=1),
     )
 
 

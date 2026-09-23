@@ -18,6 +18,10 @@ def pathifier_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[P
     monkeypatch.setenv("PATHIFIER_SECRET_KEY", "test-secret-key-" + "x" * 32)
     monkeypatch.setenv("PATHIFIER_ADMIN_USER", ADMIN_USER)
     monkeypatch.setenv("PATHIFIER_ADMIN_PASSWORD", ADMIN_PASSWORD)
+    # tests trigger scans explicitly; no watcher/poller in the background
+    monkeypatch.setenv("PATHIFIER_WATCH", "false")
+    monkeypatch.setenv("PATHIFIER_RESCAN_INTERVAL", "0")
+    monkeypatch.setenv("PATHIFIER_WORKERS", "1")
     get_settings.cache_clear()
     get_db.cache_clear()
     yield data_dir

@@ -1,0 +1,152 @@
+"""Keeps the index in sync with the disk: watcher (inotify) + mandatory polling rescan (NFS)."""
+
+import asyncio
+import logging
+import multiprocessing
+from concurrent.futures import ProcessPoolExecutor
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+
+from nicegui import Event, background_tasks
+from watchfiles import Change, awatch
+
+from app.auth.users import get_user, list_users
+from app.config import Settings, get_settings
+from app.db import Database, get_db
+from app.library.paths import is_ignored, library_root
+from app.library.scanner import ScanResult, scan_library
+
+log = logging.getLogger(__name__)
+
+
+@dataclass
+class ScanStatus:
+    running: bool = False
+    done: int = 0
+    total: int = 0
+
+
+class LibraryService:
+    def __init__(self, db: Database, settings: Settings) -> None:
+        self.db = db
+        self.settings = settings
+        self.changed: Event[int, int] = Event()  # owner_id, revision
+        self.progress: Event[int, ScanStatus] = Event()
+        self.status: dict[int, ScanStatus] = {}
+        self._locks: dict[int, asyncio.Lock] = {}
+        self._pending: set[int] = set()
+        self._tasks: list[asyncio.Task] = []
+        self._pool: ProcessPoolExecutor | None = None
+
+    @property
+    def pool(self) -> ProcessPoolExecutor:
+        if self._pool is None:
+            # spawn: forking a process with a running event loop and threads is unsafe
+            self._pool = ProcessPoolExecutor(
+                max_workers=self.settings.workers, mp_context=multiprocessing.get_context("spawn")
+            )
+        return self._pool
+
+    def root_for(self, username: str) -> Path:
+        return library_root(self.settings, username)
+
+    async def scan(self, owner_id: int) -> ScanResult | None:
+        """Scan one user's library. Concurrent requests coalesce into one follow-up scan."""
+        lock = self._locks.setdefault(owner_id, asyncio.Lock())
+        if lock.locked():
+            self._pending.add(owner_id)
+            return None
+        result = None
+        async with lock:
+            while True:
+                self._pending.discard(owner_id)
+                result = await self._scan_once(owner_id)
+                if owner_id not in self._pending:
+                    break
+        return result
+
+    async def _scan_once(self, owner_id: int) -> ScanResult | None:
+        user = get_user(self.db, owner_id)
+        if user is None:
+            return None
+        status = self.status.setdefault(owner_id, ScanStatus())
+        status.running, status.done, status.total = True, 0, 0
+
+        def on_progress(done: int, total: int) -> None:
+            status.done, status.total = done, total
+            self.progress.emit(owner_id, status)
+
+        try:
+            result = await scan_library(
+                self.db,
+                owner_id,
+                self.root_for(user.username),
+                self.pool,
+                tolerance_m=self.settings.overview_tolerance_m,
+                on_progress=on_progress,
+            )
+        except Exception:
+            log.exception("Scan für %s fehlgeschlagen", user.username)
+            return None
+        finally:
+            status.running = False
+            self.progress.emit(owner_id, status)
+        if result.touched:
+            log.info(
+                "Scan %s: +%d ~%d →%d -%d, %d Fehler, %d Konflikte",
+                user.username, result.added, result.changed, result.moved, result.removed,
+                result.errors, result.conflicts,
+            )  # fmt: skip
+            self.changed.emit(owner_id, result.revision)
+        return result
+
+    def request_scan(self, owner_id: int) -> None:
+        background_tasks.create(self.scan(owner_id), name=f"scan-{owner_id}")
+
+    async def scan_all(self) -> None:
+        for user in list_users(self.db):
+            if user.is_active:
+                await self.scan(user.id)
+
+    async def _poll(self) -> None:
+        while True:
+            await asyncio.sleep(self.settings.rescan_interval_s)
+            await self.scan_all()
+
+    async def _watch(self) -> None:
+        users_dir = self.settings.users_dir
+        users_dir.mkdir(parents=True, exist_ok=True)
+
+        def relevant(_: Change, path: str) -> bool:
+            return not is_ignored(Path(path).name)
+
+        async for changes in awatch(users_dir, watch_filter=relevant, debounce=1500):
+            names = set()
+            for _, path in changes:
+                parts = Path(path).relative_to(users_dir).parts
+                if len(parts) >= 2 and parts[1] == "library":
+                    names.add(parts[0])
+            for user in list_users(self.db):
+                if user.username in names:
+                    self.request_scan(user.id)
+
+    def start(self) -> None:
+        self._tasks.append(background_tasks.create(self.scan_all(), name="initial-scan"))
+        if self.settings.rescan_interval_s > 0:
+            self._tasks.append(background_tasks.create(self._poll(), name="rescan-poll"))
+        if self.settings.watch:
+            self._tasks.append(background_tasks.create(self._watch(), name="library-watch"))
+
+    def stop(self) -> None:
+        for task in self._tasks:
+            task.cancel()
+        self._tasks.clear()
+        if self._pool is not None:
+            self._pool.shutdown(wait=False, cancel_futures=True)
+            self._pool = None
+
+
+@lru_cache(maxsize=1)
+def get_library_service() -> LibraryService:
+    return LibraryService(get_db(), get_settings())

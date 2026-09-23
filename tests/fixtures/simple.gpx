@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="Locus Map 3" xmlns="http://www.topografix.com/GPX/1/1"
+     xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1"
+     xmlns:locus="https://www.locusmap.app">
+  <metadata><name>Metadaten-Name</name></metadata>
+  <wpt lat="47.5000000" lon="11.0000000"><ele>800.0</ele><name>Parkplatz Talstation</name><sym>Parking Area</sym></wpt>
+  <wpt lat="47.5050000" lon="11.0050000"><ele>1400.0</ele><name>Gipfel</name><desc>Toller Blick</desc>
+    <extensions><locus:icon>file:Locus.zip:summit.png</locus:icon></extensions></wpt>
+  <trk>
+    <name>Rundweg &amp; Gipfel</name>
+    <desc>Beschreibung</desc>
+    <type>hiking</type>
+    <trkseg>
+      <trkpt lat="47.5000000" lon="11.0000000"><ele>800</ele><time>2024-06-01T08:00:00Z</time>
+        <extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>100</gpxtpx:hr><gpxtpx:cad>80</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions></trkpt>
+      <trkpt lat="47.5010000" lon="11.0000000"><ele>810</ele><time>2024-06-01T08:01:00Z</time>
+        <extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>120</gpxtpx:hr></gpxtpx:TrackPointExtension></extensions></trkpt>
+      <trkpt lat="47.5020000" lon="11.0000000"><ele>802</ele><time>2024-06-01T08:02:00Z</time>
+        <extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>140</gpxtpx:hr></gpxtpx:TrackPointExtension></extensions></trkpt>
+      <trkpt lat="47.5020000" lon="11.0000000"><ele>802</ele><time>2024-06-01T08:12:00Z</time></trkpt>
+    </trkseg>
+    <trkseg>
+      <trkpt lat="47.6000000" lon="11.0000000"><ele>830</ele><time>2024-06-01T09:00:00Z</time></trkpt>
+      <trkpt lat="47.6010000" lon="11.0000000"><ele>840</ele><time>2024-06-01T09:01:00Z</time></trkpt>
+    </trkseg>
+  </trk>
+  <rte>
+    <name>Geplante Route</name>
+    <rtept lat="47.4000000" lon="11.1000000"/>
+    <rtept lat="47.4100000" lon="11.1000000"/>
+    <rtept lat="47.4200000" lon="11.1100000"/>
+  </rte>
+</gpx>
