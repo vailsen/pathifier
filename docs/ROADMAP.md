@@ -30,13 +30,13 @@ Jede Phase endet mit einem lauffähigen, deploybaren Stand.
 - [x] Typ pro Element überschreibbar (Detaildialog)
 
 ## Phase 3 – Garmin
-- [ ] Login-Flow inkl. MFA, verschlüsselte Token-Ablage
-- [ ] Erstsync + inkrementeller Sync als Hintergrundjob
-- [ ] FIT-Parsing (Streams: Puls, Leistung, Kadenz …)
-- [ ] Virtueller Baum: Zeit / Typ / Serien
-- [ ] Dedup GPX↔FIT, „In Library übernehmen“
-- [ ] Serien-Erkennung
-- [ ] Machbarkeit „An Garmin-Strecken senden“ prüfen, dann umsetzen oder als FIT-Course-Export
+- [x] Login-Flow inkl. MFA, verschlüsselte Token-Ablage (⚠ gegen echtes Garmin noch ungetestet – nur mit Fake-Backend geprüft)
+- [x] Erstsync + inkrementeller Sync als Hintergrundjob
+- [x] FIT-Parsing (Streams: Puls, Leistung, Kadenz …), FIT auch in der Library
+- [x] Virtueller Baum: Zeit / Typ / Serien
+- [x] Dedup GPX↔FIT, „In Library übernehmen“ (als GPX)
+- [x] Serien-Erkennung (auch Hin-/Rückweg), Serien gesammelt ausblendbar
+- [x] „An Garmin-Strecken senden“: vorerst als **FIT-Course-Export** (Download für Gerät/Garmin Connect). Der direkte Upload über die inoffizielle API bleibt ungeprüft.
 
 ## Phase 4 – Immich
 - [ ] Token pro User, Verbindungstest

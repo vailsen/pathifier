@@ -2,7 +2,7 @@
 
 > All your tracks, one map – selbstgehosteter Webdienst für GPX-Tracks, Garmin-FIT-Aktivitäten und POIs.
 
-Stand: **Phase 1 (MVP: Library + Karte)** – Ordner-Bibliothek mit Watcher/Rescan, Parser für GPX/KML/KMZ/GeoJSON,
+Stand: **Phase 3 (Garmin)** – dazu Organisation (Stile, Ausblenden, Notizen, Smart Folders, Freigaben, Export) aus Phase 2 und – Ordner-Bibliothek mit Watcher/Rescan, Parser für GPX/KML/KMZ/GeoJSON,
 Übersichtskarte mit Live-Filtern, Baum mit Dateioperationen, Detaildialog mit verknüpften Diagrammen.
 Details: [`docs/SPEC.md`](docs/SPEC.md), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
@@ -31,6 +31,8 @@ uv run ruff check . && uv run ruff format .
 | `PATHIFIER_RESCAN_INTERVAL` | `300` | Sekunden zwischen Polling-Rescans (`0` = aus) |
 | `PATHIFIER_WORKERS` | `min(4, CPUs)` | Prozesse fürs Parsen |
 | `PATHIFIER_MAX_UPLOAD_MB` | `200` | Maximale Größe pro hochgeladener Datei/ZIP |
+| `PATHIFIER_GARMIN_SYNC_INTERVAL` | `21600` | Sekunden zwischen automatischen Garmin-Syncs (`0` = nur manuell) |
+| `PATHIFIER_GARMIN_DOWNLOAD_DELAY_MS` | `1000` | Pause zwischen zwei Aktivitäts-Downloads (schont Garmins Rate-Limit) |
 | `PATHIFIER_OVERVIEW_TOLERANCE_M` | `10` | Vereinfachung der Übersichtsgeometrie. Größer = kleinere Übersicht. Wirkt auf neu eingelesene Dateien. |
 
 ## Docker
@@ -51,6 +53,14 @@ verschachtelte Ordner mit GPX, KML, KMZ und GeoJSON. Befüllen per Upload/ZIP in
 Syncthing oder direkt im Dateisystem; Änderungen erkennt der Watcher bzw. der Rescan.
 Syncthing-Artefakte (`.stfolder`, `.syncthing.*.tmp`, …) werden ignoriert, `*.sync-conflict-*`
 erscheinen als Konflikt in der Seitenleiste.
+
+## Garmin
+
+In der Seitenleiste unter „Garmin“ verbinden (E-Mail, Passwort, ggf. MFA-Code). Gespeichert werden nur
+die OAuth-Tokens, verschlüsselt mit einem aus `PATHIFIER_SECRET_KEY` abgeleiteten Schlüssel – ändert
+sich der Schlüssel, muss neu verbunden werden. Die Aktivitäten landen als FIT unter
+`$PATHIFIER_DATA_DIR/users/<benutzer>/garmin/` und sind privat. `garminconnect` ist inoffiziell und
+kann bei Änderungen durch Garmin jederzeit brechen; der Rest der App läuft dann unverändert weiter.
 
 ## Testdaten
 

@@ -93,5 +93,8 @@ uv run python -m tests.synth --out ./data   # synthetische Testdaten (1000/5000/
 - **MapLibre-Ausdrücke:** `zoom` nur ganz außen in `interpolate`/`step` – keine `["+", <zoom-interpolate>, n]`-Konstrukte.
 - **Scans:** `LibraryService.scan()` bündelt parallele Anfragen; wer aufruft, wartet, bis ein Scan *nach* seinem Aufruf fertig ist. Die Revision steigt nur bei echten Änderungen (sie ist das ETag der Übersicht).
 - **`garminconnect`** ist inoffiziell und kann durch Garmin-Änderungen oder MFA jederzeit brechen. Der Sync muss robust fehlschlagen und darf den Rest der App nie blockieren.
-- **Garmin Courses-Upload** ist noch ungeprüft (ein anderer Endpoint als Activity-Upload). Vor der Implementierung verifizieren.
+- **Garmin Courses-Upload** ist noch ungeprüft (ein anderer Endpoint als Activity-Upload). Bis dahin gibt es den FIT-Course-Export (`/api/export/course/{id}`).
+- **Garmin-Login:** MFA-Zwischenzustand hängt an der `Garmin`-Instanz (nur im Speicher). Neue Garmin-Funktionen immer gegen das Fake-Backend in `tests/test_garmin.py` testen; echtes Garmin ist aus der Entwicklungsumgebung nicht erreichbar.
+- **Garmin-Daten sind privat:** Freigaben (`shares`) dürfen nie `files.source = 'garmin'` erfassen – in jeder neuen Abfrage/Route darauf achten.
+- **Fixture-Reihenfolge in UI-Tests:** Fixtures, die Services patchen, *vor* dem `user`-Fixture aufführen – `user` startet die App und damit die Services.
 - **Screenshot via `canvas.toDataURL()`** braucht `preserveDrawingBuffer: true` auf der Screenshot-Karteninstanz.

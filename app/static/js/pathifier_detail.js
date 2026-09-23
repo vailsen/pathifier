@@ -250,7 +250,7 @@ export default {
             return lines.join("<br>");
           },
         },
-        xAxis: { type: "value", min: 0, max: this.x[this.x.length - 1], axisLabel: { formatter: "{value} km" } },
+        xAxis: { type: "value", min: 0, max: this.x[this.x.length - 1], axisLabel: { formatter: (v) => `${Number(v.toFixed(1)).toLocaleString("de-DE")} km` } },
         yAxis: { type: "value", scale: true, name: m.unit, nameGap: 6, nameTextStyle: { align: "right" },
                  splitLine: { lineStyle: { color: "#ECE7DE" } } },
         dataZoom: [

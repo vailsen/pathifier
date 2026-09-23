@@ -99,7 +99,7 @@ Thumbnails brauchen keine Tabelle: Der Dateiname enthält einen Hash der Übersi
    - Geometrie vereinfachen (Douglas-Peucker, ~5–10 m) und quantisieren (1e-5°)
    - Typ über `type_mapping` bestimmen
 5. Dedup-Prüfung gegen die andere Quelle
-6. Serien-Zuordnung für Garmin (asynchron, Batch)
+6. Dedup GPX↔FIT und Serien-Erkennung (Worker-Prozess, nach jedem Scan mit Änderungen)
 7. Übersichts-ETag des Users invalidieren
 
 ## 5. HTTP-API (Auszug)
@@ -146,6 +146,16 @@ Synthetischer Worst Case (Random-Walk-Tracks vereinfachen schlechter als echte G
 
 Der Kaltstart liegt knapp über dem Ziel. Hebel: `PATHIFIER_OVERVIEW_TOLERANCE_M=15` (−20 %, ≈ 2,9 MB),
 echte Tracks (deutlich glatter), echte GPU statt Software-Rendering.
+
+## 6b. Garmin
+
+- **Schnittstelle** `app/integrations/garmin.py`: `GarminBackend` → `LoginSession` (Passwort + optional MFA) und `GarminClient` (Aktivitäten listen, Original-FIT laden, Tokens exportieren). Echte Implementierung über `garminconnect` (`return_on_mfa=True`; der MFA-Zwischenzustand hängt an der Instanz und bleibt nur im Speicher, max. 10 min). Tests laufen gegen ein Fake-Backend.
+- **Tokens** verschlüsselt in `credentials` (Fernet, Schlüssel aus `PATHIFIER_SECRET_KEY` abgeleitet), nach jedem Sync aktualisiert zurückgeschrieben. Das Passwort wird nie gespeichert.
+- **Sync** (`GarminService`): Erstsync liest die ganze Liste, inkrementell bis zur ersten Seite ohne Neues. Downloads gedrosselt (`PATHIFIER_GARMIN_DOWNLOAD_DELAY_MS`), älteste zuerst, atomar nach `users/<u>/garmin/<activityId>.fit`. Aktivitäten ohne FIT (manuelle Einträge) werden gemerkt und nicht bei jedem Sync neu versucht. Alle 25 Downloads wird indexiert, damit sich die Karte füllt. Fehler landen in `garmin_state`, nie im Rest der App. Periodisch alle `PATHIFIER_GARMIN_SYNC_INTERVAL` Sekunden.
+- **Index:** Der Scanner behandelt den Garmin-Ordner als zweite Quelle (`files.source = 'garmin'`); Titel und Typ kommen aus `garmin_activities` (Garmin Connect), Summenwerte aus der FIT-Session.
+- **Nachbearbeitung** (im Worker-Prozess, nach jedem Scan mit Änderungen): Dedup GPX↔FIT (Start ±3 min, Dauer ±15 %, Startpunkt < 300 m; die FIT ist primär, die GPX bekommt `duplicate_of`) und Serien (Start/Ende < 300 m, auch vertauscht; Länge ±15 %; mittlere Formabweichung < 250 m; ≥ 3 Touren; IDs, Namen und Ausblenden bleiben bei Neuberechnung erhalten).
+- **Privatsphäre:** Garmin-Daten gehören nur dem Besitzer – Freigaben greifen ausschließlich auf Library-Dateien, auch bei Freigabe der ganzen Bibliothek. Duplikate werden nur beim Besitzer ausgeblendet; andere sehen seine GPX.
+- **Export:** „In Library übernehmen“ wandelt FIT → GPX (mit Puls/Kadenz/Leistung). `/api/export/course/{id}` liefert jeden Track als FIT-Course (für den Ordner `NewFiles` am Gerät oder den Import in Garmin Connect).
 
 ## 7. Auth
 
