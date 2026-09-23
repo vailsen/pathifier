@@ -183,18 +183,13 @@ def touch_target(conn: sqlite3.Connection, owner_id: int, kind: str, ref: str, r
 
 
 def relocate_folder_refs(conn: sqlite3.Connection, owner_id: int, old: str, new: str) -> None:
-    """After a WebUI rename/move of a folder: styles, visibility and ACLs follow it."""
+    """After a WebUI rename/move of a folder: styles, visibility and shares follow it."""
     assert old, "the library root cannot be renamed"
-    for table, column, owner_col in (
-        ("styles", "target_ref", "owner_id"),
-        ("visibility", "target_ref", "owner_id"),
-        ("folder_acl", "folder_path", "owner_id"),
-    ):
-        kind = "" if table == "folder_acl" else " AND target_kind = 'folder'"
+    for table in ("styles", "visibility", "shares"):
         conn.execute(
-            f"UPDATE {table} SET {column} = ? || substr({column}, length(?) + 1) "
-            f"WHERE {owner_col} = ?{kind} AND ({column} = ? "
-            f"OR substr({column}, 1, length(?) + 1) = ? || '/')",
+            f"UPDATE {table} SET target_ref = ? || substr(target_ref, length(?) + 1) "
+            "WHERE owner_id = ? AND target_kind = 'folder' AND (target_ref = ? "
+            "OR substr(target_ref, 1, length(?) + 1) = ? || '/')",
             (new, old, owner_id, old, old, old),
         )
 
@@ -202,11 +197,9 @@ def relocate_folder_refs(conn: sqlite3.Connection, owner_id: int, old: str, new:
 def drop_folder_refs(conn: sqlite3.Connection, owner_id: int, folder: str) -> None:
     """After deleting a folder: a new folder with the same name starts clean."""
     assert folder, "the library root cannot be deleted"
-    for table, column in (("styles", "target_ref"), ("visibility", "target_ref"),
-                          ("folder_acl", "folder_path")):  # fmt: skip
-        kind = "" if table == "folder_acl" else " AND target_kind = 'folder'"
+    for table in ("styles", "visibility", "shares"):
         conn.execute(
-            f"DELETE FROM {table} WHERE owner_id = ?{kind} AND ({column} = ? "
-            f"OR substr({column}, 1, length(?) + 1) = ? || '/')",
+            f"DELETE FROM {table} WHERE owner_id = ? AND target_kind = 'folder' AND "
+            "(target_ref = ? OR substr(target_ref, 1, length(?) + 1) = ? || '/')",
             (owner_id, folder, folder, folder),
         )

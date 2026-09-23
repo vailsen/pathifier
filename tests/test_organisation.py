@@ -52,17 +52,23 @@ def test_visibility_most_specific_wins() -> None:
 
 def test_permissions() -> None:
     shares = [
-        Share(2, "bob", "Touren", "r"),
-        Share(2, "bob", "Touren/Gemeinsam", "rw"),
-        Share(3, "eva", "", "r"),
+        Share(2, "bob", "folder", "Touren", None, "r"),
+        Share(2, "bob", "folder", "Touren/Gemeinsam", None, "rw"),
+        Share(3, "eva", "folder", "", None, "r"),
+        Share(2, "bob", "file", "Privat/a.gpx", 9, "rw"),
+        Share(2, "bob", "file", "Touren/b.gpx", 10, "rw"),
     ]
     assert access.permission(shares, 1, 1, "x") == "owner"
     assert access.permission(shares, 1, 2, "Touren/a.gpx") == "r"
     assert access.permission(shares, 1, 2, "Touren/Gemeinsam/a.gpx") == "rw"
     assert access.permission(shares, 1, 2, "TourenX/a.gpx") is None  # prefix, not folder
-    assert access.permission(shares, 1, 2, "Privat/a.gpx") is None
+    assert access.permission(shares, 1, 2, "Privat/z.gpx") is None
     assert access.permission(shares, 1, 3, "irgendwas/a.gpx") == "r"
-    assert access.share_roots(shares) == [shares[0], shares[2]]
+    assert access.permission(shares, 1, 2, "Privat/a.gpx") == "rw"  # single file
+    assert access.permission(shares, 1, 2, "Privat/c.gpx") is None
+    assert access.permission(shares, 1, 2, "Touren/b.gpx") == "rw"  # file beats folder
+    # file inside a shared folder is no separate root
+    assert access.share_roots(shares) == [shares[0], shares[2], shares[3]]
     assert access.scope_token(shares) == access.scope_token(list(reversed(shares)))
     assert access.scope_token(shares) != access.scope_token(shares[:2])
 
@@ -75,8 +81,12 @@ def test_shares_from_groups(db: Database) -> None:
             0
         ]
         conn.execute("INSERT INTO group_members VALUES (?, ?)", (gid, anna.id))
-        conn.execute("INSERT INTO folder_acl VALUES (?, 'Touren', ?, 'r')", (bob.id, gid))
-        assert access.shares_for(conn, anna.id) == [Share(bob.id, "bob", "Touren", "r")]
+        conn.execute(
+            "INSERT INTO shares VALUES (?, 'folder', 'Touren', 'group', ?, 'r')", (bob.id, gid)
+        )
+        assert access.shares_for(conn, anna.id) == [
+            Share(bob.id, "bob", "folder", "Touren", None, "r")
+        ]
         assert access.shares_for(conn, bob.id) == []  # own folders are not "shared with me"
         assert access.permission_for(conn, anna.id, bob.id, "Touren/x.gpx") == "r"
         users.set_active(db, bob.id, False)
@@ -91,7 +101,10 @@ def test_relocate_and_drop_folder_refs(db: Database) -> None:
         set_style(conn, anna.id, "folder", "Touren/Alpen", Style(pattern="dot"))
         set_style(conn, anna.id, "folder", "TourenAlt", Style(pattern="dash"))
         set_hidden(conn, anna.id, anna.id, "folder", "Touren/Alpen", True)
-        conn.execute("INSERT INTO folder_acl VALUES (?, 'Touren/Alpen', ?, 'rw')", (anna.id, gid))
+        conn.execute(
+            "INSERT INTO shares VALUES (?, 'folder', 'Touren/Alpen', 'group', ?, 'rw')",
+            (anna.id, gid),
+        )
         relocate_folder_refs(conn, anna.id, "Touren", "Archiv/Touren")
         styles = load_styles(conn, {anna.id})[anna.id]
         assert set(styles) == {
@@ -100,8 +113,8 @@ def test_relocate_and_drop_folder_refs(db: Database) -> None:
             ("folder", "TourenAlt"),
         }
         assert (anna.id, "folder", "Archiv/Touren/Alpen") in load_visibility(conn, anna.id)
-        acl = conn.execute("SELECT folder_path FROM folder_acl").fetchone()[0]
+        acl = conn.execute("SELECT target_ref FROM shares").fetchone()[0]
         assert acl == "Archiv/Touren/Alpen"
         drop_folder_refs(conn, anna.id, "Archiv/Touren")
         assert set(load_styles(conn, {anna.id})[anna.id]) == {("folder", "TourenAlt")}
-        assert conn.execute("SELECT count(*) FROM folder_acl").fetchone()[0] == 0
+        assert conn.execute("SELECT count(*) FROM shares").fetchone()[0] == 0

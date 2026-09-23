@@ -10,7 +10,7 @@ from urllib.parse import quote
 from nicegui import background_tasks, events, run, ui
 
 from app.auth.groups import list_groups
-from app.auth.users import User
+from app.auth.users import User, list_users
 from app.db import get_db
 from app.ingest.symbols import SYMBOLS
 from app.library import ops, organise
@@ -19,7 +19,7 @@ from app.library.organise import Forbidden, Target
 from app.library.paths import PathError, parent_of
 from app.library.service import ScanStatus, get_library_service
 from app.library.styles import PALETTE, Style, get_style
-from app.library.tree import NodeTarget, TreeData, build_tree
+from app.library.tree import SHARED_PREFIX, NodeTarget, TreeData, build_tree
 from app.ui.components.map import OverviewMap
 
 ACCEPT = ".gpx,.kml,.kmz,.geojson,.json,.zip"
@@ -32,6 +32,7 @@ _NODE_HEADER = """
   <q-icon :name="props.node.icon" :style="{ color: props.node.iconColor }" size="18px"
           class="q-mr-xs" />
   <span class="ellipsis">{{ props.node.label }}</span>
+  <q-icon v-if="props.node.shared" name="group" size="14px" class="q-ml-xs pf-muted" />
   <q-icon v-if="props.node.hidden" name="visibility_off" size="14px" class="q-ml-xs pf-muted" />
 </div>
 """
@@ -78,6 +79,8 @@ class LibraryPanel:
         self.nodes_by_id: dict[str, dict] = {}
         self.owner_names: dict[int, str] = {user.id: user.username}
 
+        # dialogs live here: the action bar that opens them is rebuilt on every change
+        self.dialog_host = ui.element("div")
         with ui.column().classes("w-full gap-2 no-wrap"):
             with _section("folder", "Bibliothek"):
                 _icon_button(
@@ -108,7 +111,7 @@ class LibraryPanel:
 
             self.shared_box = ui.column().classes("w-full gap-1 mt-3")
             with self.shared_box:
-                _section("folder_shared", "Geteilt mit mir")
+                _section("folder_shared", "Geteilt")
                 self.shared_tree = self._make_tree("shared-tree")
 
             with ui.column().classes("w-full gap-1 mt-3"):
@@ -207,8 +210,7 @@ class LibraryPanel:
         node = self.data.item_nodes.get(item_id) if item_id is not None else None
         if node is None:
             return
-        target = self.data.targets[node]
-        tree = self.tree if target.owner_id == self.user.id else self.shared_tree
+        tree = self.shared_tree if node.startswith(SHARED_PREFIX) else self.tree
         tree.expand(self.data.ancestors.get(item_id, []))
         self.selected = node
         tree._props["selected"] = node
@@ -283,16 +285,14 @@ class LibraryPanel:
             if single and single.kind != "item":
                 _icon_button("download", "Herunterladen", lambda: self.download(single),
                              "action-download")  # fmt: skip
-            if single and single.kind == "folder" and single.perm == "owner":
-                _icon_button("share", "Freigeben", lambda: self.share_dialog(single.rel_path),
+            if single and single.kind in ("folder", "file") and single.perm == "owner":
+                _icon_button("share", "Freigeben", lambda: self.share_dialog(single),
                              "action-share")  # fmt: skip
             if single and single.kind != "item" and writable and single.rel_path:
                 _icon_button("edit", "Umbenennen", lambda: self.rename_dialog(single),
                              "action-rename")  # fmt: skip
             # the root of a share is not movable/deletable for the recipient
-            movable = [
-                t for t in paths if t.rel_path and (t.perm == "owner" or not self._is_share_root(t))
-            ]
+            movable = [t for t in paths if t.rel_path and (t.perm == "owner" or not t.share_root)]
             if movable and len(movable) == len(paths) and writable and same_owner:
                 _icon_button("drive_file_move", "Verschieben", lambda: self.move_dialog(paths),
                              "action-move")  # fmt: skip
@@ -300,9 +300,6 @@ class LibraryPanel:
                     "delete", "Löschen", lambda: self.delete_dialog(paths), "action-delete"
                 )
                 b.props("color=negative").classes(remove="text-grey-8")
-
-    def _is_share_root(self, t: NodeTarget) -> bool:
-        return any(n["id"] == f"d:{t.owner_id}:{t.rel_path}" for n in self.data.shared)
 
     @staticmethod
     def _as_target(t: NodeTarget) -> Target:
@@ -427,7 +424,11 @@ class LibraryPanel:
         return result if result is not None else True
 
     def _name_dialog(self, title: str, value: str, action: str, on_ok: Callable) -> None:
-        with ui.dialog() as dialog, ui.card().classes("w-full max-w-sm p-5 gap-4"):
+        with (
+            self.dialog_host,
+            ui.dialog() as dialog,
+            ui.card().classes("w-full max-w-sm p-5 gap-4"),
+        ):
             ui.label(title).classes("text-lg font-medium")
             name = (
                 ui.input("Name", value=value)
@@ -488,7 +489,11 @@ class LibraryPanel:
                 f == r or f.startswith(r + "/") for r in rels
             ):
                 options[f] = f
-        with ui.dialog() as dialog, ui.card().classes("w-full max-w-md p-5 gap-4"):
+        with (
+            self.dialog_host,
+            ui.dialog() as dialog,
+            ui.card().classes("w-full max-w-md p-5 gap-4"),
+        ):
             ui.label(f"{len(rels)} Element(e) verschieben nach").classes("text-lg font-medium")
             target = ui.select(options, value=next(iter(options), None), with_input=True)
             target.classes("w-full").mark("move-target")
@@ -517,7 +522,11 @@ class LibraryPanel:
         owner = targets[0].owner_id
         rels = [t.rel_path for t in targets]
         label = f"„{PurePosixPath(rels[0]).name}“" if len(rels) == 1 else f"{len(rels)} Elemente"
-        with ui.dialog() as dialog, ui.card().classes("w-full max-w-sm p-5 gap-4"):
+        with (
+            self.dialog_host,
+            ui.dialog() as dialog,
+            ui.card().classes("w-full max-w-sm p-5 gap-4"),
+        ):
             ui.label(f"{label} löschen?").classes("text-lg font-medium")
             ui.label(
                 "Die Dateien werden von der Festplatte gelöscht (bei Syncthing auch auf den "
@@ -563,7 +572,11 @@ class LibraryPanel:
         state: dict[str, str | None] = {"color": current.color}
         what = {"folder": "Ordner – gilt für alles darin", "file": "Datei", "item": "Element"}
 
-        with ui.dialog() as dialog, ui.card().classes("w-full max-w-md p-5 gap-4"):
+        with (
+            self.dialog_host,
+            ui.dialog() as dialog,
+            ui.card().classes("w-full max-w-md p-5 gap-4"),
+        ):
             ui.label("Stil").classes("text-lg font-medium")
             ui.label(what[target.kind]).classes("text-sm pf-muted -mt-3")
 
@@ -615,56 +628,70 @@ class LibraryPanel:
                 ui.button("Speichern", on_click=save).mark("style-ok")
         dialog.open()
 
-    def share_dialog(self, folder: str) -> None:
-        groups = list_groups(self.db)
-        with ui.dialog() as dialog, ui.card().classes("w-full max-w-md p-5 gap-4"):
+    def share_dialog(self, node: NodeTarget) -> None:
+        kind = node.kind
+        ref = node.rel_path if kind == "folder" else str(node.file_id)
+        name = PurePosixPath(node.rel_path).name or "Bibliothek"
+        grantees: dict[str, str] = {}
+        for u in list_users(self.db):
+            if u.id != self.user.id and u.is_active:
+                grantees[f"user:{u.id}"] = u.username
+        for g in list_groups(self.db):
+            grantees[f"group:{g.id}"] = f"Gruppe: {g.name}"
+
+        with (
+            self.dialog_host,
+            ui.dialog() as dialog,
+            ui.card().classes("w-full max-w-md p-5 gap-4"),
+        ):
             ui.label("Freigeben").classes("text-lg font-medium")
-            ui.label(
-                f"„{PurePosixPath(folder).name or 'Bibliothek'}“ mit allen Unterordnern für "
-                "Gruppen freigeben."
-            ).classes("text-sm pf-muted -mt-2")
+            what = "mit allen Unterordnern " if kind == "folder" else ""
+            ui.label(f"„{name}“ {what}für andere freigeben. Es erscheint bei allen unter "
+                     "„Geteilt“.").classes("text-sm pf-muted -mt-2")  # fmt: skip
             entries = ui.column().classes("w-full gap-1")
 
-            def change(group_id: int, perm: str | None) -> None:
-                organise.set_acl(self.db, self.user, folder, group_id, perm)
+            def change(grantee: str, perm: str | None) -> None:
+                gkind, gid = grantee.split(":")
+                try:
+                    organise.set_share(self.db, self.user, kind, ref, gkind, int(gid), perm)
+                except (Forbidden, ValueError) as e:
+                    ui.notify(str(e), type="negative")
+                    return
                 render()
 
             def render() -> None:
                 entries.clear()
                 with entries:
-                    acl = organise.list_acl(self.db, self.user.id, folder)
-                    if not acl:
+                    shares = organise.list_shares(self.db, self.user.id, kind, ref)
+                    if not shares:
                         ui.label("Noch nicht freigegeben.").classes("text-sm pf-muted")
-                    for a in acl:
+                    for sh in shares:
+                        key = f"{sh.grantee_kind}:{sh.grantee_id}"
                         with ui.row().classes("w-full items-center no-wrap gap-2"):
-                            ui.icon("group", size="xs").classes("pf-muted")
-                            ui.label(a.group_name).classes("flex-1")
+                            ui.icon("group" if sh.grantee_kind == "group" else "person", size="xs")
+                            ui.label(sh.name).classes("flex-1 truncate")
                             toggle = ui.toggle(
-                                {"r": "Lesen", "rw": "Schreiben"}, value=a.perm,
-                                on_change=lambda e, g=a.group_id: change(g, e.value),
+                                {"r": "Lesen", "rw": "Schreiben"}, value=sh.perm,
+                                on_change=lambda e, k=key: change(k, e.value),
                             )  # fmt: skip
                             toggle.props("dense no-caps unelevated toggle-color=primary")
-                            _icon_button("close", "Freigabe entfernen",
-                                         lambda g=a.group_id: change(g, None))  # fmt: skip
+                            _icon_button(
+                                "close", "Freigabe entfernen", lambda k=key: change(k, None)
+                            )
 
             render()
-            if groups:
+            if grantees:
                 with ui.row().classes("w-full items-center no-wrap gap-2"):
-                    group = ui.select({g.id: g.name for g in groups}, label="Gruppe")
-                    group.classes("flex-1").mark("share-group")
+                    who = ui.select(grantees, label="Person oder Gruppe", with_input=True)
+                    who.classes("flex-1").mark("share-grantee")
                     perm = ui.toggle({"r": "Lesen", "rw": "Schreiben"}, value="r")
                     perm.props("dense no-caps unelevated toggle-color=primary")
                     add = ui.button(
-                        icon="add",
-                        on_click=lambda: (
-                            group.value is not None and change(group.value, perm.value)
-                        ),
+                        icon="add", on_click=lambda: who.value and change(who.value, perm.value)
                     )
                     add.props("round dense").tooltip("Freigeben").mark("share-add")
             else:
-                ui.label(
-                    "Es gibt noch keine Gruppen – ein Admin legt sie in der Benutzerverwaltung an."
-                ).classes("text-sm pf-muted")
+                ui.label("Es gibt noch keine anderen Benutzer.").classes("text-sm pf-muted")
             with ui.row().classes("w-full justify-end"):
                 ui.button("Fertig", on_click=lambda: _dismiss(dialog)).props("flat")
         dialog.open()
@@ -700,7 +727,11 @@ class LibraryPanel:
         where = folder or "Bibliothek (oberste Ebene)"
         if owner != self.user.id:
             where += f" · {self.owner_names[owner]}"
-        with ui.dialog() as dialog, ui.card().classes("w-full max-w-md p-5 gap-3"):
+        with (
+            self.dialog_host,
+            ui.dialog() as dialog,
+            ui.card().classes("w-full max-w-md p-5 gap-3"),
+        ):
             ui.label("Hochladen").classes("text-lg font-medium")
             ui.label(f"Ziel: {where}").classes("text-sm pf-muted")
             ui.upload(

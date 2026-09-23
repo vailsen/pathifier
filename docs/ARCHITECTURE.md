@@ -36,7 +36,8 @@ Pathifier-Container
 users(id, username, pw_hash, is_admin, map_source, settings_json, created_at)
 groups(id, name)
 group_members(group_id, user_id)
-folder_acl(owner_id, folder_path, group_id, perm)          -- perm: 'r' | 'rw', vererbt
+shares(owner_id, target_kind, target_ref, grantee_kind, grantee_id, perm)
+                                                          -- Datei oder Ordner an User/Gruppe, 'r' | 'rw'
 
 credentials(user_id, service, ciphertext, updated_at)      -- service: 'garmin' | 'immich'
 
@@ -84,7 +85,7 @@ Thumbnails brauchen keine Tabelle: Der Dateiname enthält einen Hash der Übersi
 
 **Ausblenden** ist pro *Betrachter* (`visibility(user_id, owner_id, …)`), nicht pro Besitzer: Wer in einem geteilten Ordner etwas ausblendet, blendet es nur für sich aus. Die spezifischste Angabe gewinnt (Item > Datei > tiefster Ordner); `hidden = 0` blendet innerhalb eines ausgeblendeten Ordners wieder ein.
 
-**Freigaben:** `folder_acl` gibt Ordner (inkl. Unterordner) an Gruppen mit `r` oder `rw`. Stile, Notizen und Typen gehören zum Element und sind für alle Betrachter gleich; ändern darf sie, wer `rw` hat. Umbenennen/Verschieben von Ordnern in der WebUI zieht Stile, Sichtbarkeit und Freigaben mit (`relocate_folder_refs`).
+**Freigaben:** `shares(owner_id, target_kind, target_ref, grantee_kind, grantee_id, perm)` gibt einzelne Dateien (per Datei-ID – folgt Verschiebungen) oder Ordner (per Pfad, inkl. Unterordner) an Benutzer oder Gruppen mit `r` oder `rw`; nur der Besitzer teilt. Der Abschnitt „Geteilt“ zeigt eingehende *und* ausgehende Freigaben für alle gleich. Stile, Notizen und Typen gehören zum Element und sind für alle Betrachter gleich; ändern darf sie, wer `rw` hat. Umbenennen/Verschieben von Ordnern in der WebUI zieht Stile, Sichtbarkeit und Freigaben mit (`relocate_folder_refs`); Zeilen zu gelöschten Dateien/Items/Usern/Gruppen räumen Trigger ab.
 
 **Revision:** eine globale Revision (Tabelle `revision`), weil die Karte eines Betrachters Items mehrerer Besitzer mischt. Die Übersicht trägt zusätzlich ein `scope`-Token (Hash der sichtbaren Freigaben): Ändert es sich, lädt der Client komplett neu – so verschwinden auch Items entzogener Freigaben, für die es keine Tombstones gibt.
 

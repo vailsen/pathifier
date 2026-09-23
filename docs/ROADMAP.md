@@ -25,7 +25,7 @@ Jede Phase endet mit einem lauffähigen, deploybaren Stand.
 - [x] Ausblenden (vererbt), Augen-Toggle
 - [x] Notizen (Markdown)
 - [x] Smart Folders
-- [x] Gruppen + Ordner-ACLs (r/rw)
+- [x] Freigaben (r/rw) für Dateien und Ordner an Benutzer oder Gruppen, Abschnitt „Geteilt“ für alle Beteiligten gleich
 - [x] Export: Datei, Ordner als ZIP
 - [x] Typ pro Element überschreibbar (Detaildialog)
 

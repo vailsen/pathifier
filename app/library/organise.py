@@ -175,43 +175,78 @@ def delete_smart_folder(db: Database, user_id: int, folder_id: int) -> None:
         )
 
 
-# ------------------------------------------------------------------ folder ACLs
+# ------------------------------------------------------------------ sharing
 
 
 @dataclass(frozen=True)
-class AclEntry:
-    group_id: int
-    group_name: str
+class ShareEntry:
+    grantee_kind: str  # 'user' | 'group'
+    grantee_id: int
+    name: str
     perm: str
 
 
-def list_acl(db: Database, owner_id: int, folder: str) -> list[AclEntry]:
+def list_shares(db: Database, owner_id: int, kind: str, ref: str) -> list[ShareEntry]:
     with db.connect() as conn:
         rows = conn.execute(
-            "SELECT a.group_id, g.name, a.perm FROM folder_acl a "
-            "JOIN groups g ON g.id = a.group_id "
-            "WHERE a.owner_id = ? AND a.folder_path = ? ORDER BY g.name",
-            (owner_id, folder),
+            "SELECT s.grantee_kind, s.grantee_id, s.perm, "
+            "CASE s.grantee_kind WHEN 'user' THEN u.username ELSE g.name END AS name "
+            "FROM shares s LEFT JOIN users u ON s.grantee_kind = 'user' AND u.id = s.grantee_id "
+            "LEFT JOIN groups g ON s.grantee_kind = 'group' AND g.id = s.grantee_id "
+            "WHERE s.owner_id = ? AND s.target_kind = ? AND s.target_ref = ? "
+            "ORDER BY s.grantee_kind DESC, name COLLATE NOCASE",
+            (owner_id, kind, ref),
         ).fetchall()
-    return [AclEntry(r["group_id"], r["name"], r["perm"]) for r in rows]
+    return [
+        ShareEntry(r["grantee_kind"], r["grantee_id"], r["name"] or "?", r["perm"]) for r in rows
+    ]
 
 
-def set_acl(db: Database, user: User, folder: str, group_id: int, perm: str | None) -> None:
-    """Only the owner shares their folders. ``perm=None`` removes the share."""
+def shared_targets(db: Database, owner_id: int) -> set[tuple[str, str]]:
+    """(kind, ref) of everything the owner shares - to mark it in their own tree."""
+    with db.connect() as conn:
+        return {
+            (r[0], r[1])
+            for r in conn.execute(
+                "SELECT DISTINCT target_kind, target_ref FROM shares WHERE owner_id = ?",
+                (owner_id,),
+            )
+        }
+
+
+def set_share(
+    db: Database,
+    user: User,
+    kind: str,
+    ref: str,
+    grantee_kind: str,
+    grantee_id: int,
+    perm: str | None,
+) -> None:
+    """Only the owner shares their files/folders. ``perm=None`` removes the share."""
+    if kind not in ("folder", "file") or grantee_kind not in ("user", "group"):
+        raise ValueError("Ungültige Freigabe.")
+    if grantee_kind == "user" and grantee_id == user.id:
+        raise ValueError("Mit sich selbst teilen ist nicht nötig.")
     with db.transaction() as conn:
+        if kind == "file":
+            row = conn.execute("SELECT owner_id FROM files WHERE id = ?", (int(ref),)).fetchone()
+            if row is None or row["owner_id"] != user.id:
+                raise Forbidden("Nur eigene Dateien können freigegeben werden.")
         rev = repo.bump_revision(conn)
         if perm is None:
             conn.execute(
-                "DELETE FROM folder_acl WHERE owner_id = ? AND folder_path = ? AND group_id = ?",
-                (user.id, folder, group_id),
+                "DELETE FROM shares WHERE owner_id = ? AND target_kind = ? AND target_ref = ? "
+                "AND grantee_kind = ? AND grantee_id = ?",
+                (user.id, kind, ref, grantee_kind, grantee_id),
             )
         else:
             if perm not in ("r", "rw"):
                 raise ValueError(perm)
             conn.execute(
-                "INSERT INTO folder_acl (owner_id, folder_path, group_id, perm) "
-                "VALUES (?, ?, ?, ?) ON CONFLICT (owner_id, folder_path, group_id) "
-                "DO UPDATE SET perm = excluded.perm",
-                (user.id, folder, group_id, perm),
+                "INSERT INTO shares (owner_id, target_kind, target_ref, grantee_kind, grantee_id, "
+                "perm) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (owner_id, target_kind, target_ref, "
+                "grantee_kind, grantee_id) DO UPDATE SET perm = excluded.perm",
+                (user.id, kind, ref, grantee_kind, grantee_id, perm),
             )
     _notify(user.id, rev)

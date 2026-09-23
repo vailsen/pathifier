@@ -3,7 +3,7 @@
 Tracks carry an encoded polyline (1e-5 deg) instead of GeoJSON coordinates: about a third
 of the size. The browser turns it into GeoJSON and keeps it in IndexedDB; afterwards only
 deltas travel (``?since=<revision>&scope=<token>``, incl. deleted ids). The scope token
-covers the set of shared folders: if it changed, the client gets everything again.
+covers the set of shares: if it changed, the client gets everything again.
 """
 
 import asyncio
@@ -40,13 +40,16 @@ def visible_scope_sql(user_id: int, shares: list[Share]) -> tuple[str, list[obje
     """WHERE fragment (items i JOIN files f) for everything ``user_id`` may see."""
     parts, params = ["i.owner_id = ?"], [user_id]
     for s in shares:
-        if s.folder == "":
+        if s.kind == "file":
+            parts.append("(i.owner_id = ? AND i.file_id = ?)")
+            params += [s.owner_id, s.file_id]
+        elif s.path == "":
             parts.append("i.owner_id = ?")
             params.append(s.owner_id)
         else:
             # substr instead of LIKE: folder names may contain % and _
             parts.append("(i.owner_id = ? AND (f.rel_path = ? OR substr(f.rel_path, 1, ?) = ?))")
-            params += [s.owner_id, s.folder, len(s.folder) + 1, s.folder + "/"]
+            params += [s.owner_id, s.path, len(s.path) + 1, s.path + "/"]
     return "(" + " OR ".join(parts) + ")", params
 
 
