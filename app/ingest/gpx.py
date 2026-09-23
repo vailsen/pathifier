@@ -1,6 +1,7 @@
 """GPX 1.0/1.1 incl. Garmin TrackPointExtension (hr, cad, power) and Locus extensions."""
 
 import math
+from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 
@@ -76,18 +77,19 @@ def _poi_icon(el: etree._Element) -> str | None:
     return sym
 
 
-def parse_gpx(source: Path | bytes) -> list[ParsedItem]:
-    root = parse_xml(source)
-    if local(root.tag) != "gpx":
-        raise ParseError("Keine GPX-Datei (Wurzelelement ist nicht <gpx>).")
-    items: list[ParsedItem] = []
+def iter_items(root: etree._Element) -> Iterator[tuple[etree._Element, ParsedItem]]:
+    """(element, item) pairs in document order; the position is the item's idx_in_file.
+
+    GPX write-back uses the same iterator, so both always agree on which element is which item.
+    """
     for el in root:
         name = local(el.tag)
         if name == "wpt":
             point = _point(el)
             if point is None:
                 continue
-            items.append(
+            yield (
+                el,
                 ParsedPoi(
                     name=child_text(el, "name"),
                     description=child_text(el, "desc") or child_text(el, "cmt"),
@@ -97,7 +99,7 @@ def parse_gpx(source: Path | bytes) -> list[ParsedItem]:
                     lon=point[1],
                     ele=None if math.isnan(point[2]) else point[2],
                     time=None if math.isnan(point[3]) else point[3],
-                )
+                ),
             )
         elif name in ("trk", "rte"):
             if name == "trk":
@@ -112,5 +114,15 @@ def parse_gpx(source: Path | bytes) -> list[ParsedItem]:
                 child_text(el, "name"), child_text(el, "desc"), _activity_type(el), segments
             )
             if track is not None:
-                items.append(track)
-    return items
+                yield el, track
+
+
+def gpx_root(source: Path | bytes) -> etree._Element:
+    root = parse_xml(source)
+    if local(root.tag) != "gpx":
+        raise ParseError("Keine GPX-Datei (Wurzelelement ist nicht <gpx>).")
+    return root
+
+
+def parse_gpx(source: Path | bytes) -> list[ParsedItem]:
+    return [item for _, item in iter_items(gpx_root(source))]

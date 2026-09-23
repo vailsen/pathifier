@@ -5,10 +5,11 @@ import sys
 
 from nicegui import app, ui
 
-from app.api import health
+from app.api import health, items, overview
 from app.auth.bootstrap import bootstrap_admin
 from app.config import ConfigError, Settings, get_settings
 from app.db import get_db
+from app.library.service import get_library_service
 from app.ui.pages import account, admin_users, home, login  # noqa: F401  (registers pages)
 from app.ui.theme import setup_theme
 
@@ -21,6 +22,11 @@ def startup(settings: Settings) -> None:
     if applied:
         log.info("Datenbank migriert: %s", applied)
     bootstrap_admin(db, settings)
+    get_library_service().start()
+
+
+def shutdown() -> None:
+    get_library_service().stop()
 
 
 def main() -> None:
@@ -34,7 +40,10 @@ def main() -> None:
 
     setup_theme()
     health.register(app)
+    overview.register(app)
+    items.register(app)
     app.on_startup(lambda: startup(settings))
+    app.on_shutdown(shutdown)
     ui.run(
         host=settings.host,
         port=settings.port,
@@ -48,5 +57,6 @@ def main() -> None:
     )
 
 
-if __name__ in {"__main__", "__mp_main__"}:
+# not "__mp_main__": spawned worker processes must not start a second server
+if __name__ == "__main__":
     main()

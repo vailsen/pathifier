@@ -148,3 +148,15 @@ def set_folders(conn: sqlite3.Connection, owner_id: int, folders: set[str]) -> b
         [(owner_id, f) for f in folders - current],
     )
     return True
+
+
+def get_item(conn: sqlite3.Connection, owner_id: int, item_id: int) -> sqlite3.Row | None:
+    """Item with its file and type; None if it does not exist or belongs to someone else."""
+    return conn.execute(
+        "SELECT i.*, f.rel_path, f.source, f.sha256, f.format, f.status AS file_status, "
+        "t.key AS type_key, t.name AS type_name, t.color AS type_color, t.icon AS type_icon "
+        "FROM items i JOIN files f ON f.id = i.file_id "
+        "LEFT JOIN activity_types t ON t.id = i.type_id "
+        "WHERE i.id = ? AND i.owner_id = ?",
+        (item_id, owner_id),
+    ).fetchone()

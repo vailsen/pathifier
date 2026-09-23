@@ -55,7 +55,7 @@ app/
   integrations/      # garmin.py, immich.py
   api/               # FastAPI-Routen (/api/...)
   ui/                # Seiten, Komponenten, theme.py
-  static/js/         # pathifier-map.js, pathifier-detail.js (MapLibre + ECharts)
+  static/js/         # pathifier_map.js, pathifier_detail.js (MapLibre + ECharts)
 tests/
 docs/
 Dockerfile

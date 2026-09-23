@@ -92,7 +92,7 @@ _POI_ICONS = [
     (("summit", "peak", "gipfel", "mountain"), "landscape"),
     (("water", "drinking", "brunnen", "spring", "quelle"), "water_drop"),
     (("view", "scenic", "aussicht"), "visibility"),
-    (("camp", "zelt", "tent"), "camping"),
+    (("camp", "zelt", "tent"), "holiday_village"),
     (("restaurant", "food", "gasthof", "cafe", "bar", "pub", "beer", "biergarten"), "restaurant"),
     (("bus", "tram"), "directions_bus"),
     (("train", "rail", "bahn", "station"), "train"),

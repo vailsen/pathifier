@@ -12,8 +12,7 @@ from app.auth import session
 from app.auth.users import User
 from app.ui.theme import apply_colors
 
-_NAV_SECTIONS = [
-    ("folder", "Bibliothek", "Ordnerbaum folgt in Phase 1."),
+_LATER_SECTIONS = [
     ("watch", "Garmin", "Garmin-Sync folgt in Phase 3."),
     ("filter_alt", "Smart Folders", "Gespeicherte Filter folgen in Phase 2."),
 ]
@@ -36,22 +35,25 @@ def _user_menu(user: User) -> None:
             ui.menu_item("Abmelden", _logout).mark("logout")
 
 
-def _nav_drawer() -> ui.left_drawer:
-    with ui.left_drawer(value=None).props("bordered width=300").classes("p-4 gap-5") as drawer:
-        for icon, title, hint in _NAV_SECTIONS:
+def _nav_drawer() -> tuple[ui.left_drawer, ui.column]:
+    """Drawer with a slot for the library panel on top and the later sections below."""
+    with ui.left_drawer(value=None).props("bordered width=320").classes("p-3 gap-5") as drawer:
+        slot = ui.column().classes("w-full gap-2")
+        for icon, title, hint in _LATER_SECTIONS:
             with ui.column().classes("gap-1 w-full"):
                 with ui.row().classes("items-center gap-2"):
                     ui.icon(icon, size="xs").classes("pf-muted")
                     ui.label(title).classes("pf-section-title")
                 ui.label(hint).classes("text-sm pf-muted")
-    return drawer
+    return drawer, slot
 
 
 @contextmanager
-def frame(user: User, *, title: str | None = None, nav: bool = False) -> Iterator[None]:
-    """Standard page chrome. ``nav=True`` adds the collapsible tree/navigation drawer."""
+def frame(user: User, *, title: str | None = None, nav: bool = False) -> Iterator[ui.column | None]:
+    """Standard page chrome. ``nav=True`` adds the collapsible navigation drawer and yields
+    the slot at its top (for the library tree)."""
     apply_colors()
-    drawer = _nav_drawer() if nav else None
+    drawer, slot = _nav_drawer() if nav else (None, None)
     with ui.header().classes("pf-header items-center gap-1 px-2 py-1"):
         if drawer is not None:
             ui.button(icon="menu", on_click=drawer.toggle).props("flat round").classes(
@@ -65,4 +67,4 @@ def frame(user: User, *, title: str | None = None, nav: bool = False) -> Iterato
             ui.label(title).classes("text-base pf-muted truncate")
         ui.space()
         _user_menu(user)
-    yield
+    yield slot

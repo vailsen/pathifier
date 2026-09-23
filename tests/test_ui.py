@@ -20,7 +20,7 @@ async def test_anonymous_is_redirected_to_login(user: User) -> None:
 
 async def test_login_shows_map(user: User) -> None:
     await login(user)
-    await user.should_see("Die Karte folgt in Phase 1.")
+    await user.should_see("Bibliothek")
     await user.should_see("Bibliothek")
 
 
@@ -60,7 +60,7 @@ async def test_non_admin_cannot_open_user_admin(user: User) -> None:
     await user.should_see("Bibliothek")
     await user.open("/admin/users")
     await user.should_not_see("Neuer Benutzer")
-    await user.should_see("Die Karte folgt in Phase 1.")
+    await user.should_see("Bibliothek")
 
 
 async def test_password_change_elsewhere_ends_session(user: User) -> None:

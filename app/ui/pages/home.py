@@ -3,20 +3,11 @@ from starlette.requests import Request
 from starlette.responses import RedirectResponse
 
 from app.auth import session
+from app.config import get_settings
+from app.ui.components.map import OverviewMap
+from app.ui.detail import open_detail
 from app.ui.layout import frame
-
-_FILTERS = [
-    ("date_range", "Zeitraum"),
-    ("category", "Typ"),
-    ("straighten", "Länge"),
-    ("schedule", "Dauer"),
-    ("search", "Titel"),
-]
-
-
-def _filter_chips() -> None:
-    for icon, label in _FILTERS:
-        ui.chip(label, icon=icon).props("outline disable").classes("bg-white")
+from app.ui.library_panel import LibraryPanel
 
 
 @ui.page("/", title="Pathifier")
@@ -27,24 +18,17 @@ def home_page(request: Request) -> RedirectResponse | None:
 
     ui.query(".q-page").classes("flex")
     ui.query(".nicegui-content").classes("p-0 flex-1 relative")
-    with frame(user, nav=True):
-        # map area; MapLibre replaces the placeholder in Phase 1
-        with ui.element("div").classes("pf-map-placeholder absolute inset-0 flex-center"):
-            with ui.column().classes("items-center gap-1 absolute-center text-center"):
-                ui.icon("map", size="xl").classes("pf-muted")
-                ui.label("Die Karte folgt in Phase 1.").classes("pf-muted")
+    with frame(user, nav=True) as drawer_slot:
+        overview = OverviewMap(
+            style_url=get_settings().map_style_url, cache_key=f"u{user.id}"
+        ).classes("absolute inset-0")
 
-        # desktop: floating filter bar over the map
-        with ui.row().classes("gt-sm absolute top-3 left-3 right-3 gap-2"):
-            _filter_chips()
+        async def open_item(item_id: int) -> None:
+            await open_detail(user, item_id, on_saved=overview.refresh)
 
-        # mobile: filters in a bottom sheet
-        with ui.dialog().props("position=bottom") as sheet, ui.card().classes("w-full p-4 gap-3"):
-            ui.label("Filter").classes("pf-section-title")
-            with ui.row().classes("gap-2"):
-                _filter_chips()
-            ui.label("Live-Filter folgen in Phase 1.").classes("text-sm pf-muted")
-        ui.button("Filter", icon="tune", on_click=sheet.open).classes(
-            "lt-md absolute bottom-5 right-4 shadow-2"
-        ).props("rounded")
+        assert drawer_slot is not None
+        with drawer_slot:
+            panel = LibraryPanel(user, overview, on_open=open_item)
+        overview.on("select", lambda e: panel.reveal(e.args.get("id")))
+        overview.on("open", lambda e: open_item(e.args["id"]))
     return None

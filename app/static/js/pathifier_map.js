@@ -1,0 +1,699 @@
+// Overview map: MapLibre + client-side filters, result list and IndexedDB cache.
+// Everything interactive happens here; Python only receives "select"/"open" events and
+// sends small commands (flyToItem, select, refresh).
+import * as maplibregl from "/static/vendor/maplibre/maplibre-gl.mjs";
+
+const ACCENT = "#2F6B4F";
+const FALLBACK_STYLE = {
+  version: 8,
+  sources: {},
+  layers: [{ id: "background", type: "background", paint: { "background-color": "#EEF0E8" } }],
+};
+const MONTHS = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
+
+// ---------------------------------------------------------------- helpers
+
+export function decodePolyline(str, precision = 5) {
+  const factor = 10 ** precision;
+  const coords = [];
+  let lat = 0, lon = 0, i = 0;
+  while (i < str.length) {
+    for (const which of [0, 1]) {
+      let result = 0, shift = 0, b;
+      do {
+        b = str.charCodeAt(i++) - 63;
+        result |= (b & 0x1f) << shift;
+        shift += 5;
+      } while (b >= 0x20);
+      const delta = result & 1 ? ~(result >> 1) : result >> 1;
+      if (which === 0) lat += delta;
+      else lon += delta;
+    }
+    coords.push([lon / factor, lat / factor]);
+  }
+  return coords;
+}
+
+function openDb() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open("pathifier", 1);
+    req.onupgradeneeded = () => req.result.createObjectStore("overview");
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function cacheGet(key) {
+  try {
+    const db = await openDb();
+    return await new Promise((resolve, reject) => {
+      const req = db.transaction("overview").objectStore("overview").get(key);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  } catch (e) {
+    return undefined; // private mode, blocked storage: just load from the server
+  }
+}
+
+async function cachePut(key, value) {
+  try {
+    const db = await openDb();
+    db.transaction("overview", "readwrite").objectStore("overview").put(value, key);
+  } catch (e) {
+    /* cache is a convenience only */
+  }
+}
+
+function monthIndex(ts) {
+  const d = new Date(ts * 1000);
+  return d.getUTCFullYear() * 12 + d.getUTCMonth();
+}
+
+function monthLabel(idx) {
+  return `${MONTHS[idx % 12]} ${Math.floor(idx / 12)}`;
+}
+
+export function formatDuration(s) {
+  if (s == null) return "–";
+  const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60);
+  return h ? `${h} h ${String(m).padStart(2, "0")} min` : `${m} min`;
+}
+
+export function formatDate(ts) {
+  if (ts == null) return "ohne Datum";
+  return new Date(ts * 1000).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" });
+}
+
+function niceMax(v) {
+  if (v <= 0) return 1;
+  const p = 10 ** Math.floor(Math.log10(v));
+  return Math.ceil(v / p) * p;
+}
+
+async function loadStyle(url) {
+  if (!url) return { style: FALLBACK_STYLE, ok: false };
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 6000);
+    const res = await fetch(url, { signal: ctrl.signal });
+    clearTimeout(timer);
+    if (!res.ok) throw new Error(res.statusText);
+    return { style: await res.json(), ok: true };
+  } catch (e) {
+    console.warn("Basemap style not reachable, using plain background", e);
+    return { style: FALLBACK_STYLE, ok: false };
+  }
+}
+
+// POI markers: a Material Icons glyph on a white disc, drawn once per icon name
+async function poiImage(icon) {
+  const size = 56, ratio = 2;
+  await document.fonts.load(`${22 * ratio}px "Material Icons"`);
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  ctx.beginPath();
+  ctx.arc(size / 2, size / 2, size / 2 - 3, 0, Math.PI * 2);
+  ctx.fillStyle = "#ffffff";
+  ctx.fill();
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = ACCENT;
+  ctx.stroke();
+  ctx.fillStyle = ACCENT;
+  ctx.font = `${20 * ratio / 1.4}px "Material Icons"`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(icon, size / 2, size / 2 + 1);
+  return { image: ctx.getImageData(0, 0, size, size), pixelRatio: ratio };
+}
+
+// ---------------------------------------------------------------- component
+
+export default {
+  template: `
+  <div class="pf-map-root">
+    <div ref="map" class="pf-map-canvas"></div>
+
+    <div v-if="loading" class="pf-map-status"><q-spinner size="16px" color="primary" /> Lade Karte…</div>
+    <div v-else-if="!total" class="pf-map-status">Noch keine Tracks – Dateien über die Bibliothek hochladen.</div>
+    <div v-if="basemapMissing" class="pf-map-note">Kartenhintergrund nicht erreichbar</div>
+
+    <q-btn v-if="!panelOpen" class="pf-panel-toggle" color="primary" rounded icon="tune"
+           :label="'Filter · ' + filteredCount" no-caps @click="panelOpen = true" />
+
+    <div class="pf-panel" :class="{ 'pf-panel--open': panelOpen }">
+      <div class="pf-panel-head">
+        <div>
+          <div class="pf-section-title">Filter</div>
+          <div class="text-sm pf-muted">{{ filteredCount }} von {{ total }} sichtbar</div>
+        </div>
+        <q-space />
+        <q-btn v-if="filterActive" flat dense no-caps size="sm" label="Zurücksetzen" @click="resetFilters" />
+        <q-btn flat round dense icon="expand_more" @click="panelOpen = false" aria-label="Filter einklappen" />
+      </div>
+
+      <div class="pf-panel-body">
+        <q-input v-model="text" dense outlined clearable placeholder="Titel suchen" debounce="120">
+          <template v-slot:prepend><q-icon name="search" /></template>
+        </q-input>
+
+        <div v-if="months.length > 1" class="pf-filter-block">
+          <div class="pf-filter-label">Zeitraum <span>{{ dateLabel }}</span></div>
+          <svg class="pf-histogram" :viewBox="'0 0 ' + months.length + ' 30'" preserveAspectRatio="none">
+            <rect v-for="(c, i) in histogram" :key="i" :x="i + 0.1" :width="0.8"
+                  :y="30 - c.h" :height="c.h"
+                  :class="(i >= dateRange.min && i <= dateRange.max) ? 'pf-bar-in' : 'pf-bar-out'" />
+          </svg>
+          <q-range v-model="dateRange" :min="0" :max="months.length - 1" :step="1" dense
+                   color="primary" class="pf-range" />
+        </div>
+
+        <div class="pf-filter-block">
+          <div class="pf-filter-label">Typ</div>
+          <div class="pf-chips">
+            <q-chip v-for="t in presentTypes" :key="t.key" clickable dense size="md"
+                    :outline="!activeTypes.includes(t.key)"
+                    :style="activeTypes.includes(t.key) ? { background: t.color, color: '#fff' } : { color: t.color }"
+                    @click="toggleType(t.key)">
+              <q-icon :name="t.icon" size="16px" class="q-mr-xs" />{{ t.name }}
+            </q-chip>
+            <q-chip v-if="poiCount" clickable dense size="md" :outline="!showPois"
+                    :style="showPois ? { background: '${ACCENT}', color: '#fff' } : { color: '${ACCENT}' }"
+                    @click="showPois = !showPois">
+              <q-icon name="place" size="16px" class="q-mr-xs" />POIs
+            </q-chip>
+          </div>
+        </div>
+
+        <div class="pf-filter-block">
+          <div class="pf-filter-label">Länge <span>{{ distRange.min }}–{{ distRange.max }} km</span></div>
+          <q-range v-model="distRange" :min="0" :max="distMax" :step="distStep" dense color="primary" class="pf-range" />
+        </div>
+        <div class="pf-filter-block">
+          <div class="pf-filter-label">Dauer <span>{{ durRange.min }}–{{ durRange.max }} h</span></div>
+          <q-range v-model="durRange" :min="0" :max="durMax" :step="0.5" dense color="primary" class="pf-range" />
+        </div>
+
+        <q-virtual-scroll class="pf-list" :items="filteredList" :virtual-scroll-item-size="52" separator v-slot="{ item }">
+          <q-item :key="item.id" clickable dense :active="item.id === selectedId" active-class="pf-list-active"
+                  @click="selectItem(item.id, true)" @dblclick="$emit('open', { id: item.id })">
+            <q-item-section avatar class="pf-list-avatar">
+              <q-icon :name="item.icon" :style="{ color: item.color }" size="20px" />
+            </q-item-section>
+            <q-item-section>
+              <q-item-label lines="1">{{ item.name || 'Ohne Titel' }}</q-item-label>
+              <q-item-label caption lines="1">{{ item.caption }}</q-item-label>
+            </q-item-section>
+          </q-item>
+        </q-virtual-scroll>
+      </div>
+    </div>
+
+    <div v-if="selected" class="pf-info">
+      <div class="pf-info-head">
+        <q-icon :name="selected.icon" :style="{ color: selected.color }" size="22px" />
+        <div class="pf-info-title">{{ selected.name || 'Ohne Titel' }}</div>
+        <q-btn flat round dense icon="close" size="sm" @click="selectItem(null)" aria-label="Schließen" />
+      </div>
+      <div class="pf-info-meta">{{ selected.caption }}</div>
+      <q-btn color="primary" no-caps unelevated size="sm" icon="open_in_full" label="Details"
+             @click="$emit('open', { id: selected.id })" />
+    </div>
+  </div>`,
+
+  props: {
+    styleUrl: String,
+    dataUrl: { type: String, default: "/api/overview" },
+    cacheKey: String,
+  },
+
+  emits: ["select", "open", "loaded"],
+
+  data() {
+    return {
+      loading: true,
+      basemapMissing: false,
+      panelOpen: window.innerWidth >= 800,
+      total: 0,
+      poiCount: 0,
+      filteredCount: 0,
+      filteredList: [],
+      types: [],
+      presentTypes: [],
+      activeTypes: [],
+      showPois: true,
+      text: "",
+      months: [],
+      histogram: [],
+      dateRange: { min: 0, max: 0 },
+      distMax: 100,
+      distStep: 1,
+      distRange: { min: 0, max: 100 },
+      durMax: 10,
+      durRange: { min: 0, max: 10 },
+      selectedId: null,
+      selected: null,
+    };
+  },
+
+  computed: {
+    dateLabel() {
+      if (!this.months.length) return "";
+      return `${monthLabel(this.months[this.dateRange.min])} – ${monthLabel(this.months[this.dateRange.max])}`;
+    },
+    filterActive() {
+      return (
+        !!this.text ||
+        this.activeTypes.length !== this.presentTypes.length ||
+        !this.showPois ||
+        this.dateRange.min > 0 || this.dateRange.max < this.months.length - 1 ||
+        this.distRange.min > 0 || this.distRange.max < this.distMax ||
+        this.durRange.min > 0 || this.durRange.max < this.durMax
+      );
+    },
+  },
+
+  watch: {
+    text() { this.scheduleFilter(); },
+    activeTypes() { this.scheduleFilter(); },
+    showPois() { this.scheduleFilter(); },
+    dateRange() { this.scheduleFilter(); },
+    distRange() { this.scheduleFilter(); },
+    durRange() { this.scheduleFilter(); },
+  },
+
+  async mounted() {
+    // non-reactive stores: thousands of items must not become Vue proxies
+    this.items = new Map(); // id -> {id, kind, type, start, dist, dur, moving, asc, name, geom, lon, lat, icon}
+    this.bboxes = new Map();
+    this.rev = 0;
+    const { style, ok } = await loadStyle(this.styleUrl);
+    this.basemapMissing = !ok;
+    const view = this.savedView();
+    this.map = new maplibregl.Map({
+      container: this.$refs.map,
+      style,
+      center: view?.center ?? [10.5, 47.8],
+      zoom: view?.zoom ?? 6,
+      attributionControl: { compact: true },
+      dragRotate: false,
+      pitchWithRotate: false,
+    });
+    this.map.touchZoomRotate.disableRotation();
+    this.map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
+    this.map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-left");
+    this.map.on("styleimagemissing", (e) => this.addPoiImage(e.id));
+    this.map.on("moveend", () => this.saveView());
+    this.resizeObserver = new ResizeObserver(() => this.map.resize());
+    this.resizeObserver.observe(this.$el);
+    await new Promise((resolve) => (this.map.loaded() ? resolve() : this.map.once("load", resolve)));
+    this.addLayers();
+    this.bindEvents();
+    await this.load(!view);
+  },
+
+  unmounted() {
+    this.resizeObserver?.disconnect();
+    this.map?.remove();
+  },
+
+  methods: {
+    // ------------------------------------------------------------ data
+
+    async load(fitAll = false) {
+      const cached = this.cacheKey ? await cacheGet(this.cacheKey) : undefined;
+      if (cached && cached.v === 1 && this.items.size === 0) {
+        this.types = cached.types;
+        for (const row of cached.items) this.items.set(row.id, row);
+        this.rev = cached.rev;
+        this.rebuild(fitAll);
+      }
+      try {
+        const res = await fetch(`${this.dataUrl}?since=${this.rev || 0}`, { credentials: "same-origin" });
+        if (res.status === 401) {
+          window.location.href = "/login";
+          return;
+        }
+        if (res.ok) {
+          const data = await res.json();
+          this.apply(data);
+          this.rebuild(fitAll && !cached);
+          if (this.cacheKey) {
+            cachePut(this.cacheKey, { v: 1, rev: this.rev, types: this.types, items: [...this.items.values()] });
+          }
+        }
+      } catch (e) {
+        console.error("Loading overview failed", e);
+      } finally {
+        this.loading = false;
+        this.$emit("loaded", { total: this.total });
+      }
+    },
+
+    apply(data) {
+      if (data.full) this.items.clear();
+      const f = data.fields;
+      for (const row of data.items) {
+        const item = {};
+        for (let i = 0; i < f.length; i++) item[f[i]] = row[i];
+        this.items.set(item.id, item);
+      }
+      for (const id of data.deleted || []) this.items.delete(id);
+      this.types = data.types;
+      this.rev = data.rev;
+    },
+
+    async refresh() {
+      await this.load(false);
+    },
+
+    typeInfo(key) {
+      return this.types.find((t) => t.key === key) || { key: "other", name: "Sonstiges", color: "#475569", icon: "route" };
+    },
+
+    rebuild(fitAll) {
+      const features = [];
+      const months = new Map();
+      const presentTypes = new Set();
+      let maxDist = 0, maxDur = 0, pois = 0;
+      this.bboxes.clear();
+      for (const it of this.items.values()) {
+        const search = (it.name || "").toLowerCase();
+        if (it.kind === "poi") {
+          pois++;
+          features.push({
+            type: "Feature", id: it.id,
+            geometry: { type: "Point", coordinates: [it.lon, it.lat] },
+            properties: { id: it.id, kind: "poi", icon: it.icon || "place", search },
+          });
+          this.bboxes.set(it.id, [it.lon, it.lat, it.lon, it.lat]);
+          continue;
+        }
+        if (!it.geom) continue;
+        const coords = decodePolyline(it.geom);
+        let minX = 180, minY = 90, maxX = -180, maxY = -90;
+        for (const [x, y] of coords) {
+          if (x < minX) minX = x; if (x > maxX) maxX = x;
+          if (y < minY) minY = y; if (y > maxY) maxY = y;
+        }
+        this.bboxes.set(it.id, [minX, minY, maxX, maxY]);
+        const t = this.typeInfo(it.type);
+        presentTypes.add(t.key);
+        features.push({
+          type: "Feature", id: it.id,
+          geometry: { type: "LineString", coordinates: coords },
+          properties: {
+            id: it.id, kind: "track", type: t.key, color: t.color,
+            start: it.start ?? -1, dist: (it.dist ?? 0) / 1000, dur: (it.dur ?? -3600) / 3600, search,
+          },
+        });
+        if (it.start != null) {
+          const m = monthIndex(it.start);
+          months.set(m, (months.get(m) || 0) + 1);
+        }
+        maxDist = Math.max(maxDist, (it.dist ?? 0) / 1000);
+        maxDur = Math.max(maxDur, (it.dur ?? 0) / 3600);
+      }
+      this.map.getSource("items").setData({ type: "FeatureCollection", features });
+
+      // filter domains; keep the user's current selection where it still fits
+      const monthKeys = [...months.keys()];
+      const first = monthKeys.length ? Math.min(...monthKeys) : 0;
+      const last = monthKeys.length ? Math.max(...monthKeys) : 0;
+      const oldMonths = this.months, oldRange = this.dateRange;
+      const wasFullDate = !oldMonths.length || (oldRange.min === 0 && oldRange.max === oldMonths.length - 1);
+      this.months = monthKeys.length ? Array.from({ length: last - first + 1 }, (_, i) => first + i) : [];
+      const maxCount = Math.max(1, ...months.values());
+      this.histogram = this.months.map((m) => ({ h: months.has(m) ? 2 + (28 * months.get(m)) / maxCount : 0 }));
+      if (wasFullDate) this.dateRange = { min: 0, max: Math.max(0, this.months.length - 1) };
+      else {
+        const lo = Math.max(0, this.months.indexOf(oldMonths[oldRange.min]));
+        const hi = this.months.indexOf(oldMonths[oldRange.max]);
+        this.dateRange = { min: lo, max: hi < 0 ? this.months.length - 1 : hi };
+      }
+
+      const newDistMax = niceMax(maxDist);
+      if (this.distRange.max === this.distMax) this.distRange = { min: this.distRange.min, max: newDistMax };
+      this.distMax = newDistMax;
+      this.distStep = newDistMax > 100 ? 5 : 1;
+      const newDurMax = Math.max(1, Math.ceil(maxDur));
+      if (this.durRange.max === this.durMax) this.durRange = { min: this.durRange.min, max: newDurMax };
+      this.durMax = newDurMax;
+
+      const oldPresent = new Set(this.presentTypes.map((t) => t.key));
+      this.presentTypes = this.types.filter((t) => presentTypes.has(t.key));
+      const newlyPresent = this.presentTypes.map((t) => t.key).filter((k) => !oldPresent.has(k));
+      this.activeTypes = [...this.activeTypes.filter((k) => presentTypes.has(k)), ...newlyPresent];
+      this.total = this.items.size;
+      this.poiCount = pois;
+      this.applyFilter();
+      if (fitAll && this.bboxes.size) this.fitAll();
+      if (this.selectedId && !this.items.has(this.selectedId)) this.selectItem(null);
+    },
+
+    // ------------------------------------------------------------ filter
+
+    scheduleFilter() {
+      if (this.filterFrame) return;
+      this.filterFrame = requestAnimationFrame(() => {
+        this.filterFrame = null;
+        this.applyFilter();
+      });
+    },
+
+    currentFilter() {
+      const full = this.months.length === 0 ||
+        (this.dateRange.min === 0 && this.dateRange.max === this.months.length - 1);
+      const from = full ? null : Date.UTC(Math.floor(this.months[this.dateRange.min] / 12), this.months[this.dateRange.min] % 12, 1) / 1000;
+      const toMonth = this.months[this.dateRange.max] + 1;
+      const to = full ? null : Date.UTC(Math.floor(toMonth / 12), toMonth % 12, 1) / 1000;
+      return {
+        text: (this.text || "").trim().toLowerCase(),
+        types: this.activeTypes.length === this.presentTypes.length ? null : this.activeTypes,
+        from, to,
+        distMin: this.distRange.min > 0 ? this.distRange.min : null,
+        distMax: this.distRange.max < this.distMax ? this.distRange.max : null,
+        durMin: this.durRange.min > 0 ? this.durRange.min : null,
+        durMax: this.durRange.max < this.durMax ? this.durRange.max : null,
+      };
+    },
+
+    applyFilter() {
+      if (!this.map?.getLayer("tracks")) return;
+      const f = this.currentFilter();
+      const track = ["all"];
+      if (f.text) track.push(["in", f.text, ["get", "search"]]);
+      if (f.types) track.push(["in", ["get", "type"], ["literal", f.types]]);
+      if (f.from != null) track.push([">=", ["get", "start"], f.from], ["<", ["get", "start"], f.to]);
+      if (f.distMin != null) track.push([">=", ["get", "dist"], f.distMin]);
+      if (f.distMax != null) track.push(["<=", ["get", "dist"], f.distMax]);
+      if (f.durMin != null || f.durMax != null) track.push([">=", ["get", "dur"], 0]);
+      if (f.durMin != null) track.push([">=", ["get", "dur"], f.durMin]);
+      if (f.durMax != null) track.push(["<=", ["get", "dur"], f.durMax]);
+      const poi = ["all", ["==", ["get", "kind"], "poi"], this.showPois];
+      if (f.text) poi.push(["in", f.text, ["get", "search"]]);
+      const trackFilter = ["all", ["==", ["get", "kind"], "track"], track];
+      for (const id of ["tracks-casing", "tracks", "tracks-hover"]) this.map.setFilter(id, trackFilter);
+      for (const id of ["pois-dot", "pois-icon"]) this.map.setFilter(id, poi);
+
+      // same predicate for the list (the map evaluates its expression on the GPU side)
+      const list = [];
+      for (const it of this.items.values()) {
+        if (this.matches(it, f)) list.push(this.listEntry(it));
+      }
+      list.sort((a, b) => (b.start ?? -Infinity) - (a.start ?? -Infinity));
+      this.filteredList = Object.freeze(list);
+      this.filteredCount = list.length;
+    },
+
+    matches(it, f) {
+      const name = (it.name || "").toLowerCase();
+      if (f.text && !name.includes(f.text)) return false;
+      if (it.kind === "poi") return this.showPois;
+      if (!it.geom) return false;
+      if (f.types && !f.types.includes(this.typeInfo(it.type).key)) return false;
+      if (f.from != null && (it.start == null || it.start < f.from || it.start >= f.to)) return false;
+      const km = (it.dist ?? 0) / 1000, h = (it.dur ?? -3600) / 3600;
+      if (f.distMin != null && km < f.distMin) return false;
+      if (f.distMax != null && km > f.distMax) return false;
+      if ((f.durMin != null || f.durMax != null) && h < 0) return false;
+      if (f.durMin != null && h < f.durMin) return false;
+      if (f.durMax != null && h > f.durMax) return false;
+      return true;
+    },
+
+    listEntry(it) {
+      if (it.kind === "poi") {
+        return { id: it.id, name: it.name, start: null, icon: it.icon || "place", color: ACCENT, caption: "POI" };
+      }
+      const t = this.typeInfo(it.type);
+      const parts = [formatDate(it.start), `${((it.dist ?? 0) / 1000).toFixed(1)} km`];
+      if (it.dur != null) parts.push(formatDuration(it.dur));
+      if (it.asc) parts.push(`${it.asc} hm`);
+      return { id: it.id, name: it.name, start: it.start, icon: t.icon, color: t.color, caption: parts.join(" · ") };
+    },
+
+    resetFilters() {
+      this.text = "";
+      this.activeTypes = this.presentTypes.map((t) => t.key);
+      this.showPois = true;
+      this.dateRange = { min: 0, max: Math.max(0, this.months.length - 1) };
+      this.distRange = { min: 0, max: this.distMax };
+      this.durRange = { min: 0, max: this.durMax };
+    },
+
+    toggleType(key) {
+      this.activeTypes = this.activeTypes.includes(key)
+        ? this.activeTypes.filter((k) => k !== key)
+        : [...this.activeTypes, key];
+    },
+
+    // ------------------------------------------------------------ map
+
+    addLayers() {
+      this.map.addSource("items", { type: "geojson", data: { type: "FeatureCollection", features: [] }, promoteId: "id" });
+      // "zoom" may only appear at the top of an interpolate, so each width is its own ramp
+      const width = (extra = 0) => ["interpolate", ["linear"], ["zoom"], 5, 1.4 + extra, 10, 2.6 + extra, 14, 4 + extra];
+      this.map.addLayer({
+        id: "tracks-casing", type: "line", source: "items",
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": "#ffffff", "line-width": width(2), "line-opacity": 0.7 },
+      });
+      this.map.addLayer({
+        id: "tracks", type: "line", source: "items",
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": ["get", "color"], "line-width": width(), "line-opacity": 0.9 },
+      });
+      this.map.addLayer({
+        id: "tracks-hover", type: "line", source: "items",
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: {
+          "line-color": ["get", "color"],
+          "line-width": width(3),
+          "line-opacity": ["case", ["boolean", ["feature-state", "hover"], false], 0.55, 0],
+        },
+      });
+      this.map.addLayer({
+        id: "tracks-selected", type: "line", source: "items",
+        filter: ["==", ["get", "id"], -1],
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": "#1f2937", "line-width": width(4) },
+      });
+      this.map.addLayer({
+        id: "tracks-selected-inner", type: "line", source: "items",
+        filter: ["==", ["get", "id"], -1],
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": ["get", "color"], "line-width": width(1) },
+      });
+      this.map.addLayer({
+        id: "pois-dot", type: "circle", source: "items", maxzoom: 11,
+        filter: ["==", ["get", "kind"], "poi"],
+        paint: {
+          "circle-radius": ["interpolate", ["linear"], ["zoom"], 5, 1.5, 9, 3, 11, 4.5],
+          "circle-color": "#ffffff", "circle-stroke-color": ACCENT,
+          "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 5, 1, 11, 2],
+        },
+      });
+      this.map.addLayer({
+        id: "pois-icon", type: "symbol", source: "items", minzoom: 11,
+        filter: ["==", ["get", "kind"], "poi"],
+        layout: { "icon-image": ["concat", "poi-", ["get", "icon"]], "icon-allow-overlap": true, "icon-size": 0.9 },
+      });
+    },
+
+    async addPoiImage(id) {
+      if (!id.startsWith("poi-") || this.map.hasImage(id)) return;
+      const { image, pixelRatio } = await poiImage(id.slice(4));
+      if (!this.map.hasImage(id)) this.map.addImage(id, image, { pixelRatio });
+    },
+
+    bindEvents() {
+      const layers = ["tracks", "pois-dot", "pois-icon"];
+      let hovered = null;
+      const featureAt = (point) => {
+        const r = 6;
+        const hits = this.map.queryRenderedFeatures([[point.x - r, point.y - r], [point.x + r, point.y + r]], { layers });
+        return hits.find((h) => h.properties.kind === "poi") || hits[0];
+      };
+      this.map.on("mousemove", (e) => {
+        const hit = featureAt(e.point);
+        const id = hit ? hit.properties.id : null;
+        if (id === hovered) return;
+        if (hovered != null) this.map.setFeatureState({ source: "items", id: hovered }, { hover: false });
+        hovered = id;
+        if (id != null) this.map.setFeatureState({ source: "items", id }, { hover: true });
+        this.map.getCanvas().style.cursor = id != null ? "pointer" : "";
+      });
+      this.map.on("click", (e) => {
+        const hit = featureAt(e.point);
+        this.selectItem(hit ? hit.properties.id : null);
+      });
+      this.map.on("dblclick", (e) => {
+        const hit = featureAt(e.point);
+        if (hit) {
+          e.preventDefault();
+          this.$emit("open", { id: hit.properties.id });
+        }
+      });
+    },
+
+    selectItem(id, fly = false) {
+      this.selectedId = id;
+      const it = id != null ? this.items.get(id) : null;
+      this.selected = it ? this.listEntry(it) : null;
+      const filter = ["==", ["get", "id"], it && it.kind === "track" ? id : -1];
+      this.map.setFilter("tracks-selected", filter);
+      this.map.setFilter("tracks-selected-inner", filter);
+      if (it && fly) this.flyToItem(id);
+      if (it && window.innerWidth < 800 && fly) this.panelOpen = false;
+      this.$emit("select", { id: it ? id : null });
+    },
+
+    flyToItem(id) {
+      const b = this.bboxes.get(id);
+      if (!b) return;
+      if (b[0] === b[2] && b[1] === b[3]) {
+        this.map.flyTo({ center: [b[0], b[1]], zoom: Math.max(this.map.getZoom(), 14) });
+      } else {
+        this.map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: this.fitPadding(), maxZoom: 15 });
+      }
+    },
+
+    select(id) {
+      this.selectItem(id, true);
+    },
+
+    fitAll() {
+      let minX = 180, minY = 90, maxX = -180, maxY = -90;
+      for (const b of this.bboxes.values()) {
+        minX = Math.min(minX, b[0]); minY = Math.min(minY, b[1]);
+        maxX = Math.max(maxX, b[2]); maxY = Math.max(maxY, b[3]);
+      }
+      if (minX <= maxX) this.map.fitBounds([[minX, minY], [maxX, maxY]], { padding: this.fitPadding(), maxZoom: 13, duration: 0 });
+    },
+
+    fitPadding() {
+      const wide = window.innerWidth >= 800 && this.panelOpen;
+      return { top: 40, bottom: 40, left: wide ? 380 : 30, right: 40 };
+    },
+
+    savedView() {
+      try {
+        const v = JSON.parse(localStorage.getItem(`pf-view-${this.cacheKey}`) || "null");
+        return v && Array.isArray(v.center) ? v : null;
+      } catch (e) {
+        return null;
+      }
+    },
+
+    saveView() {
+      try {
+        const c = this.map.getCenter();
+        localStorage.setItem(`pf-view-${this.cacheKey}`, JSON.stringify({ center: [c.lng, c.lat], zoom: this.map.getZoom() }));
+      } catch (e) {
+        /* per-viewer convenience only */
+      }
+    },
+  },
+};

@@ -1,0 +1,38 @@
+"""German number/date formatting for the UI."""
+
+from datetime import UTC, datetime
+
+
+def _num(value: float, digits: int = 0) -> str:
+    text = f"{value:,.{digits}f}"
+    return text.replace(",", " ").replace(".", ",")
+
+
+def km(meters: float | None) -> str:
+    return "–" if meters is None else f"{_num(meters / 1000, 1)} km"
+
+
+def meters(value: float | None) -> str:
+    return "–" if value is None else f"{_num(value)} m"
+
+
+def duration(seconds: float | None) -> str:
+    if seconds is None:
+        return "–"
+    h, rest = divmod(round(seconds), 3600)
+    m = round(rest / 60)
+    return f"{h} h {m:02d} min" if h else f"{m} min"
+
+
+def speed(ms: float | None) -> str:
+    return "–" if ms is None else f"{_num(ms * 3.6, 1)} km/h"
+
+
+def number(value: float | None, unit: str) -> str:
+    return "–" if value is None else f"{_num(value)} {unit}"
+
+
+def date_time(ts: float | None) -> str:
+    if ts is None:
+        return "ohne Datum"
+    return datetime.fromtimestamp(ts, UTC).astimezone().strftime("%d.%m.%Y, %H:%M")

@@ -82,6 +82,11 @@ def setup_theme() -> None:
     """Once per process: static files, font, CSS and element defaults."""
     app.add_static_files("/static", STATIC_DIR)
     ui.add_head_html(_CSS, shared=True)
+    ui.add_head_html(
+        '<link rel="stylesheet" href="/static/vendor/maplibre/maplibre-gl.css">'
+        '<link rel="stylesheet" href="/static/css/pathifier.css">',
+        shared=True,
+    )
     ui.button.default_props("no-caps unelevated")
     ui.input.default_props("outlined dense")
 

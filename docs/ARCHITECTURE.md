@@ -104,11 +104,11 @@ Die Zugriffsprüfung (Owner/ACL) erfolgt in **jeder** Route serverseitig.
 
 ## 6. Frontend
 
-- **`pathifier-map.js`** (Übersicht): lädt `/api/overview`, cacht in IndexedDB und hält eine GeoJSON-Source.
+- **`pathifier_map.js`** (Übersicht): lädt `/api/overview`, cacht in IndexedDB und hält eine GeoJSON-Source.
   - Layer: Tracks je Muster (durchgezogen/gestrichelt/gepunktet), POIs (Symbol-Layer mit Sprite), Heatmap, Immich-Fotos
   - Filter: eine kombinierte `setFilter`-Expression
   - Python → JS nur über kleine Befehle (`setFilter`, `flyTo`, `setStyleMode`, `setTerrain`)
-- **`pathifier-detail.js`** (Dialog): Karte + ECharts in einem Modul, Hover-/Brush-Sync lokal. Die Screenshot-Instanz läuft mit `preserveDrawingBuffer: true`.
+- **`pathifier_detail.js`** (Dialog): Karte + ECharts in einem Modul, Hover-/Brush-Sync lokal. Die Screenshot-Instanz läuft mit `preserveDrawingBuffer: true`.
 - **Datums-Slider + Histogramm:** als JS-Komponente, entprellt, wirkt direkt auf die Karte.
 - **Responsive:**
   - Desktop: Sidebar links (Baum), Filterleiste oben, Dialog als großes Modal

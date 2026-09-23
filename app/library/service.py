@@ -52,11 +52,13 @@ class LibraryService:
         return library_root(self.settings, username)
 
     async def scan(self, owner_id: int) -> ScanResult | None:
-        """Scan one user's library. Concurrent requests coalesce into one follow-up scan."""
+        """Scan one user's library. Concurrent requests coalesce into one follow-up scan;
+        callers always return after a scan that started after their call has finished."""
         lock = self._locks.setdefault(owner_id, asyncio.Lock())
         if lock.locked():
             self._pending.add(owner_id)
-            return None
+            async with lock:  # the running scan loops once more for us before releasing
+                return None
         result = None
         async with lock:
             while True:

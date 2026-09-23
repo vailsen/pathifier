@@ -5,6 +5,7 @@ import pytest
 
 from app.config import get_settings
 from app.db import Database, get_db
+from app.library.service import get_library_service
 
 ADMIN_USER = "admin"
 ADMIN_PASSWORD = "admin-secret-123"
@@ -22,11 +23,17 @@ def pathifier_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[P
     monkeypatch.setenv("PATHIFIER_WATCH", "false")
     monkeypatch.setenv("PATHIFIER_RESCAN_INTERVAL", "0")
     monkeypatch.setenv("PATHIFIER_WORKERS", "1")
-    get_settings.cache_clear()
-    get_db.cache_clear()
+    _clear_caches()
     yield data_dir
+    _clear_caches()
+
+
+def _clear_caches() -> None:
     get_settings.cache_clear()
     get_db.cache_clear()
+    if get_library_service.cache_info().currsize:
+        get_library_service().stop()
+    get_library_service.cache_clear()
 
 
 @pytest.fixture
