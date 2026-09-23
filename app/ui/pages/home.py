@@ -3,9 +3,8 @@ from starlette.requests import Request
 from starlette.responses import RedirectResponse
 
 from app.auth import session
-from app.config import get_settings
 from app.integrations.immich_sync import get_immich_service
-from app.ui.components.map import OverviewMap
+from app.ui.components.map import OverviewMap, user_map_config
 from app.ui.detail import open_detail
 from app.ui.garmin_panel import GarminPanel
 from app.ui.layout import frame
@@ -23,7 +22,7 @@ def home_page(request: Request) -> RedirectResponse | None:
     with frame(user, nav=True) as drawer_slot:
         immich = get_immich_service()
         overview = OverviewMap(
-            style_url=get_settings().map_style_url,
+            map_config=user_map_config(user.id),
             cache_key=f"u{user.id}",
             photos_url="/api/immich/photos" if immich.is_connected(user.id) else "",
         ).classes("absolute inset-0")

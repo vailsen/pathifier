@@ -2,13 +2,9 @@
 // Everything interactive happens here; Python only receives "select"/"open" events and
 // sends small commands (flyToItem, select, refresh).
 import * as maplibregl from "/static/vendor/maplibre/maplibre-gl.mjs";
+import { addDem, loadPrefs, loadStyle, savePrefs, setRelief, setTerrain } from "/static/js/pathifier_style.js";
 
 const ACCENT = "#2F6B4F";
-const FALLBACK_STYLE = {
-  version: 8,
-  sources: {},
-  layers: [{ id: "background", type: "background", paint: { "background-color": "#EEF0E8" } }],
-};
 const PATTERNS = ["solid", "dash", "dot"];
 const DASHES = { dash: [2.2, 1.6], dot: [0.1, 1.9] };
 const MONTHS = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
@@ -96,20 +92,6 @@ function niceMax(v) {
   return Math.ceil(v / p) * p;
 }
 
-async function loadStyle(url) {
-  if (!url) return { style: FALLBACK_STYLE, ok: false };
-  try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 6000);
-    const res = await fetch(url, { signal: ctrl.signal });
-    clearTimeout(timer);
-    if (!res.ok) throw new Error(res.statusText);
-    return { style: await res.json(), ok: true };
-  } catch (e) {
-    console.warn("Basemap style not reachable, using plain background", e);
-    return { style: FALLBACK_STYLE, ok: false };
-  }
-}
 
 // POI markers: a Material Icons glyph on a white disc, drawn once per icon name
 async function poiImage(icon, color = ACCENT) {
@@ -154,6 +136,29 @@ function countImage(label) {
   return { image: ctx.getImageData(0, 0, size, size), pixelRatio: ratio };
 }
 
+// heatmap: points at a fixed spacing along each track (cached per track). The spacing grows
+// with the library so there are at most ~HEAT_MAX_POINTS (a million points crash mobile tabs);
+// zoomed in, the glow lines take over anyway.
+const HEAT_MIN_SPACING_M = 200;
+const HEAT_MAX_POINTS = 200000;
+function samplePoints(coords, spacing, out) {
+  const kx = 111320 * Math.cos((coords[0][1] * Math.PI) / 180), ky = 110540;
+  let carry = 0;
+  out.push(coords[0]);
+  for (let i = 1; i < coords.length; i++) {
+    const [x0, y0] = coords[i - 1], [x1, y1] = coords[i];
+    const d = Math.hypot((x1 - x0) * kx, (y1 - y0) * ky);
+    let at = spacing - carry;
+    while (at <= d) {
+      const f = at / d;
+      out.push([x0 + (x1 - x0) * f, y0 + (y1 - y0) * f]);
+      at += spacing;
+    }
+    carry = (carry + d) % spacing;
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------- component
 
 export default {
@@ -164,6 +169,23 @@ export default {
     <div v-if="loading" class="pf-map-status"><q-spinner size="16px" color="primary" /> Lade Karte…</div>
     <div v-else-if="!total" class="pf-map-status">Noch keine Tracks – Dateien über die Bibliothek hochladen.</div>
     <div v-if="basemapMissing" class="pf-map-note">Kartenhintergrund nicht erreichbar</div>
+
+    <div class="pf-map-tools">
+      <q-btn v-if="hasDem" round dense unelevated :color="prefs.threeD ? 'primary' : 'white'"
+             :text-color="prefs.threeD ? 'white' : 'grey-9'" icon="3d_rotation" class="pf-tool-3d"
+             @click="toggle('threeD')" aria-label="3D"><q-tooltip>3D-Gelände</q-tooltip></q-btn>
+      <q-btn v-if="hasDem" round dense unelevated :color="prefs.relief ? 'primary' : 'white'"
+             :text-color="prefs.relief ? 'white' : 'grey-9'" icon="terrain" class="pf-tool-relief"
+             @click="toggle('relief')" aria-label="Relief"><q-tooltip>Relief (Schummerung)</q-tooltip></q-btn>
+      <q-btn round dense unelevated :color="prefs.heat ? 'primary' : 'white'"
+             :text-color="prefs.heat ? 'white' : 'grey-9'" icon="local_fire_department" class="pf-tool-heat"
+             @click="toggle('heat')" aria-label="Heatmap"><q-tooltip>Heatmap der gefilterten Touren</q-tooltip></q-btn>
+      <div v-if="prefs.threeD && hasDem" class="pf-exaggeration">
+        <div class="pf-filter-label">Überhöhung <span>{{ prefs.exaggeration.toFixed(1).replace('.', ',') }}×</span></div>
+        <q-slider v-model="prefs.exaggeration" :min="1" :max="3" :step="0.1" dense color="primary"
+                  @update:model-value="applyExaggeration" />
+      </div>
+    </div>
 
     <q-btn v-if="!panelOpen" class="pf-panel-toggle" color="primary" rounded icon="tune"
            :label="'Filter · ' + filteredCount" no-caps @click="panelOpen = true" />
@@ -257,7 +279,7 @@ export default {
   </div>`,
 
   props: {
-    styleUrl: String,
+    mapConfig: Object, // {basemap, dem}: see app/maps.py
     dataUrl: { type: String, default: "/api/overview" },
     cacheKey: String,
     photosUrl: { type: String, default: "" }, // set if the user has Immich connected
@@ -269,6 +291,8 @@ export default {
     return {
       loading: true,
       basemapMissing: false,
+      hasDem: false,
+      prefs: { threeD: false, relief: false, exaggeration: 1.5, heat: false },
       panelOpen: window.innerWidth >= 800,
       total: 0,
       poiCount: 0,
@@ -340,9 +364,13 @@ export default {
     this.entries = new Map(); // id -> list entry, built once per data change
     this.photos = null; // Map photo id -> {lon, lat, items: [item ids]}, loaded on demand
     this.visibleIds = new Set();
+    this.coords = new Map(); // track id -> [[lon, lat], ...] (the features' own arrays)
+    this.heatSamples = new Map(); // track id -> [[lon, lat], ...] every heatSpacing metres
+    this.heatSpacing = HEAT_MIN_SPACING_M;
     // data (IndexedDB + delta request) loads while the map and its style initialize
     const dataPromise = this.fetchData();
-    const { style, ok } = await loadStyle(this.styleUrl);
+    this.prefs = loadPrefs(`pf-map-${this.cacheKey}`, this.prefs);
+    const { style, ok } = await loadStyle(this.mapConfig);
     this.basemapMissing = !ok;
     const view = this.savedView();
     this.map = new maplibregl.Map({
@@ -351,8 +379,8 @@ export default {
       center: view?.center ?? [10.5, 47.8],
       zoom: view?.zoom ?? 6,
       attributionControl: { compact: true },
-      dragRotate: false,
-      pitchWithRotate: false,
+      dragRotate: false, // only in 3D (setTerrain enables it)
+      maxPitch: 75,
     });
     this.map.touchZoomRotate.disableRotation();
     this.map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
@@ -364,7 +392,16 @@ export default {
     await new Promise((resolve) => (this.map.loaded() ? resolve() : this.map.once("load", resolve)));
     this.addLayers();
     this.addPhotoLayers();
+    this.addHeatLayers();
     this.bindEvents();
+    this.hasDem = await addDem(this.map, this.mapConfig?.dem).catch((e) => {
+      console.warn("No elevation model", e);
+      return false;
+    });
+    if (this.hasDem) {
+      setRelief(this.map, this.prefs.relief, "tracks-casing");
+      if (this.prefs.threeD) setTerrain(this.map, true, this.prefs.exaggeration);
+    }
     await this.load(!view, dataPromise);
     try {
       if (this.photosUrl && localStorage.getItem(`pf-photos-${this.cacheKey}`) === "1") this.showPhotos = true;
@@ -445,6 +482,75 @@ export default {
     async refresh() {
       await this.load(false);
       if (this.photos) await this.loadPhotos();
+    },
+
+    // ------------------------------------------------------------ display modes
+
+    toggle(key) {
+      this.prefs[key] = !this.prefs[key];
+      savePrefs(`pf-map-${this.cacheKey}`, this.prefs);
+      if (key === "threeD") setTerrain(this.map, this.prefs.threeD, this.prefs.exaggeration);
+      else if (key === "relief") setRelief(this.map, this.prefs.relief, "tracks-casing");
+      else if (key === "heat") this.applyHeat();
+    },
+
+    applyExaggeration() {
+      savePrefs(`pf-map-${this.cacheKey}`, this.prefs);
+      if (this.prefs.threeD) this.map.setTerrain({ source: "dem", exaggeration: this.prefs.exaggeration });
+    },
+
+    addHeatLayers() {
+      this.map.addSource("heat", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+      // zoomed out: density; zoomed in: the tracks themselves as glowing lines
+      this.map.addLayer({
+        id: "heat", type: "heatmap", source: "heat", maxzoom: 15,
+        layout: { visibility: "none" },
+        paint: {
+          // many tracks share each pixel when zoomed out: low intensity there, more when zoomed in
+          "heatmap-radius": ["interpolate", ["linear"], ["zoom"], 4, 2, 8, 5, 11, 12, 13, 22],
+          "heatmap-intensity": ["interpolate", ["linear"], ["zoom"], 4, 0.02, 7, 0.06, 10, 0.25, 13, 0.8],
+          "heatmap-opacity": ["interpolate", ["linear"], ["zoom"], 10.5, 0.9, 12.5, 0],
+          "heatmap-color": ["interpolate", ["linear"], ["heatmap-density"],
+            0, "rgba(253, 230, 138, 0)", 0.1, "rgba(253, 230, 138, 0.55)", 0.3, "#FBBF24",
+            0.55, "#F97316", 0.8, "#DC2626", 1, "#7F1D1D"],
+        },
+      }, "tracks-casing");
+      this.map.addLayer({
+        id: "heat-lines", type: "line", source: "items", minzoom: 9,
+        filter: ["==", ["get", "kind"], "track"],
+        layout: { visibility: "none", "line-cap": "round", "line-join": "round" },
+        paint: {
+          "line-color": "#EA580C",
+          "line-width": ["interpolate", ["linear"], ["zoom"], 9, 1.5, 15, 4],
+          "line-opacity": ["interpolate", ["linear"], ["zoom"], 9, 0, 11.5, 0.4],
+          "line-blur": 0.5,
+        },
+      }, "tracks-casing");
+    },
+
+    // heat on: tracks give way to heatmap + glow lines; points follow the current filter
+    applyHeat() {
+      if (!this.map?.getLayer("heat")) return;
+      const on = this.prefs.heat;
+      for (const id of ["heat", "heat-lines"]) this.map.setLayoutProperty(id, "visibility", on ? "visible" : "none");
+      for (const id of ["tracks-casing", "tracks-hover", ...PATTERNS.map((p) => `tracks-${p}`)]) {
+        this.map.setLayoutProperty(id, "visibility", on ? "none" : "visible");
+      }
+      if (!on) return;
+      // one MultiPoint per track instead of a feature per point: little memory, and the
+      // tiling worker can still skip tracks outside a tile by their bbox
+      const features = [];
+      for (const id of this.visibleIds) {
+        const coords = this.coords.get(id);
+        if (!coords) continue;
+        let pts = this.heatSamples.get(id);
+        if (!pts) {
+          pts = samplePoints(coords, this.heatSpacing, []);
+          this.heatSamples.set(id, pts);
+        }
+        features.push({ type: "Feature", geometry: { type: "MultiPoint", coordinates: pts }, properties: {} });
+      }
+      this.map.getSource("heat").setData({ type: "FeatureCollection", features });
     },
 
     // ------------------------------------------------------------ photos (Immich)
@@ -575,6 +681,9 @@ export default {
       let maxDist = 0, maxDur = 0, pois = 0, hidden = 0;
       this.bboxes.clear();
       this.entries.clear();
+      this.coords.clear();
+      this.heatSamples.clear();
+      let totalM = 0;
       for (const it of this.items.values()) {
         if (it.dup) continue; // GPX copy of a Garmin activity: the FIT is shown instead
         if (it.hidden) {
@@ -595,6 +704,8 @@ export default {
         }
         if (!it.geom) continue;
         const coords = decodePolyline(it.geom);
+        this.coords.set(it.id, coords);
+        totalM += it.dist ?? 0;
         let minX = 180, minY = 90, maxX = -180, maxY = -90;
         for (const [x, y] of coords) {
           if (x < minX) minX = x; if (x > maxX) maxX = x;
@@ -619,6 +730,7 @@ export default {
         maxDur = Math.max(maxDur, (it.dur ?? 0) / 3600);
       }
       this.map.getSource("items").setData({ type: "FeatureCollection", features });
+      this.heatSpacing = Math.max(HEAT_MIN_SPACING_M, totalM / HEAT_MAX_POINTS);
 
       // filter domains; keep the user's current selection where it still fits
       const monthKeys = [...months.keys()];
@@ -714,6 +826,8 @@ export default {
       this.filteredCount = list.length;
       this.visibleIds = new Set(list.map((e) => e.id));
       if (this.showPhotos && this.photos) this.updatePhotos();
+      this.map.setFilter("heat-lines", trackFilter);
+      if (this.prefs.heat) this.applyHeat();
     },
 
     matches(it, f) {

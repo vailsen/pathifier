@@ -1,12 +1,8 @@
 // Detail view of one item: full-resolution map + linked ECharts (hover <-> marker,
 // zoom range <-> highlighted segment) and the one-time map screenshot for the thumbnail.
 import * as maplibregl from "/static/vendor/maplibre/maplibre-gl.mjs";
+import { addDem, loadStyle, setRelief, setTerrain } from "/static/js/pathifier_style.js";
 
-const FALLBACK_STYLE = {
-  version: 8,
-  sources: {},
-  layers: [{ id: "background", type: "background", paint: { "background-color": "#EEF0E8" } }],
-};
 const METRICS = [
   { key: "ele", label: "Höhe", unit: "m", color: "#6E685E", area: true },
   { key: "speed", label: "Tempo", unit: "km/h", color: "#1D4ED8" },
@@ -30,18 +26,6 @@ function loadEcharts() {
   return echartsPromise;
 }
 
-async function loadStyle(url) {
-  try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 6000);
-    const res = await fetch(url, { signal: ctrl.signal });
-    clearTimeout(timer);
-    if (!res.ok) throw new Error(res.statusText);
-    return await res.json();
-  } catch (e) {
-    return FALLBACK_STYLE;
-  }
-}
 
 function lowerBound(arr, value) {
   let lo = 0, hi = arr.length - 1;
@@ -61,7 +45,14 @@ function fmtDuration(s) {
 export default {
   template: `
   <div class="pf-detail column q-gutter-y-md">
-    <div class="pf-detail-map"><div ref="map" style="position:absolute; inset:0"></div></div>
+    <div class="pf-detail-map"><div ref="map" style="position:absolute; inset:0"></div>
+      <div v-if="hasDem" class="pf-map-tools pf-map-tools--detail">
+        <q-btn round dense unelevated size="sm" :color="threeD ? 'primary' : 'white'" :text-color="threeD ? 'white' : 'grey-9'"
+               icon="3d_rotation" @click="toggle3d" aria-label="3D"><q-tooltip>3D-Gelände</q-tooltip></q-btn>
+        <q-btn round dense unelevated size="sm" :color="relief ? 'primary' : 'white'" :text-color="relief ? 'white' : 'grey-9'"
+               icon="terrain" @click="toggleRelief" aria-label="Relief"><q-tooltip>Relief</q-tooltip></q-btn>
+      </div>
+    </div>
     <div v-if="metrics.length" class="column q-gutter-y-xs">
       <div class="row items-center q-gutter-sm">
         <q-btn-toggle v-model="metric" :options="metrics" no-caps unelevated dense rounded size="sm"
@@ -79,7 +70,7 @@ export default {
 
   props: {
     itemId: Number,
-    styleUrl: String,
+    mapConfig: Object, // {basemap, dem}: see app/maps.py
     color: { type: String, default: "#2F6B4F" },
     needsThumbnail: Boolean,
     photos: { type: Array, default: () => [] }, // [{id, lon, lat}] of the viewer's Immich photos
@@ -88,7 +79,7 @@ export default {
   emits: ["thumbnail", "photo"],
 
   data() {
-    return { metrics: [], metric: "ele", segment: "", error: "" };
+    return { metrics: [], metric: "ele", segment: "", error: "", hasDem: false, threeD: false, relief: false };
   },
 
   watch: {
@@ -97,7 +88,7 @@ export default {
 
   async mounted() {
     const [style, streams] = await Promise.all([
-      loadStyle(this.styleUrl),
+      loadStyle(this.mapConfig).then((r) => r.style),
       fetch(`/api/items/${this.itemId}`, { credentials: "same-origin" })
         .then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.statusText))))
         .catch((e) => {
@@ -123,6 +114,8 @@ export default {
     });
     this.resizeObserver.observe(this.$el);
     await new Promise((resolve) => (this.map.loaded() ? resolve() : this.map.once("load", resolve)));
+    // 3D/relief stay off until asked for: the thumbnail is taken from the flat 2D map
+    this.hasDem = await addDem(this.map, this.mapConfig?.dem).catch(() => false);
     if (!streams) return;
     this.drawGeometry();
     if (streams.kind === "track") {
@@ -198,6 +191,16 @@ export default {
         this.setCursor(idx);
         this.chart.dispatchAction({ type: "showTip", seriesIndex: 0, dataIndex: idx });
       });
+    },
+
+    toggle3d() {
+      this.threeD = !this.threeD;
+      setTerrain(this.map, this.threeD, 1.5);
+    },
+
+    toggleRelief() {
+      this.relief = !this.relief;
+      setRelief(this.map, this.relief, "track-casing");
     },
 
     drawPhotos() {

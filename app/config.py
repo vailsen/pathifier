@@ -10,6 +10,9 @@ from pathlib import Path
 
 MIN_SECRET_KEY_LENGTH = 32
 DEFAULT_MAP_STYLE = "https://tiles.openfreemap.org/styles/liberty"
+# AWS Open Data "Terrain Tiles" (Mapzen), loaded by the browser on demand
+DEFAULT_DEM_URL = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
+DEM_ENCODINGS = ("terrarium", "mapbox")
 
 
 class ConfigError(RuntimeError):
@@ -34,6 +37,9 @@ class Settings:
     garmin_download_delay_s: float = 1.0
     immich_url: str | None = None
     immich_sync_interval_s: int = 900
+    dem_url: str | None = DEFAULT_DEM_URL
+    dem_encoding: str = "terrarium"
+    dem_maxzoom: int = 15
 
     @property
     def db_path(self) -> Path:
@@ -42,6 +48,10 @@ class Settings:
     @property
     def users_dir(self) -> Path:
         return self.data_dir / "users"
+
+    @property
+    def tiles_dir(self) -> Path:
+        return self.data_dir / "tiles"
 
     @property
     def cache_dir(self) -> Path:
@@ -76,6 +86,13 @@ def _bool(env: Mapping[str, str], key: str, default: bool) -> bool:
     raise ConfigError(f"{key} muss true oder false sein: {raw!r}")
 
 
+def _choice(env: Mapping[str, str], key: str, choices: tuple[str, ...]) -> str:
+    raw = env.get(key, "").strip().lower() or choices[0]
+    if raw not in choices:
+        raise ConfigError(f"{key} muss einer von {', '.join(choices)} sein: {raw!r}")
+    return raw
+
+
 def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
     secret_key = env.get("PATHIFIER_SECRET_KEY", "")
     if len(secret_key) < MIN_SECRET_KEY_LENGTH:
@@ -100,6 +117,10 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         garmin_download_delay_s=_int(env, "PATHIFIER_GARMIN_DOWNLOAD_DELAY_MS", 1000) / 1000,
         immich_url=(env.get("PATHIFIER_IMMICH_URL") or "").strip() or None,
         immich_sync_interval_s=_int(env, "PATHIFIER_IMMICH_SYNC_INTERVAL", 900),
+        # empty string: no online DEM (3D/relief only with a local terrain.pmtiles)
+        dem_url=env.get("PATHIFIER_DEM_URL", DEFAULT_DEM_URL).strip() or None,
+        dem_encoding=_choice(env, "PATHIFIER_DEM_ENCODING", DEM_ENCODINGS),
+        dem_maxzoom=_int(env, "PATHIFIER_DEM_MAXZOOM", 15, minimum=1),
     )
 
 

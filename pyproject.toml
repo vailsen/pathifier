@@ -21,6 +21,7 @@ dev = [
     "pytest-asyncio>=0.24",
     "ruff>=0.6",
     "fitdecode>=0.10",
+    "pmtiles>=3.8.1",
 ]
 
 [tool.uv]

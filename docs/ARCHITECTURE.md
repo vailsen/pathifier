@@ -25,7 +25,9 @@ Pathifier-Container
   users/<user>/garmin/         # <activityId>.fit, nur vom Sync beschrieben
   cache/thumbs/<item_id>-<geomhash>.img  # Karten-Screenshots (Hash der Geometrie: nie veraltet)
   cache/streams/<item_id>.bin  # optional: geparste Detail-Streams
-  tiles/*.pmtiles              # optionale lokale Basemap/DEM-Extrakte
+  tiles/basemap.pmtiles        # optional: lokale Vektorkarte (Protomaps-Schema)
+  tiles/terrain.pmtiles        # optional: lokales Höhenmodell (terrarium/mapbox)
+  tiles/basemap.style.json, tiles/fonts/, tiles/sprites/   # optional: eigener Style, Offline-Assets
 ```
 
 ⚠️ `index.sqlite` ist **nicht** vollständig aus den Dateien rekonstruierbar, weil Notizen, Stile, Typen und Ausblendungen nur dort liegen. Sie muss ins Backup (PBS). Für konsistente Sicherungen `sqlite3 .backup` oder `VACUUM INTO` nutzen, nicht die Datei im laufenden Betrieb kopieren.
@@ -125,9 +127,11 @@ Die Zugriffsprüfung (Owner/ACL) erfolgt in **jeder** Route serverseitig.
 ## 6. Frontend
 
 - **`pathifier_map.js`** (Übersicht): lädt `/api/overview`, cacht in IndexedDB und hält eine GeoJSON-Source.
-  - Layer: Tracks je Muster (durchgezogen/gestrichelt/gepunktet), POIs (Symbol-Layer mit Sprite), Heatmap, Immich-Fotos
+  - Layer: Tracks je Muster (durchgezogen/gestrichelt/gepunktet), POIs (Symbol-Layer mit Sprite), Heatmap, Immich-Fotos, Relief
   - Filter: eine kombinierte `setFilter`-Expression
-  - Python → JS nur über kleine Befehle (`setFilter`, `flyTo`, `setStyleMode`, `setTerrain`)
+  - Python → JS nur über kleine Befehle (`select`, `refresh`, `setFilterState`, `reloadPhotos`); 3D, Relief und Heatmap schaltet der Browser selbst (Einstellungen in `localStorage`)
+- **`pathifier_style.js`** (von beiden Karten importiert): baut den Style aus der Kartenkonfiguration des Users (`app/maps.py`: Online-Style-URL, lokales Protomaps-PMTiles mit `@protomaps/basemaps` oder eigener Style), registriert das `pmtiles://`-Protokoll (nur bei lokaler Karte nachgeladen), fügt das Höhenmodell als zwei `raster-dem`-Quellen hinzu (eine für Terrain, eine für Relief) und schaltet 3D (Terrain, Neigung, Drehung, Himmel) bzw. 2D (flach, genordet).
+- **Heatmap:** Punkte alle 200 m entlang der gerade gefilterten Touren (pro Tour gecacht), `heatmap`-Layer bis Zoom ~12, darüber leuchtende Linien derselben Touren. Neu berechnet nur bei Filteränderungen im Heatmap-Modus.
 - **`pathifier_detail.js`** (Dialog): Karte + ECharts in einem Modul, Hover-Sync in beide Richtungen, Zoom-Bereich im Diagramm hebt das Segment hervor. Die Detailkarte selbst läuft mit `preserveDrawingBuffer: true` und liefert beim ersten Öffnen den Screenshot (480×320, WebP) – eine zweite Instanz hätte doppelte Tile-Loads bedeutet. ECharts wird erst beim Öffnen des Dialogs nachgeladen.
 - **Datums-Slider + Histogramm:** als JS-Komponente, entprellt, wirkt direkt auf die Karte.
 - **Responsive:**
@@ -168,6 +172,13 @@ echte Tracks (deutlich glatter), echte GPU statt Software-Rendering.
 - **Detaildialog:** Thumbnail-Streifen (Lazy Loading, erst 40), Marker auf der Detailkarte (erst nach dem Kartenscreenshot gezeichnet), Viewer mit Vorschaugröße; Original nur auf Klick.
 - **Kartenlayer:** optional (Chip „Fotos“, pro Browser gemerkt), geclustert. Sichtbar ist ein Foto, wenn eine seiner Touren den aktuellen Filter passiert – gerechnet im Browser. Clusterzahlen werden als Bild gezeichnet (der Fallback-Stil hat keine Glyphen).
 - **Proxy-Sicherheit:** nur IDs aus dem eigenen Index, nur Bildtypen (JPEG/WebP/PNG/AVIF) für Thumbnails, `nosniff`, Originale immer mit `Content-Disposition: attachment`.
+
+## 6d. Karten und Höhenmodell
+
+- **Quelle pro User** (`users.map_source`): `online` (Style von `PATHIFIER_MAP_STYLE_URL`, der Browser lädt beim Anbieter) oder `local` (nur wählbar, wenn `tiles/basemap.pmtiles` existiert).
+- **Höhenmodell:** bei `local` mit `tiles/terrain.pmtiles` vom Server, sonst `PATHIFIER_DEM_URL` (Standard: AWS Terrain Tiles, terrarium, bis z15; der Browser lädt direkt). Ohne beides keine 3D-/Relief-Schalter.
+- **`/tiles/{pfad}`**: nur angemeldet, nur `.pmtiles`, `basemap.style.json`, `fonts/**.pbf`, `sprites/**.{json,png}` innerhalb des Tiles-Ordners. Range-Requests über Starlettes `FileResponse` (206-Antworten werden nie gzip-komprimiert), `Cache-Control: private, max-age=86400` plus ETag.
+- **Upload-Budget:** Die lokale Karte kostet Server-Upload (Vektorkacheln ~20–60 KB); die Online-Karte keinen. Deshalb ist online der Standard.
 
 ## 7. Auth
 

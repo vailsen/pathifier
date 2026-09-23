@@ -1,0 +1,113 @@
+"""Map sources: which basemap and elevation model (DEM) a user's maps load.
+
+- ``online`` (default): the style from ``PATHIFIER_MAP_STYLE_URL``; the browser loads tiles
+  directly from that provider, no server traffic.
+- ``local``: PMTiles extracts in ``$PATHIFIER_DATA_DIR/tiles/``, read by the browser with
+  HTTP range requests (``/tiles/...``). Never tiles fetched in bulk from OSM servers.
+
+Files in the tiles directory (all optional):
+
+    basemap.pmtiles       vector basemap in the Protomaps schema (e.g. an extract of
+                          build.protomaps.com: ``pmtiles extract ... --bbox=...``)
+    basemap.style.json    own MapLibre style instead of the generated Protomaps "light"
+                          style; sources may point to ``pmtiles:///tiles/basemap.pmtiles``
+    terrain.pmtiles       raster DEM (terrarium or mapbox encoding) for 3D and relief
+    fonts/, sprites/      glyphs and sprites for offline labels; otherwise the browser
+                          loads them from protomaps.github.io
+"""
+
+import sqlite3
+from dataclasses import dataclass
+from pathlib import Path
+
+from app.config import Settings
+
+SOURCES = {"online": "Online-Karte", "local": "Lokale Karte (PMTiles)"}
+PROTOMAPS_ASSETS = "https://protomaps.github.io/basemaps-assets"
+
+
+@dataclass(frozen=True)
+class LocalTiles:
+    basemap: bool
+    style: bool
+    terrain: bool
+    fonts: bool
+    sprites: bool
+
+
+def local_tiles(settings: Settings) -> LocalTiles:
+    d = settings.tiles_dir
+    return LocalTiles(
+        basemap=(d / "basemap.pmtiles").is_file(),
+        style=(d / "basemap.style.json").is_file(),
+        terrain=(d / "terrain.pmtiles").is_file(),
+        fonts=(d / "fonts").is_dir(),
+        sprites=(d / "sprites").is_dir(),
+    )
+
+
+def get_source(conn: sqlite3.Connection, user_id: int) -> str:
+    row = conn.execute("SELECT map_source FROM users WHERE id = ?", (user_id,)).fetchone()
+    return row[0] if row and row[0] in SOURCES else "online"
+
+
+def set_source(conn: sqlite3.Connection, user_id: int, source: str) -> None:
+    if source not in SOURCES:
+        raise ValueError(source)
+    conn.execute("UPDATE users SET map_source = ? WHERE id = ?", (source, user_id))
+
+
+def map_config(settings: Settings, source: str) -> dict:
+    """What the browser needs to build its map style (both maps use the same config)."""
+    tiles = local_tiles(settings)
+    local = source == "local" and tiles.basemap
+    if local and tiles.style:
+        basemap: dict = {"kind": "style", "url": "/tiles/basemap.style.json"}
+    elif local:
+        basemap = {
+            "kind": "protomaps",
+            "url": "/tiles/basemap.pmtiles",
+            "flavor": "light",
+            "lang": "de",
+            "glyphs": "/tiles/fonts/{fontstack}/{range}.pbf"
+            if tiles.fonts
+            else f"{PROTOMAPS_ASSETS}/fonts/{{fontstack}}/{{range}}.pbf",
+            "sprite": "/tiles/sprites/v4/light"
+            if tiles.sprites
+            else f"{PROTOMAPS_ASSETS}/sprites/v4/light",
+        }
+    else:
+        basemap = {"kind": "style", "url": settings.map_style_url}
+
+    dem: dict | None
+    if source == "local" and tiles.terrain:
+        dem = {"kind": "pmtiles", "url": "/tiles/terrain.pmtiles"}
+    elif settings.dem_url:
+        dem = {
+            "kind": "tiles",
+            "tiles": [settings.dem_url],
+            "encoding": settings.dem_encoding,
+            "maxzoom": settings.dem_maxzoom,
+        }
+    else:
+        dem = None
+    return {"source": "local" if local else "online", "basemap": basemap, "dem": dem}
+
+
+def tile_file(settings: Settings, rel: str) -> Path | None:
+    """The file below the tiles directory for a ``/tiles/...`` request, or None. Only PMTiles,
+    the style, glyphs (.pbf) and sprites (.json/.png) are served; nothing outside the dir."""
+    root = settings.tiles_dir.resolve()
+    try:
+        path = (root / rel).resolve()
+        path.relative_to(root)
+    except (ValueError, OSError):
+        return None
+    name = path.name
+    allowed = (
+        name.endswith(".pmtiles")
+        or name == "basemap.style.json"
+        or (rel.startswith("fonts/") and name.endswith(".pbf"))
+        or (rel.startswith("sprites/") and name.endswith((".json", ".png")))
+    )
+    return path if allowed and path.is_file() else None

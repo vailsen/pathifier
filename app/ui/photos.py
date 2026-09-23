@@ -93,8 +93,9 @@ def photo_strip(photos: list[Photo], immich_url: str | None) -> Callable[[int], 
         with row:
             for i, p in enumerate(photos[:limit] if limit else photos):
                 with ui.element("div").classes("pf-photo").on("click", lambda _, i=i: view(i)):
-                    ui.element("img").props(
-                        f'src="/api/immich/thumb/{p.id}" loading="lazy" alt=""'
+                    # q-img loads lazily and stays an empty tile if Immich is unreachable
+                    ui.image(f"/api/immich/thumb/{p.id}").props(
+                        "fit=cover no-spinner no-transition"
                     ).mark("detail-photo")
                     if p.kind == "video":
                         ui.icon("play_circle", size="sm").classes("pf-photo-badge")

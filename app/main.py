@@ -5,7 +5,7 @@ import sys
 
 from nicegui import app, ui
 
-from app.api import export, health, immich, items, overview
+from app.api import export, health, immich, items, overview, tiles
 from app.auth.bootstrap import bootstrap_admin
 from app.config import ConfigError, Settings, get_settings
 from app.db import get_db
@@ -52,6 +52,7 @@ def main() -> None:
     items.register(app)
     export.register(app)
     immich.register(app)
+    tiles.register(app)
     app.on_startup(lambda: startup(settings))
     app.on_shutdown(shutdown)
     ui.run(
@@ -64,6 +65,9 @@ def main() -> None:
         reload=False,
         show=False,
         show_welcome_message=False,
+        # default 3 s: a phone switching apps briefly would come back to a reloaded page
+        # (and lose its client-side filters); slow 3D rendering can stall that long too
+        reconnect_timeout=20,
     )
 
 

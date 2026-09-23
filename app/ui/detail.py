@@ -7,7 +7,6 @@ from nicegui import run, ui
 
 from app.api.items import item_file_path, load_item, thumbnail_path
 from app.auth.users import User
-from app.config import get_settings
 from app.db import get_db
 from app.ingest.types import ACTIVITY_TYPES
 from app.integrations.immich_sync import get_immich_service, photos_for_item
@@ -16,7 +15,7 @@ from app.library.access import can_write
 from app.library.organise import Forbidden
 from app.library.service import get_library_service
 from app.ui import format as fmt
-from app.ui.components.map import DetailView
+from app.ui.components.map import DetailView, user_map_config
 from app.ui.photos import photo_strip
 
 
@@ -179,7 +178,7 @@ async def open_detail(
 
             DetailView(
                 item_id=item_id,
-                style_url=get_settings().map_style_url,
+                map_config=user_map_config(user.id),
                 color=color,
                 needs_thumbnail=is_track and not thumb_exists,
                 photos=located,

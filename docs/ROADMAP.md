@@ -45,9 +45,10 @@ Jede Phase endet mit einem lauffähigen, deploybaren Stand.
 - ⚠️ Nur gegen einen Fake-Server getestet (`tests/immich_fake.py`); gegen ein echtes Immich noch zu prüfen
 
 ## Phase 5 – Karten erweitert
-- [ ] 3D-Terrain mit Überhöhungs-Slider, Hillshading
-- [ ] Lokale PMTiles (Basemap + DEM), Quelle pro User wählbar
-- [ ] Heatmap-Modus
+- [x] 3D-Terrain mit Überhöhungs-Slider (1–3×), Hillshading (Relief), auch in der Detailkarte
+- [x] Lokale PMTiles (Basemap + DEM), Quelle pro User wählbar (Konto → Karte)
+- [x] Heatmap-Modus (folgt den Kartenfiltern)
+- ⚠️ Lokale Karte nur mit synthetischen Extrakten getestet (`tests/tiles_fake.py`); echte Protomaps-Extrakte und Offline-Schriften noch zu prüfen
 
 ## Phase 6 – Dashboard
 - [ ] Jahres-/Monatsstatistik nach Typ, Kalender-Heatmap, Rekorde

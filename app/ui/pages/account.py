@@ -8,6 +8,7 @@ from app.auth.users import UserError
 from app.db import get_db
 from app.ui.immich_settings import ImmichCard
 from app.ui.layout import frame
+from app.ui.map_settings import map_card
 
 
 @ui.page("/account", title="Konto · Pathifier")
@@ -46,5 +47,6 @@ def account_page(request: Request) -> RedirectResponse | None:
                 repeat = ui.input("Neues Passwort wiederholen", password=True)
                 repeat.props("autocomplete=new-password").classes("w-full")
                 ui.button("Passwort ändern", on_click=change_password).classes("self-end")
+            map_card(user)
             ImmichCard(user)
     return None

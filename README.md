@@ -2,7 +2,7 @@
 
 > All your tracks, one map – selbstgehosteter Webdienst für GPX-Tracks, Garmin-FIT-Aktivitäten und POIs.
 
-Stand: **Phase 4 (Immich)** – Fotos zur Tour in der Galerie und als Kartenlayer; Garmin-Sync aus Phase 3, Organisation (Stile, Ausblenden, Notizen, Smart Folders, Freigaben, Export) aus Phase 2 und – Ordner-Bibliothek mit Watcher/Rescan, Parser für GPX/KML/KMZ/GeoJSON,
+Stand: **Phase 5 (Karten erweitert)** – 3D-Gelände, Relief, Heatmap und lokale PMTiles-Karten; Immich-Fotos aus Phase 4, Garmin-Sync aus Phase 3, Organisation (Stile, Ausblenden, Notizen, Smart Folders, Freigaben, Export) aus Phase 2 und – Ordner-Bibliothek mit Watcher/Rescan, Parser für GPX/KML/KMZ/GeoJSON,
 Übersichtskarte mit Live-Filtern, Baum mit Dateioperationen, Detaildialog mit verknüpften Diagrammen.
 Details: [`docs/SPEC.md`](docs/SPEC.md), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
@@ -35,6 +35,9 @@ uv run ruff check . && uv run ruff format .
 | `PATHIFIER_GARMIN_DOWNLOAD_DELAY_MS` | `1000` | Pause zwischen zwei Aktivitäts-Downloads (schont Garmins Rate-Limit) |
 | `PATHIFIER_IMMICH_URL` | – | Vorschlag für die Immich-Adresse im Konto (jeder User kann eine eigene angeben) |
 | `PATHIFIER_IMMICH_SYNC_INTERVAL` | `900` | Sekunden zwischen Abgleichen des Foto-Index (`0` = nur manuell) |
+| `PATHIFIER_DEM_URL` | AWS Terrain Tiles | Höhenmodell-Kacheln für 3D und Relief (`{z}/{x}/{y}`, lädt der Browser direkt); leer = nur lokal |
+| `PATHIFIER_DEM_ENCODING` | `terrarium` | Kodierung dieser Kacheln (`terrarium` oder `mapbox`) |
+| `PATHIFIER_DEM_MAXZOOM` | `15` | Höchste Zoomstufe dieser Kacheln |
 | `PATHIFIER_OVERVIEW_TOLERANCE_M` | `10` | Vereinfachung der Übersichtsgeometrie. Größer = kleinere Übersicht. Wirkt auf neu eingelesene Dateien. |
 
 ## Docker
@@ -73,6 +76,29 @@ verschlüsselt gespeichert und verlässt den Server nie: Vorschaubilder laufen �
 der Fotos und ordnet sie über den Zeitraum den Touren zu (±10 min). Bei geteilten Touren sieht jeder
 seine **eigenen** Fotos aus dem Zeitraum. Getestet gegen einen Fake-Server (`tests/immich_fake.py`,
 lokal startbar mit `uv run python -m tests.immich_fake --data ./data`), noch nicht gegen ein echtes Immich.
+
+## Karten: 3D, Relief, Heatmap, lokale PMTiles
+
+Rechts auf der Karte: **3D** (Gelände mit Überhöhung 1–3×, Tracks liegen auf dem Gelände; kippen mit
+rechter Maustaste bzw. zwei Fingern), **Relief** (Schummerung) und **Heatmap** (über alle gerade
+gefilterten Touren). Die Detailkarte hat 3D und Relief ebenfalls. Alles läuft im Browser; die
+Einstellungen merkt sich der Browser.
+
+Unter **Konto → Karte** wählt jeder User zwischen der Online-Karte (Standard, Kacheln direkt vom
+Anbieter) und einer **lokalen Karte**. Dafür legt der Admin PMTiles-Extrakte nach
+`$PATHIFIER_DATA_DIR/tiles/`:
+
+| Datei | Inhalt |
+|---|---|
+| `basemap.pmtiles` | Vektorkarte im Protomaps-Schema, z. B. `pmtiles extract https://build.protomaps.com/<datum>.pmtiles basemap.pmtiles --bbox=5.5,45.5,17.5,55.2` (DACH) |
+| `terrain.pmtiles` | optional: Höhenmodell (terrarium/mapbox-PNG oder -WebP) für 3D/Relief ohne Drittanbieter; die Kodierung steht in den Metadaten (`encoding`) |
+| `basemap.style.json` | optional: eigener MapLibre-Style statt des generierten Protomaps-„light“; Quellen dürfen `pmtiles:///tiles/basemap.pmtiles` verwenden |
+| `fonts/`, `sprites/` | optional: Schriften und Sprites für Beschriftungen offline (sonst von protomaps.github.io) |
+
+Der Server liefert die Dateien mit HTTP-Range-Requests aus (`/tiles/…`, nur angemeldet). Tiles werden
+nie massenhaft von OSM geladen. Ausprobieren ohne echten Extrakt:
+`uv run python -m tests.tiles_fake --out ./data/tiles --bbox 10.3,51.7,11.0,52.0` (synthetische
+Karte; mit `--aws-dem` echtes Gelände für die Box).
 
 ## Testdaten
 
