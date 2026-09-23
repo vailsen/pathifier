@@ -74,3 +74,10 @@
 @media (max-width: 599px) {
   .pf-detail-map { height: 300px; }
 }
+
+/* library tree */
+.pf-node { min-width: 0; }
+.pf-node-hidden { opacity: .45; }
+.q-tree__node-header { padding: 2px 4px; border-radius: 6px; }
+.q-tree__node--selected { background: rgba(47, 107, 79, .10); }
+.q-tree__node--selected .pf-node { color: var(--pf-accent); font-weight: 600; }

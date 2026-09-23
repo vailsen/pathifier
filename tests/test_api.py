@@ -71,7 +71,8 @@ async def test_overview_full_delta_and_etag(user: User, library: Path) -> None:
     gpx.write_text(gpx.read_text().replace("Rundweg &amp; Gipfel", "Umbenannt"))
     await scan()
     r = await user.http_client.get(
-        f"/api/overview?since={rev}", headers={"Accept-Encoding": "gzip"}
+        f"/api/overview?since={rev}&scope={data['scope']}",
+        headers={"Accept-Encoding": "gzip"},
     )
     assert r.headers["content-encoding"] == "gzip"
     delta = r.json()

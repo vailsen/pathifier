@@ -67,10 +67,11 @@ async def test_create_rename_delete_folder(user: User, library: Path) -> None:
     await user.should_not_see("name-input", retries=20)  # dialog removed after closing
 
     t = tree(user)
+    owner = users.list_users(get_db())[0].id
     t.props("selected=d:Neu")
     t.run_method("setSelected", "d:Neu")  # no-op in simulation
     for handler in t._select_handlers:
-        handler(type("E", (), {"value": "d:Neu"})())
+        handler(type("E", (), {"value": f"d:{owner}:Neu", "sender": t})())
     user.find("action-rename").click()
     user.find("name-input").clear().type("Umbenannt")
     user.find("name-ok").click()
@@ -79,7 +80,7 @@ async def test_create_rename_delete_folder(user: User, library: Path) -> None:
     assert (library / "Umbenannt").is_dir() and not (library / "Neu").exists()
 
     for handler in t._select_handlers:
-        handler(type("E", (), {"value": "d:Umbenannt"})())
+        handler(type("E", (), {"value": f"d:{owner}:Umbenannt", "sender": t})())
     user.find("action-delete").click()
     user.find("delete-ok").click()
     await user.should_see("Gelöscht.")

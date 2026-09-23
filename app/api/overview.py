@@ -1,12 +1,14 @@
-"""GET /api/overview: all items of the user as a compact payload for the map.
+"""GET /api/overview: every item the user may see, as a compact payload for the map.
 
 Tracks carry an encoded polyline (1e-5 deg) instead of GeoJSON coordinates: about a third
 of the size. The browser turns it into GeoJSON and keeps it in IndexedDB; afterwards only
-deltas (``?since=<revision>``, incl. deleted ids) travel.
+deltas travel (``?since=<revision>&scope=<token>``, incl. deleted ids). The scope token
+covers the set of shared folders: if it changed, the client gets everything again.
 """
 
 import asyncio
 import json
+import sqlite3
 from collections import OrderedDict
 
 from fastapi import FastAPI, Request
@@ -14,14 +16,17 @@ from fastapi.responses import Response
 
 from app.api.common import compress, encoded_response, require_user
 from app.db import get_db
+from app.ingest.symbols import SYMBOLS
 from app.library import repo
+from app.library.access import Share, scope_token, shares_for
+from app.library.styles import Resolver, load_styles, load_visibility
 
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 FIELDS = ["id", "kind", "type", "start", "dist", "dur", "moving", "asc", "name", "geom",
-          "lon", "lat", "icon"]  # fmt: skip
+          "lon", "lat", "icon", "color", "pattern", "hidden", "owner"]  # fmt: skip
 
 # only full payloads are cached (a few MB each); deltas are small and cheap to rebuild
-_cache: OrderedDict[tuple[int, int, int], tuple[bytes, bytes]] = OrderedDict()
+_cache: OrderedDict[tuple[int, int, str], tuple[bytes, bytes]] = OrderedDict()
 _CACHE_SIZE = 4
 
 
@@ -31,89 +36,110 @@ def _round(value: float | None, digits: int = 0) -> float | int | None:
     return round(value) if digits == 0 else round(value, digits)
 
 
-def build_payload(owner_id: int, since: int) -> tuple[int, bytes]:
-    db = get_db()
-    with db.connect() as conn:
-        rev = repo.get_revision(conn, owner_id)
-        full = since <= 0 or since > rev
-        rows = conn.execute(
-            "SELECT i.id, i.kind, t.key AS type, i.start_time, i.distance_m, i.duration_s, "
-            "i.moving_s, i.ascent_m, i.name, i.geom_overview, i.lon, i.lat, i.icon "
-            "FROM items i LEFT JOIN activity_types t ON t.id = i.type_id "
-            "WHERE i.owner_id = ? AND i.updated_rev > ? ORDER BY i.id",
-            (owner_id, 0 if full else since),
-        ).fetchall()
-        deleted = (
-            []
-            if full
-            else [
-                r[0]
-                for r in conn.execute(
-                    "SELECT item_id FROM item_tombstones WHERE owner_id = ? AND deleted_rev > ?",
-                    (owner_id, since),
-                )
-            ]
-        )
-        types = [
-            dict(r)
-            for r in conn.execute("SELECT key, name, icon, color FROM activity_types ORDER BY id")
+def visible_scope_sql(user_id: int, shares: list[Share]) -> tuple[str, list[object]]:
+    """WHERE fragment (items i JOIN files f) for everything ``user_id`` may see."""
+    parts, params = ["i.owner_id = ?"], [user_id]
+    for s in shares:
+        if s.folder == "":
+            parts.append("i.owner_id = ?")
+            params.append(s.owner_id)
+        else:
+            # substr instead of LIKE: folder names may contain % and _
+            parts.append("(i.owner_id = ? AND (f.rel_path = ? OR substr(f.rel_path, 1, ?) = ?))")
+            params += [s.owner_id, s.folder, len(s.folder) + 1, s.folder + "/"]
+    return "(" + " OR ".join(parts) + ")", params
+
+
+def build_payload(
+    conn: sqlite3.Connection, user_id: int, since: int, client_scope: str | None
+) -> tuple[int, str, bytes]:
+    rev = repo.get_revision(conn)
+    shares = shares_for(conn, user_id)
+    scope = scope_token(shares)
+    full = since <= 0 or since > rev or client_scope != scope
+    where, params = visible_scope_sql(user_id, shares)
+    rows = conn.execute(
+        "SELECT i.id, i.kind, i.file_id, f.rel_path, i.owner_id, u.username, t.key AS type, "
+        "i.start_time, i.distance_m, i.duration_s, i.moving_s, i.ascent_m, i.name, "
+        "i.geom_overview, i.lon, i.lat, i.icon "
+        "FROM items i JOIN files f ON f.id = i.file_id JOIN users u ON u.id = i.owner_id "
+        "LEFT JOIN type_overrides o ON o.item_id = i.id "
+        "LEFT JOIN activity_types t ON t.id = COALESCE(o.type_id, i.type_id) "
+        f"WHERE {where} AND i.updated_rev > ? ORDER BY i.id",
+        (*params, 0 if full else since),
+    ).fetchall()
+    deleted: list[int] = []
+    if not full:
+        owners = {user_id, *(s.owner_id for s in shares)}
+        marks = ",".join("?" for _ in owners)
+        deleted = [
+            r[0]
+            for r in conn.execute(
+                f"SELECT item_id FROM item_tombstones WHERE owner_id IN ({marks}) "
+                "AND deleted_rev > ?",
+                (*owners, since),
+            )
         ]
-    items = [
-        [
-            r["id"],
-            r["kind"],
-            r["type"],
-            _round(r["start_time"]),
-            _round(r["distance_m"]),
-            _round(r["duration_s"]),
-            _round(r["moving_s"]),
-            _round(r["ascent_m"]),
-            r["name"],
-            r["geom_overview"],
-            _round(r["lon"], 5),
-            _round(r["lat"], 5),
-            r["icon"],
-        ]
-        for r in rows
-    ]
+    resolver = Resolver(
+        load_styles(conn, {r["owner_id"] for r in rows}), load_visibility(conn, user_id)
+    )
+    types = [dict(r) for r in conn.execute(
+        "SELECT key, name, icon, color FROM activity_types ORDER BY id")]  # fmt: skip
+    items = []
+    for r in rows:
+        owner, rel, file_id = r["owner_id"], r["rel_path"], r["file_id"]
+        style = resolver.style(owner, rel, file_id, r["id"])
+        icon = (style.icon or r["icon"]) if r["kind"] == "poi" else None
+        items.append([
+            r["id"], r["kind"], r["type"], _round(r["start_time"]), _round(r["distance_m"]),
+            _round(r["duration_s"]), _round(r["moving_s"]), _round(r["ascent_m"]), r["name"],
+            r["geom_overview"], _round(r["lon"], 5), _round(r["lat"], 5), icon,
+            style.color, style.pattern, resolver.hidden(owner, rel, file_id, r["id"]),
+            None if owner == user_id else r["username"],
+        ])  # fmt: skip
     payload = {
         "v": FORMAT_VERSION,
         "rev": rev,
+        "scope": scope,
         "full": full,
         "types": types,
+        "symbols": {s.key: s.glyph for s in SYMBOLS},
         "fields": FIELDS,
         "items": items,
         "deleted": deleted,
     }
-    return rev, json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode()
+    body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode()
+    return rev, scope, body
 
 
-def _payload(owner_id: int, since: int) -> tuple[int, int, bytes, bytes]:
-    """(revision, effective since, brotli, gzip)"""
-    db = get_db()
-    with db.connect() as conn:
-        rev = repo.get_revision(conn, owner_id)
-    since = 0 if since <= 0 or since > rev else since
-    key = (owner_id, rev, since)
-    if key in _cache:
-        _cache.move_to_end(key)
-        return rev, since, *_cache[key]
-    built_rev, raw = build_payload(owner_id, since)
+def _payload(user_id: int, since: int, client_scope: str | None) -> tuple[str, bytes, bytes]:
+    """(etag, brotli, gzip)"""
+    with get_db().connect() as conn:
+        rev = repo.get_revision(conn)
+        scope = scope_token(shares_for(conn, user_id))
+        effective_since = since if 0 < since <= rev and client_scope == scope else 0
+        key = (user_id, rev, scope)
+        if effective_since == 0 and key in _cache:
+            _cache.move_to_end(key)
+            return f'"ov{FORMAT_VERSION}-{user_id}-{rev}-{scope}-0"', *_cache[key]
+        conn.execute("BEGIN")  # one snapshot for revision, items and tombstones
+        try:
+            built_rev, built_scope, raw = build_payload(conn, user_id, effective_since, scope)
+        finally:
+            conn.execute("ROLLBACK")
     br, gz = compress(raw)
-    # a scan may have committed in between; never cache a mislabeled entry
-    if since == 0 and built_rev == rev:
-        _cache[key] = (br, gz)
+    if effective_since == 0:
+        _cache[(user_id, built_rev, built_scope)] = (br, gz)
         while len(_cache) > _CACHE_SIZE:
             _cache.popitem(last=False)
-    return built_rev, since, br, gz
+    return f'"ov{FORMAT_VERSION}-{user_id}-{built_rev}-{built_scope}-{effective_since}"', br, gz
 
 
 def register(app: FastAPI) -> None:
     @app.get("/api/overview", include_in_schema=False)
-    async def overview(request: Request, since: int = 0) -> Response:
+    async def overview(request: Request, since: int = 0, scope: str | None = None) -> Response:
         user = require_user()
-        rev, since, br, gz = await asyncio.get_running_loop().run_in_executor(
-            None, _payload, user.id, since
+        etag, br, gz = await asyncio.get_running_loop().run_in_executor(
+            None, _payload, user.id, since, scope
         )
-        etag = f'"ov{FORMAT_VERSION}-{user.id}-{rev}-{since}"'
         return encoded_response(request, br=br, gz=gz, etag=etag)

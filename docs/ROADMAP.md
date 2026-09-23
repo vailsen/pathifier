@@ -21,12 +21,13 @@ Jede Phase endet mit einem lauffähigen, deploybaren Stand.
 - [ ] Drag & Drop im Baum (Verschieben geht per Dialog/Mehrfachauswahl)
 
 ## Phase 2 – Organisation
-- [ ] Stil-Kaskade: Icons, Farben, Muster mit Vererbung + Overrides
-- [ ] Ausblenden (vererbt), Augen-Toggle
-- [ ] Notizen (Markdown)
-- [ ] Smart Folders
-- [ ] Gruppen + Ordner-ACLs (r/rw)
-- [ ] Export: Datei, Ordner als ZIP
+- [x] Stil-Kaskade: Icons, Farben, Muster mit Vererbung + Overrides
+- [x] Ausblenden (vererbt), Augen-Toggle
+- [x] Notizen (Markdown)
+- [x] Smart Folders
+- [x] Gruppen + Ordner-ACLs (r/rw)
+- [x] Export: Datei, Ordner als ZIP
+- [x] Typ pro Element überschreibbar (Detaildialog)
 
 ## Phase 3 – Garmin
 - [ ] Login-Flow inkl. MFA, verschlüsselte Token-Ablage
@@ -66,6 +67,6 @@ Entschieden: **Pathifier** (*path* = Weg und Dateipfad). Stand der Prüfung:
 ## Offene Fragen
 - Garmin-Aktivitäten mit Gruppen teilbar oder grundsätzlich privat (Teilen nur über „In Library übernehmen“)?
 - Akzentfarbe: Waldgrün oder Signal-Orange? (vorläufig Waldgrün `#2F6B4F`, eine Konstante in `app/ui/theme.py`)
-- Icon-Set (z. B. Material Symbols, Maki) und Mapping-Tabelle für Locus-Icons (vorläufig Material Icons, Mapping per Stichwort in `app/ingest/types.py`)
+- ~~Icon-Set~~ Entschieden: **Garmin-Wegpunktsymbole** (`<sym>`-Namen als Schlüssel, Darstellung mit freien Material-Glyphen; Mapping in `app/ingest/symbols.py`)
 - Welche Region für lokale PMTiles (DACH / Europa)?
 - Basemap-Anbieter-Default: OpenFreeMap (ohne Key) oder MapTiler (Outdoor-Style, Key nötig)?

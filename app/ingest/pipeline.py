@@ -13,7 +13,8 @@ from app.ingest.gpx import parse_gpx
 from app.ingest.kml import parse_kml, parse_kmz
 from app.ingest.models import ParsedItem, ParsedPoi, ParsedTrack, ParseError
 from app.ingest.stats import compute_stats
-from app.ingest.types import map_activity_type, map_poi_icon
+from app.ingest.symbols import map_symbol
+from app.ingest.types import map_activity_type
 
 FORMATS = {".gpx": "gpx", ".kml": "kml", ".kmz": "kmz", ".geojson": "geojson", ".json": "geojson"}
 OVERVIEW_TOLERANCE_M = 10.0
@@ -85,7 +86,7 @@ def item_record(item: ParsedItem, tolerance_m: float = OVERVIEW_TOLERANCE_M) -> 
             name=item.name,
             description=item.description,
             type_key=None,
-            icon=map_poi_icon(item.raw_icon or item.raw_type or item.name),
+            icon=map_symbol(item.raw_icon, item.raw_type, item.name),
             start_time=item.time,
             lon=item.lon,
             lat=item.lat,

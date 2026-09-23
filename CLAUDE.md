@@ -87,6 +87,8 @@ uv run python -m tests.synth --out ./data   # synthetische Testdaten (1000/5000/
 - **NFS:** inotify greift auf NFS-Mounts nicht. Deshalb ist der Polling-Rescan Pflicht und kein bloßer Fallback.
 - **Syncthing:** `.stfolder`, `.stignore`, `.syncthing.*.tmp` ignorieren. `*.sync-conflict-*` nicht importieren, sondern in der UI als Konflikt melden.
 - **MapLibre `line-dasharray`** ist nicht zuverlässig data-driven. Deshalb gibt es einen Layer pro Linienmuster mit Filter.
+- **POI-Symbole** sind Garmin-`<sym>`-Namen (`app/ingest/symbols.py`). Garmins Grafiken sind proprietär – gezeichnet wird mit Material-Glyphen.
+- **Notizen** kommen in geteilten Ordnern von anderen Personen: nur über `ui.markdown` (sanitized) rendern, nie `ui.html`.
 - **NiceGUI-Komponenten:** Der JS-Dateiname wird zum JS-Bezeichner – keine Bindestriche (`pathifier_map.js`).
 - **MapLibre-Ausdrücke:** `zoom` nur ganz außen in `interpolate`/`step` – keine `["+", <zoom-interpolate>, n]`-Konstrukte.
 - **Scans:** `LibraryService.scan()` bündelt parallele Anfragen; wer aufruft, wartet, bis ein Scan *nach* seinem Aufruf fertig ist. Die Revision steigt nur bei echten Änderungen (sie ist das ETag der Übersicht).

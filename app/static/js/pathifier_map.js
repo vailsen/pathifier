@@ -9,6 +9,8 @@ const FALLBACK_STYLE = {
   sources: {},
   layers: [{ id: "background", type: "background", paint: { "background-color": "#EEF0E8" } }],
 };
+const PATTERNS = ["solid", "dash", "dot"];
+const DASHES = { dash: [2.2, 1.6], dot: [0.1, 1.9] };
 const MONTHS = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
 
 // ---------------------------------------------------------------- helpers
@@ -110,7 +112,7 @@ async function loadStyle(url) {
 }
 
 // POI markers: a Material Icons glyph on a white disc, drawn once per icon name
-async function poiImage(icon) {
+async function poiImage(icon, color = ACCENT) {
   const size = 56, ratio = 2;
   await document.fonts.load(`${22 * ratio}px "Material Icons"`);
   const canvas = document.createElement("canvas");
@@ -121,9 +123,9 @@ async function poiImage(icon) {
   ctx.fillStyle = "#ffffff";
   ctx.fill();
   ctx.lineWidth = 4;
-  ctx.strokeStyle = ACCENT;
+  ctx.strokeStyle = color;
   ctx.stroke();
-  ctx.fillStyle = ACCENT;
+  ctx.fillStyle = color;
   ctx.font = `${20 * ratio / 1.4}px "Material Icons"`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
@@ -149,9 +151,11 @@ export default {
       <div class="pf-panel-head">
         <div>
           <div class="pf-section-title">Filter</div>
-          <div class="text-sm pf-muted">{{ filteredCount }} von {{ total }} sichtbar</div>
+          <div class="text-sm pf-muted">{{ filteredCount }} von {{ total }} sichtbar<span v-if="hiddenCount"> · {{ hiddenCount }} ausgeblendet</span></div>
         </div>
         <q-space />
+        <q-btn v-if="filterActive" flat dense round size="sm" icon="bookmark_add" @click="saveFilter"
+               aria-label="Als Smart Folder speichern"><q-tooltip>Als Smart Folder speichern</q-tooltip></q-btn>
         <q-btn v-if="filterActive" flat dense no-caps size="sm" label="Zurücksetzen" @click="resetFilters" />
         <q-btn flat round dense icon="expand_more" @click="panelOpen = false" aria-label="Filter einklappen" />
       </div>
@@ -231,7 +235,7 @@ export default {
     cacheKey: String,
   },
 
-  emits: ["select", "open", "loaded"],
+  emits: ["select", "open", "loaded", "save-filter"],
 
   data() {
     return {
@@ -240,6 +244,7 @@ export default {
       panelOpen: window.innerWidth >= 800,
       total: 0,
       poiCount: 0,
+      hiddenCount: 0,
       filteredCount: 0,
       filteredList: [],
       types: [],
@@ -291,6 +296,8 @@ export default {
     this.items = new Map(); // id -> {id, kind, type, start, dist, dur, moving, asc, name, geom, lon, lat, icon}
     this.bboxes = new Map();
     this.rev = 0;
+    this.scope = "";
+    this.symbols = {};
     this.entries = new Map(); // id -> list entry, built once per data change
     // data (IndexedDB + delta request) loads while the map and its style initialize
     const dataPromise = this.fetchData();
@@ -332,11 +339,12 @@ export default {
       let cached;
       if (this.items.size === 0 && this.cacheKey) {
         cached = await cacheGet(this.cacheKey);
-        if (!cached || cached.v !== 1) cached = undefined;
+        if (!cached || cached.v !== 2) cached = undefined;
       }
       const since = cached ? cached.rev : this.rev;
+      const scope = cached ? cached.scope : this.scope;
       try {
-        const res = await fetch(`${this.dataUrl}?since=${since || 0}`, { credentials: "same-origin" });
+        const res = await fetch(`${this.dataUrl}?since=${since || 0}&scope=${scope || ""}`, { credentials: "same-origin" });
         if (res.status === 401) {
           window.location.href = "/login";
           return { cached };
@@ -353,13 +361,18 @@ export default {
         const { cached, data } = await (pending ?? this.fetchData());
         if (cached) {
           this.types = cached.types;
+          this.symbols = cached.symbols;
           for (const row of cached.items) this.items.set(row.id, row);
           this.rev = cached.rev;
+          this.scope = cached.scope;
         }
         if (data) this.apply(data);
         if (cached || data) this.rebuild(fitAll && !(cached && this.savedView()));
         if (data && this.cacheKey && (data.items.length || data.deleted.length || !cached)) {
-          cachePut(this.cacheKey, { v: 1, rev: this.rev, types: this.types, items: [...this.items.values()] });
+          cachePut(this.cacheKey, {
+            v: 2, rev: this.rev, scope: this.scope, types: this.types, symbols: this.symbols,
+            items: [...this.items.values()],
+          });
         }
       } finally {
         this.loading = false;
@@ -377,11 +390,51 @@ export default {
       }
       for (const id of data.deleted || []) this.items.delete(id);
       this.types = data.types;
+      this.symbols = data.symbols || {};
       this.rev = data.rev;
+      this.scope = data.scope;
     },
 
     async refresh() {
       await this.load(false);
+    },
+
+    glyph(symbol) {
+      return (symbol && this.symbols[symbol]) || "place";
+    },
+
+    // serializable filter for smart folders (absolute dates, so it stays stable)
+    filterState() {
+      const f = this.currentFilter();
+      return {
+        text: f.text || "", types: f.types, from: f.from, to: f.to,
+        distMin: f.distMin, distMax: f.distMax, durMin: f.durMin, durMax: f.durMax, pois: this.showPois,
+      };
+    },
+
+    saveFilter() {
+      this.$emit("save-filter", { filter: this.filterState() });
+    },
+
+    setFilterState(f) {
+      this.text = f.text || "";
+      this.activeTypes = f.types ? this.presentTypes.map((t) => t.key).filter((k) => f.types.includes(k))
+        : this.presentTypes.map((t) => t.key);
+      this.showPois = f.pois !== false;
+      const monthOf = (ts) => monthIndex(ts);
+      if (f.from != null && this.months.length) {
+        const lo = this.months.findIndex((m) => m >= monthOf(f.from));
+        const hiMonth = monthOf(f.to - 1);
+        let hi = this.months.length - 1;
+        while (hi > 0 && this.months[hi] > hiMonth) hi--;
+        this.dateRange = { min: Math.max(0, lo), max: Math.max(Math.max(0, lo), hi) };
+      } else {
+        this.dateRange = { min: 0, max: Math.max(0, this.months.length - 1) };
+      }
+      this.distRange = { min: f.distMin ?? 0, max: Math.min(f.distMax ?? this.distMax, this.distMax) };
+      this.durRange = { min: f.durMin ?? 0, max: Math.min(f.durMax ?? this.durMax, this.durMax) };
+      this.panelOpen = true;
+      this.scheduleFilter();
     },
 
     typeInfo(key) {
@@ -392,10 +445,14 @@ export default {
       const features = [];
       const months = new Map();
       const presentTypes = new Set();
-      let maxDist = 0, maxDur = 0, pois = 0;
+      let maxDist = 0, maxDur = 0, pois = 0, hidden = 0;
       this.bboxes.clear();
       this.entries.clear();
       for (const it of this.items.values()) {
+        if (it.hidden) {
+          hidden++;
+          continue; // hidden stays in the tree (greyed), but not on the map or in the list
+        }
         const search = (it.name || "").toLowerCase();
         this.entries.set(it.id, this.listEntry(it));
         if (it.kind === "poi") {
@@ -403,7 +460,7 @@ export default {
           features.push({
             type: "Feature", id: it.id,
             geometry: { type: "Point", coordinates: [it.lon, it.lat] },
-            properties: { id: it.id, kind: "poi", icon: it.icon || "place", search },
+            properties: { id: it.id, kind: "poi", icon: this.glyph(it.icon), color: it.color || ACCENT, search },
           });
           this.bboxes.set(it.id, [it.lon, it.lat, it.lon, it.lat]);
           continue;
@@ -422,7 +479,7 @@ export default {
           type: "Feature", id: it.id,
           geometry: { type: "LineString", coordinates: coords },
           properties: {
-            id: it.id, kind: "track", type: t.key, color: t.color,
+            id: it.id, kind: "track", type: t.key, color: it.color || t.color, pattern: it.pattern || "solid",
             start: it.start ?? -1, dist: (it.dist ?? 0) / 1000, dur: (it.dur ?? -3600) / 3600, search,
           },
         });
@@ -463,7 +520,8 @@ export default {
       this.presentTypes = this.types.filter((t) => presentTypes.has(t.key));
       const newlyPresent = this.presentTypes.map((t) => t.key).filter((k) => !oldPresent.has(k));
       this.activeTypes = [...this.activeTypes.filter((k) => presentTypes.has(k)), ...newlyPresent];
-      this.total = this.items.size;
+      this.total = this.items.size - hidden;
+      this.hiddenCount = hidden;
       this.poiCount = pois;
       this.applyFilter();
       if (fitAll && this.bboxes.size) this.fitAll();
@@ -498,7 +556,7 @@ export default {
     },
 
     applyFilter() {
-      if (!this.map?.getLayer("tracks")) return;
+      if (!this.map?.getLayer("tracks-solid")) return;
       const f = this.currentFilter();
       const track = ["all"];
       if (f.text) track.push(["in", f.text, ["get", "search"]]);
@@ -512,13 +570,16 @@ export default {
       const poi = ["all", ["==", ["get", "kind"], "poi"], this.showPois];
       if (f.text) poi.push(["in", f.text, ["get", "search"]]);
       const trackFilter = ["all", ["==", ["get", "kind"], "track"], track];
-      for (const id of ["tracks-casing", "tracks", "tracks-hover"]) this.map.setFilter(id, trackFilter);
+      for (const id of ["tracks-casing", "tracks-hover"]) this.map.setFilter(id, trackFilter);
+      for (const p of PATTERNS) {
+        this.map.setFilter(`tracks-${p}`, ["all", trackFilter, ["==", ["get", "pattern"], p]]);
+      }
       for (const id of ["pois-dot", "pois-icon"]) this.map.setFilter(id, poi);
 
       // same predicate for the list (the map evaluates its expression on the GPU side)
       const list = [];
       for (const it of this.items.values()) {
-        if (this.matches(it, f)) list.push(this.entries.get(it.id));
+        if (!it.hidden && this.matches(it, f)) list.push(this.entries.get(it.id));
       }
       list.sort((a, b) => (b.start ?? -Infinity) - (a.start ?? -Infinity));
       this.filteredList = Object.freeze(list);
@@ -542,14 +603,17 @@ export default {
     },
 
     listEntry(it) {
+      const owner = it.owner ? ` · von ${it.owner}` : "";
       if (it.kind === "poi") {
-        return { id: it.id, name: it.name, start: null, icon: it.icon || "place", color: ACCENT, caption: "POI" };
+        return { id: it.id, name: it.name, start: null, icon: this.glyph(it.icon), color: it.color || ACCENT,
+                 caption: `POI${owner}` };
       }
       const t = this.typeInfo(it.type);
       const parts = [formatDate(it.start), `${((it.dist ?? 0) / 1000).toFixed(1)} km`];
       if (it.dur != null) parts.push(formatDuration(it.dur));
       if (it.asc) parts.push(`${it.asc} hm`);
-      return { id: it.id, name: it.name, start: it.start, icon: t.icon, color: t.color, caption: parts.join(" · ") };
+      return { id: it.id, name: it.name, start: it.start, icon: t.icon, color: it.color || t.color,
+               caption: parts.join(" · ") + owner };
     },
 
     resetFilters() {
@@ -578,11 +642,15 @@ export default {
         layout: { "line-cap": "round", "line-join": "round" },
         paint: { "line-color": "#ffffff", "line-width": width(2), "line-opacity": 0.7 },
       });
-      this.map.addLayer({
-        id: "tracks", type: "line", source: "items",
-        layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": ["get", "color"], "line-width": width(), "line-opacity": 0.9 },
-      });
+      // one layer per pattern: line-dasharray is not reliably data-driven (see CLAUDE.md)
+      for (const p of PATTERNS) {
+        const paint = { "line-color": ["get", "color"], "line-width": width(), "line-opacity": 0.9 };
+        if (p !== "solid") paint["line-dasharray"] = DASHES[p];
+        this.map.addLayer({
+          id: `tracks-${p}`, type: "line", source: "items",
+          layout: { "line-cap": p === "dot" ? "round" : "butt", "line-join": "round" }, paint,
+        });
+      }
       this.map.addLayer({
         id: "tracks-hover", type: "line", source: "items",
         layout: { "line-cap": "round", "line-join": "round" },
@@ -609,25 +677,29 @@ export default {
         filter: ["==", ["get", "kind"], "poi"],
         paint: {
           "circle-radius": ["interpolate", ["linear"], ["zoom"], 5, 1.5, 9, 3, 11, 4.5],
-          "circle-color": "#ffffff", "circle-stroke-color": ACCENT,
+          "circle-color": "#ffffff", "circle-stroke-color": ["get", "color"],
           "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 5, 1, 11, 2],
         },
       });
       this.map.addLayer({
         id: "pois-icon", type: "symbol", source: "items", minzoom: 11,
         filter: ["==", ["get", "kind"], "poi"],
-        layout: { "icon-image": ["concat", "poi-", ["get", "icon"]], "icon-allow-overlap": true, "icon-size": 0.9 },
+        layout: {
+          "icon-image": ["concat", "poi-", ["get", "icon"], "-", ["get", "color"]],
+          "icon-allow-overlap": true, "icon-size": 0.9,
+        },
       });
     },
 
     async addPoiImage(id) {
       if (!id.startsWith("poi-") || this.map.hasImage(id)) return;
-      const { image, pixelRatio } = await poiImage(id.slice(4));
+      const [glyph, color] = id.slice(4).split("-");
+      const { image, pixelRatio } = await poiImage(glyph, color);
       if (!this.map.hasImage(id)) this.map.addImage(id, image, { pixelRatio });
     },
 
     bindEvents() {
-      const layers = ["tracks", "pois-dot", "pois-icon"];
+      const layers = [...PATTERNS.map((p) => `tracks-${p}`), "pois-dot", "pois-icon"];
       let hovered = null;
       const featureAt = (point) => {
         const r = 6;

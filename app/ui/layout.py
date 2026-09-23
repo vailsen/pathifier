@@ -14,7 +14,6 @@ from app.ui.theme import apply_colors
 
 _LATER_SECTIONS = [
     ("watch", "Garmin", "Garmin-Sync folgt in Phase 3."),
-    ("filter_alt", "Smart Folders", "Gespeicherte Filter folgen in Phase 2."),
 ]
 
 

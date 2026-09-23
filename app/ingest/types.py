@@ -1,6 +1,6 @@
-"""Activity types and POI icons: raw values from GPX/KML/Locus/Garmin -> Pathifier keys.
+"""Activity types: raw values from GPX/KML/Locus/Garmin -> Pathifier keys.
 
-Icons are Material Symbols names (the icon set is still an open question in ROADMAP.md).
+Type icons are Material Icons names; POI icons are Garmin symbols (see ``symbols.py``).
 """
 
 from dataclasses import dataclass
@@ -83,33 +83,3 @@ def map_activity_type(raw: str | None) -> str:
     if not raw:
         return "other"
     return _TYPE_LOOKUP.get(_norm(raw), "other")
-
-
-# first keyword found in sym / Locus icon path / Garmin symbol name wins
-_POI_ICONS = [
-    (("hut", "huette", "hütte", "lodging", "hotel", "shelter", "alpine"), "cabin"),
-    (("parking", "parkplatz"), "local_parking"),
-    (("summit", "peak", "gipfel", "mountain"), "landscape"),
-    (("water", "drinking", "brunnen", "spring", "quelle"), "water_drop"),
-    (("view", "scenic", "aussicht"), "visibility"),
-    (("camp", "zelt", "tent"), "holiday_village"),
-    (("restaurant", "food", "gasthof", "cafe", "bar", "pub", "beer", "biergarten"), "restaurant"),
-    (("bus", "tram"), "directions_bus"),
-    (("train", "rail", "bahn", "station"), "train"),
-    (("church", "chapel", "kirche", "kapelle"), "church"),
-    (("info", "information"), "info"),
-    (("bike", "bicycle", "rad"), "pedal_bike"),
-    (("photo", "camera", "foto"), "photo_camera"),
-    (("danger", "warning", "achtung"), "warning"),
-]
-DEFAULT_POI_ICON = "place"
-
-
-def map_poi_icon(raw: str | None) -> str:
-    if not raw:
-        return DEFAULT_POI_ICON
-    value = raw.lower()
-    for keywords, icon in _POI_ICONS:
-        if any(k in value for k in keywords):
-            return icon
-    return DEFAULT_POI_ICON

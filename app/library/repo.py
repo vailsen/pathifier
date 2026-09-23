@@ -1,4 +1,4 @@
-"""Index queries for files, items and folders. Every mutation bumps the owner's revision
+"""Index queries for files, items and folders. Every mutation bumps the (global) revision
 *first*, so tombstones written by the delete trigger carry the new revision."""
 
 import sqlite3
@@ -26,19 +26,15 @@ class FileRow:
     error: str | None
 
 
-def bump_revision(conn: sqlite3.Connection, owner_id: int) -> int:
+def bump_revision(conn: sqlite3.Connection, owner_id: int | None = None) -> int:
+    """Next global revision. ``owner_id`` is kept for readability at call sites."""
     return conn.execute(
-        "INSERT INTO library_state (owner_id, revision) VALUES (?, 1) "
-        "ON CONFLICT (owner_id) DO UPDATE SET revision = revision + 1 RETURNING revision",
-        (owner_id,),
+        "UPDATE revision SET value = value + 1 WHERE id = 1 RETURNING value"
     ).fetchone()[0]
 
 
-def get_revision(conn: sqlite3.Connection, owner_id: int) -> int:
-    row = conn.execute(
-        "SELECT revision FROM library_state WHERE owner_id = ?", (owner_id,)
-    ).fetchone()
-    return row[0] if row else 0
+def get_revision(conn: sqlite3.Connection, owner_id: int | None = None) -> int:
+    return conn.execute("SELECT value FROM revision WHERE id = 1").fetchone()[0]
 
 
 def type_ids(conn: sqlite3.Connection) -> dict[str, int]:
@@ -150,13 +146,23 @@ def set_folders(conn: sqlite3.Connection, owner_id: int, folders: set[str]) -> b
     return True
 
 
-def get_item(conn: sqlite3.Connection, owner_id: int, item_id: int) -> sqlite3.Row | None:
-    """Item with its file and type; None if it does not exist or belongs to someone else."""
+def get_item(conn: sqlite3.Connection, item_id: int) -> sqlite3.Row | None:
+    """Item with file, owner and effective type. Callers check access (``access.permission``)."""
     return conn.execute(
         "SELECT i.*, f.rel_path, f.source, f.sha256, f.format, f.status AS file_status, "
-        "t.key AS type_key, t.name AS type_name, t.color AS type_color, t.icon AS type_icon "
-        "FROM items i JOIN files f ON f.id = i.file_id "
-        "LEFT JOIN activity_types t ON t.id = i.type_id "
-        "WHERE i.id = ? AND i.owner_id = ?",
-        (item_id, owner_id),
+        "u.username AS owner_name, t.key AS type_key, t.name AS type_name, "
+        "t.color AS type_color, t.icon AS type_icon, o.type_id AS type_override "
+        "FROM items i JOIN files f ON f.id = i.file_id JOIN users u ON u.id = i.owner_id "
+        "LEFT JOIN type_overrides o ON o.item_id = i.id "
+        "LEFT JOIN activity_types t ON t.id = COALESCE(o.type_id, i.type_id) "
+        "WHERE i.id = ?",
+        (item_id,),
+    ).fetchone()
+
+
+def get_file(conn: sqlite3.Connection, file_id: int) -> sqlite3.Row | None:
+    return conn.execute(
+        "SELECT f.*, u.username AS owner_name FROM files f JOIN users u ON u.id = f.owner_id "
+        "WHERE f.id = ?",
+        (file_id,),
     ).fetchone()

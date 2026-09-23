@@ -8,7 +8,8 @@ JS_DIR = Path(__file__).resolve().parents[2] / "static" / "js"
 class OverviewMap(ui.element, component=JS_DIR / "pathifier_map.js"):
     """MapLibre overview incl. filters and result list (all client-side).
 
-    Events: ``select`` ({id}), ``open`` ({id}), ``loaded`` ({total}).
+    Events: ``select`` ({id}), ``open`` ({id}), ``loaded`` ({total}),
+    ``save-filter`` ({filter}) when the user wants to keep the current filter as smart folder.
     """
 
     def __init__(self, *, style_url: str, cache_key: str) -> None:
@@ -21,6 +22,10 @@ class OverviewMap(ui.element, component=JS_DIR / "pathifier_map.js"):
 
     def refresh(self) -> None:
         self.run_method("refresh")
+
+    def apply_filter(self, filter_: dict) -> None:
+        """Apply a saved filter (smart folder); the map does the rest client-side."""
+        self.run_method("setFilterState", filter_)
 
 
 class DetailView(ui.element, component=JS_DIR / "pathifier_detail.js"):

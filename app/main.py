@@ -5,7 +5,7 @@ import sys
 
 from nicegui import app, ui
 
-from app.api import health, items, overview
+from app.api import export, health, items, overview
 from app.auth.bootstrap import bootstrap_admin
 from app.config import ConfigError, Settings, get_settings
 from app.db import get_db
@@ -42,6 +42,7 @@ def main() -> None:
     health.register(app)
     overview.register(app)
     items.register(app)
+    export.register(app)
     app.on_startup(lambda: startup(settings))
     app.on_shutdown(shutdown)
     ui.run(

@@ -9,7 +9,8 @@ from app.ingest.gpx import parse_gpx
 from app.ingest.models import ParsedPoi, ParsedTrack, ParseError
 from app.ingest.pipeline import analyze_file, item_streams
 from app.ingest.stats import ascent_descent
-from app.ingest.types import map_activity_type, map_poi_icon
+from app.ingest.symbols import SYMBOLS, glyph, map_symbol
+from app.ingest.types import map_activity_type
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -40,8 +41,8 @@ def test_gpx_stats() -> None:
     assert (track.ascent_m, track.descent_m) == (48, 8)
     assert track.hr_avg == pytest.approx(120)
     assert track.type_key == "hiking"
-    assert analysis.items[0].icon == "local_parking"
-    assert analysis.items[1].icon == "landscape"
+    assert analysis.items[0].icon == "Parking Area"
+    assert analysis.items[1].icon == "Summit"
     route = analysis.items[3]
     assert route.start_time is None and route.moving_s is None and route.type_key == "other"
 
@@ -50,7 +51,7 @@ def test_kml_and_kmz(tmp_path: Path) -> None:
     analysis = analyze_file(str(FIXTURES / "tour.kml"))
     kinds = [(i.kind, i.name) for i in analysis.items]
     assert kinds == [("track", "Linie"), ("poi", "Hütte"), ("track", "Aufzeichnung")]
-    assert analysis.items[1].icon == "cabin"
+    assert analysis.items[1].icon == "Lodging"
     assert analysis.items[2].duration_s == 30
     kmz = tmp_path / "tour.kmz"
     with zipfile.ZipFile(kmz, "w") as zf:
@@ -62,7 +63,7 @@ def test_geojson() -> None:
     track, poi = analyze_file(str(FIXTURES / "ride.geojson")).items
     assert track.name == "Feierabendrunde" and track.type_key == "cycling"
     assert track.duration_s == 120
-    assert poi.kind == "poi" and poi.name == "Biergarten" and poi.icon == "restaurant"
+    assert poi.kind == "poi" and poi.name == "Biergarten" and poi.icon == "Restaurant"
 
 
 def test_broken_file() -> None:
@@ -124,9 +125,26 @@ def test_activity_type_mapping(raw: str | None, key: str) -> None:
     assert map_activity_type(raw) == key
 
 
-def test_poi_icon_default() -> None:
-    assert map_poi_icon("Flag, Blue") == "place"
-    assert map_poi_icon(None) == "place"
+@pytest.mark.parametrize(
+    ("raw", "symbol"),
+    [
+        (("Parking Area",), "Parking Area"),  # Garmin name, exact
+        (("drinking water",), "Drinking Water"),  # case-insensitive
+        (("file:Locus.zip:summit.png",), "Summit"),  # Locus icon path
+        (("#hut",), "Lodging"),  # KML style id
+        ((None, None, "Biergarten am See"), "Restaurant"),  # name as last resort
+        (("Flag, Red",), "Flag, Blue"),
+        ((None,), "Waypoint"),
+        (("xyz",), "Waypoint"),
+    ],
+)
+def test_garmin_symbol_mapping(raw: tuple, symbol: str) -> None:
+    assert map_symbol(*raw) == symbol
+
+
+def test_symbols_have_glyphs() -> None:
+    assert len({s.key for s in SYMBOLS}) == len(SYMBOLS)
+    assert glyph("Summit") == "landscape" and glyph(None) == "place" and glyph("??") == "place"
 
 
 def test_item_streams() -> None:

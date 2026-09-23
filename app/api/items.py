@@ -16,6 +16,7 @@ from app.db import get_db
 from app.ingest.models import ParseError
 from app.ingest.pipeline import item_streams
 from app.library import repo
+from app.library.access import Perm, can_write, permission_for
 from app.library.service import get_library_service
 
 STREAMS_VERSION = 1
@@ -23,18 +24,28 @@ MAX_THUMBNAIL_BYTES = 512 * 1024
 _IMAGE_MAGIC = {b"RIFF": "image/webp", b"\x89PNG": "image/png", b"\xff\xd8\xff": "image/jpeg"}
 
 
-def item_file_path(user: User, item: sqlite3.Row) -> Path:
-    settings = get_settings()
-    base = settings.users_dir / user.username / item["source"]
-    return base / item["rel_path"]
+def item_file_path(item: sqlite3.Row) -> Path:
+    """Absolute path of the item's file (below its *owner's* data directory)."""
+    return get_settings().users_dir / item["owner_name"] / item["source"] / item["rel_path"]
 
 
-def _load_item(user: User, item_id: int) -> sqlite3.Row:
+def load_item(user: User, item_id: int) -> tuple[sqlite3.Row, Perm] | None:
+    """The item and the user's permission on it; None if it is invisible to the user."""
     with get_db().connect() as conn:
-        item = repo.get_item(conn, user.id, item_id)
-    if item is None:
+        item = repo.get_item(conn, item_id)
+        if item is None:
+            return None
+        perm = permission_for(conn, user.id, item["owner_id"], item["rel_path"])
+    return (item, perm) if perm else None
+
+
+def _load_item(user: User, item_id: int, *, write: bool = False) -> sqlite3.Row:
+    found = load_item(user, item_id)
+    if found is None:
         raise HTTPException(status_code=404, detail="Nicht gefunden")
-    return item
+    if write and not can_write(found[1]):
+        raise HTTPException(status_code=403, detail="Nur lesender Zugriff")
+    return found[0]
 
 
 def thumbnail_key(item: sqlite3.Row) -> str:
@@ -63,7 +74,7 @@ def register(app: FastAPI) -> None:
         etag = f'"it{STREAMS_VERSION}-{item["sha256"]}-{item["idx_in_file"]}"'
         if not_modified(request, etag):
             return Response(status_code=304, headers={"ETag": etag})
-        path = item_file_path(user, item)
+        path = item_file_path(item)
         loop = asyncio.get_running_loop()
         try:
             streams = await loop.run_in_executor(
@@ -92,7 +103,7 @@ def register(app: FastAPI) -> None:
     @app.post("/api/items/{item_id}/thumbnail", include_in_schema=False)
     async def put_thumbnail(request: Request, item_id: int) -> Response:
         user = require_user()
-        item = _load_item(user, item_id)
+        item = _load_item(user, item_id)  # read access suffices: the screenshot is derived data
         data = await request.body()
         if len(data) > MAX_THUMBNAIL_BYTES:
             raise HTTPException(status_code=413, detail="Bild zu groß")

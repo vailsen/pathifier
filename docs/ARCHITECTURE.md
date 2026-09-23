@@ -54,9 +54,11 @@ items(id, file_id, idx_in_file, kind, name, description,  -- kind: 'track' | 'po
 activity_types(id, name, icon, color)
 type_mapping(source, raw_value, type_id)                  -- FIT sport/sub_sport, GPX <type>, Locus
 
-styles(owner_id, target_kind, target_ref, icon, color, pattern, hidden)
+styles(owner_id, target_kind, target_ref, icon, color, pattern)   -- icon = Garmin-Symbol
+visibility(user_id, owner_id, target_kind, target_ref, hidden)     -- pro Betrachter
+type_overrides(item_id, type_id)
                                                           -- target_kind: 'folder' | 'file' | 'item'
-notes(owner_id, target_kind, target_ref, markdown, updated_at)
+notes(item_id, markdown, updated_by, updated_at)
 smart_folders(id, owner_id, name, icon, filter_json, sort_order)
 series(id, owner_id, name, hidden)
 series_members(series_id, item_id)
@@ -78,7 +80,13 @@ Thumbnails brauchen keine Tabelle: Der Dateiname enthält einen Hash der Übersi
 
 ⚠️ Ordnerstile und ACLs hängen am Ordnerpfad. Benennt jemand einen Ordner **außerhalb** der App um (z. B. am Handy mit Sync), gehen sie verloren. Umbenennungen in der WebUI aktualisieren die Pfade in der DB mit. Das ist die bewusst akzeptierte Konsequenz von „keine Sidecars“.
 
-**Effektiver Stil:** wird beim Indexieren aus der Kaskade Ordner → Unterordner → Datei → Item vorberechnet und bei Stiländerung für den betroffenen Teilbaum neu berechnet.
+**Effektiver Stil:** Kaskade Ordner → Unterordner → Datei → Item (`app/library/styles.py`). Umgesetzt *ohne* Vorberechnung: Die Übersicht wird ohnehin nur einmal pro Revision gebaut, der Baum nur für offene Seiten – die Auflösung mit Ordner-Memoisierung kostet für 7000 Items Millisekunden und kann nie veralten. Eine Stiländerung markiert die betroffenen Items (`updated_rev`), damit Deltas sie mitliefern.
+
+**Ausblenden** ist pro *Betrachter* (`visibility(user_id, owner_id, …)`), nicht pro Besitzer: Wer in einem geteilten Ordner etwas ausblendet, blendet es nur für sich aus. Die spezifischste Angabe gewinnt (Item > Datei > tiefster Ordner); `hidden = 0` blendet innerhalb eines ausgeblendeten Ordners wieder ein.
+
+**Freigaben:** `folder_acl` gibt Ordner (inkl. Unterordner) an Gruppen mit `r` oder `rw`. Stile, Notizen und Typen gehören zum Element und sind für alle Betrachter gleich; ändern darf sie, wer `rw` hat. Umbenennen/Verschieben von Ordnern in der WebUI zieht Stile, Sichtbarkeit und Freigaben mit (`relocate_folder_refs`).
+
+**Revision:** eine globale Revision (Tabelle `revision`), weil die Karte eines Betrachters Items mehrerer Besitzer mischt. Die Übersicht trägt zusätzlich ein `scope`-Token (Hash der sichtbaren Freigaben): Ändert es sich, lädt der Client komplett neu – so verschwinden auch Items entzogener Freigaben, für die es keine Tombstones gibt.
 
 ## 4. Import-Pipeline
 
@@ -104,7 +112,8 @@ Thumbnails brauchen keine Tabelle: Der Dateiname enthält einen Hash der Übersi
 | GET | `/api/items/{id}/photos` | Immich-Assets im Tourzeitraum (Metadaten) |
 | GET | `/api/immich/thumb/{asset}` | Proxy auf Immich-Thumbnail. Der Token bleibt serverseitig |
 | GET | `/api/stats` | Aggregationen für Dashboard und Histogramm |
-| GET | `/api/export/...` | Datei- bzw. ZIP-Export |
+| GET | `/api/export/file/{file_id}` | Datei, wie sie auf der Platte liegt |
+| GET | `/api/export/folder?owner=&path=` | Ordner als ZIP mit Struktur |
 | GET | `/tiles/{name}.pmtiles` | Lokale Extrakte, HTTP-Range-Requests |
 
 Die Zugriffsprüfung (Owner/ACL) erfolgt in **jeder** Route serverseitig.

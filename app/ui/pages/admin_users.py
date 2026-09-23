@@ -4,6 +4,7 @@ from nicegui import run, ui
 from starlette.requests import Request
 from starlette.responses import RedirectResponse
 
+from app.auth import groups as groups_repo
 from app.auth import session
 from app.auth import users as users_repo
 from app.auth.users import User, UserError
@@ -181,4 +182,63 @@ def admin_users_page(request: Request) -> RedirectResponse | None:
                     _user_row(target, me, user_list.refresh)
 
             user_list()
+
+            with ui.row().classes("w-full items-center mt-6"):
+                ui.label("Gruppen").classes("text-2xl font-semibold")
+                ui.space()
+                new_group = ui.input(placeholder="Neue Gruppe").classes("w-48").mark("group-name")
+
+                def add_group() -> None:
+                    if not _still_admin():
+                        return
+                    try:
+                        groups_repo.create_group(get_db(), new_group.value or "")
+                    except UserError as e:
+                        ui.notify(str(e), type="negative")
+                        return
+                    new_group.value = ""
+                    group_list.refresh()
+
+                ui.button(icon="group_add", on_click=add_group).props("round").mark("group-add")
+            ui.label(
+                "Ordner werden an Gruppen freigegeben (in der Bibliothek über „Freigeben“)."
+            ).classes("text-sm pf-muted -mt-2")
+
+            @ui.refreshable
+            def group_list() -> None:
+                db = get_db()
+                all_users = {u.id: u.username for u in users_repo.list_users(db)}
+                groups = groups_repo.list_groups(db)
+                if not groups:
+                    ui.label("Noch keine Gruppen.").classes("text-sm pf-muted")
+                for g in groups:
+                    with ui.card().classes("w-full px-4 py-3").props("flat bordered"):
+                        with ui.row().classes("w-full items-center no-wrap gap-3"):
+                            ui.icon("group", size="sm").classes("pf-muted")
+                            ui.label(g.name).classes("font-medium")
+                            members = ui.select(
+                                all_users, value=sorted(g.member_ids), multiple=True,
+                                label="Mitglieder",
+                                on_change=lambda e, gid=g.id: _set_members(gid, e.value),
+                            ).props("use-chips dense").classes("flex-1 min-w-0")  # fmt: skip
+                            members.mark(f"members-{g.name}")
+                            ui.button(
+                                icon="delete",
+                                on_click=lambda gid=g.id, name=g.name: _confirm(
+                                    f"Gruppe „{name}“ löschen? Freigaben an sie entfallen.",
+                                    "Löschen",
+                                    lambda: _delete_group(gid),
+                                ),
+                            ).props("flat round dense color=negative")
+
+            def _set_members(group_id: int, user_ids: list[int]) -> None:
+                if _still_admin():
+                    groups_repo.set_members(get_db(), group_id, set(user_ids or []))
+
+            def _delete_group(group_id: int) -> None:
+                if _still_admin():
+                    groups_repo.delete_group(get_db(), group_id)
+                    group_list.refresh()
+
+            group_list()
     return None
