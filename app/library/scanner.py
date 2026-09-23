@@ -10,6 +10,7 @@ Hashing runs in threads, parsing in a process pool; the event loop only does boo
 import asyncio
 import logging
 import os
+import sqlite3
 from collections.abc import Awaitable, Callable
 from concurrent.futures import Executor
 from dataclasses import dataclass, field
@@ -17,7 +18,13 @@ from pathlib import Path
 
 from app.db import Database
 from app.ingest.models import ParseError
-from app.ingest.pipeline import FileAnalysis, analyze_file, file_format, sha256_file
+from app.ingest.pipeline import (
+    FileAnalysis,
+    ItemRecord,
+    analyze_file,
+    file_format,
+    sha256_file,
+)
 from app.library import repo
 from app.library.paths import is_conflict, is_ignored
 
@@ -90,6 +97,12 @@ def walk_library(root: Path) -> DiskState:
 
 
 ProgressCallback = Callable[[int, int], Awaitable[None] | None]
+Enricher = Callable[[sqlite3.Connection, str, list[ItemRecord]], None]
+
+
+def _activity_id(rel_path: str) -> int | None:
+    stem = Path(rel_path).stem
+    return int(stem) if stem.isdigit() else None
 
 
 async def scan_library(
@@ -100,11 +113,15 @@ async def scan_library(
     *,
     tolerance_m: float,
     on_progress: ProgressCallback | None = None,
+    source: str = "library",
+    enrich: Enricher | None = None,
 ) -> ScanResult:
+    """Scan ``root`` as the owner's ``source`` ('library' or 'garmin'). ``enrich`` may adjust
+    the parsed items of a file before they are stored (e.g. Garmin titles)."""
     loop = asyncio.get_running_loop()
     disk = await loop.run_in_executor(None, walk_library, root)
     with db.connect() as conn:
-        known = repo.library_files(conn, owner_id)
+        known = repo.library_files(conn, owner_id, source)
 
     result = ScanResult()
     to_hash: list[DiskFile] = []
@@ -175,7 +192,7 @@ async def scan_library(
             if row is None:
                 repo.insert_file(
                     conn, owner_id, f.rel_path, sha256=None, size=f.size, mtime_ns=f.mtime_ns,
-                    status="conflict", fmt=file_format(f.rel_path),
+                    status="conflict", fmt=file_format(f.rel_path), source=source,
                 )  # fmt: skip
             else:
                 repo.clear_items(conn, row.id)
@@ -186,12 +203,14 @@ async def scan_library(
             if file_id is None:
                 file_id = repo.insert_file(
                     conn, owner_id, f.rel_path, sha256=sha, size=f.size, mtime_ns=f.mtime_ns,
-                    status="pending", fmt=file_format(f.rel_path),
+                    status="pending", fmt=file_format(f.rel_path), source=source,
+                    garmin_activity_id=_activity_id(f.rel_path) if source == "garmin" else None,
                 )  # fmt: skip
             else:
                 repo.update_file(conn, file_id, status="pending")
             ids.append(file_id)
-        result.folders_changed = repo.set_folders(conn, owner_id, disk.folders)
+        if source == "library":
+            result.folders_changed = repo.set_folders(conn, owner_id, disk.folders)
         types = repo.type_ids(conn)
     result.revision = rev
 
@@ -219,6 +238,8 @@ async def scan_library(
                         conn, file_id, status="ok", error=None, format=outcome.format,
                         sha256=sha, size=f.size, mtime_ns=f.mtime_ns,
                     )  # fmt: skip
+                    if enrich is not None:
+                        enrich(conn, f.rel_path, outcome.items)
                     repo.replace_items(conn, owner_id, file_id, outcome.items, rev, types)
                 else:
                     result.errors += 1

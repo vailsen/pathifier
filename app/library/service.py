@@ -14,7 +14,10 @@ from watchfiles import Change, awatch
 from app.auth.users import get_user, list_users
 from app.config import Settings, get_settings
 from app.db import Database, get_db
+from app.library import repo
+from app.library.garmin_index import garmin_enricher
 from app.library.paths import is_ignored, library_root
+from app.library.postprocess import postprocess
 from app.library.scanner import ScanResult, scan_library
 
 log = logging.getLogger(__name__)
@@ -88,19 +91,43 @@ class LibraryService:
                 tolerance_m=self.settings.overview_tolerance_m,
                 on_progress=on_progress,
             )
+            garmin_root = self.settings.users_dir / user.username / "garmin"
+            garmin = ScanResult()
+            if garmin_root.is_dir():  # only the Garmin sync creates it
+                with self.db.connect() as conn:
+                    enrich = garmin_enricher(conn, owner_id)
+                garmin = await scan_library(
+                    self.db,
+                    owner_id,
+                    garmin_root,
+                    self.pool,
+                    tolerance_m=self.settings.overview_tolerance_m,
+                    on_progress=on_progress,
+                    source="garmin",
+                    enrich=enrich,
+                )
+            derived = 0
+            if result.touched or garmin.touched:
+                derived = await asyncio.get_running_loop().run_in_executor(
+                    self.pool, postprocess, str(self.db.path), owner_id, garmin.touched
+                )
         except Exception:
             log.exception("Scan für %s fehlgeschlagen", user.username)
             return None
         finally:
             status.running = False
             self.progress.emit(owner_id, status)
-        if result.touched:
-            log.info(
-                "Scan %s: +%d ~%d →%d -%d, %d Fehler, %d Konflikte",
-                user.username, result.added, result.changed, result.moved, result.removed,
-                result.errors, result.conflicts,
-            )  # fmt: skip
-            self.changed.emit(owner_id, result.revision)
+        for source, r in (("Bibliothek", result), ("Garmin", garmin)):
+            if r.touched:
+                log.info(
+                    "Scan %s/%s: +%d ~%d →%d -%d, %d Fehler, %d Konflikte",
+                    user.username, source, r.added, r.changed, r.moved, r.removed, r.errors,
+                    r.conflicts,
+                )  # fmt: skip
+        if result.touched or garmin.touched or derived:
+            with self.db.connect() as conn:
+                rev = repo.get_revision(conn)
+            self.changed.emit(owner_id, rev)
         return result
 
     def request_scan(self, owner_id: int) -> None:

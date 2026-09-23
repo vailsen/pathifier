@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
+from app.ingest.fit import parse_fit
 from app.ingest.geojson import parse_geojson
 from app.ingest.geometry import encode_polyline, simplify, step_distances
 from app.ingest.gpx import parse_gpx
@@ -16,7 +17,10 @@ from app.ingest.stats import compute_stats
 from app.ingest.symbols import map_symbol
 from app.ingest.types import map_activity_type
 
-FORMATS = {".gpx": "gpx", ".kml": "kml", ".kmz": "kmz", ".geojson": "geojson", ".json": "geojson"}
+FORMATS = {
+    ".gpx": "gpx", ".kml": "kml", ".kmz": "kmz", ".geojson": "geojson", ".json": "geojson",
+    ".fit": "fit",
+}  # fmt: skip
 OVERVIEW_TOLERANCE_M = 10.0
 
 
@@ -34,6 +38,8 @@ def parse_path(path: Path) -> list[ParsedItem]:
         return parse_kmz(path)
     if fmt == "geojson":
         return parse_geojson(path)
+    if fmt == "fit":
+        return parse_fit(path)
     raise ParseError(f"Nicht unterstütztes Format: {path.suffix}")
 
 
@@ -101,7 +107,7 @@ def item_record(item: ParsedItem, tolerance_m: float = OVERVIEW_TOLERANCE_M) -> 
     assert isinstance(item, ParsedTrack)
     stats = compute_stats(item)
     s_lat, s_lon = simplify(item.lat, item.lon, tolerance_m)
-    return ItemRecord(
+    record = ItemRecord(
         kind="track",
         name=item.name,
         description=item.description,
@@ -128,6 +134,11 @@ def item_record(item: ParsedItem, tolerance_m: float = OVERVIEW_TOLERANCE_M) -> 
         geom_overview=encode_polyline(s_lat, s_lon),
         n_points=len(item),
     )
+    for key, value in item.overrides.items():
+        setattr(record, key, value)
+    if "start_time" in item.overrides and record.duration_s is not None:
+        record.end_time = record.start_time + record.duration_s
+    return record
 
 
 @dataclass

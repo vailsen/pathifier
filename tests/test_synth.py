@@ -5,7 +5,7 @@ from pathlib import Path
 import fitdecode
 import pytest
 
-from tests.synth.fitwriter import crc16
+from app.ingest.fitwrite import crc16
 from tests.synth.generator import Config, Summary, generate
 
 GPX = "{http://www.topografix.com/GPX/1/1}"

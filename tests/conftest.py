@@ -23,12 +23,17 @@ def pathifier_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[P
     monkeypatch.setenv("PATHIFIER_WATCH", "false")
     monkeypatch.setenv("PATHIFIER_RESCAN_INTERVAL", "0")
     monkeypatch.setenv("PATHIFIER_WORKERS", "1")
+    monkeypatch.setenv("PATHIFIER_GARMIN_SYNC_INTERVAL", "0")
+    monkeypatch.setenv("PATHIFIER_GARMIN_DOWNLOAD_DELAY_MS", "0")
     _clear_caches()
     yield data_dir
     _clear_caches()
 
 
 def _clear_caches() -> None:
+    from app.auth.secrets import _fernet
+
+    _fernet.cache_clear()
     get_settings.cache_clear()
     get_db.cache_clear()
     if get_library_service.cache_info().currsize:

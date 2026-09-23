@@ -29,9 +29,28 @@ ACTIVITY_TYPES = [
 TYPE_KEYS = {t.key for t in ACTIVITY_TYPES}
 
 _TYPE_ALIASES = {
-    "hiking": ["hike", "wandern", "wanderung", "mountaineering", "bergsteigen", "trekking"],
+    "hiking": [
+        "hike",
+        "wandern",
+        "wanderung",
+        "mountaineering",
+        "bergsteigen",
+        "trekking",
+        "snowshoeing",
+        "snow_shoe_ws",
+        "rock_climbing",
+    ],
     "walking": ["walk", "spazieren", "spaziergang", "gehen", "nordic_walking"],
-    "running": ["run", "laufen", "joggen", "jogging", "street_running", "track_running"],
+    "running": [
+        "run",
+        "laufen",
+        "joggen",
+        "jogging",
+        "street_running",
+        "track_running",
+        "ultra_run",
+        "virtual_run",
+    ],
     "trail_running": ["trailrunning", "trail_run", "traillauf"],
     "cycling": [
         "bike",
@@ -49,7 +68,15 @@ _TYPE_ALIASES = {
         "commuting",
         "commute",
     ],
-    "mtb": ["mountain_biking", "mountainbike", "mountain_bike", "mtb_ride", "downhill_biking"],
+    "mtb": [
+        "mountain_biking",
+        "mountainbike",
+        "mountain_bike",
+        "mtb_ride",
+        "downhill_biking",
+        "e_bike_mountain",
+        "enduro_mtb",
+    ],
     "ski": [
         "skiing",
         "alpine_skiing",

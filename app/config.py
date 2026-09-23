@@ -30,6 +30,8 @@ class Settings:
     map_style_url: str = DEFAULT_MAP_STYLE
     max_upload_mb: int = 200
     overview_tolerance_m: float = 10.0
+    garmin_sync_interval_s: int = 6 * 3600
+    garmin_download_delay_s: float = 1.0
 
     @property
     def db_path(self) -> Path:
@@ -92,6 +94,8 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         map_style_url=env.get("PATHIFIER_MAP_STYLE_URL") or DEFAULT_MAP_STYLE,
         max_upload_mb=_int(env, "PATHIFIER_MAX_UPLOAD_MB", 200, minimum=1),
         overview_tolerance_m=_int(env, "PATHIFIER_OVERVIEW_TOLERANCE_M", 10, minimum=1),
+        garmin_sync_interval_s=_int(env, "PATHIFIER_GARMIN_SYNC_INTERVAL", 6 * 3600),
+        garmin_download_delay_s=_int(env, "PATHIFIER_GARMIN_DOWNLOAD_DELAY_MS", 1000) / 1000,
     )
 
 

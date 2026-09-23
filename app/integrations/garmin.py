@@ -1,0 +1,181 @@
+"""Garmin Connect access behind a small interface.
+
+``garminconnect`` is unofficial and may break with any Garmin change or MFA variant. Everything
+here raises ``GarminError`` (message safe for the UI, never containing credentials); callers
+must treat every call as fallible. Tests use a fake backend with the same interface.
+"""
+
+import io
+import logging
+import zipfile
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any, Protocol
+
+log = logging.getLogger(__name__)
+
+PAGE_SIZE = 100
+
+
+class GarminError(Exception):
+    """Any Garmin failure; ``str(e)`` is shown to the user."""
+
+
+class GarminAuthError(GarminError):
+    """Credentials/tokens rejected - the user has to connect again."""
+
+
+class GarminRateLimited(GarminError):
+    """Garmin asked us to slow down."""
+
+
+@dataclass(frozen=True)
+class Activity:
+    id: int
+    name: str | None
+    type_key: str | None
+    start_time: float | None
+
+
+class GarminClient(Protocol):
+    def list_activities(self, start: int, limit: int) -> list[Activity]: ...
+    def download_original(self, activity_id: int) -> bytes: ...
+    def dump_tokens(self) -> str: ...
+
+
+class LoginSession(Protocol):
+    """One pending login. Holds the MFA state in memory between ``start`` and ``finish_mfa``."""
+
+    def start(self, email: str, password: str) -> bool:
+        """True if an MFA code is needed."""
+        ...
+
+    def finish_mfa(self, code: str) -> None: ...
+    def tokens(self) -> str: ...
+
+
+class GarminBackend(Protocol):
+    def new_login(self) -> LoginSession: ...
+    def from_tokens(self, tokens: str) -> GarminClient: ...
+
+
+def extract_fit(data: bytes) -> bytes:
+    """Garmin's "original" download is a ZIP with the FIT inside (sometimes the bare FIT)."""
+    if data[8:12] == b".FIT":
+        return data
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            for info in zf.infolist():
+                if info.filename.lower().endswith(".fit") and info.file_size < 200 * 1024**2:
+                    return zf.read(info)
+    except zipfile.BadZipFile as e:
+        raise GarminError("Download ist weder FIT noch ZIP.") from e
+    raise GarminError("Der Download enthält keine FIT-Datei (z. B. manuell erfasste Aktivität).")
+
+
+def _parse_start(value: Any) -> float | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        return datetime.fromisoformat(value.replace(" ", "T")).replace(tzinfo=UTC).timestamp()
+    except ValueError:
+        return None
+
+
+def activity_from_json(raw: dict[str, Any]) -> Activity | None:
+    try:
+        activity_id = int(raw["activityId"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    type_key = (raw.get("activityType") or {}).get("typeKey")
+    return Activity(
+        activity_id, raw.get("activityName"), type_key, _parse_start(raw.get("startTimeGMT"))
+    )
+
+
+# ------------------------------------------------------------------ real backend
+
+
+def _translate(e: Exception) -> GarminError:
+    from garminconnect import (
+        GarminConnectAuthenticationError,
+        GarminConnectConnectionError,
+        GarminConnectTooManyRequestsError,
+    )
+
+    if isinstance(e, GarminError):
+        return e
+    if isinstance(e, GarminConnectAuthenticationError):
+        return GarminAuthError("Garmin hat die Anmeldung abgelehnt. Bitte neu verbinden.")
+    if isinstance(e, GarminConnectTooManyRequestsError):
+        return GarminRateLimited("Garmin meldet zu viele Anfragen – später erneut versuchen.")
+    if isinstance(e, GarminConnectConnectionError):
+        return GarminError("Garmin ist nicht erreichbar oder hat die Anfrage abgelehnt.")
+    log.warning("Unexpected Garmin error: %s", type(e).__name__)
+    return GarminError("Unerwarteter Fehler bei Garmin.")
+
+
+class _ConnectClient:
+    def __init__(self, garmin: Any) -> None:
+        self.garmin = garmin
+
+    def list_activities(self, start: int, limit: int) -> list[Activity]:
+        try:
+            raw = self.garmin.get_activities(start, limit)
+        except Exception as e:
+            raise _translate(e) from e
+        return [a for a in (activity_from_json(r) for r in raw or []) if a is not None]
+
+    def download_original(self, activity_id: int) -> bytes:
+        from garminconnect import Garmin
+
+        try:
+            return self.garmin.download_activity(
+                str(activity_id), dl_fmt=Garmin.ActivityDownloadFormat.ORIGINAL
+            )
+        except Exception as e:
+            raise _translate(e) from e
+
+    def dump_tokens(self) -> str:
+        return self.garmin.client.dumps()
+
+
+class _ConnectLogin:
+    def __init__(self) -> None:
+        self.garmin: Any = None
+
+    def start(self, email: str, password: str) -> bool:
+        from garminconnect import Garmin
+
+        try:
+            self.garmin = Garmin(email, password, return_on_mfa=True)
+            status, _ = self.garmin.login()
+        except Exception as e:
+            raise _translate(e) from e
+        return status == "needs_mfa"
+
+    def finish_mfa(self, code: str) -> None:
+        try:
+            self.garmin.resume_login(None, code.strip())
+        except Exception as e:
+            raise _translate(e) from e
+
+    def tokens(self) -> str:
+        return self.garmin.client.dumps()
+
+
+class ConnectBackend:
+    """The real thing, via the unofficial ``garminconnect`` library."""
+
+    def new_login(self) -> LoginSession:
+        return _ConnectLogin()
+
+    def from_tokens(self, tokens: str) -> GarminClient:
+        from garminconnect import Garmin
+
+        garmin = Garmin()
+        try:
+            garmin.login(tokens)  # JSON token string; refreshes if needed
+        except Exception as e:
+            raise _translate(e) from e
+        return _ConnectClient(garmin)

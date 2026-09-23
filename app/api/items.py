@@ -35,6 +35,8 @@ def load_item(user: User, item_id: int) -> tuple[sqlite3.Row, Perm] | None:
         item = repo.get_item(conn, item_id)
         if item is None:
             return None
+        if item["source"] != "library" and item["owner_id"] != user.id:
+            return None  # Garmin data is private
         perm = permission_for(conn, user.id, item["owner_id"], item["rel_path"])
     return (item, perm) if perm else None
 

@@ -63,11 +63,12 @@ def insert_file(
     status: str,
     fmt: str | None,
     source: str = "library",
+    garmin_activity_id: int | None = None,
 ) -> int:
     return conn.execute(
-        "INSERT INTO files (owner_id, source, rel_path, sha256, size, mtime_ns, status, format) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
-        (owner_id, source, rel_path, sha256, size, mtime_ns, status, fmt),
+        "INSERT INTO files (owner_id, source, rel_path, sha256, size, mtime_ns, status, format, "
+        "garmin_activity_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+        (owner_id, source, rel_path, sha256, size, mtime_ns, status, fmt, garmin_activity_id),
     ).fetchone()[0]
 
 

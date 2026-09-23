@@ -339,7 +339,7 @@ export default {
       let cached;
       if (this.items.size === 0 && this.cacheKey) {
         cached = await cacheGet(this.cacheKey);
-        if (!cached || cached.v !== 2) cached = undefined;
+        if (!cached || cached.v !== 3) cached = undefined;
       }
       const since = cached ? cached.rev : this.rev;
       const scope = cached ? cached.scope : this.scope;
@@ -370,7 +370,7 @@ export default {
         if (cached || data) this.rebuild(fitAll && !(cached && this.savedView()));
         if (data && this.cacheKey && (data.items.length || data.deleted.length || !cached)) {
           cachePut(this.cacheKey, {
-            v: 2, rev: this.rev, scope: this.scope, types: this.types, symbols: this.symbols,
+            v: 3, rev: this.rev, scope: this.scope, types: this.types, symbols: this.symbols,
             items: [...this.items.values()],
           });
         }
@@ -449,6 +449,7 @@ export default {
       this.bboxes.clear();
       this.entries.clear();
       for (const it of this.items.values()) {
+        if (it.dup) continue; // GPX copy of a Garmin activity: the FIT is shown instead
         if (it.hidden) {
           hidden++;
           continue; // hidden stays in the tree (greyed), but not on the map or in the list
@@ -520,7 +521,7 @@ export default {
       this.presentTypes = this.types.filter((t) => presentTypes.has(t.key));
       const newlyPresent = this.presentTypes.map((t) => t.key).filter((k) => !oldPresent.has(k));
       this.activeTypes = [...this.activeTypes.filter((k) => presentTypes.has(k)), ...newlyPresent];
-      this.total = this.items.size - hidden;
+      this.total = features.length;
       this.hiddenCount = hidden;
       this.poiCount = pois;
       this.applyFilter();
@@ -579,7 +580,7 @@ export default {
       // same predicate for the list (the map evaluates its expression on the GPU side)
       const list = [];
       for (const it of this.items.values()) {
-        if (!it.hidden && this.matches(it, f)) list.push(this.entries.get(it.id));
+        if (!it.hidden && !it.dup && this.matches(it, f)) list.push(this.entries.get(it.id));
       }
       list.sort((a, b) => (b.start ?? -Infinity) - (a.start ?? -Infinity));
       this.filteredList = Object.freeze(list);

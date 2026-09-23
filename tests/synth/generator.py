@@ -22,7 +22,7 @@ from functools import lru_cache
 from pathlib import Path
 from xml.sax.saxutils import escape, quoteattr
 
-from tests.synth.fitwriter import (
+from app.ingest.fitwrite import (
     SPORT_CYCLING,
     SPORT_HIKING,
     SPORT_RUNNING,

@@ -21,9 +21,9 @@ from app.library import repo
 from app.library.access import Share, scope_token, shares_for
 from app.library.styles import Resolver, load_styles, load_visibility
 
-FORMAT_VERSION = 2
+FORMAT_VERSION = 3
 FIELDS = ["id", "kind", "type", "start", "dist", "dur", "moving", "asc", "name", "geom",
-          "lon", "lat", "icon", "color", "pattern", "hidden", "owner"]  # fmt: skip
+          "lon", "lat", "icon", "color", "pattern", "hidden", "owner", "dup", "src"]  # fmt: skip
 
 # only full payloads are cached (a few MB each); deltas are small and cheap to rebuild
 _cache: OrderedDict[tuple[int, int, str], tuple[bytes, bytes]] = OrderedDict()
@@ -37,18 +37,22 @@ def _round(value: float | None, digits: int = 0) -> float | int | None:
 
 
 def visible_scope_sql(user_id: int, shares: list[Share]) -> tuple[str, list[object]]:
-    """WHERE fragment (items i JOIN files f) for everything ``user_id`` may see."""
+    """WHERE fragment (items i JOIN files f) for everything ``user_id`` may see. Shares only
+    ever cover library files: Garmin data is private."""
     parts, params = ["i.owner_id = ?"], [user_id]
     for s in shares:
         if s.kind == "file":
-            parts.append("(i.owner_id = ? AND i.file_id = ?)")
+            parts.append("(i.owner_id = ? AND i.file_id = ? AND f.source = 'library')")
             params += [s.owner_id, s.file_id]
         elif s.path == "":
-            parts.append("i.owner_id = ?")
+            parts.append("(i.owner_id = ? AND f.source = 'library')")
             params.append(s.owner_id)
         else:
             # substr instead of LIKE: folder names may contain % and _
-            parts.append("(i.owner_id = ? AND (f.rel_path = ? OR substr(f.rel_path, 1, ?) = ?))")
+            parts.append(
+                "(i.owner_id = ? AND f.source = 'library' "
+                "AND (f.rel_path = ? OR substr(f.rel_path, 1, ?) = ?))"
+            )
             params += [s.owner_id, s.path, len(s.path) + 1, s.path + "/"]
     return "(" + " OR ".join(parts) + ")", params
 
@@ -62,7 +66,10 @@ def build_payload(
     full = since <= 0 or since > rev or client_scope != scope
     where, params = visible_scope_sql(user_id, shares)
     rows = conn.execute(
-        "SELECT i.id, i.kind, i.file_id, f.rel_path, i.owner_id, u.username, t.key AS type, "
+        "SELECT i.id, i.kind, i.file_id, f.rel_path, f.source, i.duplicate_of, i.owner_id, "
+        "u.username, t.key AS type, "
+        "(SELECT MAX(s.hidden) FROM series_members m JOIN series s ON s.id = m.series_id "
+        " WHERE m.item_id = i.id) AS series_hidden, "
         "i.start_time, i.distance_m, i.duration_s, i.moving_s, i.ascent_m, i.name, "
         "i.geom_overview, i.lon, i.lat, i.icon "
         "FROM items i JOIN files f ON f.id = i.file_id JOIN users u ON u.id = i.owner_id "
@@ -97,8 +104,12 @@ def build_payload(
             r["id"], r["kind"], r["type"], _round(r["start_time"]), _round(r["distance_m"]),
             _round(r["duration_s"]), _round(r["moving_s"]), _round(r["ascent_m"]), r["name"],
             r["geom_overview"], _round(r["lon"], 5), _round(r["lat"], 5), icon,
-            style.color, style.pattern, resolver.hidden(owner, rel, file_id, r["id"]),
+            style.color, style.pattern,
+            resolver.hidden(owner, rel, file_id, r["id"]) or bool(r["series_hidden"]),
             None if owner == user_id else r["username"],
+            # the FIT is primary; others only see the owner's GPX (Garmin data is private)
+            bool(r["duplicate_of"]) and owner == user_id,
+            r["source"],
         ])  # fmt: skip
     payload = {
         "v": FORMAT_VERSION,

@@ -18,6 +18,9 @@ class ParsedTrack:
     cadence: np.ndarray
     power: np.ndarray
     segment_starts: list[int] = field(default_factory=lambda: [0])
+    # device totals (FIT session) that beat values computed from the points, keyed like
+    # ItemRecord fields: distance_m, duration_s, moving_s, ascent_m, calories, hr_avg, ...
+    overrides: dict[str, float] = field(default_factory=dict)
 
     kind = "track"
 
