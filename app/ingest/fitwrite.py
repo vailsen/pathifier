@@ -1,6 +1,5 @@
-"""Minimal FIT activity encoder (file_id, event, record, lap, session, activity).
-
-Only what the synthetic generator needs; decodable by fitdecode / the Garmin FIT SDK.
+"""Minimal FIT encoder: activities (synthetic test data) and courses (export to Garmin devices
+and Garmin Connect). Decodable by fitdecode / the Garmin FIT SDK.
 """
 
 import struct
@@ -11,7 +10,9 @@ SEMICIRCLES = 2**31 / 180
 
 # base types
 ENUM, UINT8, UINT16, SINT32, UINT32, UINT32Z = 0x00, 0x02, 0x84, 0x85, 0x86, 0x8C
-_FORMATS = {ENUM: "B", UINT8: "B", UINT16: "H", SINT32: "i", UINT32: "I", UINT32Z: "I"}
+STRING = 0x07  # fixed 16 bytes here (course names)
+_FORMATS = {ENUM: "B", UINT8: "B", UINT16: "H", SINT32: "i", UINT32: "I", UINT32Z: "I",
+            STRING: "16s"}  # fmt: skip
 INVALID = {ENUM: 0xFF, UINT8: 0xFF, UINT16: 0xFFFF, SINT32: 0x7FFFFFFF, UINT32: 0xFFFFFFFF}
 
 # sport / sub_sport values from the FIT profile
@@ -207,6 +208,77 @@ def encode_activity(records: list[FitRecord], summary: FitSummary, serial: int) 
     )
     emit(ACTIVITY, end, timer, 1, 0, 26, 1)  # manual, activity, stop
 
+    header = struct.pack("<BBHI4s", 14, 0x20, 2132, len(body), b".FIT")
+    header += struct.pack("<H", crc16(header))
+    data = header + bytes(body)
+    return data + struct.pack("<H", crc16(data))
+
+
+# ------------------------------------------------------------------ courses
+
+C_FILE_ID = _Message(0, 0, ((0, ENUM), (1, UINT16), (2, UINT16), (3, UINT32Z), (4, UINT32)))
+C_COURSE = _Message(1, 31, ((5, STRING), (4, ENUM)))  # name, sport
+C_LAP = _Message(
+    2,
+    19,
+    (
+        (253, UINT32), (2, UINT32),  # timestamp, start_time
+        (3, SINT32), (4, SINT32), (5, SINT32), (6, SINT32),  # start/end lat/long
+        *_TOTALS,
+    ),
+)  # fmt: skip
+C_EVENT = _Message(3, 21, ((253, UINT32), (0, ENUM), (1, ENUM)))
+C_RECORD = _Message(4, 20, ((253, UINT32), (0, SINT32), (1, SINT32), (2, UINT16), (5, UINT32)))
+
+
+@dataclass(frozen=True)
+class CoursePoint:
+    unix_ts: float
+    lat: float
+    lon: float
+    ele: float | None
+    distance_m: float
+
+
+def _course_name(name: str) -> bytes:
+    raw = name.encode("utf-8")[:15]
+    while raw:
+        try:
+            raw.decode("utf-8")  # do not cut a multi-byte character in half
+            break
+        except UnicodeDecodeError:
+            raw = raw[:-1]
+    return raw.ljust(16, b"\0")
+
+
+def encode_course(points: list[CoursePoint], name: str, sport: int) -> bytes:
+    """FIT course file (type 6): what Garmin devices expect for navigation."""
+    if len(points) < 2:
+        raise ValueError("A course needs at least two points.")
+    body = bytearray()
+    for msg in (C_FILE_ID, C_COURSE, C_LAP, C_EVENT, C_RECORD):
+        body.extend(msg.definition())
+    first, last = points[0], points[-1]
+    start, end = fit_time(first.unix_ts), fit_time(last.unix_ts)
+    body.extend(C_FILE_ID.packer().pack(C_FILE_ID.local, 6, 255, 0, 1, start))  # course, dev
+    body.extend(C_COURSE.packer().pack(C_COURSE.local, _course_name(name), sport))
+    elapsed = round((last.unix_ts - first.unix_ts) * 1000)
+    body.extend(
+        C_LAP.packer().pack(
+            C_LAP.local, end, start, semicircles(first.lat), semicircles(first.lon),
+            semicircles(last.lat), semicircles(last.lon), elapsed, elapsed,
+            round(last.distance_m * 100),
+        )
+    )  # fmt: skip
+    body.extend(C_EVENT.packer().pack(C_EVENT.local, start, 0, 0))  # timer start
+    record = C_RECORD.packer()
+    for p in points:
+        altitude = INVALID[UINT16] if p.ele is None else _u16((p.ele + 500) * 5)
+        body.extend(
+            record.pack(C_RECORD.local, fit_time(p.unix_ts), semicircles(p.lat),
+                        semicircles(p.lon), altitude, round(p.distance_m * 100))
+        )  # fmt: skip
+    body.extend(C_EVENT.packer().pack(C_EVENT.local, end, 0, 9))  # timer stop_disable_all
     header = struct.pack("<BBHI4s", 14, 0x20, 2132, len(body), b".FIT")
     header += struct.pack("<H", crc16(header))
     data = header + bytes(body)

@@ -6,6 +6,7 @@ from app.auth import session
 from app.config import get_settings
 from app.ui.components.map import OverviewMap
 from app.ui.detail import open_detail
+from app.ui.garmin_panel import GarminPanel
 from app.ui.layout import frame
 from app.ui.library_panel import LibraryPanel
 
@@ -29,6 +30,12 @@ def home_page(request: Request) -> RedirectResponse | None:
         assert drawer_slot is not None
         with drawer_slot:
             panel = LibraryPanel(user, overview, on_open=open_item)
-        overview.on("select", lambda e: panel.reveal(e.args.get("id")))
+            garmin = GarminPanel(user, overview, on_open=open_item)
+
+        def reveal(item_id: int | None) -> None:
+            if not garmin.reveal(item_id):
+                panel.reveal(item_id)
+
+        overview.on("select", lambda e: reveal(e.args.get("id")))
         overview.on("open", lambda e: open_item(e.args["id"]))
     return None

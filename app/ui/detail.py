@@ -121,7 +121,9 @@ async def open_detail(
             title.classes("flex-1 text-xl font-semibold").mark("detail-title")
             if not editable_file:
                 title.props("readonly").tooltip(
-                    "Titel lassen sich nur in GPX-Dateien mit Schreibrecht ändern"
+                    "Der Titel kommt aus Garmin Connect"
+                    if item["source"] == "garmin"
+                    else "Titel lassen sich nur in GPX-Dateien mit Schreibrecht ändern"
                 )
             ui.button(icon="close", on_click=dialog.close).props("flat round").classes(
                 "text-grey-8"
@@ -134,8 +136,11 @@ async def open_detail(
                     ui.label("·")
                 ui.label(fmt.date_time(item["start_time"]))
                 ui.label("·")
-                owner = "" if item["owner_id"] == user.id else f"{item['owner_name']}: "
-                ui.label(f"{owner}{item['rel_path']}").classes("truncate")
+                if item["source"] == "garmin":
+                    ui.label(f"Garmin Connect · Aktivität {item['rel_path'].removesuffix('.fit')}")
+                else:
+                    owner = "" if item["owner_id"] == user.id else f"{item['owner_name']}: "
+                    ui.label(f"{owner}{item['rel_path']}").classes("truncate")
                 if perm == "r":
                     ui.badge("nur lesen").props("color=grey-6")
 
@@ -161,6 +166,14 @@ async def open_detail(
 
             if is_track:
                 _stats(item)
+                ui.button(
+                    "Als Garmin-Strecke (FIT)",
+                    icon="route",
+                    on_click=lambda: ui.download.from_url(f"/api/export/course/{item_id}"),
+                ).props("flat dense no-caps").classes("self-start -mt-2").tooltip(
+                    "FIT-Course für Garmin-Geräte (Ordner NewFiles) "
+                    "oder den Import in Garmin Connect"
+                ).mark("detail-course")
                 if writable:
                     options = {"": "aus der Datei", **{t.key: t.name for t in ACTIVITY_TYPES}}
                     current = item["type_key"] if item["type_override"] else ""

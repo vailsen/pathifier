@@ -13,6 +13,7 @@ later phases have to handle:
 
 import hashlib
 import math
+import multiprocessing
 import random
 from collections.abc import Iterator
 from concurrent.futures import ProcessPoolExecutor
@@ -731,7 +732,10 @@ def generate(cfg: Config, jobs: int | None = None) -> Summary:
     summary.library_tracks += summary.duplicates
     summary.library_files += summary.duplicates
 
-    with ProcessPoolExecutor(max_workers=jobs) as pool:
+    # spawn: forking a multi-threaded process (pytest, NiceGUI) may deadlock
+    with ProcessPoolExecutor(
+        max_workers=jobs, mp_context=multiprocessing.get_context("spawn")
+    ) as pool:
         for _ in pool.map(_run, work, chunksize=16):
             pass
 

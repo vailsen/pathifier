@@ -1,0 +1,54 @@
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+from nicegui import ElementFilter, ui
+from nicegui.testing import User
+
+from app.auth import users
+from app.db import get_db
+from app.integrations import garmin_sync
+from app.library.service import get_library_service
+from tests.test_garmin import FakeBackend, FakeServer, server, synth  # noqa: F401  (fixtures)
+from tests.test_ui import login
+
+
+@pytest.fixture
+def fake_garmin(server: FakeServer, monkeypatch: pytest.MonkeyPatch) -> FakeServer:  # noqa: F811
+    monkeypatch.setattr(garmin_sync, "ConnectBackend", lambda: FakeBackend(server))
+    return server
+
+
+async def test_connect_with_mfa_and_sync(fake_garmin: FakeServer, user: User) -> None:
+    # fake_garmin comes first: the user fixture starts the app (and the Garmin service)
+    await user.open("/login")
+    get_library_service()._pool = ThreadPoolExecutor(2)  # type: ignore[assignment]
+    await login(user)
+    await user.should_see("Nicht verbunden.")
+    user.find("garmin-connect").click()
+    user.find("garmin-email").type("anna@example.org")
+    user.find("garmin-password").type("falsch")
+    user.find("garmin-login").click()
+    await user.should_see("Garmin hat die Anmeldung abgelehnt. Bitte neu verbinden.")
+
+    user.find("garmin-password").type("garmin-pass")
+    user.find("garmin-login").click()
+    await user.should_see("garmin-mfa")
+    user.find("garmin-mfa").type("123456")
+    user.find("garmin-mfa-ok").click()
+    await user.should_see("Mit Garmin verbunden – Synchronisation läuft.")
+
+    # the sync runs in the background; the status line and the tree follow
+    admin = users.list_users(get_db())[0]
+    service = garmin_sync.get_garmin_service()
+    for _ in range(200):
+        if service.status(admin.id).initial_done:
+            break
+        await asyncio.sleep(0.05)
+    status = service.status(admin.id)
+    assert status.state == "idle" and status.activities == len(fake_garmin.fits)
+    await user.should_see(f"{len(fake_garmin.fits)} Aktivitäten", retries=40)
+    with user:
+        [tree] = list(ElementFilter(kind=ui.tree, marker="garmin-tree", only_visible=False))
+    years = [n["label"] for n in tree._props["nodes"]]
+    assert years and all("(" in y for y in years)  # e.g. "2023 (5)"

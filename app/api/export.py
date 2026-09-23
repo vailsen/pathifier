@@ -8,14 +8,18 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from starlette.background import BackgroundTask
 
 from app.api.common import require_user
+from app.api.items import item_file_path, load_item
 from app.config import get_settings
 from app.db import get_db
+from app.ingest.export import load_track, to_course
+from app.ingest.models import ParseError
 from app.library import repo
 from app.library.access import permission_for, under
+from app.library.ops import sanitize_name
 from app.library.paths import PathError, library_root, normalize_rel
 
 
@@ -37,6 +41,8 @@ def _zip_folder(root: Path, folder: str, rel_paths: list[str]) -> str:
 
 
 def register(app: FastAPI) -> None:
+    register_course(app)
+
     @app.get("/api/export/file/{file_id}", include_in_schema=False)
     async def export_file(file_id: int) -> FileResponse:
         user = require_user()
@@ -83,3 +89,23 @@ def register(app: FastAPI) -> None:
             headers=_attachment(name),
             background=BackgroundTask(os.unlink, tmp),
         )
+
+
+def register_course(app: FastAPI) -> None:
+    @app.get("/api/export/course/{item_id}", include_in_schema=False)
+    async def export_course(item_id: int) -> Response:
+        """A track as Garmin FIT course (for the device's NewFiles folder or Garmin Connect)."""
+        user = require_user()
+        found = load_item(user, item_id)
+        if found is None or found[0]["kind"] != "track":
+            raise HTTPException(status_code=404, detail="Nicht gefunden")
+        item = found[0]
+        try:
+            track = await asyncio.get_running_loop().run_in_executor(
+                None, load_track, item_file_path(item), item["idx_in_file"]
+            )
+            data = to_course(track, item["name"] or "Pathifier", item["type_key"])
+        except (ParseError, OSError, ValueError) as e:
+            raise HTTPException(status_code=409, detail="Track nicht exportierbar") from e
+        name = sanitize_name((item["name"] or "Strecke") + ".fit")
+        return Response(data, media_type="application/octet-stream", headers=_attachment(name))

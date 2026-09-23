@@ -250,3 +250,29 @@ def set_share(
                 (user.id, kind, ref, grantee_kind, grantee_id, perm),
             )
     _notify(user.id, rev)
+
+
+# ------------------------------------------------------------------ series (Garmin, private)
+
+
+def update_series(
+    db: Database, user: User, series_id: int, *, hidden: bool | None = None, name: str | None = None
+) -> None:
+    """Hide/show a whole series at once, or rename it. Series are private to their owner."""
+    with db.transaction() as conn:
+        row = conn.execute("SELECT owner_id FROM series WHERE id = ?", (series_id,)).fetchone()
+        if row is None or row["owner_id"] != user.id:
+            raise Forbidden("Serie nicht gefunden.")
+        rev = repo.bump_revision(conn)
+        if name is not None:
+            if not name.strip():
+                raise ValueError("Bitte einen Namen angeben.")
+            conn.execute("UPDATE series SET name = ? WHERE id = ?", (name.strip()[:80], series_id))
+        if hidden is not None:
+            conn.execute("UPDATE series SET hidden = ? WHERE id = ?", (int(hidden), series_id))
+            conn.execute(
+                "UPDATE items SET updated_rev = ? WHERE id IN "
+                "(SELECT item_id FROM series_members WHERE series_id = ?)",
+                (rev, series_id),
+            )
+    _notify(user.id, rev)

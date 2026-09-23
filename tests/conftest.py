@@ -39,6 +39,11 @@ def _clear_caches() -> None:
     if get_library_service.cache_info().currsize:
         get_library_service().stop()
     get_library_service.cache_clear()
+    from app.integrations.garmin_sync import get_garmin_service
+
+    if get_garmin_service.cache_info().currsize:
+        get_garmin_service().stop()
+    get_garmin_service.cache_clear()
 
 
 @pytest.fixture

@@ -9,6 +9,7 @@ from app.api import export, health, items, overview
 from app.auth.bootstrap import bootstrap_admin
 from app.config import ConfigError, Settings, get_settings
 from app.db import get_db
+from app.integrations.garmin_sync import get_garmin_service
 from app.library.service import get_library_service
 from app.ui.pages import account, admin_users, home, login  # noqa: F401  (registers pages)
 from app.ui.theme import setup_theme
@@ -23,9 +24,11 @@ def startup(settings: Settings) -> None:
         log.info("Datenbank migriert: %s", applied)
     bootstrap_admin(db, settings)
     get_library_service().start()
+    get_garmin_service().start()
 
 
 def shutdown() -> None:
+    get_garmin_service().stop()
     get_library_service().stop()
 
 

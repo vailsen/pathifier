@@ -12,10 +12,6 @@ from app.auth import session
 from app.auth.users import User
 from app.ui.theme import apply_colors
 
-_LATER_SECTIONS = [
-    ("watch", "Garmin", "Garmin-Sync folgt in Phase 3."),
-]
-
 
 def _logout() -> None:
     session.logout()
@@ -35,15 +31,9 @@ def _user_menu(user: User) -> None:
 
 
 def _nav_drawer() -> tuple[ui.left_drawer, ui.column]:
-    """Drawer with a slot for the library panel on top and the later sections below."""
+    """Drawer with a slot for the library and Garmin panels."""
     with ui.left_drawer(value=None).props("bordered width=320").classes("p-3 gap-5") as drawer:
         slot = ui.column().classes("w-full gap-2")
-        for icon, title, hint in _LATER_SECTIONS:
-            with ui.column().classes("gap-1 w-full"):
-                with ui.row().classes("items-center gap-2"):
-                    ui.icon(icon, size="xs").classes("pf-muted")
-                    ui.label(title).classes("pf-section-title")
-                ui.label(hint).classes("text-sm pf-muted")
     return drawer, slot
 
 

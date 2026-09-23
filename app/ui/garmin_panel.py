@@ -1,0 +1,455 @@
+"""Garmin section of the drawer: connection, sync status and the virtual activity tree."""
+
+import asyncio
+from collections.abc import Callable
+
+from nicegui import background_tasks, events, run, ui
+
+from app.auth.users import User
+from app.config import get_settings
+from app.db import get_db
+from app.ingest.export import load_track, to_gpx
+from app.ingest.models import ParseError
+from app.integrations.garmin import GarminError
+from app.integrations.garmin_sync import GarminService, garmin_dir, get_garmin_service
+from app.library import ops, organise
+from app.library.garmin_tree import MODES, PLACEHOLDER, GarminTree
+from app.library.organise import Forbidden, Target
+from app.library.paths import PathError
+from app.library.service import get_library_service
+from app.ui.components.map import OverviewMap
+
+_HEADER = """
+<div class="row items-center no-wrap pf-node" :class="{ 'pf-node-hidden': props.node.hidden }">
+  <q-icon :name="props.node.icon" :style="{ color: props.node.iconColor }" size="18px"
+          class="q-mr-xs" />
+  <span class="ellipsis">{{ props.node.label }}</span>
+  <q-icon v-if="props.node.hidden" name="visibility_off" size="14px" class="q-ml-xs pf-muted" />
+</div>
+"""
+
+
+def _button(icon: str, tip: str, on_click: Callable, mark: str | None = None) -> ui.button:
+    b = ui.button(icon=icon, on_click=on_click).props("flat round dense size=sm")
+    b.classes("text-grey-8").tooltip(tip)
+    if mark:
+        b.mark(mark)
+    return b
+
+
+def _dismiss(dialog: ui.dialog) -> None:
+    dialog.close()
+
+    async def remove() -> None:
+        await asyncio.sleep(0.5)
+        if not dialog.is_deleted:
+            dialog.delete()
+
+    background_tasks.create(remove(), name="dismiss-dialog")
+
+
+class GarminPanel:
+    def __init__(self, user: User, overview: OverviewMap, on_open: Callable[[int], object]) -> None:
+        self.user = user
+        self.map = overview
+        self.on_open = on_open
+        self.db = get_db()
+        self.garmin: GarminService = get_garmin_service()
+        self.library = get_library_service()
+        self.mode = "time"
+        self.selected: str | None = None
+        self.data: GarminTree | None = None
+        self.loaded_groups: set[str] = set()
+
+        self.dialog_host = ui.element("div")
+        with ui.column().classes("w-full gap-1 mt-3"):
+            with ui.row().classes("w-full items-center no-wrap gap-0"):
+                ui.icon("watch", size="xs").classes("pf-muted")
+                ui.label("Garmin").classes("pf-section-title ml-2")
+                ui.space()
+                self.sync_button = _button(
+                    "sync", "Jetzt synchronisieren", self.sync, "garmin-sync"
+                )
+                _button("settings", "Garmin-Verbindung", self.connection_dialog, "garmin-settings")
+            self.status_label = ui.label().classes("text-xs pf-muted").mark("garmin-status")
+            self.progress = ui.linear_progress(value=0, show_value=False, size="4px")
+            self.connect_button = (
+                ui.button(
+                    "Mit Garmin Connect verbinden", icon="link", on_click=self.connection_dialog
+                )
+                .props("flat dense no-caps")
+                .classes("self-start")
+                .mark("garmin-connect")
+            )
+            self.mode_toggle = ui.toggle(MODES, value=self.mode, on_change=self._change_mode)
+            self.mode_toggle.props("dense no-caps unelevated toggle-color=primary size=sm")
+            self.actions = ui.row().classes("w-full items-center gap-0 no-wrap")
+            self.tree = ui.tree([], node_key="id", label_key="label", on_select=self._on_select)
+            self.tree.classes("w-full text-sm").props("dense no-transition selected-color=primary")
+            self.tree.add_slot("default-header", _HEADER)
+            self.tree.on_expand(self._on_expand)
+            self.tree.mark("garmin-tree")
+            self.empty = ui.label().classes("text-xs pf-muted")
+
+        self.garmin.changed.subscribe(self._on_status)
+        self.library.changed.subscribe(self._on_library)
+        self._render_status()
+        self.reload()
+
+    # ------------------------------------------------------------ state
+
+    def _render_status(self) -> None:
+        s = self.garmin.status(self.user.id)
+        self.connect_button.set_visibility(not s.connected)
+        self.sync_button.set_visibility(s.connected)
+        running = s.state == "running"
+        self.progress.set_visibility(running and s.total > 0)
+        if running and s.total:
+            self.progress.value = s.done / s.total
+        if not s.connected:
+            text = s.message or "Nicht verbunden."
+        elif running:
+            text = s.message or "Synchronisiere …"
+            if s.total:
+                text = f"Lade Aktivitäten {s.done}/{s.total}"
+        elif s.state in ("error", "auth_error"):
+            text = f"⚠ {s.message}"
+        else:
+            last = (s.last_sync_at or "").replace("T", " ").replace("Z", " UTC")
+            text = (
+                f"{s.activities} Aktivitäten · zuletzt {last}"
+                if last
+                else "Noch nicht synchronisiert."
+            )
+            if s.message:
+                text += f" · {s.message}"
+        self.status_label.text = text
+        self.status_label.classes(
+            replace="text-xs "
+            + ("text-negative" if s.state in ("error", "auth_error") else "pf-muted")
+        )
+
+    def _on_status(self, user_id: int) -> None:
+        if user_id == self.user.id:
+            self._render_status()
+
+    def _on_library(self, owner_id: int, _rev: int) -> None:
+        if owner_id == self.user.id:
+            self.reload()
+
+    def reload(self) -> None:
+        with self.db.connect() as conn:
+            self.data = GarminTree(conn, self.user.id)
+        self.loaded_groups.clear()
+        nodes = self.data.nodes(self.mode)
+        expanded = set(self.tree._props.get("expanded") or [])
+        self._fill(nodes, expanded)
+        self.tree._props["nodes"] = nodes
+        self.tree.update()
+        has = bool(self.data.activities)
+        self.tree.set_visibility(bool(nodes))
+        self.mode_toggle.set_visibility(has)
+        if not has:
+            self.empty.text = ""
+        elif self.mode == "series" and not nodes:
+            self.empty.text = "Noch keine wiederkehrenden Strecken erkannt (ab 3 gleichen Touren)."
+        else:
+            self.empty.text = ""
+        self._render_actions()
+
+    def _fill(self, nodes: list[dict], expanded: set[str]) -> None:
+        """Re-load the activities of groups that are still expanded after a reload."""
+        for n in nodes:
+            if (
+                n.get("children")
+                and n["children"][0]["id"].endswith(PLACEHOLDER)
+                and n["id"] in expanded
+            ):
+                n["children"] = self.data.leaf_nodes(n["id"], self.mode) if self.data else []
+                self.loaded_groups.add(n["id"])
+            self._fill(n.get("children", []), expanded)
+
+    def _change_mode(self, e: events.ValueChangeEventArguments) -> None:
+        self.mode = e.value
+        self.tree._props["expanded"] = []
+        self.selected = None
+        self.reload()
+
+    def _on_expand(self, e: events.ValueChangeEventArguments) -> None:
+        expanded = set(e.value or [])
+        new = expanded - self.loaded_groups
+        if not new or self.data is None:
+            return
+
+        def load(nodes: list[dict]) -> bool:
+            changed = False
+            for n in nodes:
+                if (
+                    n["id"] in new
+                    and n.get("children")
+                    and n["children"][0]["id"].endswith(PLACEHOLDER)
+                ):
+                    n["children"] = self.data.leaf_nodes(n["id"], self.mode)  # type: ignore[union-attr]
+                    self.loaded_groups.add(n["id"])
+                    changed = True
+                changed |= load(n.get("children", []))
+            return changed
+
+        if load(self.tree._props["nodes"]):
+            self.tree.update()
+
+    # ------------------------------------------------------------ selection
+
+    def _selected_item(self) -> int | None:
+        if self.selected and self.selected.startswith("gi:"):
+            return int(self.selected[3:])
+        return None
+
+    def _selected_series(self) -> int | None:
+        if self.selected and self.selected.startswith("g:s:"):
+            return int(self.selected[4:])
+        return None
+
+    def _on_select(self, e: events.ValueChangeEventArguments) -> None:
+        self.selected = e.value
+        item_id = self._selected_item()
+        if item_id is not None:
+            self.map.fly_to(item_id)
+        self._render_actions()
+
+    def reveal(self, item_id: int | None) -> bool:
+        """Map selection -> Garmin tree. False if the item is not a Garmin activity."""
+        if item_id is None or self.data is None or item_id not in self.data.by_id:
+            return False
+        path = self.data.ancestors(item_id, self.mode)
+        if not path:
+            return True  # e.g. not part of any series in series mode
+        expanded = set(self.tree._props.get("expanded") or []) | set(path)
+        self.tree._props["expanded"] = sorted(expanded)
+        self._fill(self.tree._props["nodes"], expanded)
+        self.selected = f"gi:{item_id}"
+        self.tree._props["selected"] = self.selected
+        self.tree.update()
+        self._render_actions()
+        return True
+
+    def _render_actions(self) -> None:
+        self.actions.clear()
+        item_id, series_id = self._selected_item(), self._selected_series()
+        self.actions.set_visibility(item_id is not None or series_id is not None)
+        if self.data is None:
+            return
+        with self.actions:
+            if item_id is not None and item_id in self.data.by_id:
+                a = self.data.by_id[item_id]
+                ui.label(a.name).classes("text-xs pf-muted truncate flex-1 min-w-0")
+                _button("open_in_full", "Details", lambda: self.on_open(item_id), "garmin-details")
+                _button("visibility" if a.hidden else "visibility_off",
+                        "Einblenden" if a.hidden else "Ausblenden",
+                        lambda: self._hide_item(a.item_id, not a.hidden),
+                        "garmin-hide")  # fmt: skip
+                _button("drive_file_move", "In Library übernehmen (als GPX)",
+                        lambda: self.adopt_dialog(item_id), "garmin-adopt")  # fmt: skip
+                _button("route", "Als Garmin-Strecke (FIT) herunterladen",
+                        lambda: ui.download.from_url(f"/api/export/course/{item_id}"))  # fmt: skip
+            elif series_id is not None and series_id in self.data.series:
+                s = self.data.series[series_id]
+                ui.label(s.name).classes("text-xs pf-muted truncate flex-1 min-w-0")
+                _button("visibility" if s.hidden else "visibility_off",
+                        "Serie einblenden" if s.hidden else "Serie ausblenden",
+                        lambda: self._series(series_id, hidden=not s.hidden),
+                        "series-hide")  # fmt: skip
+                _button("edit", "Umbenennen", lambda: self._rename_series(series_id, s.name),
+                        "series-rename")  # fmt: skip
+
+    # ------------------------------------------------------------ actions
+
+    def _hide_item(self, item_id: int, hidden: bool) -> None:
+        target = Target(self.user.id, "item", str(item_id), "")  # own data: path irrelevant
+        try:
+            organise.update_hidden(self.db, self.user, target, hidden)
+        except Forbidden as e:
+            ui.notify(str(e), type="negative")
+
+    def _series(self, series_id: int, **changes: object) -> bool:
+        try:
+            organise.update_series(self.db, self.user, series_id, **changes)  # type: ignore[arg-type]
+        except (Forbidden, ValueError) as e:
+            ui.notify(str(e), type="negative")
+            return False
+        return True
+
+    def _rename_series(self, series_id: int, current: str) -> None:
+        with (
+            self.dialog_host,
+            ui.dialog() as dialog,
+            ui.card().classes("w-full max-w-sm p-5 gap-4"),
+        ):
+            ui.label("Serie umbenennen").classes("text-lg font-medium")
+            name = ui.input("Name", value=current).props("autofocus").classes("w-full")
+
+            def ok() -> None:
+                if self._series(series_id, name=name.value):
+                    _dismiss(dialog)
+
+            with ui.row().classes("w-full justify-end gap-2"):
+                ui.button("Abbrechen", on_click=lambda: _dismiss(dialog)).props("flat")
+                ui.button("Umbenennen", on_click=ok)
+        dialog.open()
+
+    async def sync(self) -> None:
+        self.garmin.request_sync(self.user.id)
+        ui.notify("Synchronisation gestartet.")
+
+    def adopt_dialog(self, item_id: int) -> None:
+        """Copy an activity into the library as GPX (folder styles and shares apply there)."""
+        assert self.data is not None
+        activity = self.data.by_id[item_id]
+        with self.db.connect() as conn:
+            folders = sorted(r[0] for r in conn.execute(
+                "SELECT rel_path FROM folders WHERE owner_id = ?", (self.user.id,)))  # fmt: skip
+            rel = conn.execute(
+                "SELECT rel_path FROM files WHERE id = ?", (activity.file_id,)
+            ).fetchone()[0]
+        options = {"": "Bibliothek (oberste Ebene)", **{f: f for f in folders}}
+        with (
+            self.dialog_host,
+            ui.dialog() as dialog,
+            ui.card().classes("w-full max-w-md p-5 gap-4"),
+        ):
+            ui.label("In Library übernehmen").classes("text-lg font-medium")
+            ui.label(
+                f"„{activity.name}“ wird als GPX in die Bibliothek kopiert. Auf der Karte "
+                "erscheint sie trotzdem nur einmal (die Garmin-Aktivität bleibt maßgeblich); "
+                "geteilt wird die GPX."
+            ).classes("text-sm pf-muted -mt-2")
+            target = ui.select(options, value="", with_input=True, label="Ordner").classes("w-full")
+            target.mark("adopt-target")
+
+            async def ok() -> None:
+                user_dir = get_settings().users_dir / self.user.username
+                fit_path = garmin_dir(get_settings(), self.user.username) / rel
+                name = activity.name.strip() or "Aktivität"
+                try:
+                    track = await run.io_bound(load_track, fit_path, 0)
+                    data = to_gpx(track, name, activity.type_key)
+                    await run.io_bound(ops.save_upload, user_dir / "library", target.value or "",
+                                       f"{name}.gpx", data)  # fmt: skip
+                except (ParseError, ops.OpsError, PathError, OSError) as e:
+                    ui.notify(f"Übernehmen fehlgeschlagen: {e}", type="negative")
+                    return
+                await self.library.scan(self.user.id)
+                ui.notify("In die Bibliothek übernommen.", type="positive")
+                _dismiss(dialog)
+
+            with ui.row().classes("w-full justify-end gap-2"):
+                ui.button("Abbrechen", on_click=lambda: _dismiss(dialog)).props("flat")
+                ui.button("Übernehmen", on_click=ok).mark("adopt-ok")
+        dialog.open()
+
+    def connection_dialog(self) -> None:
+        status = self.garmin.status(self.user.id)
+        with (
+            self.dialog_host,
+            ui.dialog() as dialog,
+            ui.card().classes("w-full max-w-sm p-5 gap-3"),
+        ):
+            ui.label("Garmin Connect").classes("text-lg font-medium")
+            body = ui.column().classes("w-full gap-3")
+
+            def connected_view() -> None:
+                body.clear()
+                with body:
+                    s = self.garmin.status(self.user.id)
+                    ui.label(f"Verbunden als {s.account or 'unbekannt'}.").classes("text-sm")
+                    ui.label(
+                        "Gespeichert sind nur die Zugangs-Tokens (verschlüsselt), nie das "
+                        "Passwort. Trennen löscht die Tokens; bereits geladene Aktivitäten bleiben."
+                    ).classes("text-xs pf-muted")
+                    with ui.row().classes("w-full justify-end gap-2"):
+                        ui.button("Trennen", on_click=disconnect).props("flat color=negative").mark(
+                            "garmin-disconnect"
+                        )
+                        ui.button("Schließen", on_click=lambda: _dismiss(dialog))
+
+            def disconnect() -> None:
+                self.garmin.disconnect(self.user.id)
+                ui.notify("Garmin-Verbindung getrennt.")
+                _dismiss(dialog)
+
+            def login_view() -> None:
+                body.clear()
+                with body:
+                    ui.label(
+                        "Anmeldung mit deinem Garmin-Konto. Das Passwort wird nur für diese "
+                        "Anmeldung verwendet und nicht gespeichert."
+                    ).classes("text-xs pf-muted")
+                    email = ui.input("E-Mail").props("autocomplete=username").classes("w-full")
+                    email.mark("garmin-email")
+                    password = ui.input("Passwort", password=True).props(
+                        "autocomplete=current-password"
+                    )
+                    password.classes("w-full").mark("garmin-password")
+                    error = ui.label().classes("text-sm text-negative")
+
+                    async def submit() -> None:
+                        error.text = ""
+                        button.props("loading")
+                        try:
+                            needs_mfa = await self.garmin.start_login(
+                                self.user.id, email.value or "", password.value or ""
+                            )
+                        except GarminError as e:
+                            error.text = str(e)
+                            return
+                        finally:
+                            button.props(remove="loading")
+                            password.value = ""
+                        if needs_mfa:
+                            mfa_view()
+                        else:
+                            ui.notify(
+                                "Mit Garmin verbunden – Synchronisation läuft.", type="positive"
+                            )
+                            _dismiss(dialog)
+
+                    password.on("keydown.enter", submit)
+                    with ui.row().classes("w-full justify-end gap-2"):
+                        ui.button("Abbrechen", on_click=lambda: _dismiss(dialog)).props("flat")
+                        button = ui.button("Anmelden", on_click=submit).mark("garmin-login")
+
+            def mfa_view() -> None:
+                body.clear()
+                with body:
+                    ui.label(
+                        "Garmin hat einen Bestätigungscode geschickt (E-Mail oder App)."
+                    ).classes("text-sm")
+                    code = ui.input("Code").props(
+                        "autofocus inputmode=numeric autocomplete=one-time-code"
+                    )
+                    code.classes("w-full").mark("garmin-mfa")
+                    error = ui.label().classes("text-sm text-negative")
+
+                    async def submit() -> None:
+                        error.text = ""
+                        button.props("loading")
+                        try:
+                            await self.garmin.finish_mfa(self.user.id, code.value or "")
+                        except GarminError as e:
+                            error.text = str(e)
+                            return
+                        finally:
+                            button.props(remove="loading")
+                        ui.notify("Mit Garmin verbunden – Synchronisation läuft.", type="positive")
+                        _dismiss(dialog)
+
+                    code.on("keydown.enter", submit)
+                    with ui.row().classes("w-full justify-end gap-2"):
+                        ui.button("Abbrechen", on_click=lambda: _dismiss(dialog)).props("flat")
+                        button = ui.button("Bestätigen", on_click=submit).mark("garmin-mfa-ok")
+
+            if status.connected:
+                connected_view()
+            else:
+                login_view()
+        dialog.open()
