@@ -1,0 +1,70 @@
+# Pathifier – Roadmap
+
+Jede Phase endet mit einem lauffähigen, deploybaren Stand.
+
+## Phase 0 – Fundament
+- [ ] Repo, `uv`, `ruff`, `pytest`, Dockerfile, `compose.yaml`
+- [ ] Config aus Env, SQLite + Migrationsmechanismus
+- [ ] Lokale Auth, Admin-Bootstrap, User-Verwaltung (Admin)
+- [ ] Theme (hell, Akzentfarbe), responsives Layout-Grundgerüst (Desktop + Mobile)
+- [ ] Synthetischer Testdaten-Generator (1000 Tracks, 5000 Aktivitäten, POIs)
+
+## Phase 1 – MVP: Library + Karte
+- [ ] Scanner + Watcher + Polling-Rescan, Syncthing-Ignores, Konfliktanzeige
+- [ ] Parser GPX/KML/KMZ/GeoJSON, Stats, Vereinfachung, Typ-Mapping (inkl. Locus-Icons)
+- [ ] `/api/overview` mit Brotli, ETag, Delta und IndexedDB-Cache
+- [ ] MapLibre-Übersichtskarte, clientseitige Anbieter-Tiles
+- [ ] Baum: Ordner-CRUD, Datei-/ZIP-Import, Verschieben, Löschen, GPX-Rückschreiben (Titel/Beschreibung)
+- [ ] Filter: Datums-Slider mit Histogramm, Titel, Länge, Dauer, Typ, live auf der Karte
+- [ ] Detaildialog: Titel, Screenshot-Galerie, Detailkarte, verknüpfte Diagramme, Stats
+- [ ] **Performance-Abnahme mit dem vollen Mengengerüst**
+
+## Phase 2 – Organisation
+- [ ] Stil-Kaskade: Icons, Farben, Muster mit Vererbung + Overrides
+- [ ] Ausblenden (vererbt), Augen-Toggle
+- [ ] Notizen (Markdown)
+- [ ] Smart Folders
+- [ ] Gruppen + Ordner-ACLs (r/rw)
+- [ ] Export: Datei, Ordner als ZIP
+
+## Phase 3 – Garmin
+- [ ] Login-Flow inkl. MFA, verschlüsselte Token-Ablage
+- [ ] Erstsync + inkrementeller Sync als Hintergrundjob
+- [ ] FIT-Parsing (Streams: Puls, Leistung, Kadenz …)
+- [ ] Virtueller Baum: Zeit / Typ / Serien
+- [ ] Dedup GPX↔FIT, „In Library übernehmen“
+- [ ] Serien-Erkennung
+- [ ] Machbarkeit „An Garmin-Strecken senden“ prüfen, dann umsetzen oder als FIT-Course-Export
+
+## Phase 4 – Immich
+- [ ] Token pro User, Verbindungstest
+- [ ] Galerie im Detaildialog (Thumbnail-Proxy)
+- [ ] Optionaler Foto-Layer auf der Karte
+
+## Phase 5 – Karten erweitert
+- [ ] 3D-Terrain mit Überhöhungs-Slider, Hillshading
+- [ ] Lokale PMTiles (Basemap + DEM), Quelle pro User wählbar
+- [ ] Heatmap-Modus
+
+## Phase 6 – Dashboard
+- [ ] Jahres-/Monatsstatistik nach Typ, Kalender-Heatmap, Rekorde
+- [ ] Gleiche Filterlogik wie die Karte
+
+## Phase 7 – Härtung
+- [ ] OIDC- bzw. Header-Auth-Provider (Authelia)
+- [ ] Backup-Doku (SQLite konsistent sichern)
+- [ ] Fehler- und Job-Übersicht für den Admin
+
+## Name
+Entschieden: **Pathifier** (*path* = Weg und Dateipfad). Stand der Prüfung:
+- PyPI frei, keine GitHub-Repos mit diesem Namen im Karten-/Tracking-Umfeld
+- Namensvetter: ein Bioinformatik-Algorithmus (Bioconductor-Paket, PNAS 2013) – andere Domäne, aber er dominiert vorerst die Websuche
+- ⚠️ Noch manuell zu klären: GitHub-Org `pathifier`, Docker Hub, Domain (.app/.dev)
+- Verworfen: MapMate, TrackMate, Trailfold, Treklog, Cairnkeep, Trailvault (alle belegt); Outdoorbook, PersoMap, Bildstock (frei, aber irreführend oder zu generisch)
+
+## Offene Fragen
+- Garmin-Aktivitäten mit Gruppen teilbar oder grundsätzlich privat (Teilen nur über „In Library übernehmen“)?
+- Akzentfarbe: Waldgrün oder Signal-Orange?
+- Icon-Set (z. B. Material Symbols, Maki) und Mapping-Tabelle für Locus-Icons
+- Welche Region für lokale PMTiles (DACH / Europa)?
+- Basemap-Anbieter-Default: OpenFreeMap (ohne Key) oder MapTiler (Outdoor-Style, Key nötig)?

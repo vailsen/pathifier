@@ -1,0 +1,90 @@
+# CLAUDE.md – Pathifier
+
+> "All your tracks, one map" – selbstgehosteter Webdienst, der GPX-Tracks, Garmin-FIT-Aktivitäten und POIs auf einer gemeinsamen Karte darstellt, filtert und auswertet.
+
+Detaillierte Dokumente:
+- `docs/SPEC.md` – Funktionsumfang (was)
+- `docs/ARCHITECTURE.md` – Datenmodell, Speicherlayout, Schnittstellen (wie)
+- `docs/ROADMAP.md` – Phasen, MVP-Schnitt, offene Fragen
+
+## Stack
+
+| Bereich | Wahl |
+|---|---|
+| Sprache | Python 3.12, Paketverwaltung mit `uv` |
+| UI/Server | NiceGUI (FastAPI darunter, eigene HTTP-Routen unter `/api`) |
+| Karte | MapLibre GL JS als eigene NiceGUI-Vue-Komponente |
+| Diagramme | ECharts, **clientseitig im selben JS-Modul** wie die Detailkarte |
+| Datenbank | SQLite (WAL-Modus), einziger Ort für Index **und** Nutzer-Metadaten |
+| Parsing | `gpxpy`, `fitdecode` bzw. `garmin-fit-sdk`, KML/KMZ via `fastkml` o. ä. |
+| Geometrie | `shapely`, Douglas-Peucker-Vereinfachung beim Import |
+| Integrationen | `garminconnect` (inoffiziell!), Immich-REST via `httpx` |
+| Auth/Krypto | `argon2-cffi` (Passwörter), `cryptography.Fernet` (Tokens) |
+| Dateiüberwachung | `watchfiles` + periodischer Polling-Rescan |
+| Deployment | Docker-Image, Compose, im Proxmox-LXC hinter Nginx Proxy Manager + Authelia |
+
+## Harte Regeln (nicht verletzen)
+
+1. **Große Geodaten nie über den NiceGUI-Websocket.** Übersichts-GeoJSON, Detail-Streams und Thumbnails laufen über normale FastAPI-Endpoints (Brotli/gzip, ETag).
+2. **Kartenfilter und Chart↔Karte-Verknüpfung laufen im Browser (JS).** Datums-Slider, Filter und Hover-Sync dürfen keinen Server-Roundtrip pro Event auslösen. Python setzt nur Zustand.
+3. **CPU-lastiges nicht im Event-Loop:** Parsing, Vereinfachung und Hashing laufen in `run.cpu_bound` bzw. einem Process-Pool, Imports als Hintergrundjob mit Fortschritt.
+4. **Library-Dateisystem ist die Wahrheit für Geometrien**, SQLite für alles, was der User zusätzlich pflegt (Notizen, Stile, Ausblenden, Typen). Keine JSON-Sidecars.
+5. **Garmin-Daten liegen getrennt** (`/data/users/<u>/garmin/`) und werden nur vom Sync geschrieben, nie vom User.
+6. **Tokens (Garmin, Immich) nur verschlüsselt** in SQLite. Den Key liefert die Env-Variable `PATHIFIER_SECRET_KEY`. Das Garmin-Passwort wird nie gespeichert, nur die OAuth-Tokens.
+7. **Keine OSM-Tiles bulk vom Server laden** (verstößt gegen die OSM Tile Usage Policy). Die lokale Kartenoption läuft ausschließlich über PMTiles-Extrakte.
+8. **Upload-Budget:** Der Server hat ~10 Mbit Upload. Jede Antwort an den Client ist schlank zu halten (Quantisierung, Kompression, Caching, Thumbnails statt Originale).
+9. **Responsive:** Jede Ansicht muss auf Desktop-Browser **und** Smartphone bedienbar sein (Touch, schmale Viewports).
+
+## Design
+
+- Hell, freundlich, modern. **Kein** Dark-Theme als Default, **keine** KI-typischen Lila-/Violett-Töne.
+- Warmer heller Neutralton als Hintergrund, **ein** Outdoor-Akzent (Waldgrün oder Signal-Orange, noch festzulegen), Schrift Inter, viel Weißraum.
+- Die Karte ist das Hauptelement. Baum, Filter und Details liegen als einklappbare Panels darüber, auf Mobile als Bottom-Sheet bzw. Drawer.
+- Theme zentral in `app/ui/theme.py` (`ui.colors()`, Quasar-Overrides).
+
+## Repo-Layout (Ziel)
+
+```
+app/
+  main.py            # NiceGUI-Start, Routen registrieren
+  config.py          # Settings aus Env
+  db/                # Verbindung, Migrationen (nummerierte .sql), Queries
+  auth/              # lokale User, Session, Provider-Abstraktion (später OIDC/Header)
+  library/           # Scanner, Watcher, CRUD, ZIP-Import/Export, GPX-Rückschreiben
+  ingest/            # Parser (gpx, fit, kml), Stats, Vereinfachung, Dedup, Serien
+  integrations/      # garmin.py, immich.py
+  api/               # FastAPI-Routen (/api/...)
+  ui/                # Seiten, Komponenten, theme.py
+  static/js/         # pathifier-map.js, pathifier-detail.js (MapLibre + ECharts)
+tests/
+docs/
+Dockerfile
+compose.yaml
+```
+
+## Konventionen
+
+- `ruff` (Lint + Format), Typ-Hints überall, `pytest`.
+- UI-Texte deutsch, Code und Bezeichner englisch.
+- DB-Migrationen: `app/db/migrations/NNNN_beschreibung.sql`, beim Start in Reihenfolge angewendet.
+- Konfiguration nur über Env-Variablen (`PATHIFIER_*`), Defaults in `config.py`.
+- Testdaten: kleine GPX/FIT/KML-Fixtures in `tests/fixtures/`. Für Performance-Tests einen synthetischen Generator nutzen (1000 Tracks + 5000 Aktivitäten + POIs).
+
+## Befehle
+
+```bash
+uv sync                          # Abhängigkeiten
+uv run python -m app.main        # Dev-Server
+uv run pytest                    # Tests
+uv run ruff check . && uv run ruff format .
+docker compose up --build        # lokal als Container
+```
+
+## Bekannte Stolpersteine
+
+- **NFS:** inotify greift auf NFS-Mounts nicht. Deshalb ist der Polling-Rescan Pflicht und kein bloßer Fallback.
+- **Syncthing:** `.stfolder`, `.stignore`, `.syncthing.*.tmp` ignorieren. `*.sync-conflict-*` nicht importieren, sondern in der UI als Konflikt melden.
+- **MapLibre `line-dasharray`** ist nicht zuverlässig data-driven. Deshalb gibt es einen Layer pro Linienmuster mit Filter.
+- **`garminconnect`** ist inoffiziell und kann durch Garmin-Änderungen oder MFA jederzeit brechen. Der Sync muss robust fehlschlagen und darf den Rest der App nie blockieren.
+- **Garmin Courses-Upload** ist noch ungeprüft (ein anderer Endpoint als Activity-Upload). Vor der Implementierung verifizieren.
+- **Screenshot via `canvas.toDataURL()`** braucht `preserveDrawingBuffer: true` auf der Screenshot-Karteninstanz.
