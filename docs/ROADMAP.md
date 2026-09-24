@@ -51,8 +51,8 @@ Jede Phase endet mit einem lauffähigen, deploybaren Stand.
 - ⚠️ Lokale Karte nur mit synthetischen Extrakten getestet (`tests/tiles_fake.py`); echte Protomaps-Extrakte und Offline-Schriften noch zu prüfen
 
 ## Phase 6 – Dashboard
-- [ ] Jahres-/Monatsstatistik nach Typ, Kalender-Heatmap, Rekorde
-- [ ] Gleiche Filterlogik wie die Karte
+- [x] Jahres-/Monatsstatistik nach Typ, Kalender-Heatmap, Rekorde (Seite `/stats`)
+- [x] Gleiche Filterlogik wie die Karte (gemeinsames `matchesFilter`, Kartenfilter und Smart Folders übernehmbar)
 
 ## Phase 7 – Härtung
 - [ ] OIDC- bzw. Header-Auth-Provider (Authelia)

@@ -152,7 +152,7 @@ class _Builder:
             if it["kind"] == "poi":
                 icon, color = glyph(style.icon or it["icon"]), style.color or POI_COLOR
             else:
-                icon, color = it["type_icon"] or "route", style.color or it["color"] or "#475569"
+                icon, color = it["type_icon"] or "route", style.color or it["color"] or "#6B7280"
             return {
                 "id": f"{id_prefix}i:{it['id']}", "label": label, "icon": icon, "iconColor": color,
                 "hidden": self.resolver.hidden(owner_id, rel, it["file_id"], it["id"]),

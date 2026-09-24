@@ -2,7 +2,7 @@
 
 > All your tracks, one map – selbstgehosteter Webdienst für GPX-Tracks, Garmin-FIT-Aktivitäten und POIs.
 
-Stand: **Phase 5 (Karten erweitert)** – 3D-Gelände, Relief, Heatmap und lokale PMTiles-Karten; Immich-Fotos aus Phase 4, Garmin-Sync aus Phase 3, Organisation (Stile, Ausblenden, Notizen, Smart Folders, Freigaben, Export) aus Phase 2 und – Ordner-Bibliothek mit Watcher/Rescan, Parser für GPX/KML/KMZ/GeoJSON,
+Stand: **Phase 6 (Dashboard)** – Statistik mit Jahres-/Monatswerten nach Typ, Kalender und Rekorden; 3D-Gelände, Relief, Heatmap und lokale PMTiles-Karten aus Phase 5, Immich-Fotos aus Phase 4, Garmin-Sync aus Phase 3, Organisation (Stile, Ausblenden, Notizen, Smart Folders, Freigaben, Export) aus Phase 2 und – Ordner-Bibliothek mit Watcher/Rescan, Parser für GPX/KML/KMZ/GeoJSON,
 Übersichtskarte mit Live-Filtern, Baum mit Dateioperationen, Detaildialog mit verknüpften Diagrammen.
 Details: [`docs/SPEC.md`](docs/SPEC.md), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
@@ -76,6 +76,15 @@ verschlüsselt gespeichert und verlässt den Server nie: Vorschaubilder laufen �
 der Fotos und ordnet sie über den Zeitraum den Touren zu (±10 min). Bei geteilten Touren sieht jeder
 seine **eigenen** Fotos aus dem Zeitraum. Getestet gegen einen Fake-Server (`tests/immich_fake.py`,
 lokal startbar mit `uv run python -m tests.immich_fake --data ./data`), noch nicht gegen ein echtes Immich.
+
+## Statistik
+
+Oben rechts **Statistik** (`/stats`): Touren, Kilometer, Höhenmeter und Zeit für den gewählten Filter,
+km/hm/Touren/Stunden pro Jahr oder Monat nach Typ (auch als Tabelle), ein Kalender mit aktiven Tagen
+und Rekorde (längste Tour, meiste Höhenmeter, schnellste Tour, aktivster Monat, längste Serie).
+Gefiltert wird mit derselben Logik wie auf der Karte; „Kartenfilter“ übernimmt den zuletzt auf der
+Karte eingestellten Filter, Smart Folders lassen sich direkt anwenden. Berechnet wird im Browser aus
+den ohnehin geladenen Kartendaten – die Seite kostet kaum Server-Upload.
 
 ## Karten: 3D, Relief, Heatmap, lokale PMTiles
 

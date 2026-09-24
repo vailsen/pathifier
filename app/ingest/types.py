@@ -14,17 +14,17 @@ class ActivityType:
     color: str
 
 
-# seeded into activity_types by migration 0002; keep in sync
+# seeded by migration 0002, colours since 0007 (validated palette, see docs); keep in sync
 ACTIVITY_TYPES = [
-    ActivityType("hiking", "Wandern", "hiking", "#C2410C"),
-    ActivityType("walking", "Spazieren", "directions_walk", "#B45309"),
-    ActivityType("running", "Laufen", "directions_run", "#DC2626"),
-    ActivityType("trail_running", "Traillauf", "directions_run", "#9F1239"),
-    ActivityType("cycling", "Rad", "directions_bike", "#1D4ED8"),
-    ActivityType("mtb", "Mountainbike", "pedal_bike", "#0F766E"),
-    ActivityType("ski", "Ski", "downhill_skiing", "#0369A1"),
-    ActivityType("water", "Wasser", "kayaking", "#0E7490"),
-    ActivityType("other", "Sonstiges", "route", "#475569"),
+    ActivityType("hiking", "Wandern", "hiking", "#EB6834"),
+    ActivityType("walking", "Spazieren", "directions_walk", "#EDA100"),
+    ActivityType("running", "Laufen", "directions_run", "#E34948"),
+    ActivityType("trail_running", "Traillauf", "directions_run", "#E87BA4"),
+    ActivityType("cycling", "Rad", "directions_bike", "#2A78D6"),
+    ActivityType("mtb", "Mountainbike", "pedal_bike", "#008300"),
+    ActivityType("ski", "Ski", "downhill_skiing", "#1BAF7A"),
+    ActivityType("water", "Wasser", "kayaking", "#1F5F99"),
+    ActivityType("other", "Sonstiges", "route", "#6B7280"),
 ]
 TYPE_KEYS = {t.key for t in ACTIVITY_TYPES}
 

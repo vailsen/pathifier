@@ -117,7 +117,6 @@ Thumbnails brauchen keine Tabelle: Der Dateiname enthält einen Hash der Übersi
 | GET | `/api/immich/photos` | Fotos mit Ort aus den Zeiträumen sichtbarer Touren: `[id, lon, lat, item]` (ETag) |
 | GET | `/api/immich/thumb/{id}`, `/preview/{id}` | Proxy auf Immich-Thumbnail (~250 px) bzw. Vorschau (~1440 px); `id` ist die lokale ID aus dem eigenen Index. Der Schlüssel bleibt serverseitig |
 | GET | `/api/immich/original/{id}` | Original, gestreamt, immer als Download |
-| GET | `/api/stats` | Aggregationen für Dashboard und Histogramm |
 | GET | `/api/export/file/{file_id}` | Datei, wie sie auf der Platte liegt |
 | GET | `/api/export/folder?owner=&path=` | Ordner als ZIP mit Struktur |
 | GET | `/tiles/{name}.pmtiles` | Lokale Extrakte, HTTP-Range-Requests |
@@ -131,6 +130,9 @@ Die Zugriffsprüfung (Owner/ACL) erfolgt in **jeder** Route serverseitig.
   - Filter: eine kombinierte `setFilter`-Expression
   - Python → JS nur über kleine Befehle (`select`, `refresh`, `setFilterState`, `reloadPhotos`); 3D, Relief und Heatmap schaltet der Browser selbst (Einstellungen in `localStorage`)
 - **`pathifier_style.js`** (von beiden Karten importiert): baut den Style aus der Kartenkonfiguration des Users (`app/maps.py`: Online-Style-URL, lokales Protomaps-PMTiles mit `@protomaps/basemaps` oder eigener Style), registriert das `pmtiles://`-Protokoll (nur bei lokaler Karte nachgeladen), fügt das Höhenmodell als zwei `raster-dem`-Quellen hinzu (eine für Terrain, eine für Relief) und schaltet 3D (Terrain, Neigung, Drehung, Himmel) bzw. 2D (flach, genordet).
+- **`pathifier_data.js`** (von Karte und Dashboard importiert): `OverviewStore` (IndexedDB-Kopie + Delta-Requests auf `/api/overview`), das Filterprädikat `matchesFilter` (dasselbe Format wie Smart Folders) und Formatierer. Karte und Statistik zählen damit garantiert dasselbe.
+- **`pathifier_stats.js`** (Seite `/stats`): rechnet alles im Browser aus den Übersichtsdaten – Kennzahlen, gestapelte Balken pro Jahr/Monat nach Typ (ECharts, mit Tabellenansicht), Kalender-Heatmap (SVG, einfarbige Grün-Rampe nach km-Quintilen des Jahres), Rekorde, Tabelle pro Typ. Kein eigener Stats-Endpoint: das spart Upload, und die Filter reagieren ohne Server.
+- **Typfarben** (`activity_types.color`, `chart_order`): eine geprüfte kategoriale Palette (Farbfehlsichtigkeit, Mindestabstand benachbarter Farben in der festen Reihenfolge), kein Violett. Drei helle Farben liegen unter 3:1 Kontrast zum Weiß – deshalb stehen Werte immer auch als Text/Tabelle da, und Filter-Chips zeigen die Farbe nur als Swatch.
 - **Heatmap:** Punkte alle 200 m entlang der gerade gefilterten Touren (pro Tour gecacht), `heatmap`-Layer bis Zoom ~12, darüber leuchtende Linien derselben Touren. Neu berechnet nur bei Filteränderungen im Heatmap-Modus.
 - **`pathifier_detail.js`** (Dialog): Karte + ECharts in einem Modul, Hover-Sync in beide Richtungen, Zoom-Bereich im Diagramm hebt das Segment hervor. Die Detailkarte selbst läuft mit `preserveDrawingBuffer: true` und liefert beim ersten Öffnen den Screenshot (480×320, WebP) – eine zweite Instanz hätte doppelte Tile-Loads bedeutet. ECharts wird erst beim Öffnen des Dialogs nachgeladen.
 - **Datums-Slider + Histogramm:** als JS-Komponente, entprellt, wirkt direkt auf die Karte.

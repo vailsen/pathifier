@@ -3,96 +3,14 @@
 // sends small commands (flyToItem, select, refresh).
 import * as maplibregl from "/static/vendor/maplibre/maplibre-gl.mjs";
 import { addDem, loadPrefs, loadStyle, savePrefs, setRelief, setTerrain } from "/static/js/pathifier_style.js";
+import {
+  OverviewStore, decodePolyline, formatDate, formatDuration, matchesFilter, monthIndex, monthLabel, niceMax,
+  saveLastFilter, typeInfo,
+} from "/static/js/pathifier_data.js";
 
 const ACCENT = "#2F6B4F";
 const PATTERNS = ["solid", "dash", "dot"];
 const DASHES = { dash: [2.2, 1.6], dot: [0.1, 1.9] };
-const MONTHS = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
-
-// ---------------------------------------------------------------- helpers
-
-export function decodePolyline(str, precision = 5) {
-  const factor = 10 ** precision;
-  const coords = [];
-  let lat = 0, lon = 0, i = 0;
-  while (i < str.length) {
-    for (const which of [0, 1]) {
-      let result = 0, shift = 0, b;
-      do {
-        b = str.charCodeAt(i++) - 63;
-        result |= (b & 0x1f) << shift;
-        shift += 5;
-      } while (b >= 0x20);
-      const delta = result & 1 ? ~(result >> 1) : result >> 1;
-      if (which === 0) lat += delta;
-      else lon += delta;
-    }
-    coords.push([lon / factor, lat / factor]);
-  }
-  return coords;
-}
-
-function openDb() {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open("pathifier", 1);
-    req.onupgradeneeded = () => req.result.createObjectStore("overview");
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-}
-
-async function cacheGet(key) {
-  try {
-    const db = await openDb();
-    return await new Promise((resolve, reject) => {
-      const req = db.transaction("overview").objectStore("overview").get(key);
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
-    });
-  } catch (e) {
-    return undefined; // private mode, blocked storage: just load from the server
-  }
-}
-
-async function cachePut(key, value) {
-  try {
-    const db = await openDb();
-    db.transaction("overview", "readwrite").objectStore("overview").put(value, key);
-  } catch (e) {
-    /* cache is a convenience only */
-  }
-}
-
-function monthIndex(ts) {
-  const d = new Date(ts * 1000);
-  return d.getUTCFullYear() * 12 + d.getUTCMonth();
-}
-
-function monthLabel(idx) {
-  return `${MONTHS[idx % 12]} ${Math.floor(idx / 12)}`;
-}
-
-export function formatDuration(s) {
-  if (s == null) return "–";
-  const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60);
-  return h ? `${h} h ${String(m).padStart(2, "0")} min` : `${m} min`;
-}
-
-// one formatter instance: toLocaleDateString() builds a new one per call (~0.15 ms each)
-const DATE_FORMAT = new Intl.DateTimeFormat("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" });
-
-export function formatDate(ts) {
-  if (ts == null) return "ohne Datum";
-  return DATE_FORMAT.format(new Date(ts * 1000));
-}
-
-function niceMax(v) {
-  if (v <= 0) return 1;
-  const p = 10 ** Math.floor(Math.log10(v));
-  return Math.ceil(v / p) * p;
-}
-
-
 // POI markers: a Material Icons glyph on a white disc, drawn once per icon name
 async function poiImage(icon, color = ACCENT) {
   const size = 56, ratio = 2;
@@ -222,11 +140,12 @@ export default {
         <div class="pf-filter-block">
           <div class="pf-filter-label">Typ</div>
           <div class="pf-chips">
+            <!-- ink text + colour swatch: white on the light type colours would be unreadable -->
             <q-chip v-for="t in presentTypes" :key="t.key" clickable dense size="md"
-                    :outline="!activeTypes.includes(t.key)"
-                    :style="activeTypes.includes(t.key) ? { background: t.color, color: '#fff' } : { color: t.color }"
-                    @click="toggleType(t.key)">
-              <q-icon :name="t.icon" size="16px" class="q-mr-xs" />{{ t.name }}
+                    class="pf-type-chip" :class="{ 'pf-type-chip--off': !activeTypes.includes(t.key) }"
+                    :aria-pressed="activeTypes.includes(t.key)" @click="toggleType(t.key)">
+              <span class="pf-swatch" :style="{ background: t.color }"></span>
+              <q-icon :name="t.icon" size="16px" class="q-mr-xs" :style="{ color: t.color }" />{{ t.name }}
             </q-chip>
             <q-chip v-if="poiCount" clickable dense size="md" :outline="!showPois"
                     :style="showPois ? { background: '${ACCENT}', color: '#fff' } : { color: '${ACCENT}' }"
@@ -356,10 +275,9 @@ export default {
 
   async mounted() {
     // non-reactive stores: thousands of items must not become Vue proxies
-    this.items = new Map(); // id -> {id, kind, type, start, dist, dur, moving, asc, name, geom, lon, lat, icon}
+    this.store = new OverviewStore(this.dataUrl, this.cacheKey); // shared with the dashboard
+    this.items = this.store.items; // id -> {id, kind, type, start, dist, dur, moving, asc, name, geom, ...}
     this.bboxes = new Map();
-    this.rev = 0;
-    this.scope = "";
     this.symbols = {};
     this.entries = new Map(); // id -> list entry, built once per data change
     this.photos = null; // Map photo id -> {lon, lat, items: [item ids]}, loaded on demand
@@ -368,7 +286,7 @@ export default {
     this.heatSamples = new Map(); // track id -> [[lon, lat], ...] every heatSpacing metres
     this.heatSpacing = HEAT_MIN_SPACING_M;
     // data (IndexedDB + delta request) loads while the map and its style initialize
-    const dataPromise = this.fetchData();
+    const dataPromise = this.store.fetch();
     this.prefs = loadPrefs(`pf-map-${this.cacheKey}`, this.prefs);
     const { style, ok } = await loadStyle(this.mapConfig);
     this.basemapMissing = !ok;
@@ -418,65 +336,16 @@ export default {
   methods: {
     // ------------------------------------------------------------ data
 
-    // Returns {cached, data}: the IndexedDB copy (first call only) and the server delta/full set.
-    async fetchData() {
-      let cached;
-      if (this.items.size === 0 && this.cacheKey) {
-        cached = await cacheGet(this.cacheKey);
-        if (!cached || cached.v !== 3) cached = undefined;
-      }
-      const since = cached ? cached.rev : this.rev;
-      const scope = cached ? cached.scope : this.scope;
-      try {
-        const res = await fetch(`${this.dataUrl}?since=${since || 0}&scope=${scope || ""}`, { credentials: "same-origin" });
-        if (res.status === 401) {
-          window.location.href = "/login";
-          return { cached };
-        }
-        return { cached, data: res.ok ? await res.json() : null };
-      } catch (e) {
-        console.error("Loading overview failed", e);
-        return { cached };
-      }
-    },
-
     async load(fitAll = false, pending = null) {
       try {
-        const { cached, data } = await (pending ?? this.fetchData());
-        if (cached) {
-          this.types = cached.types;
-          this.symbols = cached.symbols;
-          for (const row of cached.items) this.items.set(row.id, row);
-          this.rev = cached.rev;
-          this.scope = cached.scope;
-        }
-        if (data) this.apply(data);
+        const { cached, data } = await this.store.load(pending);
+        this.types = this.store.types;
+        this.symbols = this.store.symbols;
         if (cached || data) this.rebuild(fitAll && !(cached && this.savedView()));
-        if (data && this.cacheKey && (data.items.length || data.deleted.length || !cached)) {
-          cachePut(this.cacheKey, {
-            v: 3, rev: this.rev, scope: this.scope, types: this.types, symbols: this.symbols,
-            items: [...this.items.values()],
-          });
-        }
       } finally {
         this.loading = false;
         this.$emit("loaded", { total: this.total });
       }
-    },
-
-    apply(data) {
-      if (data.full) this.items.clear();
-      const f = data.fields;
-      for (const row of data.items) {
-        const item = {};
-        for (let i = 0; i < f.length; i++) item[f[i]] = row[i];
-        this.items.set(item.id, item);
-      }
-      for (const id of data.deleted || []) this.items.delete(id);
-      this.types = data.types;
-      this.symbols = data.symbols || {};
-      this.rev = data.rev;
-      this.scope = data.scope;
     },
 
     async refresh() {
@@ -671,7 +540,7 @@ export default {
     },
 
     typeInfo(key) {
-      return this.types.find((t) => t.key === key) || { key: "other", name: "Sonstiges", color: "#475569", icon: "route" };
+      return typeInfo(this.types, key);
     },
 
     rebuild(fitAll) {
@@ -757,7 +626,8 @@ export default {
       this.durMax = newDurMax;
 
       const oldPresent = new Set(this.presentTypes.map((t) => t.key));
-      this.presentTypes = this.types.filter((t) => presentTypes.has(t.key));
+      // chart order: the same fixed order as in the dashboard legend (colour follows the type)
+      this.presentTypes = this.types.filter((t) => presentTypes.has(t.key)).sort((a, b) => (a.ord ?? 99) - (b.ord ?? 99));
       const newlyPresent = this.presentTypes.map((t) => t.key).filter((k) => !oldPresent.has(k));
       this.activeTypes = [...this.activeTypes.filter((k) => presentTypes.has(k)), ...newlyPresent];
       this.total = features.length;
@@ -825,25 +695,14 @@ export default {
       this.filteredList = Object.freeze(list);
       this.filteredCount = list.length;
       this.visibleIds = new Set(list.map((e) => e.id));
+      if (this.months.length) saveLastFilter(this.cacheKey, this.filterState());
       if (this.showPhotos && this.photos) this.updatePhotos();
       this.map.setFilter("heat-lines", trackFilter);
       if (this.prefs.heat) this.applyHeat();
     },
 
     matches(it, f) {
-      const name = (it.name || "").toLowerCase();
-      if (f.text && !name.includes(f.text)) return false;
-      if (it.kind === "poi") return this.showPois;
-      if (!it.geom) return false;
-      if (f.types && !f.types.includes(this.typeInfo(it.type).key)) return false;
-      if (f.from != null && (it.start == null || it.start < f.from || it.start >= f.to)) return false;
-      const km = (it.dist ?? 0) / 1000, h = (it.dur ?? -3600) / 3600;
-      if (f.distMin != null && km < f.distMin) return false;
-      if (f.distMax != null && km > f.distMax) return false;
-      if ((f.durMin != null || f.durMax != null) && h < 0) return false;
-      if (f.durMin != null && h < f.durMin) return false;
-      if (f.durMax != null && h > f.durMax) return false;
-      return true;
+      return matchesFilter(it, { ...f, pois: this.showPois }, this.typeInfo(it.type).key);
     },
 
     listEntry(it) {

@@ -70,7 +70,7 @@ class GarminTree:
                 r["key"] or "other",
                 r["tname"] or "Sonstiges",
                 r["icon"] or "route",
-                r["color"] or "#475569",
+                r["color"] or "#6B7280",
                 r["series_id"],
                 resolver.hidden(owner_id, r["rel_path"], r["file_id"], r["id"]),
             )

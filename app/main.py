@@ -12,7 +12,7 @@ from app.db import get_db
 from app.integrations.garmin_sync import get_garmin_service
 from app.integrations.immich_sync import get_immich_service
 from app.library.service import get_library_service
-from app.ui.pages import account, admin_users, home, login  # noqa: F401  (registers pages)
+from app.ui.pages import account, admin_users, home, login, stats  # noqa: F401  (registers pages)
 from app.ui.theme import setup_theme
 
 log = logging.getLogger("pathifier")

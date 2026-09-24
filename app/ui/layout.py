@@ -55,5 +55,12 @@ def frame(user: User, *, title: str | None = None, nav: bool = False) -> Iterato
             ui.label("·").classes("pf-muted")
             ui.label(title).classes("text-base pf-muted truncate")
         ui.space()
+        with ui.row().classes("items-center gap-0 no-wrap"):
+            ui.button(icon="map", on_click=lambda: ui.navigate.to("/")).props("flat round").classes(
+                "text-grey-8"
+            ).tooltip("Karte").mark("nav-map")
+            ui.button(icon="insights", on_click=lambda: ui.navigate.to("/stats")).props(
+                "flat round"
+            ).classes("text-grey-8").tooltip("Statistik").mark("nav-stats")
         _user_menu(user)
     yield slot

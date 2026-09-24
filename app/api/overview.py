@@ -93,8 +93,12 @@ def build_payload(
     resolver = Resolver(
         load_styles(conn, {r["owner_id"] for r in rows}), load_visibility(conn, user_id)
     )
-    types = [dict(r) for r in conn.execute(
-        "SELECT key, name, icon, color FROM activity_types ORDER BY id")]  # fmt: skip
+    types = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT key, name, icon, color, chart_order AS ord FROM activity_types ORDER BY id"
+        )
+    ]
     items = []
     for r in rows:
         owner, rel, file_id = r["owner_id"], r["rel_path"], r["file_id"]

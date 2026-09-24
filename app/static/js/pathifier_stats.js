@@ -1,0 +1,595 @@
+// Dashboard: totals, km/hm/tours per year or month by type, calendar heatmap, records.
+// Everything is computed in the browser from the same overview data (IndexedDB copy +
+// delta) and with the same filter predicate as the map, so both always agree and the
+// dashboard costs no extra server upload.
+import {
+  MONTHS, OverviewStore, formatDate, formatDuration, loadLastFilter, matchesFilter, typeInfo,
+} from "/static/js/pathifier_data.js";
+
+const METRICS = [
+  { value: "dist", label: "km", unit: "km", get: (it) => (it.dist ?? 0) / 1000 },
+  { value: "asc", label: "Höhenmeter", unit: "hm", get: (it) => it.asc ?? 0 },
+  { value: "count", label: "Touren", unit: "", get: () => 1 },
+  { value: "time", label: "Stunden", unit: "h", get: (it) => (it.moving ?? it.dur ?? 0) / 3600 },
+];
+// one-hue sequential ramp (forest green, light -> dark) for the calendar; empty days neutral
+const RAMP = ["#D5E8DB", "#9FCBAE", "#62A57E", "#357C56", "#1C4D34"];
+const EMPTY_DAY = "#ECE8DF";
+const SURFACE = "#FFFFFF";
+const INK = "#26241F", MUTED = "#6E685E", GRID = "#EEE9E0";
+const DAY_S = 86400;
+const CELL = 11, GAP = 2;
+
+const NUM = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 0 });
+const NUM1 = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 1 });
+const DAY_FORMAT = new Intl.DateTimeFormat("de-DE", { weekday: "short", day: "2-digit", month: "long", year: "numeric" });
+
+let echartsPromise = null;
+function loadEcharts() {
+  if (window.echarts) return Promise.resolve(window.echarts);
+  echartsPromise ??= new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = "/static/vendor/echarts/echarts.common.min.js";
+    s.onload = () => resolve(window.echarts);
+    s.onerror = reject;
+    document.head.appendChild(s);
+  });
+  return echartsPromise;
+}
+
+// local calendar day (the tours happened in the viewer's time zone, near enough)
+function dayKey(ts) {
+  const d = new Date(ts * 1000);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function compact(v) {
+  if (v >= 100000) return `${NUM1.format(v / 1000)} Tsd.`;
+  return v >= 100 ? NUM.format(v) : NUM1.format(v);
+}
+
+export default {
+  template: `
+  <div class="pf-stats">
+    <div class="pf-stats-filters">
+      <q-input v-model="text" dense outlined clearable placeholder="Titel suchen" debounce="150" class="pf-stats-search">
+        <template v-slot:prepend><q-icon name="search" /></template>
+      </q-input>
+      <q-select v-model="period" :options="periodOptions" dense outlined emit-value map-options
+                options-dense class="pf-stats-period" aria-label="Zeitraum" />
+      <q-btn v-if="mapFilter" flat dense no-caps icon="map" label="Kartenfilter" @click="applyFilter(mapFilter, 'Filter der Karte')">
+        <q-tooltip>Den zuletzt auf der Karte eingestellten Filter übernehmen</q-tooltip>
+      </q-btn>
+      <q-btn-dropdown v-if="smartFolders.length" flat dense no-caps icon="filter_alt" label="Smart Folder">
+        <q-list dense>
+          <q-item v-for="sf in smartFolders" :key="sf.id" clickable v-close-popup @click="applyFilter(sf.filter, sf.name)">
+            <q-item-section>{{ sf.name }}</q-item-section>
+          </q-item>
+        </q-list>
+      </q-btn-dropdown>
+      <q-chip v-if="extraLabel" removable dense @remove="clearExtra" class="pf-stats-extra">{{ extraLabel }}</q-chip>
+      <q-space />
+      <q-btn v-if="filterActive" flat dense no-caps label="Zurücksetzen" @click="reset" />
+    </div>
+    <div class="pf-chips pf-stats-types">
+      <q-chip v-for="t in presentTypes" :key="t.key" clickable dense
+              class="pf-type-chip" :class="{ 'pf-type-chip--off': !activeTypes.includes(t.key) }"
+              :aria-pressed="activeTypes.includes(t.key)" @click="toggleType(t.key)">
+        <span class="pf-swatch" :style="{ background: t.color }"></span>{{ t.name }}
+      </q-chip>
+    </div>
+
+    <div v-if="loading" class="pf-muted q-pa-md"><q-spinner size="16px" color="primary" /> Lade Daten…</div>
+    <div v-else-if="!totals.count" class="pf-muted q-pa-md">Keine Touren für diesen Filter.</div>
+    <template v-else>
+      <div class="pf-kpis">
+        <div class="pf-kpi"><div class="pf-kpi-label">Touren</div><div class="pf-kpi-value">{{ fmt(totals.count) }}</div></div>
+        <div class="pf-kpi"><div class="pf-kpi-label">Distanz</div><div class="pf-kpi-value">{{ fmt(totals.dist) }} <span>km</span></div>
+          <div class="pf-kpi-sub">Ø {{ fmt1(totals.dist / totals.count) }} km pro Tour</div></div>
+        <div class="pf-kpi"><div class="pf-kpi-label">Aufstieg</div><div class="pf-kpi-value">{{ fmt(totals.asc) }} <span>hm</span></div>
+          <div class="pf-kpi-sub">{{ everest }}</div></div>
+        <div class="pf-kpi"><div class="pf-kpi-label">In Bewegung</div><div class="pf-kpi-value">{{ fmt(totals.time) }} <span>h</span></div>
+          <div class="pf-kpi-sub">an {{ fmt(activeDays) }} Tagen</div></div>
+      </div>
+
+      <section class="pf-card">
+        <div class="pf-card-head">
+          <div class="pf-section-title">{{ metricLabel }} pro {{ byMonth ? 'Monat' : 'Jahr' }}</div>
+          <q-space />
+          <q-btn-toggle v-model="metric" :options="metrics" no-caps unelevated dense rounded size="sm"
+                        toggle-color="primary" color="white" text-color="grey-8" class="pf-metric-toggle" />
+          <q-btn-toggle v-model="grain" :options="[{ label: 'Jahre', value: 'year' }, { label: 'Monate', value: 'month' }]"
+                        no-caps unelevated dense rounded size="sm" toggle-color="primary" color="white" text-color="grey-8" />
+          <q-btn flat dense round size="sm" :icon="showTable ? 'bar_chart' : 'table_rows'" @click="showTable = !showTable"
+                 :aria-label="showTable ? 'Diagramm' : 'Tabelle'"><q-tooltip>{{ showTable ? 'Diagramm' : 'Als Tabelle' }}</q-tooltip></q-btn>
+        </div>
+        <div class="pf-legend">
+          <span v-for="t in chartTypes" :key="t.key"><i :style="{ background: t.color }"></i>{{ t.name }}</span>
+        </div>
+        <div v-show="!showTable" ref="chart" class="pf-stats-chart"></div>
+        <div v-if="showTable" class="pf-table-wrap">
+          <table class="pf-table">
+            <thead><tr><th>{{ byMonth ? 'Monat' : 'Jahr' }}</th><th v-for="t in chartTypes" :key="t.key">{{ t.name }}</th><th>Summe</th></tr></thead>
+            <tbody><tr v-for="row in tableRows" :key="row.label">
+              <td>{{ row.label }}</td><td v-for="(v, i) in row.values" :key="i">{{ v ? fmt1(v) : '–' }}</td><td><b>{{ fmt1(row.total) }}</b></td>
+            </tr></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="pf-card">
+        <div class="pf-card-head">
+          <div class="pf-section-title">Kalender</div>
+          <q-space />
+          <q-btn flat dense round size="sm" icon="chevron_left" :disable="calYearIndex <= 0" @click="calYearIndex--" aria-label="Jahr zurück" />
+          <div class="pf-cal-year">{{ calYear }}</div>
+          <q-btn flat dense round size="sm" icon="chevron_right" :disable="calYearIndex >= years.length - 1" @click="calYearIndex++" aria-label="Jahr vor" />
+        </div>
+        <div class="pf-cal-scroll" ref="cal">
+          <svg :width="cal.width" :height="cal.height" class="pf-cal" role="img" :aria-label="'Aktive Tage ' + calYear">
+            <text v-for="m in cal.months" :key="m.x" :x="m.x" y="9" class="pf-cal-label">{{ m.label }}</text>
+            <text v-for="d in cal.weekdays" :key="d.y" x="0" :y="d.y" class="pf-cal-label">{{ d.label }}</text>
+            <rect v-for="c in cal.cells" :key="c.key" :x="c.x" :y="c.y" :width="cal.cell" :height="cal.cell" rx="2"
+                  :fill="c.fill" :class="{ 'pf-cal-hit': c.n }"
+                  @mouseenter="hoverDay(c, $event)" @mouseleave="hover = null" @click="pickDay(c)" />
+          </svg>
+          <div v-if="hover" class="pf-tip" :style="{ left: hover.x + 'px', top: hover.y + 'px' }">
+            <b>{{ hover.title }}</b><br>{{ hover.text }}
+          </div>
+        </div>
+        <div class="pf-cal-foot">
+          <span class="pf-muted">{{ fmt(calStats.days) }} aktive Tage · längste Serie {{ calStats.streak }} Tage</span>
+          <q-space />
+          <span class="pf-muted">weniger</span>
+          <i v-for="c in ['${EMPTY_DAY}', ...ramp]" :key="c" class="pf-cal-key" :style="{ background: c }"></i>
+          <span class="pf-muted">mehr km</span>
+        </div>
+        <div v-if="picked" class="pf-day-list">
+          <div class="text-sm text-weight-medium">{{ picked.title }}</div>
+          <q-item v-for="it in picked.items" :key="it.id" clickable dense @click="$emit('open', { id: it.id })">
+            <q-item-section avatar><q-icon :name="it.icon" :style="{ color: it.color }" /></q-item-section>
+            <q-item-section><q-item-label>{{ it.name || 'Ohne Titel' }}</q-item-label>
+              <q-item-label caption>{{ it.caption }}</q-item-label></q-item-section>
+          </q-item>
+        </div>
+      </section>
+
+      <section class="pf-card">
+        <div class="pf-section-title q-mb-sm">Rekorde</div>
+        <div class="pf-records">
+          <div v-for="r in records" :key="r.label" class="pf-record" :class="{ 'pf-record-link': r.id }"
+               @click="r.id && $emit('open', { id: r.id })">
+            <div class="pf-kpi-label">{{ r.label }}</div>
+            <div class="pf-record-value">{{ r.value }}</div>
+            <div class="pf-record-sub">
+              <q-icon v-if="r.icon" :name="r.icon" size="14px" :style="{ color: r.color }" /> {{ r.sub }}
+            </div>
+          </div>
+        </div>
+        <div class="pf-table-wrap q-mt-md">
+          <table class="pf-table">
+            <thead><tr><th>Typ</th><th>Touren</th><th>km</th><th>hm</th><th>Stunden</th><th>Längste</th><th>Meiste hm</th></tr></thead>
+            <tbody><tr v-for="row in typeRows" :key="row.key">
+              <td><span class="pf-swatch" :style="{ background: row.color }"></span>{{ row.name }}</td>
+              <td>{{ fmt(row.count) }}</td><td>{{ fmt(row.dist) }}</td><td>{{ fmt(row.asc) }}</td><td>{{ fmt(row.time) }}</td>
+              <td><a class="pf-link" @click="$emit('open', { id: row.longest.id })">{{ fmt1(row.longest.v) }} km</a></td>
+              <td><a class="pf-link" @click="$emit('open', { id: row.highest.id })">{{ fmt(row.highest.v) }} hm</a></td>
+            </tr></tbody>
+          </table>
+        </div>
+      </section>
+    </template>
+  </div>`,
+
+  props: {
+    dataUrl: { type: String, default: "/api/overview" },
+    cacheKey: String,
+    smartFolders: { type: Array, default: () => [] },
+  },
+
+  emits: ["open"],
+
+  data() {
+    return {
+      loading: true,
+      version: 0, // bumped when the items change (they live outside Vue's reactivity)
+      types: [],
+      text: "",
+      period: "all",
+      activeTypes: [],
+      extra: null, // distance/duration/date bounds from a map filter or smart folder
+      extraLabel: "",
+      metric: "dist",
+      grain: "year",
+      grainTouched: false,
+      showTable: false,
+      calYearIndex: 0,
+      hover: null,
+      picked: null,
+      calWidth: 0,
+      mapFilter: null,
+      ramp: RAMP,
+      metrics: METRICS.map((m) => ({ label: m.label, value: m.value })),
+    };
+  },
+
+  computed: {
+    allTracks() {
+      void this.version;
+      if (!this.store) return []; // watchers evaluate before created()
+      return [...this.store.visible()].filter((it) => it.kind === "track" && it.geom);
+    },
+    presentTypes() {
+      const keys = new Set(this.allTracks.map((it) => typeInfo(this.types, it.type).key));
+      return this.types.filter((t) => keys.has(t.key)).sort((a, b) => (a.ord ?? 99) - (b.ord ?? 99));
+    },
+    years() {
+      const ys = new Set(this.allTracks.filter((it) => it.start != null).map((it) => new Date(it.start * 1000).getFullYear()));
+      return [...ys].sort();
+    },
+    periodOptions() {
+      return [
+        { label: "Alle Jahre", value: "all" },
+        { label: "Letzte 12 Monate", value: "12m" },
+        ...[...this.years].reverse().map((y) => ({ label: String(y), value: String(y) })),
+      ];
+    },
+    // the effective filter, in the map's format (see matchesFilter)
+    filter() {
+      const f = { text: (this.text || "").trim().toLowerCase(), pois: false, ...(this.extra || {}) };
+      f.types = this.activeTypes.length === this.presentTypes.length ? null : this.activeTypes;
+      if (this.period === "12m") {
+        const now = new Date();
+        f.from = Date.UTC(now.getUTCFullYear() - 1, now.getUTCMonth() + 1, 1) / 1000;
+        f.to = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1) / 1000;
+      } else if (this.period !== "all") {
+        const y = Number(this.period);
+        f.from = Date.UTC(y, 0, 1) / 1000;
+        f.to = Date.UTC(y + 1, 0, 1) / 1000;
+      }
+      return f;
+    },
+    filterActive() {
+      return !!this.text || this.period !== "all" || !!this.extra || this.activeTypes.length !== this.presentTypes.length;
+    },
+    tracks() {
+      const f = this.filter;
+      return this.allTracks.filter((it) => matchesFilter(it, f, typeInfo(this.types, it.type).key));
+    },
+    totals() {
+      const t = { count: 0, dist: 0, asc: 0, time: 0 };
+      for (const it of this.tracks) {
+        t.count++;
+        t.dist += (it.dist ?? 0) / 1000;
+        t.asc += it.asc ?? 0;
+        t.time += (it.moving ?? it.dur ?? 0) / 3600;
+      }
+      return t;
+    },
+    everest() {
+      const n = this.totals.asc / 8849;
+      return n >= 0.1 ? `${NUM1.format(n)}× Everest` : "";
+    },
+    activeDays() {
+      return new Set(this.tracks.filter((it) => it.start != null).map((it) => dayKey(it.start))).size;
+    },
+    byMonth() {
+      return this.grain === "month";
+    },
+    metricLabel() {
+      return { dist: "Kilometer", asc: "Höhenmeter", count: "Touren", time: "Stunden in Bewegung" }[this.metric];
+    },
+    chartTypes() {
+      const keys = new Set(this.tracks.map((it) => typeInfo(this.types, it.type).key));
+      return this.presentTypes.filter((t) => keys.has(t.key));
+    },
+    // periods (years or months, gap-free) x types
+    series() {
+      const m = METRICS.find((x) => x.value === this.metric);
+      const dated = this.tracks.filter((it) => it.start != null);
+      if (!dated.length) return { labels: [], rows: [] };
+      const keyOf = (ts) => {
+        const d = new Date(ts * 1000);
+        return this.byMonth ? d.getFullYear() * 12 + d.getMonth() : d.getFullYear();
+      };
+      const keys = dated.map((it) => keyOf(it.start));
+      let lo = Math.min(...keys), hi = Math.max(...keys);
+      const f = this.filter;
+      if (f.from != null) { // a chosen year shows all its months, including empty ones
+        lo = Math.min(lo, keyOf(f.from));
+        hi = Math.max(hi, keyOf(Math.min(f.to - 1, Date.now() / 1000)));
+      }
+      const index = new Map(this.chartTypes.map((t, i) => [t.key, i]));
+      const rows = [];
+      for (let k = lo; k <= hi; k++) rows.push({ key: k, values: new Array(this.chartTypes.length).fill(0) });
+      dated.forEach((it, i) => {
+        rows[keys[i] - lo].values[index.get(typeInfo(this.types, it.type).key)] += m.get(it);
+      });
+      const label = (k) => (this.byMonth ? `${MONTHS[k % 12]} ${String(Math.floor(k / 12)).slice(2)}` : String(k));
+      return { labels: rows.map((r) => label(r.key)), rows };
+    },
+    tableRows() {
+      return this.series.rows.map((r, i) => ({
+        label: this.series.labels[i], values: r.values, total: r.values.reduce((a, b) => a + b, 0),
+      })).reverse();
+    },
+    calYear() {
+      return this.years[this.calYearIndex];
+    },
+    dayMap() {
+      const days = new Map();
+      for (const it of this.tracks) {
+        if (it.start == null) continue;
+        const k = dayKey(it.start);
+        const d = days.get(k) || { km: 0, items: [] };
+        d.km += (it.dist ?? 0) / 1000;
+        d.items.push(it);
+        days.set(k, d);
+      }
+      return days;
+    },
+    cal() {
+      const year = this.calYear;
+      // cells grow with the card (11-18 px); on phones the calendar scrolls instead
+      const cell = Math.max(CELL, Math.min(18, Math.floor((this.calWidth - 24) / 54) - GAP));
+      const step = cell + GAP;
+      const out = { cells: [], months: [], weekdays: [], width: 0, height: 7 * step + 16, cell };
+      if (year == null) return out;
+      const kms = [...this.dayMap.entries()].filter(([k]) => k.startsWith(`${year}-`)).map(([, d]) => d.km).sort((a, b) => a - b);
+      const q = (p) => kms[Math.min(kms.length - 1, Math.floor(p * kms.length))] ?? 0;
+      const cuts = [q(0.2), q(0.4), q(0.6), q(0.8)];
+      const left = 22, top = 14;
+      const first = new Date(year, 0, 1);
+      const offset = (first.getDay() + 6) % 7; // Monday first
+      for (let d = new Date(first); d.getFullYear() === year; d.setDate(d.getDate() + 1)) {
+        const doy = Math.round((d - first) / (DAY_S * 1000));
+        const col = Math.floor((doy + offset) / 7), row = (doy + offset) % 7;
+        const k = `${year}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+        const day = this.dayMap.get(k);
+        let fill = EMPTY_DAY;
+        if (day) fill = RAMP[cuts.filter((c) => day.km > c).length];
+        out.cells.push({ key: k, x: left + col * step, y: top + row * step, fill, n: day ? day.items.length : 0,
+                         km: day ? day.km : 0, date: new Date(d), items: day ? day.items : [] });
+        if (d.getDate() === 1) out.months.push({ x: left + col * step, label: MONTHS[d.getMonth()] });
+      }
+      out.weekdays = [{ y: top + 1 * step + cell - 2, label: "Di" }, { y: top + 3 * step + cell - 2, label: "Do" },
+                      { y: top + 5 * step + cell - 2, label: "Sa" }];
+      out.width = left + 54 * step;
+      return out;
+    },
+    calStats() {
+      const days = this.cal.cells.filter((c) => c.n);
+      let streak = 0, run = 0;
+      for (const c of this.cal.cells) {
+        run = c.n ? run + 1 : 0;
+        streak = Math.max(streak, run);
+      }
+      return { days: days.length, streak };
+    },
+    records() {
+      const tr = this.tracks;
+      if (!tr.length) return [];
+      const best = (fn, filter = () => true) => {
+        let top = null, v = -Infinity;
+        for (const it of tr) {
+          if (!filter(it)) continue;
+          const x = fn(it);
+          if (x != null && x > v) { v = x; top = it; }
+        }
+        return top ? { it: top, v } : null;
+      };
+      const card = (label, r, value) => {
+        if (!r) return null;
+        const t = typeInfo(this.types, r.it.type);
+        return { label, id: r.it.id, value: value(r.v), sub: `${r.it.name || "Ohne Titel"} · ${formatDate(r.it.start)}`,
+                 icon: t.icon, color: t.color };
+      };
+      const out = [
+        card("Längste Tour", best((it) => (it.dist ?? 0) / 1000), (v) => `${NUM1.format(v)} km`),
+        card("Meiste Höhenmeter", best((it) => it.asc ?? 0), (v) => `${NUM.format(v)} hm`),
+        card("Längste Dauer", best((it) => it.dur), (v) => formatDuration(v)),
+        card("Schnellste Tour (ab 10 km)", best((it) => (it.dist / 1000) / ((it.moving ?? it.dur) / 3600),
+             (it) => it.dist >= 10000 && (it.moving ?? it.dur) > 0), (v) => `${NUM1.format(v)} km/h`),
+      ];
+      // busiest month by distance
+      const months = new Map();
+      for (const it of tr) {
+        if (it.start == null) continue;
+        const d = new Date(it.start * 1000), k = d.getFullYear() * 12 + d.getMonth();
+        months.set(k, (months.get(k) || 0) + (it.dist ?? 0) / 1000);
+      }
+      if (months.size) {
+        const [k, km] = [...months.entries()].sort((a, b) => b[1] - a[1])[0];
+        out.push({ label: "Aktivster Monat", value: `${NUM.format(km)} km`, sub: `${MONTHS[k % 12]} ${Math.floor(k / 12)}` });
+      }
+      const streak = this.longestStreak();
+      if (streak.n > 1) out.push({ label: "Längste Serie", value: `${streak.n} Tage`, sub: `bis ${streak.end}` });
+      return out.filter(Boolean);
+    },
+    typeRows() {
+      const rows = new Map();
+      for (const it of this.tracks) {
+        const t = typeInfo(this.types, it.type);
+        const r = rows.get(t.key) || { key: t.key, name: t.name, color: t.color, ord: t.ord ?? 99, count: 0, dist: 0, asc: 0, time: 0,
+                                       longest: { v: -1 }, highest: { v: -1 } };
+        const km = (it.dist ?? 0) / 1000;
+        r.count++; r.dist += km; r.asc += it.asc ?? 0; r.time += (it.moving ?? it.dur ?? 0) / 3600;
+        if (km > r.longest.v) r.longest = { v: km, id: it.id };
+        if ((it.asc ?? 0) > r.highest.v) r.highest = { v: it.asc ?? 0, id: it.id };
+        rows.set(t.key, r);
+      }
+      return [...rows.values()].sort((a, b) => a.ord - b.ord);
+    },
+  },
+
+  watch: {
+    series() { this.renderChart(); },
+    showTable(v) { if (!v) this.$nextTick(() => this.chart?.resize()); },
+    years(ys) { this.calYearIndex = Math.max(0, ys.length - 1); },
+    cal() { // narrow screens: show the latest weeks first
+      this.$nextTick(() => { if (this.$refs.cal) this.$refs.cal.scrollLeft = this.$refs.cal.scrollWidth; });
+    },
+    period(p) {
+      if (!this.grainTouched) this.grain = p === "all" ? "year" : "month";
+      if (/^\d{4}$/.test(p)) this.calYearIndex = Math.max(0, this.years.indexOf(Number(p)));
+    },
+    grain() { this.grainTouched = true; },
+    tracks() { this.picked = null; },
+  },
+
+  created() {
+    this.store = new OverviewStore(this.dataUrl, this.cacheKey); // not reactive: thousands of items
+  },
+
+  async mounted() {
+    this.mapFilter = loadLastFilter(this.cacheKey);
+    await this.refresh();
+    this.grainTouched = false;
+    this.resizeObserver = new ResizeObserver(() => {
+      this.chart?.resize();
+      this.calWidth = this.$refs.cal?.clientWidth || 0;
+    });
+    this.resizeObserver.observe(this.$el);
+  },
+
+  unmounted() {
+    this.resizeObserver?.disconnect();
+    this.chart?.dispose();
+  },
+
+  methods: {
+    async refresh() {
+      try {
+        await this.store.load();
+        this.types = this.store.types;
+        const keys = new Set(this.activeTypes);
+        this.version++;
+        await this.$nextTick();
+        this.activeTypes = keys.size ? this.presentTypes.map((t) => t.key).filter((k) => keys.has(k))
+          : this.presentTypes.map((t) => t.key);
+      } finally {
+        this.loading = false;
+      }
+      await this.$nextTick();
+      this.renderChart();
+    },
+
+    fmt(v) { return NUM.format(v); },
+    fmt1(v) { return NUM1.format(v); },
+
+    toggleType(key) {
+      this.activeTypes = this.activeTypes.includes(key) ? this.activeTypes.filter((k) => k !== key) : [...this.activeTypes, key];
+    },
+
+    reset() {
+      this.text = "";
+      this.period = "all";
+      this.extra = null;
+      this.extraLabel = "";
+      this.activeTypes = this.presentTypes.map((t) => t.key);
+    },
+
+    clearExtra() {
+      this.extra = null;
+      this.extraLabel = "";
+    },
+
+    // a map filter or smart folder: text and types into the controls, the rest as one chip
+    applyFilter(f, name) {
+      if (!f) return;
+      this.text = f.text || "";
+      this.activeTypes = f.types ? this.presentTypes.map((t) => t.key).filter((k) => f.types.includes(k))
+        : this.presentTypes.map((t) => t.key);
+      this.period = "all";
+      const extra = {};
+      for (const k of ["from", "to", "distMin", "distMax", "durMin", "durMax"]) if (f[k] != null) extra[k] = f[k];
+      this.extra = Object.keys(extra).length ? extra : null;
+      this.extraLabel = this.extra ? name : "";
+    },
+
+    setFilterState(f) {
+      this.applyFilter(f, "Smart Folder");
+    },
+
+    longestStreak() {
+      const days = [...this.dayMap.keys()].sort();
+      let best = { n: 0, end: "" }, run = 0, prev = null;
+      for (const k of days) {
+        const t = Date.parse(`${k}T12:00:00`);
+        run = prev != null && Math.round((t - prev) / (DAY_S * 1000)) === 1 ? run + 1 : 1;
+        prev = t;
+        if (run > best.n) best = { n: run, end: formatDate(t / 1000) };
+      }
+      return best;
+    },
+
+    hoverDay(c, ev) {
+      const box = ev.target.closest(".pf-cal-scroll").getBoundingClientRect();
+      const r = ev.target.getBoundingClientRect();
+      const x = Math.min(r.left - box.left + ev.target.closest(".pf-cal-scroll").scrollLeft, box.width - 180);
+      this.hover = {
+        x: Math.max(0, x), y: r.bottom - box.top + 6, title: DAY_FORMAT.format(c.date),
+        text: c.n ? `${c.n} ${c.n === 1 ? "Tour" : "Touren"} · ${NUM1.format(c.km)} km` : "keine Tour",
+      };
+    },
+
+    pickDay(c) {
+      if (!c.n) return;
+      if (c.n === 1) {
+        this.$emit("open", { id: c.items[0].id });
+        return;
+      }
+      this.picked = {
+        title: DAY_FORMAT.format(c.date),
+        items: c.items.map((it) => {
+          const t = typeInfo(this.types, it.type);
+          return { id: it.id, name: it.name, icon: t.icon, color: t.color,
+                   caption: `${NUM1.format((it.dist ?? 0) / 1000)} km · ${formatDuration(it.dur)}` };
+        }),
+      };
+    },
+
+    async renderChart() {
+      if (this.loading || !this.$refs.chart || !this.tracks.length) return;
+      const echarts = await loadEcharts();
+      if (!this.$refs.chart) return;
+      if (!this.chart) this.chart = echarts.init(this.$refs.chart, null, { renderer: "canvas" });
+      const { labels, rows } = this.series;
+      const m = METRICS.find((x) => x.value === this.metric);
+      // rounded top only on the topmost non-empty segment of each column
+      const topIndex = rows.map((r) => r.values.reduce((top, v, i) => (v > 0 ? i : top), -1));
+      const totals = rows.map((r) => r.values.reduce((a, b) => a + b, 0));
+      const unit = m.unit ? ` ${m.unit}` : "";
+      this.chart.setOption({
+        animation: false,
+        grid: { left: 8, right: 8, top: 12, bottom: 4, containLabel: true },
+        textStyle: { fontFamily: "Inter, system-ui, sans-serif" },
+        xAxis: {
+          type: "category", data: labels, axisTick: { show: false },
+          axisLine: { lineStyle: { color: GRID } }, axisLabel: { color: MUTED, fontSize: 11 },
+        },
+        yAxis: {
+          type: "value", splitLine: { lineStyle: { color: GRID } },
+          axisLabel: { color: MUTED, fontSize: 11, formatter: (v) => NUM.format(v) },
+        },
+        tooltip: {
+          trigger: "item", confine: true, backgroundColor: SURFACE, borderColor: GRID,
+          textStyle: { color: INK, fontSize: 12 },
+          formatter: (p) => `<b>${labels[p.dataIndex]}</b><br>` +
+            `<span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${p.color};margin-right:6px"></span>` +
+            `${p.seriesName}: ${NUM1.format(p.value)}${unit}<br>` +
+            `<span style="color:${MUTED}">Summe: ${NUM1.format(totals[p.dataIndex])}${unit}</span>`,
+        },
+        series: this.chartTypes.map((t, si) => ({
+          name: t.name, type: "bar", stack: "total", barMaxWidth: 36, barCategoryGap: "28%",
+          itemStyle: { color: t.color, borderColor: SURFACE, borderWidth: 1 },
+          emphasis: { focus: "none", itemStyle: { borderColor: INK, borderWidth: 1 } },
+          data: rows.map((r, i) => ({
+            value: r.values[si],
+            itemStyle: topIndex[i] === si ? { borderRadius: [4, 4, 0, 0] } : undefined,
+          })),
+        })),
+      }, true);
+    },
+  },
+};
