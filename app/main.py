@@ -5,7 +5,7 @@ import sys
 
 from nicegui import app, ui
 
-from app.api import export, health, immich, items, overview, tiles
+from app.api import export, geocode, health, immich, items, overview, tiles
 from app.auth import routes as auth_routes
 from app.auth.bootstrap import bootstrap_admin
 from app.auth.forward import ForwardAuthMiddleware
@@ -13,6 +13,7 @@ from app.backup import get_backup_service
 from app.config import ConfigError, Settings, get_settings
 from app.db import get_db
 from app.integrations.garmin_sync import get_garmin_service
+from app.integrations.geocode import get_geocoder
 from app.integrations.immich_sync import get_immich_service
 from app.jobs import install_log_buffer
 from app.library.service import get_library_service
@@ -48,6 +49,7 @@ async def shutdown() -> None:
     get_garmin_service().stop()
     get_library_service().stop()
     await get_immich_service().client.close()
+    await get_geocoder().close()
 
 
 def main() -> None:
@@ -67,6 +69,7 @@ def main() -> None:
     export.register(app)
     immich.register(app)
     tiles.register(app)
+    geocode.register(app)
     auth_routes.register(app)
     app.add_middleware(ForwardAuthMiddleware)
     app.on_startup(lambda: startup(settings))

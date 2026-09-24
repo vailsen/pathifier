@@ -114,6 +114,7 @@ Thumbnails brauchen keine Tabelle: Der Dateiname enthält einen Hash der Übersi
 | GET | `/api/items/{id}` | Volle Geometrie + Streams (Höhe, Puls, Speed, Kadenz, Leistung) für den Detaildialog |
 | POST | `/api/items/{id}/thumbnail` | Clientseitig erzeugten Screenshot hochladen |
 | GET | `/api/items/{id}/thumbnail` | Gecachter Screenshot |
+| GET | `/api/geocode?q=&lon=&lat=&submit=` | Ortssuche (Photon, Ausweich Nominatim), serverseitig gecacht |
 | GET | `/api/immich/photos` | Fotos mit Ort aus den Zeiträumen sichtbarer Touren: `[id, lon, lat, item]` (ETag) |
 | GET | `/api/immich/thumb/{id}`, `/preview/{id}` | Proxy auf Immich-Thumbnail (~250 px) bzw. Vorschau (~1440 px); `id` ist die lokale ID aus dem eigenen Index. Der Schlüssel bleibt serverseitig |
 | GET | `/api/immich/original/{id}` | Original, gestreamt, immer als Download |
@@ -174,6 +175,12 @@ echte Tracks (deutlich glatter), echte GPU statt Software-Rendering.
 - **Detaildialog:** Thumbnail-Streifen (Lazy Loading, erst 40), Marker auf der Detailkarte (erst nach dem Kartenscreenshot gezeichnet), Viewer mit Vorschaugröße; Original nur auf Klick.
 - **Kartenlayer:** optional (Chip „Fotos“, pro Browser gemerkt), geclustert. Sichtbar ist ein Foto, wenn eine seiner Touren den aktuellen Filter passiert – gerechnet im Browser. Clusterzahlen werden als Bild gezeichnet (der Fallback-Stil hat keine Glyphen).
 - **Proxy-Sicherheit:** nur IDs aus dem eigenen Index, nur Bildtypen (JPEG/WebP/PNG/AVIF) für Thumbnails, `nosniff`, Originale immer mit `Content-Disposition: attachment`.
+
+## 6c½. Suche
+
+- **Eigene Touren** filtert das Suchfeld der Karte im Browser aus den geladenen Übersichtsdaten (bis 5 Treffer, neueste zuerst).
+- **Orte** über `/api/geocode` (`app/integrations/geocode.py`): Photon (Standard) beim Tippen, entprellt 350 ms, ab 3 Zeichen, mit dem Kartenmittelpunkt als Bias; Nominatim nur auf Enter (keine Autovervollständigung laut Nutzungsrichtlinie), serverweit höchstens 1 Anfrage/s, identifizierender User-Agent. Auf Enter springt bei Ausfall der jeweils andere Dienst ein. Cache: 1000 Anfragen, 24 h, Bias auf ganze Grad gerundet.
+- Wahl pro User in `users.settings_json` (`geocoder`), Server-Standard `PATHIFIER_GEOCODER` (`off` schaltet die Ortssuche für alle ab). Namen aus der Suche werden nur als Text gerendert.
 
 ## 6d. Karten und Höhenmodell
 

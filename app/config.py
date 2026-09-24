@@ -15,6 +15,7 @@ DEFAULT_MAP_STYLE = "https://tiles.openfreemap.org/styles/liberty"
 DEFAULT_DEM_URL = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
 DEM_ENCODINGS = ("terrarium", "mapbox")
 AUTH_MODES = ("local", "header", "oidc")
+GEOCODERS = ("photon", "nominatim", "off")
 OIDC_TOKEN_AUTH = ("client_secret_basic", "client_secret_post")
 
 
@@ -59,6 +60,11 @@ class Settings:
     oidc_scopes: str = "openid profile email groups"
     oidc_token_auth: str = "client_secret_basic"
     oidc_name: str = "Authelia"
+    # place search (see app/integrations/geocode.py)
+    geocoder: str = "photon"
+    photon_url: str = "https://photon.komoot.io"
+    nominatim_url: str = "https://nominatim.openstreetmap.org"
+    geocoder_contact: str | None = None
     # consistent SQLite snapshots under backup_dir
     backup_interval_s: int = 24 * 3600
     backup_keep: int = 7
@@ -71,6 +77,13 @@ class Settings:
     @property
     def users_dir(self) -> Path:
         return self.data_dir / "users"
+
+    @property
+    def geocoder_user_agent(self) -> str:
+        """Nominatim's policy asks for an identifying User-Agent (with contact, if given)."""
+        return "Pathifier/1.0 (self-hosted" + (
+            f"; {self.geocoder_contact})" if self.geocoder_contact else ")"
+        )
 
     @property
     def backup_dir(self) -> Path:
@@ -206,6 +219,10 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         backup_dir_override=Path(env["PATHIFIER_BACKUP_DIR"]).resolve()
         if env.get("PATHIFIER_BACKUP_DIR")
         else None,
+        geocoder=_choice(env, "PATHIFIER_GEOCODER", GEOCODERS),
+        photon_url=_url(env, "PATHIFIER_PHOTON_URL") or "https://photon.komoot.io",
+        nominatim_url=_url(env, "PATHIFIER_NOMINATIM_URL") or "https://nominatim.openstreetmap.org",
+        geocoder_contact=(env.get("PATHIFIER_GEOCODER_CONTACT") or "").strip() or None,
         **_auth_settings(env),
     )
 

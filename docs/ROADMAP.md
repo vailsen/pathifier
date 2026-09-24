@@ -60,6 +60,10 @@ Jede Phase endet mit einem lauffähigen, deploybaren Stand.
 - [x] Fehler- und Job-Übersicht für den Admin (`/admin/system`)
 - ⚠️ SSO nur gegen einen Fake-OIDC-Anbieter und per Header-Probe getestet, noch nicht gegen ein echtes Authelia
 
+## Nachtrag – Suche
+- [x] Suchfeld auf der Karte: eigene Touren + Orte (Photon Standard, Nominatim als Ausweich, pro User wählbar)
+- ⚠️ Nur gegen nachgebaute Photon-/Nominatim-Antworten getestet; die öffentlichen Dienste sind aus der Entwicklungsumgebung nicht erreichbar
+
 ## Name
 Entschieden: **Pathifier** (*path* = Weg und Dateipfad). Stand der Prüfung:
 - PyPI frei, keine GitHub-Repos mit diesem Namen im Karten-/Tracking-Umfeld

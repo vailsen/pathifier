@@ -4,7 +4,7 @@ from starlette.responses import RedirectResponse
 
 from app.auth import session
 from app.integrations.immich_sync import get_immich_service
-from app.ui.components.map import OverviewMap, user_map_config
+from app.ui.components.map import OverviewMap, user_geocoder, user_map_config
 from app.ui.detail import open_detail
 from app.ui.garmin_panel import GarminPanel
 from app.ui.layout import frame
@@ -25,6 +25,7 @@ def home_page(request: Request) -> RedirectResponse | None:
             map_config=user_map_config(user.id),
             cache_key=f"u{user.id}",
             photos_url="/api/immich/photos" if immich.is_connected(user.id) else "",
+            geocoder=user_geocoder(user.id),
         ).classes("absolute inset-0")
 
         def on_immich(user_id: int) -> None:

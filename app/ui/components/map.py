@@ -2,7 +2,7 @@ from pathlib import Path
 
 from nicegui import ui
 
-from app import maps
+from app import maps, prefs
 from app.config import get_settings
 from app.db import get_db
 
@@ -16,8 +16,11 @@ class OverviewMap(ui.element, component=JS_DIR / "pathifier_map.js"):
     ``save-filter`` ({filter}) when the user wants to keep the current filter as smart folder.
     """
 
-    def __init__(self, *, map_config: dict, cache_key: str, photos_url: str = "") -> None:
+    def __init__(
+        self, *, map_config: dict, cache_key: str, photos_url: str = "", geocoder: str = "photon"
+    ) -> None:
         super().__init__()
+        self._props["geocoder"] = geocoder  # photon | nominatim | off
         self._props["mapConfig"] = map_config
         self._props["cacheKey"] = cache_key
         self._props["photosUrl"] = photos_url  # empty: no Immich, no photo layer toggle
@@ -60,3 +63,9 @@ def user_map_config(user_id: int) -> dict:
     with get_db().connect() as conn:
         source = maps.get_source(conn, user_id)
     return maps.map_config(get_settings(), source)
+
+
+def user_geocoder(user_id: int) -> str:
+    """photon | nominatim | off for this user's place search."""
+    with get_db().connect() as conn:
+        return prefs.geocoder(conn, user_id, get_settings())

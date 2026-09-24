@@ -27,7 +27,12 @@ def pathifier_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[P
     monkeypatch.setenv("PATHIFIER_GARMIN_DOWNLOAD_DELAY_MS", "0")
     monkeypatch.setenv("PATHIFIER_IMMICH_SYNC_INTERVAL", "0")
     monkeypatch.setenv("PATHIFIER_BACKUP_INTERVAL", "0")
-    for key in ("PATHIFIER_AUTH_MODE", "PATHIFIER_TRUSTED_PROXIES", "PATHIFIER_BACKUP_DIR"):
+    for key in (
+        "PATHIFIER_AUTH_MODE",
+        "PATHIFIER_TRUSTED_PROXIES",
+        "PATHIFIER_BACKUP_DIR",
+        "PATHIFIER_GEOCODER",
+    ):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.delenv("PATHIFIER_IMMICH_URL", raising=False)
     _clear_caches()
@@ -64,6 +69,9 @@ def _clear_caches() -> None:
     if get_backup_service.cache_info().currsize:
         get_backup_service().stop()
     get_backup_service.cache_clear()
+    from app.integrations.geocode import get_geocoder
+
+    get_geocoder.cache_clear()
 
 
 @pytest.fixture

@@ -38,6 +38,10 @@ uv run ruff check . && uv run ruff format .
 | `PATHIFIER_DEM_URL` | AWS Terrain Tiles | Höhenmodell-Kacheln für 3D und Relief (`{z}/{x}/{y}`, lädt der Browser direkt); leer = nur lokal |
 | `PATHIFIER_DEM_ENCODING` | `terrarium` | Kodierung dieser Kacheln (`terrarium` oder `mapbox`) |
 | `PATHIFIER_DEM_MAXZOOM` | `15` | Höchste Zoomstufe dieser Kacheln |
+| `PATHIFIER_GEOCODER` | `photon` | Standard der Ortssuche: `photon`, `nominatim` oder `off` (abgeschaltet); jeder User kann unter Konto → Karte umstellen |
+| `PATHIFIER_PHOTON_URL` | `https://photon.komoot.io` | Photon-Server (öffentlich oder selbst gehostet) |
+| `PATHIFIER_NOMINATIM_URL` | `https://nominatim.openstreetmap.org` | Nominatim-Server (Ausweichdienst) |
+| `PATHIFIER_GEOCODER_CONTACT` | – | Kontakt (E-Mail) für die Nominatim-Nutzungsrichtlinie, wird im User-Agent mitgeschickt |
 | `PATHIFIER_BACKUP_INTERVAL` | `86400` | Sekunden zwischen automatischen Datenbank-Sicherungen (`0` = aus), s. [`docs/BACKUP.md`](docs/BACKUP.md) |
 | `PATHIFIER_BACKUP_KEEP` | `7` | So viele Sicherungen bleiben erhalten |
 | `PATHIFIER_BACKUP_DIR` | `$PATHIFIER_DATA_DIR/backups` | Ziel der Sicherungen |
@@ -91,6 +95,17 @@ verschlüsselt gespeichert und verlässt den Server nie: Vorschaubilder laufen �
 der Fotos und ordnet sie über den Zeitraum den Touren zu (±10 min). Bei geteilten Touren sieht jeder
 seine **eigenen** Fotos aus dem Zeitraum. Getestet gegen einen Fake-Server (`tests/immich_fake.py`,
 lokal startbar mit `uv run python -m tests.immich_fake --data ./data`), noch nicht gegen ein echtes Immich.
+
+## Suche
+
+Das Suchfeld oben auf der Karte findet eigene Touren (sofort, im Browser) und Orte aus
+OpenStreetMap: Gipfel, Hütten, Orte, Adressen. Standard ist **Photon** (Vorschläge beim Tippen,
+bevorzugt in der Nähe des Kartenausschnitts). Unter **Konto → Karte** lässt sich auf
+**OpenStreetMap Nominatim** umstellen – dort wird wegen der Nutzungsrichtlinie erst mit Enter
+gesucht, höchstens einmal pro Sekunde. Fällt der gewählte Dienst aus, springt beim Suchen mit
+Enter der andere ein. Alle Anfragen laufen über den Pathifier-Server (die IP-Adressen der
+Nutzer bleiben dort, Ergebnisse werden 24 h gecacht). Wer ganz ohne Drittanbieter auskommen
+will, setzt `PATHIFIER_PHOTON_URL` auf einen eigenen Photon-Server.
 
 ## Anmeldung über Authelia
 

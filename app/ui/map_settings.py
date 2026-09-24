@@ -4,7 +4,7 @@ from urllib.parse import urlsplit
 
 from nicegui import events, ui
 
-from app import maps
+from app import maps, prefs
 from app.auth.users import User
 from app.config import get_settings
 from app.db import get_db
@@ -58,3 +58,30 @@ def map_card(user: User) -> None:
                 dem_label.text = "3D und Relief: kein Höhenmodell eingerichtet"
 
         render_dem(current)
+        _geocoder_setting(user)
+
+
+def _geocoder_setting(user: User) -> None:
+    settings = get_settings()
+    ui.separator().classes("my-1")
+    ui.label("Ortssuche").classes("text-sm font-medium")
+    if settings.geocoder == "off":
+        ui.label("Die Ortssuche ist auf diesem Server abgeschaltet.").classes("text-sm pf-muted")
+        return
+    with get_db().connect() as conn:
+        current = prefs.geocoder(conn, user.id, settings)
+
+    def change(e: events.ValueChangeEventArguments) -> None:
+        with get_db().connect() as conn:
+            prefs.set_pref(conn, user.id, "geocoder", e.value)
+        ui.notify("Gespeichert – gilt beim nächsten Öffnen der Karte.", type="positive")
+
+    ui.radio(
+        {"photon": "Photon – Vorschläge schon beim Tippen (Standard)",
+         "nominatim": "OpenStreetMap Nominatim – Suche mit Enter"},
+        value=current, on_change=change,
+    ).mark("geocoder")  # fmt: skip
+    ui.label(
+        "Beide durchsuchen OpenStreetMap. Die Anfragen laufen über diesen Server; fällt der "
+        "gewählte Dienst aus, springt beim Suchen mit Enter der andere ein."
+    ).classes("text-sm pf-muted")

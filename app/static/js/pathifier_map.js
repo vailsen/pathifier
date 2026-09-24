@@ -54,6 +54,17 @@ function countImage(label) {
   return { image: ctx.getImageData(0, 0, size, size), pixelRatio: ratio };
 }
 
+// place search result icons by OSM type
+const PLACE_ICONS = {
+  peak: "landscape", volcano: "landscape", saddle: "landscape", ridge: "landscape",
+  city: "location_city", town: "location_city", village: "home_work", hamlet: "home_work", suburb: "home_work",
+  alpine_hut: "cabin", wilderness_hut: "cabin", hut: "cabin", shelter: "cabin",
+  lake: "water", water: "water", reservoir: "water", river: "water",
+  parking: "local_parking", station: "train", halt: "train", bus_stop: "directions_bus",
+  restaurant: "restaurant", cafe: "local_cafe", guest_house: "hotel", hotel: "hotel",
+};
+const PROVIDER_NAMES = { photon: "Photon", nominatim: "OpenStreetMap Nominatim" };
+
 // heatmap: points at a fixed spacing along each track (cached per track). The spacing grows
 // with the library so there are at most ~HEAT_MAX_POINTS (a million points crash mobile tabs);
 // zoomed in, the glow lines take over anyway.
@@ -87,6 +98,42 @@ export default {
     <div v-if="loading" class="pf-map-status"><q-spinner size="16px" color="primary" /> Lade Karte…</div>
     <div v-else-if="!total" class="pf-map-status">Noch keine Tracks – Dateien über die Bibliothek hochladen.</div>
     <div v-if="basemapMissing" class="pf-map-note">Kartenhintergrund nicht erreichbar</div>
+
+    <div class="pf-search" :class="{ 'pf-search--beside': panelOpen }" @keydown.down.prevent="moveHit(1)"
+         @keydown.up.prevent="moveHit(-1)" @keydown.esc="clearSearch">
+      <q-input v-model="query" dense outlined rounded bg-color="white" class="pf-search-input"
+               :placeholder="geocoder === 'off' ? 'Tour suchen' : 'Ort oder Tour suchen'"
+               @update:model-value="onQuery" @keydown.enter.prevent="submitSearch"
+               @focus="searchOpen = true" @blur="closeSearchSoon" aria-label="Suche">
+        <template v-slot:prepend><q-icon name="search" /></template>
+        <template v-slot:append>
+          <q-spinner v-if="searching" size="16px" color="primary" />
+          <q-icon v-else-if="query" name="close" class="cursor-pointer" @click="clearSearch" aria-label="Suche leeren" />
+        </template>
+      </q-input>
+      <div v-if="searchOpen && query && query.trim().length >= 2" class="pf-search-results" @mousedown.prevent>
+        <template v-if="tourHits.length">
+          <div class="pf-search-group">Deine Touren</div>
+          <q-item v-for="(h, i) in tourHits" :key="'t' + h.id" clickable dense :active="hitIndex === i"
+                  active-class="pf-list-active" @click="pickTour(h)">
+            <q-item-section avatar class="pf-list-avatar"><q-icon :name="h.icon" :style="{ color: h.color }" size="20px" /></q-item-section>
+            <q-item-section><q-item-label lines="1">{{ h.name || 'Ohne Titel' }}</q-item-label>
+              <q-item-label caption lines="1">{{ h.caption }}</q-item-label></q-item-section>
+          </q-item>
+        </template>
+        <template v-if="placeHits.length">
+          <div class="pf-search-group">Orte</div>
+          <q-item v-for="(p, i) in placeHits" :key="'p' + i" clickable dense :active="hitIndex === tourHits.length + i"
+                  active-class="pf-list-active" @click="pickPlace(p)">
+            <q-item-section avatar class="pf-list-avatar"><q-icon :name="placeIcon(p)" color="grey-8" size="20px" /></q-item-section>
+            <q-item-section><q-item-label lines="1">{{ p.name }}</q-item-label>
+              <q-item-label caption lines="1">{{ p.detail }}</q-item-label></q-item-section>
+          </q-item>
+        </template>
+        <div v-if="searchNote" class="pf-search-note">{{ searchNote }}</div>
+        <div v-if="placeHits.length" class="pf-search-note">Suche: {{ providerName }} · © OpenStreetMap-Mitwirkende</div>
+      </div>
+    </div>
 
     <div class="pf-map-tools">
       <q-btn v-if="hasDem" round dense unelevated :color="prefs.threeD ? 'primary' : 'white'"
@@ -202,6 +249,7 @@ export default {
     dataUrl: { type: String, default: "/api/overview" },
     cacheKey: String,
     photosUrl: { type: String, default: "" }, // set if the user has Immich connected
+    geocoder: { type: String, default: "photon" }, // photon | nominatim | off (place search)
   },
 
   emits: ["select", "open", "loaded", "save-filter"],
@@ -234,11 +282,22 @@ export default {
       selectedId: null,
       selected: null,
       showPhotos: false,
+      query: "",
+      searchOpen: false,
+      searching: false,
+      tourHits: [],
+      placeHits: [],
+      placeProvider: "",
+      searchNote: "",
+      hitIndex: -1,
       photoCount: null,
     };
   },
 
   computed: {
+    providerName() {
+      return PROVIDER_NAMES[this.placeProvider] || "";
+    },
     dateLabel() {
       if (!this.months.length) return "";
       return `${monthLabel(this.months[this.dateRange.min])} – ${monthLabel(this.months[this.dateRange.max])}`;
@@ -351,6 +410,120 @@ export default {
     async refresh() {
       await this.load(false);
       if (this.photos) await this.loadPhotos();
+    },
+
+    // ------------------------------------------------------------ search
+
+    // own tours instantly from the loaded data; places from the server (Photon while typing,
+    // Nominatim only on Enter - its usage policy forbids autocomplete)
+    onQuery(value) {
+      const q = (value || "").trim().toLowerCase();
+      this.hitIndex = -1;
+      this.searchOpen = true;
+      const hits = [];
+      if (q.length >= 2) {
+        for (const it of this.items.values()) {
+          if (it.hidden || it.dup || !(it.name || "").toLowerCase().includes(q)) continue;
+          hits.push(this.entries.get(it.id) || this.listEntry(it));
+        }
+        hits.sort((a, b) => (b.start ?? -Infinity) - (a.start ?? -Infinity));
+      }
+      this.tourHits = hits.slice(0, 5);
+      this.placeHits = [];
+      this.searchNote = "";
+      clearTimeout(this.searchTimer);
+      if (this.geocoder === "off" || q.length < 3) return;
+      if (this.geocoder === "photon") {
+        this.searchTimer = setTimeout(() => this.fetchPlaces(value, false), 350);
+      } else {
+        this.searchNote = "Enter drücken, um Orte zu suchen";
+      }
+    },
+
+    submitSearch() {
+      if (this.hitIndex >= 0) {
+        const all = [...this.tourHits, ...this.placeHits];
+        const hit = all[this.hitIndex];
+        if (this.hitIndex < this.tourHits.length) this.pickTour(hit);
+        else this.pickPlace(hit);
+        return;
+      }
+      clearTimeout(this.searchTimer);
+      if (this.geocoder !== "off" && (this.query || "").trim().length >= 3) this.fetchPlaces(this.query, true);
+    },
+
+    async fetchPlaces(query, submit) {
+      this.searchAbort?.abort();
+      const ctrl = (this.searchAbort = new AbortController());
+      const c = this.map.getCenter();
+      const params = new URLSearchParams({ q: query.trim(), lon: c.lng.toFixed(2), lat: c.lat.toFixed(2) });
+      if (submit) params.set("submit", "1");
+      this.searching = true;
+      try {
+        const res = await fetch(`/api/geocode?${params}`, { credentials: "same-origin", signal: ctrl.signal });
+        if (!res.ok) throw new Error(String(res.status));
+        const data = await res.json();
+        if (ctrl.signal.aborted || query !== this.query) return; // a newer query is on its way
+        this.placeHits = data.results;
+        this.placeProvider = data.provider;
+        this.searchNote = !data.results.length ? (this.tourHits.length ? "" : "Nichts gefunden")
+          : data.fallback ? `${PROVIDER_NAMES[this.geocoder]} nicht erreichbar – Ergebnisse von ${PROVIDER_NAMES[data.provider]}` : "";
+        this.searchOpen = true;
+      } catch (e) {
+        if (e.name === "AbortError") return;
+        this.placeHits = [];
+        this.searchNote = submit ? "Ortssuche gerade nicht erreichbar" : "Ortssuche nicht erreichbar – Enter versucht es über OpenStreetMap";
+      } finally {
+        if (this.searchAbort === ctrl) this.searching = false;
+      }
+    },
+
+    moveHit(delta) {
+      const n = this.tourHits.length + this.placeHits.length;
+      if (!n) return;
+      this.searchOpen = true;
+      this.hitIndex = (this.hitIndex + delta + n + 1) % (n + 1) - 1; // -1 = back in the input
+    },
+
+    placeIcon(p) {
+      return PLACE_ICONS[p.kind] || "place";
+    },
+
+    pickTour(hit) {
+      this.searchOpen = false;
+      this.selectItem(hit.id, true);
+    },
+
+    pickPlace(p) {
+      this.searchOpen = false;
+      this.query = p.name;
+      this.placeMarker?.remove();
+      const el = document.createElement("div");
+      el.className = "pf-place-marker";
+      el.innerHTML = '<i class="material-icons">place</i>';
+      const label = document.createElement("span");
+      label.textContent = p.name; // text only: names come from a third-party service
+      el.appendChild(label);
+      this.placeMarker = new maplibregl.Marker({ element: el, anchor: "bottom" }).setLngLat([p.lon, p.lat]).addTo(this.map);
+      const b = p.bbox;
+      const small = !b || (Math.abs(b[2] - b[0]) < 0.01 && Math.abs(b[3] - b[1]) < 0.01);
+      if (small) this.map.flyTo({ center: [p.lon, p.lat], zoom: Math.max(this.map.getZoom(), 13) });
+      else this.map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: this.fitPadding(), maxZoom: 14 });
+      if (window.innerWidth < 800) this.panelOpen = false;
+    },
+
+    clearSearch() {
+      this.query = "";
+      this.tourHits = [];
+      this.placeHits = [];
+      this.searchNote = "";
+      this.hitIndex = -1;
+      this.placeMarker?.remove();
+      this.placeMarker = null;
+    },
+
+    closeSearchSoon() {
+      setTimeout(() => (this.searchOpen = false), 150);
     },
 
     // ------------------------------------------------------------ display modes
