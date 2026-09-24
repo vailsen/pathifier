@@ -1,27 +1,49 @@
-"""Browser sessions on top of NiceGUI's signed per-browser storage (``app.storage.user``)."""
+"""Browser sessions on top of NiceGUI's signed per-browser storage (``app.storage.user``).
 
+With forward-auth (``PATHIFIER_AUTH_MODE=header``) every HTTP request from the proxy carries
+the user; the session follows it (new user in the header -> new session). Websocket events
+carry no headers and use the session that the last page load established.
+"""
+
+import logging
+from contextvars import ContextVar
 from urllib.parse import quote
 
 from nicegui import app
 from starlette.requests import Request
 from starlette.responses import RedirectResponse
 
+from app.auth import sso
+from app.auth.forward import forwarded
 from app.auth.users import User, get_user
+from app.config import get_settings
 from app.db import get_db
 
+log = logging.getLogger(__name__)
+
 _SESSION_KEY = "auth"
+_FLASH_KEY = "login_error"
+# why the forward-auth identity was refused (shown on the login page of the same request)
+sso_error: ContextVar[str | None] = ContextVar("pathifier_sso_error", default=None)
 
 
-def login(user: User) -> None:
-    app.storage.user[_SESSION_KEY] = {"user_id": user.id, "session_version": user.session_version}
+def login(user: User, via: str = "local") -> None:
+    app.storage.user[_SESSION_KEY] = {
+        "user_id": user.id, "session_version": user.session_version, "via": via,
+    }  # fmt: skip
 
 
 def logout() -> None:
     app.storage.user.pop(_SESSION_KEY, None)
 
 
-def current_user() -> User | None:
-    """The logged-in user, re-validated against the DB on every call."""
+def login_via() -> str | None:
+    """How the current session logged in: local | header | oidc."""
+    data = app.storage.user.get(_SESSION_KEY)
+    return data.get("via", "local") if isinstance(data, dict) else None
+
+
+def _session_user() -> User | None:
     data = app.storage.user.get(_SESSION_KEY)
     if not isinstance(data, dict):
         return None
@@ -30,6 +52,34 @@ def current_user() -> User | None:
         logout()
         return None
     return user
+
+
+def current_user() -> User | None:
+    """The logged-in user, re-validated against the DB on every call."""
+    ident = forwarded.get()
+    user = _session_user()
+    if ident is None:
+        return user
+    # forward-auth request: the header decides; the DB is only touched on a change of user
+    if user is not None and login_via() == "header" and user.username == ident.username.lower():
+        return user
+    try:
+        user = sso.resolve(get_db(), get_settings(), ident)
+    except sso.SSOError as e:
+        log.warning("Anmeldung per Header abgelehnt: %s", e)
+        sso_error.set(str(e))
+        logout()
+        return None
+    login(user, via="header")
+    return user
+
+
+def flash_login_error(message: str) -> None:
+    app.storage.user[_FLASH_KEY] = message
+
+
+def pop_login_error() -> str | None:
+    return app.storage.user.pop(_FLASH_KEY, None) or sso_error.get()
 
 
 def safe_next(target: str | None) -> str:

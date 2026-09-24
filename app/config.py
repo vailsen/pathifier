@@ -6,6 +6,7 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import lru_cache
+from ipaddress import IPv4Network, IPv6Network, ip_network
 from pathlib import Path
 
 MIN_SECRET_KEY_LENGTH = 32
@@ -13,6 +14,8 @@ DEFAULT_MAP_STYLE = "https://tiles.openfreemap.org/styles/liberty"
 # AWS Open Data "Terrain Tiles" (Mapzen), loaded by the browser on demand
 DEFAULT_DEM_URL = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
 DEM_ENCODINGS = ("terrarium", "mapbox")
+AUTH_MODES = ("local", "header", "oidc")
+OIDC_TOKEN_AUTH = ("client_secret_basic", "client_secret_post")
 
 
 class ConfigError(RuntimeError):
@@ -40,6 +43,26 @@ class Settings:
     dem_url: str | None = DEFAULT_DEM_URL
     dem_encoding: str = "terrarium"
     dem_maxzoom: int = 15
+    # login: local accounts, Authelia forward-auth headers or OpenID Connect
+    auth_mode: str = "local"
+    auth_local_login: bool = True
+    auth_autocreate: bool = True
+    auth_admin_group: str | None = None
+    auth_logout_url: str | None = None
+    trusted_proxies: tuple[IPv4Network | IPv6Network, ...] = ()
+    auth_header_user: str = "Remote-User"
+    auth_header_groups: str = "Remote-Groups"
+    public_url: str | None = None
+    oidc_issuer: str | None = None
+    oidc_client_id: str | None = None
+    oidc_client_secret: str | None = None
+    oidc_scopes: str = "openid profile email groups"
+    oidc_token_auth: str = "client_secret_basic"
+    oidc_name: str = "Authelia"
+    # consistent SQLite snapshots under backup_dir
+    backup_interval_s: int = 24 * 3600
+    backup_keep: int = 7
+    backup_dir_override: Path | None = None
 
     @property
     def db_path(self) -> Path:
@@ -48,6 +71,10 @@ class Settings:
     @property
     def users_dir(self) -> Path:
         return self.data_dir / "users"
+
+    @property
+    def backup_dir(self) -> Path:
+        return self.backup_dir_override or self.data_dir / "backups"
 
     @property
     def tiles_dir(self) -> Path:
@@ -93,6 +120,59 @@ def _choice(env: Mapping[str, str], key: str, choices: tuple[str, ...]) -> str:
     return raw
 
 
+def _networks(env: Mapping[str, str], key: str) -> tuple[IPv4Network | IPv6Network, ...]:
+    out = []
+    for part in env.get(key, "").replace(";", ",").split(","):
+        if part.strip():
+            try:
+                out.append(ip_network(part.strip(), strict=False))
+            except ValueError as e:
+                raise ConfigError(f"{key}: {part.strip()!r} ist keine IP-Adresse/-Netz.") from e
+    return tuple(out)
+
+
+def _url(env: Mapping[str, str], key: str) -> str | None:
+    raw = (env.get(key) or "").strip().rstrip("/")
+    if raw and not raw.startswith(("http://", "https://")):
+        raise ConfigError(f"{key} muss mit http:// oder https:// beginnen: {raw!r}")
+    return raw or None
+
+
+def _auth_settings(env: Mapping[str, str]) -> dict:
+    mode = _choice(env, "PATHIFIER_AUTH_MODE", AUTH_MODES)
+    out = {
+        "auth_mode": mode,
+        "auth_local_login": _bool(env, "PATHIFIER_AUTH_LOCAL_LOGIN", True),
+        "auth_autocreate": _bool(env, "PATHIFIER_AUTH_AUTOCREATE", True),
+        "auth_admin_group": (env.get("PATHIFIER_AUTH_ADMIN_GROUP") or "").strip() or None,
+        "auth_logout_url": _url(env, "PATHIFIER_AUTH_LOGOUT_URL"),
+        "trusted_proxies": _networks(env, "PATHIFIER_TRUSTED_PROXIES"),
+        "auth_header_user": env.get("PATHIFIER_AUTH_HEADER_USER") or "Remote-User",
+        "auth_header_groups": env.get("PATHIFIER_AUTH_HEADER_GROUPS") or "Remote-Groups",
+        "public_url": _url(env, "PATHIFIER_PUBLIC_URL"),
+        "oidc_issuer": _url(env, "PATHIFIER_OIDC_ISSUER"),
+        "oidc_client_id": (env.get("PATHIFIER_OIDC_CLIENT_ID") or "").strip() or None,
+        "oidc_client_secret": env.get("PATHIFIER_OIDC_CLIENT_SECRET") or None,
+        "oidc_scopes": env.get("PATHIFIER_OIDC_SCOPES") or "openid profile email groups",
+        "oidc_token_auth": _choice(env, "PATHIFIER_OIDC_TOKEN_AUTH", OIDC_TOKEN_AUTH),
+        "oidc_name": env.get("PATHIFIER_OIDC_NAME") or "Authelia",
+    }
+    if mode == "header" and not out["trusted_proxies"]:
+        raise ConfigError(
+            "PATHIFIER_AUTH_MODE=header braucht PATHIFIER_TRUSTED_PROXIES (Adresse des Reverse "
+            "Proxys): sonst könnte jeder den Benutzer-Header selbst setzen."
+        )
+    if mode == "oidc":
+        missing = [k for k in ("PATHIFIER_OIDC_ISSUER", "PATHIFIER_OIDC_CLIENT_ID",
+                               "PATHIFIER_OIDC_CLIENT_SECRET", "PATHIFIER_PUBLIC_URL")
+                   if not (env.get(k) or "").strip()]  # fmt: skip
+        if missing:
+            raise ConfigError(f"PATHIFIER_AUTH_MODE=oidc braucht {', '.join(missing)}.")
+        if "openid" not in out["oidc_scopes"].split():
+            raise ConfigError("PATHIFIER_OIDC_SCOPES muss „openid“ enthalten.")
+    return out
+
+
 def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
     secret_key = env.get("PATHIFIER_SECRET_KEY", "")
     if len(secret_key) < MIN_SECRET_KEY_LENGTH:
@@ -121,6 +201,12 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         dem_url=env.get("PATHIFIER_DEM_URL", DEFAULT_DEM_URL).strip() or None,
         dem_encoding=_choice(env, "PATHIFIER_DEM_ENCODING", DEM_ENCODINGS),
         dem_maxzoom=_int(env, "PATHIFIER_DEM_MAXZOOM", 15, minimum=1),
+        backup_interval_s=_int(env, "PATHIFIER_BACKUP_INTERVAL", 24 * 3600),
+        backup_keep=_int(env, "PATHIFIER_BACKUP_KEEP", 7, minimum=1),
+        backup_dir_override=Path(env["PATHIFIER_BACKUP_DIR"]).resolve()
+        if env.get("PATHIFIER_BACKUP_DIR")
+        else None,
+        **_auth_settings(env),
     )
 
 

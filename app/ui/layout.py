@@ -10,12 +10,18 @@ from nicegui import ui
 
 from app.auth import session
 from app.auth.users import User
+from app.config import get_settings
 from app.ui.theme import apply_colors
 
 
 def _logout() -> None:
+    via = session.login_via()
     session.logout()
-    ui.navigate.to("/login")
+    settings = get_settings()
+    if via in ("header", "oidc") and settings.auth_logout_url:
+        ui.navigate.to(settings.auth_logout_url)  # end the Authelia session too
+    else:
+        ui.navigate.to("/login")
 
 
 def _user_menu(user: User) -> None:
@@ -26,8 +32,11 @@ def _user_menu(user: User) -> None:
             ui.menu_item("Konto", lambda: ui.navigate.to("/account"))
             if user.is_admin:
                 ui.menu_item("Benutzerverwaltung", lambda: ui.navigate.to("/admin/users"))
-            ui.separator()
-            ui.menu_item("Abmelden", _logout).mark("logout")
+                ui.menu_item("System", lambda: ui.navigate.to("/admin/system")).mark("nav-system")
+            # forward-auth without a logout URL: the next request would log in again anyway
+            if session.login_via() != "header" or get_settings().auth_logout_url:
+                ui.separator()
+                ui.menu_item("Abmelden", _logout).mark("logout")
 
 
 def _nav_drawer() -> tuple[ui.left_drawer, ui.column]:

@@ -26,6 +26,9 @@ def pathifier_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[P
     monkeypatch.setenv("PATHIFIER_GARMIN_SYNC_INTERVAL", "0")
     monkeypatch.setenv("PATHIFIER_GARMIN_DOWNLOAD_DELAY_MS", "0")
     monkeypatch.setenv("PATHIFIER_IMMICH_SYNC_INTERVAL", "0")
+    monkeypatch.setenv("PATHIFIER_BACKUP_INTERVAL", "0")
+    for key in ("PATHIFIER_AUTH_MODE", "PATHIFIER_TRUSTED_PROXIES", "PATHIFIER_BACKUP_DIR"):
+        monkeypatch.delenv(key, raising=False)
     monkeypatch.delenv("PATHIFIER_IMMICH_URL", raising=False)
     _clear_caches()
     yield data_dir
@@ -51,6 +54,16 @@ def _clear_caches() -> None:
     if get_immich_service.cache_info().currsize:
         get_immich_service().stop()
     get_immich_service.cache_clear()
+    from app.backup import get_backup_service
+    from app.jobs import jobs, log_buffer
+
+    jobs.running.clear()
+    jobs.history.clear()
+    log_buffer.lines.clear()
+
+    if get_backup_service.cache_info().currsize:
+        get_backup_service().stop()
+    get_backup_service.cache_clear()
 
 
 @pytest.fixture

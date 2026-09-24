@@ -184,9 +184,17 @@ echte Tracks (deutlich glatter), echte GPU statt Software-Rendering.
 
 ## 7. Auth
 
-- Provider-Abstraktion: `LocalAuthProvider` jetzt, `OIDCProvider` bzw. `HeaderAuthProvider` (Authelia `Remote-User`/`Remote-Groups`) später.
-- Sessions über NiceGUI `app.storage.user`.
-- Admin-Bootstrap über `PATHIFIER_ADMIN_USER` / `PATHIFIER_ADMIN_PASSWORD` beim ersten Start.
+- `PATHIFIER_AUTH_MODE`: `local` (Standard), `header` oder `oidc`. Alle Wege enden in einem lokalen `User`; Sessions über NiceGUI `app.storage.user` (`{user_id, session_version, via}`).
+- **Forward-Auth** (`app/auth/forward.py`): ASGI-Middleware liest `Remote-User`/`Remote-Groups` nur von Anfragen, deren Absender in `PATHIFIER_TRUSTED_PROXIES` liegt, und legt die Identität in eine Kontextvariable. `session.current_user()` folgt ihr bei jeder HTTP-Anfrage (Wechsel des Benutzers = neue Session); Websocket-Events nutzen die Session des letzten Seitenaufrufs.
+- **OIDC** (`app/auth/oidc.py`, Routen `/auth/oidc/login` und `/auth/oidc/callback`): Authorization Code mit PKCE (S256), `state` und `nonce` in der Browser-Session, max. 10 min. Das ID-Token kommt direkt vom Token-Endpoint über TLS; geprüft werden `iss`, `aud`/`azp`, `exp`, `nonce`, `sub` (OIDC Core 3.1.3.7: TLS statt Signaturprüfung). Gruppen aus dem ID-Token oder vom Userinfo-Endpoint (nur bei gleichem `sub`).
+- **Konten** (`app/auth/sso.py`): Suche per `external_id` (`<issuer>|<sub>`), sonst per Benutzername (lokales Konto wird verknüpft); anlegen mit unbenutzbarem Passwort (`!`), wenn `PATHIFIER_AUTH_AUTOCREATE`. Admin-Recht folgt `PATHIFIER_AUTH_ADMIN_GROUP`, außer beim letzten aktiven Admin. Deaktivierte Konten bleiben gesperrt.
+- Lokale Anmeldung bleibt (abschaltbar mit `PATHIFIER_AUTH_LOCAL_LOGIN=false`) als Notzugang. Admin-Bootstrap über `PATHIFIER_ADMIN_USER` / `PATHIFIER_ADMIN_PASSWORD` beim ersten Start.
+
+## 7a. Betrieb: Sicherung, Jobs, System-Seite
+
+- **Sicherung** (`app/backup.py`): SQLite-Online-Backup-API nach `backups/index-<zeit>.sqlite`, `PRAGMA quick_check` auf der Kopie, Journal `DELETE` (eine Datei), Rotation nach `PATHIFIER_BACKUP_KEEP`. Periodisch (`PATHIFIER_BACKUP_INTERVAL`), per Button und per CLI (`python -m app.backup`). Details: `docs/BACKUP.md`.
+- **Jobs** (`app/jobs.py`): Scan, Garmin-Sync, Immich-Abgleich und Sicherung melden sich in einem Register im Speicher (laufend + letzte 300). Ein Ring-Puffer am Root-Logger hält die letzten 300 Warnungen/Fehler.
+- **`/admin/system`** (nur Admins, aktualisiert sich alle 5 s): Kennzahlen (Dateiprobleme, DB- und WAL-Größe, letzte Sicherung), Jobs, Dienste pro Benutzer (Dateien, Probleme, letzter Scan, Garmin, Immich, „Neu einlesen“), unlesbare Dateien und Sync-Konflikte, Protokoll-Warnungen.
 
 ## 8. Deployment
 
@@ -194,4 +202,5 @@ echte Tracks (deutlich glatter), echte GPU statt Software-Rendering.
 - `compose.yaml`: Volume `/data`, Env-Datei mit `PATHIFIER_SECRET_KEY` und Admin-Bootstrap.
 - Läuft im Proxmox-LXC mit Docker, extern über Nginx Proxy Manager + Authelia.
 - ⚠️ Websocket-Support im NPM-Proxy-Host aktivieren, sonst funktioniert NiceGUI nicht.
+- NiceGUI-`reconnect_timeout` 20 s: kurzes App-Wechseln am Handy lädt die Seite nicht neu.
 - ⚠️ Liegt die Library auf einem NFS-Mount vom NAS, auf UID/GID-Mapping zwischen Container, LXC und NFS achten.

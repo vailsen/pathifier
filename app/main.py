@@ -6,19 +6,31 @@ import sys
 from nicegui import app, ui
 
 from app.api import export, health, immich, items, overview, tiles
+from app.auth import routes as auth_routes
 from app.auth.bootstrap import bootstrap_admin
+from app.auth.forward import ForwardAuthMiddleware
+from app.backup import get_backup_service
 from app.config import ConfigError, Settings, get_settings
 from app.db import get_db
 from app.integrations.garmin_sync import get_garmin_service
 from app.integrations.immich_sync import get_immich_service
+from app.jobs import install_log_buffer
 from app.library.service import get_library_service
-from app.ui.pages import account, admin_users, home, login, stats  # noqa: F401  (registers pages)
+from app.ui.pages import (  # noqa: F401  (registers pages)
+    account,
+    admin_system,
+    admin_users,
+    home,
+    login,
+    stats,
+)
 from app.ui.theme import setup_theme
 
 log = logging.getLogger("pathifier")
 
 
 def startup(settings: Settings) -> None:
+    install_log_buffer()  # warnings/errors for the admin's system page
     db = get_db()
     applied = db.init()
     if applied:
@@ -27,9 +39,11 @@ def startup(settings: Settings) -> None:
     get_library_service().start()
     get_garmin_service().start()
     get_immich_service().start()
+    get_backup_service().start()
 
 
 async def shutdown() -> None:
+    get_backup_service().stop()
     get_immich_service().stop()
     get_garmin_service().stop()
     get_library_service().stop()
@@ -53,6 +67,8 @@ def main() -> None:
     export.register(app)
     immich.register(app)
     tiles.register(app)
+    auth_routes.register(app)
+    app.add_middleware(ForwardAuthMiddleware)
     app.on_startup(lambda: startup(settings))
     app.on_shutdown(shutdown)
     ui.run(

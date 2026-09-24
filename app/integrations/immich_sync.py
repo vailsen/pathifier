@@ -28,6 +28,7 @@ from app.integrations.immich import (
     normalize_url,
     parse_asset,
 )
+from app.jobs import jobs
 
 log = logging.getLogger(__name__)
 
@@ -189,15 +190,23 @@ class ImmichService:
         if lock.locked():
             return
         async with lock:
-            try:
-                await self._sync(user_id, full)
-            except ImmichAuthError as e:
-                self._set_state(user_id, state="auth_error", message=str(e))
-            except (ImmichError, secrets.SecretError) as e:
-                self._set_state(user_id, state="error", message=str(e))
-            except Exception:
-                log.exception("Immich sync for user %s failed", user_id)
-                self._set_state(user_id, state="error", message="Sync fehlgeschlagen (siehe Log).")
+            label = "Immich-Abgleich" + (" (voll)" if full else "")
+            with jobs.track("immich", label, user_id) as job:
+                await self._sync_guarded(user_id, full)
+                s = self.status(user_id)
+                job.ok, job.message = s.state not in ("error", "auth_error"), s.message
+
+    async def _sync_guarded(self, user_id: int, full: bool | None) -> None:
+        """Every failure ends up in immich_state, never as an exception."""
+        try:
+            await self._sync(user_id, full)
+        except ImmichAuthError as e:
+            self._set_state(user_id, state="auth_error", message=str(e))
+        except (ImmichError, secrets.SecretError) as e:
+            self._set_state(user_id, state="error", message=str(e))
+        except Exception:
+            log.exception("Immich sync for user %s failed", user_id)
+            self._set_state(user_id, state="error", message="Sync fehlgeschlagen (siehe Log).")
 
     async def _sync(self, user_id: int, full: bool | None) -> None:
         creds = self.credentials(user_id)

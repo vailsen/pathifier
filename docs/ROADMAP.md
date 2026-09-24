@@ -55,9 +55,10 @@ Jede Phase endet mit einem lauffähigen, deploybaren Stand.
 - [x] Gleiche Filterlogik wie die Karte (gemeinsames `matchesFilter`, Kartenfilter und Smart Folders übernehmbar)
 
 ## Phase 7 – Härtung
-- [ ] OIDC- bzw. Header-Auth-Provider (Authelia)
-- [ ] Backup-Doku (SQLite konsistent sichern)
-- [ ] Fehler- und Job-Übersicht für den Admin
+- [x] OIDC- bzw. Header-Auth-Provider (Authelia): `PATHIFIER_AUTH_MODE=header|oidc`, Konten automatisch anlegen/verknüpfen, Admin per Gruppe
+- [x] Backup-Doku (`docs/BACKUP.md`) plus automatische konsistente Sicherung von `index.sqlite`
+- [x] Fehler- und Job-Übersicht für den Admin (`/admin/system`)
+- ⚠️ SSO nur gegen einen Fake-OIDC-Anbieter und per Header-Probe getestet, noch nicht gegen ein echtes Authelia
 
 ## Name
 Entschieden: **Pathifier** (*path* = Weg und Dateipfad). Stand der Prüfung:

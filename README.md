@@ -2,7 +2,7 @@
 
 > All your tracks, one map – selbstgehosteter Webdienst für GPX-Tracks, Garmin-FIT-Aktivitäten und POIs.
 
-Stand: **Phase 6 (Dashboard)** – Statistik mit Jahres-/Monatswerten nach Typ, Kalender und Rekorden; 3D-Gelände, Relief, Heatmap und lokale PMTiles-Karten aus Phase 5, Immich-Fotos aus Phase 4, Garmin-Sync aus Phase 3, Organisation (Stile, Ausblenden, Notizen, Smart Folders, Freigaben, Export) aus Phase 2 und – Ordner-Bibliothek mit Watcher/Rescan, Parser für GPX/KML/KMZ/GeoJSON,
+Stand: **Phase 7 (Härtung)** – Anmeldung über Authelia (Forward-Auth oder OpenID Connect), automatische Datenbank-Sicherungen, System-Seite für Admins; Statistik aus Phase 6, 3D-Gelände, Relief, Heatmap und lokale PMTiles-Karten aus Phase 5, Immich-Fotos aus Phase 4, Garmin-Sync aus Phase 3, Organisation (Stile, Ausblenden, Notizen, Smart Folders, Freigaben, Export) aus Phase 2 und – Ordner-Bibliothek mit Watcher/Rescan, Parser für GPX/KML/KMZ/GeoJSON,
 Übersichtskarte mit Live-Filtern, Baum mit Dateioperationen, Detaildialog mit verknüpften Diagrammen.
 Details: [`docs/SPEC.md`](docs/SPEC.md), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
@@ -38,6 +38,21 @@ uv run ruff check . && uv run ruff format .
 | `PATHIFIER_DEM_URL` | AWS Terrain Tiles | Höhenmodell-Kacheln für 3D und Relief (`{z}/{x}/{y}`, lädt der Browser direkt); leer = nur lokal |
 | `PATHIFIER_DEM_ENCODING` | `terrarium` | Kodierung dieser Kacheln (`terrarium` oder `mapbox`) |
 | `PATHIFIER_DEM_MAXZOOM` | `15` | Höchste Zoomstufe dieser Kacheln |
+| `PATHIFIER_BACKUP_INTERVAL` | `86400` | Sekunden zwischen automatischen Datenbank-Sicherungen (`0` = aus), s. [`docs/BACKUP.md`](docs/BACKUP.md) |
+| `PATHIFIER_BACKUP_KEEP` | `7` | So viele Sicherungen bleiben erhalten |
+| `PATHIFIER_BACKUP_DIR` | `$PATHIFIER_DATA_DIR/backups` | Ziel der Sicherungen |
+| `PATHIFIER_AUTH_MODE` | `local` | `local`, `header` (Authelia Forward-Auth) oder `oidc` (OpenID Connect), s. „Anmeldung“ |
+| `PATHIFIER_AUTH_LOCAL_LOGIN` | `true` | Lokale Konten zusätzlich zur zentralen Anmeldung erlauben (Notzugang für den Admin) |
+| `PATHIFIER_AUTH_AUTOCREATE` | `true` | Bei der ersten zentralen Anmeldung automatisch ein Konto anlegen |
+| `PATHIFIER_AUTH_ADMIN_GROUP` | – | Gruppe (Authelia), deren Mitglieder Admins sind; der letzte aktive Admin bleibt immer Admin |
+| `PATHIFIER_AUTH_LOGOUT_URL` | – | Wohin „Abmelden“ führt, um auch die Authelia-Sitzung zu beenden, z. B. `https://auth.example.org/logout` |
+| `PATHIFIER_TRUSTED_PROXIES` | – | Nur `header`: Adresse(n)/Netze des Reverse Proxys, von denen die Header geglaubt werden (Pflicht) |
+| `PATHIFIER_AUTH_HEADER_USER` / `…_GROUPS` | `Remote-User` / `Remote-Groups` | Nur `header`: Namen der Header |
+| `PATHIFIER_PUBLIC_URL` | – | Nur `oidc`: öffentliche Adresse, z. B. `https://pathifier.example.org` (für die Redirect-URI) |
+| `PATHIFIER_OIDC_ISSUER` / `…_CLIENT_ID` / `…_CLIENT_SECRET` | – | Nur `oidc`: Anbieter und Client |
+| `PATHIFIER_OIDC_SCOPES` | `openid profile email groups` | Angefragte Scopes |
+| `PATHIFIER_OIDC_TOKEN_AUTH` | `client_secret_basic` | oder `client_secret_post` |
+| `PATHIFIER_OIDC_NAME` | `Authelia` | Beschriftung des Anmelde-Buttons |
 | `PATHIFIER_OVERVIEW_TOLERANCE_M` | `10` | Vereinfachung der Übersichtsgeometrie. Größer = kleinere Übersicht. Wirkt auf neu eingelesene Dateien. |
 
 ## Docker
@@ -76,6 +91,44 @@ verschlüsselt gespeichert und verlässt den Server nie: Vorschaubilder laufen �
 der Fotos und ordnet sie über den Zeitraum den Touren zu (±10 min). Bei geteilten Touren sieht jeder
 seine **eigenen** Fotos aus dem Zeitraum. Getestet gegen einen Fake-Server (`tests/immich_fake.py`,
 lokal startbar mit `uv run python -m tests.immich_fake --data ./data`), noch nicht gegen ein echtes Immich.
+
+## Anmeldung über Authelia
+
+Standard sind lokale Konten. Zwei Wege, die doppelte Anmeldung hinter Authelia zu sparen:
+
+**Forward-Auth (`PATHIFIER_AUTH_MODE=header`)** – Nginx Proxy Manager fragt Authelia und reicht
+`Remote-User`/`Remote-Groups` an Pathifier weiter. `PATHIFIER_TRUSTED_PROXIES` auf die Adresse
+setzen, unter der der Proxy den Container erreicht (z. B. `172.18.0.0/16` im Docker-Netz):
+Header von anderen Absendern werden ignoriert. Der Proxy muss die Header aus eingehenden
+Anfragen immer überschreiben (Authelia-Standard-Snippet).
+
+**OpenID Connect (`PATHIFIER_AUTH_MODE=oidc`)** – Authelia als OIDC-Provider, Client z. B.:
+
+```yaml
+identity_providers:
+  oidc:
+    clients:
+      - client_id: pathifier
+        client_secret: '$pbkdf2-sha512$...'      # Hash des PATHIFIER_OIDC_CLIENT_SECRET
+        redirect_uris: ['https://pathifier.example.org/auth/oidc/callback']
+        scopes: [openid, profile, email, groups]
+        require_pkce: true
+        pkce_challenge_method: S256
+        token_endpoint_auth_method: client_secret_basic
+```
+
+In beiden Fällen legt Pathifier beim ersten Login ein Konto an (Benutzername = Authelia-Name,
+er wird zum Ordnernamen), verknüpft ein bestehendes lokales Konto gleichen Namens und setzt das
+Admin-Recht nach `PATHIFIER_AUTH_ADMIN_GROUP`. Deaktivierte Konten bleiben gesperrt. Solche
+Konten haben kein lokales Passwort. Getestet gegen einen Fake-Anbieter und per Header-Probe,
+noch nicht gegen ein echtes Authelia.
+
+## Sicherung und System
+
+Pathifier sichert `index.sqlite` täglich konsistent nach `data/backups/` (Details, PBS und
+Wiederherstellung: [`docs/BACKUP.md`](docs/BACKUP.md)). Admins finden unter **System** (Menü
+oben rechts) laufende und letzte Jobs, den Zustand von Scan, Garmin und Immich pro Benutzer,
+unlesbare Dateien und Sync-Konflikte, Warnungen aus dem Protokoll sowie „Jetzt sichern“.
 
 ## Statistik
 

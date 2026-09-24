@@ -101,5 +101,7 @@ uv run python -m tests.synth --out ./data   # synthetische Testdaten (1000/5000/
 - **3D/Terrain:** Hillshade und Terrain brauchen getrennte `raster-dem`-Quellen (`dem`, `dem-relief`). Der Karten-Screenshot wird immer aus der flachen 2D-Karte erzeugt.
 - **Filterlogik** gibt es genau einmal: `matchesFilter` in `app/static/js/pathifier_data.js` (Karte + Statistik). Änderungen dort und in `tests/js/data_test.mjs`.
 - **Typfarben** sind eine validierte Palette (Migration 0007 + `app/ingest/types.py`, synchron halten). Neue Farben nur nach Prüfung auf Farbfehlsichtigkeit und Kontrast; kein Violett. Text nie in Typfarbe, Farbe nur als Swatch/Linie.
+- **Forward-Auth-Header** (`Remote-User`) nur von `PATHIFIER_TRUSTED_PROXIES` glauben – die Middleware in `app/auth/forward.py` ist die einzige Stelle, die sie liest. Nie woanders Request-Header als Identität verwenden.
+- **Hintergrundarbeit** meldet sich über `jobs.track(...)` (`app/jobs.py`), sonst taucht sie auf der System-Seite nicht auf.
 - **Fixture-Reihenfolge in UI-Tests:** Fixtures, die Services patchen, *vor* dem `user`-Fixture aufführen – `user` startet die App und damit die Services.
 - **Screenshot via `canvas.toDataURL()`** braucht `preserveDrawingBuffer: true` auf der Screenshot-Karteninstanz.

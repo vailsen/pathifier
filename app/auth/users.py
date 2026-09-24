@@ -10,7 +10,10 @@ from app.db import Database
 USERNAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,31}$")
 MIN_PASSWORD_LENGTH = 10
 
-_COLUMNS = "id, username, is_admin, is_active, session_version, created_at"
+_COLUMNS = (
+    "id, username, is_admin, is_active, session_version, created_at, auth_source, last_login_at"
+)
+NO_PASSWORD = "!"  # accounts created by single sign-on: local login impossible
 
 
 class UserError(ValueError):
@@ -25,6 +28,8 @@ class User:
     is_active: bool
     session_version: int
     created_at: str
+    auth_source: str = "local"
+    last_login_at: str | None = None
 
     @classmethod
     def from_row(cls, row: sqlite3.Row) -> "User":
@@ -35,6 +40,8 @@ class User:
             is_active=bool(row["is_active"]),
             session_version=row["session_version"],
             created_at=row["created_at"],
+            auth_source=row["auth_source"],
+            last_login_at=row["last_login_at"],
         )
 
 
@@ -69,6 +76,13 @@ def create_user(db: Database, username: str, password: str, *, is_admin: bool = 
     return User.from_row(row)
 
 
+def has_password(db: Database, user_id: int) -> bool:
+    """False for accounts that only log in via single sign-on."""
+    with db.connect() as conn:
+        row = conn.execute("SELECT pw_hash FROM users WHERE id = ?", (user_id,)).fetchone()
+    return row is not None and row[0] != NO_PASSWORD
+
+
 def get_user(db: Database, user_id: int) -> User | None:
     with db.connect() as conn:
         row = conn.execute(f"SELECT {_COLUMNS} FROM users WHERE id = ?", (user_id,)).fetchone()
@@ -98,11 +112,15 @@ def authenticate(db: Database, username: str, password: str) -> User | None:
         return None
     if not verify_password(row["pw_hash"], password) or not row["is_active"]:
         return None
-    if needs_rehash(row["pw_hash"]):
-        with db.connect() as conn:
+    with db.connect() as conn:
+        if needs_rehash(row["pw_hash"]):
             conn.execute(
                 "UPDATE users SET pw_hash = ? WHERE id = ?", (hash_password(password), row["id"])
             )
+        conn.execute(
+            "UPDATE users SET last_login_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?",
+            (row["id"],),
+        )
     return User.from_row(row)
 
 

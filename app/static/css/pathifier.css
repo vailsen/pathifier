@@ -178,3 +178,12 @@
 .q-chip.pf-type-chip { background: var(--pf-surface); color: var(--pf-text); border: 1px solid var(--pf-border); }
 .q-chip.pf-type-chip--off { background: transparent; color: var(--pf-muted); border-style: dashed; }
 .q-chip.pf-type-chip--off .pf-swatch, .q-chip.pf-type-chip--off .q-icon { opacity: .35; }
+
+/* admin system page */
+.pf-kpis--auto { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+.pf-kpi--warn { border-color: #E9B6A8; background: #FFF7F4; }
+.pf-kpi--warn .pf-kpi-sub { color: var(--q-negative); }
+.pf-wrap { white-space: normal; word-break: break-word; }
+.pf-table td.pf-wrap { min-width: 180px; max-width: 420px; }
+.pf-log { font-size: .8rem; font-variant-numeric: tabular-nums; }
+.pf-table--text th, .pf-table--text td { text-align: left; }

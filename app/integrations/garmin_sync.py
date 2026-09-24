@@ -33,6 +33,7 @@ from app.integrations.garmin import (
     LoginSession,
     extract_fit,
 )
+from app.jobs import jobs
 from app.library.ops import _atomic_write
 from app.library.service import LibraryService, get_library_service
 
@@ -155,17 +156,24 @@ class GarminService:
         if lock.locked():
             return  # a sync is running; it picks up everything new anyway
         async with lock:
-            try:
-                await self._sync(user_id)
-            except GarminAuthError as e:
-                self._set_state(user_id, state="auth_error", message=str(e))
-            except GarminRateLimited as e:
-                self._set_state(user_id, state="error", message=str(e))
-            except (GarminError, secrets.SecretError) as e:
-                self._set_state(user_id, state="error", message=str(e))
-            except Exception:
-                log.exception("Garmin sync for user %s failed", user_id)
-                self._set_state(user_id, state="error", message="Sync fehlgeschlagen (siehe Log).")
+            with jobs.track("garmin", "Garmin-Sync", user_id) as job:
+                await self._sync_guarded(user_id)
+                s = self.status(user_id)
+                job.ok, job.message = s.state not in ("error", "auth_error"), s.message
+
+    async def _sync_guarded(self, user_id: int) -> None:
+        """Every failure ends up in garmin_state, never as an exception."""
+        try:
+            await self._sync(user_id)
+        except GarminAuthError as e:
+            self._set_state(user_id, state="auth_error", message=str(e))
+        except GarminRateLimited as e:
+            self._set_state(user_id, state="error", message=str(e))
+        except (GarminError, secrets.SecretError) as e:
+            self._set_state(user_id, state="error", message=str(e))
+        except Exception:
+            log.exception("Garmin sync for user %s failed", user_id)
+            self._set_state(user_id, state="error", message="Sync fehlgeschlagen (siehe Log).")
 
     async def _sync(self, user_id: int) -> None:
         user = get_user(self.db, user_id)

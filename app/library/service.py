@@ -11,9 +11,10 @@ from pathlib import Path
 from nicegui import Event, background_tasks
 from watchfiles import Change, awatch
 
-from app.auth.users import get_user, list_users
+from app.auth.users import User, get_user, list_users
 from app.config import Settings, get_settings
 from app.db import Database, get_db
+from app.jobs import Job, jobs
 from app.library import repo
 from app.library.garmin_index import garmin_enricher
 from app.library.paths import is_ignored, library_root
@@ -28,6 +29,18 @@ class ScanStatus:
     running: bool = False
     done: int = 0
     total: int = 0
+
+
+def _summary(*results: ScanResult) -> str:
+    total = ScanResult()
+    for r in results:
+        for k in ("added", "changed", "moved", "removed", "errors", "conflicts"):
+            setattr(total, k, getattr(total, k) + getattr(r, k))
+    parts = [f"{n} {label}" for n, label in (
+        (total.added, "neu"), (total.changed, "geändert"), (total.moved, "verschoben"),
+        (total.removed, "entfernt"), (total.errors, "Fehler"), (total.conflicts, "Konflikte"),
+    ) if n]  # fmt: skip
+    return ", ".join(parts) or "keine Änderungen"
 
 
 class LibraryService:
@@ -75,6 +88,12 @@ class LibraryService:
         user = get_user(self.db, owner_id)
         if user is None:
             return None
+        with jobs.track("scan", "Bibliothek einlesen", owner_id) as job:
+            result = await self._scan_user(user, job)
+        return result
+
+    async def _scan_user(self, user: User, job: Job) -> ScanResult | None:
+        owner_id = user.id
         status = self.status.setdefault(owner_id, ScanStatus())
         status.running, status.done, status.total = True, 0, 0
 
@@ -111,8 +130,9 @@ class LibraryService:
                 derived = await asyncio.get_running_loop().run_in_executor(
                     self.pool, postprocess, str(self.db.path), owner_id, garmin.touched
                 )
-        except Exception:
+        except Exception as e:
             log.exception("Scan für %s fehlgeschlagen", user.username)
+            job.ok, job.message = False, f"{type(e).__name__}: {e}"
             return None
         finally:
             status.running = False
@@ -124,6 +144,7 @@ class LibraryService:
                     user.username, source, r.added, r.changed, r.moved, r.removed, r.errors,
                     r.conflicts,
                 )  # fmt: skip
+        job.message = _summary(result, garmin)  # file errors are listed on the system page
         if result.touched or garmin.touched or derived:
             with self.db.connect() as conn:
                 rev = repo.get_revision(conn)
