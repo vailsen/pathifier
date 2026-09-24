@@ -1,0 +1,7 @@
+{"type": "FeatureCollection", "features": [
+  {"type": "Feature", "properties": {"name": "Feierabendrunde", "type": "cycling",
+    "coordinateProperties": {"times": ["2022-08-01T17:00:00Z", "2022-08-01T17:01:00Z", "2022-08-01T17:02:00Z"]}},
+   "geometry": {"type": "LineString", "coordinates": [[11.0, 48.0, 520], [11.01, 48.0, 525], [11.02, 48.0, 530]]}},
+  {"type": "Feature", "properties": {"title": "Biergarten", "marker-symbol": "beer"},
+   "geometry": {"type": "Point", "coordinates": [11.02, 48.0]}}
+]}

@@ -1,0 +1,278 @@
+"""User-maintained metadata: styles, visibility, notes, type overrides, smart folders, ACLs.
+
+Every mutation checks the permission, bumps the revision, marks affected items as changed
+(so overview deltas carry it) and notifies open pages.
+"""
+
+import json
+import sqlite3
+from dataclasses import dataclass
+
+from app.auth.users import User
+from app.db import Database
+from app.library import repo
+from app.library.access import Perm, can_write, permission_for
+from app.library.service import get_library_service
+from app.library.styles import (
+    Style,
+    drop_folder_refs,
+    relocate_folder_refs,
+    set_hidden,
+    set_style,
+    touch_target,
+)
+
+
+class Forbidden(PermissionError):
+    """The user lacks the needed permission; message is shown in the UI."""
+
+
+@dataclass(frozen=True)
+class Target:
+    """A tree element. ref: folder path, file id or item id (depending on ``kind``)."""
+
+    owner_id: int
+    kind: str
+    ref: str
+    rel_path: str  # folder path or path of the (item's) file, for permission checks
+
+
+def _perm(conn: sqlite3.Connection, user: User, target: Target) -> Perm | None:
+    return permission_for(conn, user.id, target.owner_id, target.rel_path)
+
+
+def _notify(owner_id: int, rev: int) -> None:
+    get_library_service().changed.emit(owner_id, rev)
+
+
+def update_style(db: Database, user: User, target: Target, style: Style) -> None:
+    with db.transaction() as conn:
+        if not can_write(_perm(conn, user, target)):
+            raise Forbidden("Stile darf nur ändern, wer Schreibrechte hat.")
+        rev = repo.bump_revision(conn)
+        set_style(conn, target.owner_id, target.kind, target.ref, style)
+        touch_target(conn, target.owner_id, target.kind, target.ref, rev)
+    _notify(target.owner_id, rev)
+
+
+def update_hidden(db: Database, user: User, target: Target, hidden: bool | None) -> None:
+    """Visibility is per viewer, so read access suffices."""
+    with db.transaction() as conn:
+        if _perm(conn, user, target) is None:
+            raise Forbidden("Kein Zugriff.")
+        rev = repo.bump_revision(conn)
+        set_hidden(conn, user.id, target.owner_id, target.kind, target.ref, hidden)
+        touch_target(conn, target.owner_id, target.kind, target.ref, rev)
+    _notify(target.owner_id, rev)
+
+
+def _item_target(conn: sqlite3.Connection, item_id: int) -> Target:
+    row = repo.get_item(conn, item_id)
+    if row is None:
+        raise Forbidden("Element nicht gefunden.")
+    return Target(row["owner_id"], "item", str(item_id), row["rel_path"])
+
+
+def get_note(db: Database, item_id: int) -> str:
+    with db.connect() as conn:
+        row = conn.execute("SELECT markdown FROM notes WHERE item_id = ?", (item_id,)).fetchone()
+    return row["markdown"] if row else ""
+
+
+def update_note(db: Database, user: User, item_id: int, markdown: str) -> None:
+    with db.transaction() as conn:
+        target = _item_target(conn, item_id)
+        if not can_write(_perm(conn, user, target)):
+            raise Forbidden("Notizen darf nur ändern, wer Schreibrechte hat.")
+        if markdown.strip():
+            conn.execute(
+                "INSERT INTO notes (item_id, markdown, updated_by) VALUES (?, ?, ?) "
+                "ON CONFLICT (item_id) DO UPDATE SET markdown = excluded.markdown, "
+                "updated_by = excluded.updated_by, "
+                "updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')",
+                (item_id, markdown, user.id),
+            )
+        else:
+            conn.execute("DELETE FROM notes WHERE item_id = ?", (item_id,))
+
+
+def update_type(db: Database, user: User, item_id: int, type_key: str | None) -> None:
+    """``None`` goes back to the type from the file."""
+    with db.transaction() as conn:
+        target = _item_target(conn, item_id)
+        if not can_write(_perm(conn, user, target)):
+            raise Forbidden("Den Typ darf nur ändern, wer Schreibrechte hat.")
+        rev = repo.bump_revision(conn)
+        if type_key is None:
+            conn.execute("DELETE FROM type_overrides WHERE item_id = ?", (item_id,))
+        else:
+            type_id = repo.type_ids(conn)[type_key]
+            conn.execute(
+                "INSERT INTO type_overrides (item_id, type_id) VALUES (?, ?) "
+                "ON CONFLICT (item_id) DO UPDATE SET type_id = excluded.type_id",
+                (item_id, type_id),
+            )
+        touch_target(conn, target.owner_id, "item", str(item_id), rev)
+    _notify(target.owner_id, rev)
+
+
+def folder_renamed(db: Database, owner_id: int, old: str, new: str) -> None:
+    with db.transaction() as conn:
+        relocate_folder_refs(conn, owner_id, old, new)
+
+
+def folder_deleted(db: Database, owner_id: int, folder: str) -> None:
+    with db.transaction() as conn:
+        drop_folder_refs(conn, owner_id, folder)
+
+
+# ------------------------------------------------------------------ smart folders
+
+
+@dataclass(frozen=True)
+class SmartFolder:
+    id: int
+    name: str
+    icon: str
+    filter: dict
+
+
+def list_smart_folders(db: Database, user_id: int) -> list[SmartFolder]:
+    with db.connect() as conn:
+        rows = conn.execute(
+            "SELECT id, name, icon, filter_json FROM smart_folders WHERE owner_id = ? "
+            "ORDER BY sort_order, name COLLATE NOCASE",
+            (user_id,),
+        ).fetchall()
+    return [SmartFolder(r["id"], r["name"], r["icon"], json.loads(r["filter_json"])) for r in rows]
+
+
+def save_smart_folder(db: Database, user_id: int, name: str, filter_: dict) -> int:
+    name = name.strip()
+    if not name:
+        raise ValueError("Bitte einen Namen angeben.")
+    with db.connect() as conn:
+        return conn.execute(
+            "INSERT INTO smart_folders (owner_id, name, filter_json) VALUES (?, ?, ?) RETURNING id",
+            (user_id, name[:80], json.dumps(filter_)),
+        ).fetchone()[0]
+
+
+def rename_smart_folder(db: Database, user_id: int, folder_id: int, name: str) -> None:
+    if not name.strip():
+        raise ValueError("Bitte einen Namen angeben.")
+    with db.connect() as conn:
+        conn.execute(
+            "UPDATE smart_folders SET name = ? WHERE id = ? AND owner_id = ?",
+            (name.strip()[:80], folder_id, user_id),
+        )
+
+
+def delete_smart_folder(db: Database, user_id: int, folder_id: int) -> None:
+    with db.connect() as conn:
+        conn.execute(
+            "DELETE FROM smart_folders WHERE id = ? AND owner_id = ?", (folder_id, user_id)
+        )
+
+
+# ------------------------------------------------------------------ sharing
+
+
+@dataclass(frozen=True)
+class ShareEntry:
+    grantee_kind: str  # 'user' | 'group'
+    grantee_id: int
+    name: str
+    perm: str
+
+
+def list_shares(db: Database, owner_id: int, kind: str, ref: str) -> list[ShareEntry]:
+    with db.connect() as conn:
+        rows = conn.execute(
+            "SELECT s.grantee_kind, s.grantee_id, s.perm, "
+            "CASE s.grantee_kind WHEN 'user' THEN u.username ELSE g.name END AS name "
+            "FROM shares s LEFT JOIN users u ON s.grantee_kind = 'user' AND u.id = s.grantee_id "
+            "LEFT JOIN groups g ON s.grantee_kind = 'group' AND g.id = s.grantee_id "
+            "WHERE s.owner_id = ? AND s.target_kind = ? AND s.target_ref = ? "
+            "ORDER BY s.grantee_kind DESC, name COLLATE NOCASE",
+            (owner_id, kind, ref),
+        ).fetchall()
+    return [
+        ShareEntry(r["grantee_kind"], r["grantee_id"], r["name"] or "?", r["perm"]) for r in rows
+    ]
+
+
+def shared_targets(db: Database, owner_id: int) -> set[tuple[str, str]]:
+    """(kind, ref) of everything the owner shares - to mark it in their own tree."""
+    with db.connect() as conn:
+        return {
+            (r[0], r[1])
+            for r in conn.execute(
+                "SELECT DISTINCT target_kind, target_ref FROM shares WHERE owner_id = ?",
+                (owner_id,),
+            )
+        }
+
+
+def set_share(
+    db: Database,
+    user: User,
+    kind: str,
+    ref: str,
+    grantee_kind: str,
+    grantee_id: int,
+    perm: str | None,
+) -> None:
+    """Only the owner shares their files/folders. ``perm=None`` removes the share."""
+    if kind not in ("folder", "file") or grantee_kind not in ("user", "group"):
+        raise ValueError("Ungültige Freigabe.")
+    if grantee_kind == "user" and grantee_id == user.id:
+        raise ValueError("Mit sich selbst teilen ist nicht nötig.")
+    with db.transaction() as conn:
+        if kind == "file":
+            row = conn.execute("SELECT owner_id FROM files WHERE id = ?", (int(ref),)).fetchone()
+            if row is None or row["owner_id"] != user.id:
+                raise Forbidden("Nur eigene Dateien können freigegeben werden.")
+        rev = repo.bump_revision(conn)
+        if perm is None:
+            conn.execute(
+                "DELETE FROM shares WHERE owner_id = ? AND target_kind = ? AND target_ref = ? "
+                "AND grantee_kind = ? AND grantee_id = ?",
+                (user.id, kind, ref, grantee_kind, grantee_id),
+            )
+        else:
+            if perm not in ("r", "rw"):
+                raise ValueError(perm)
+            conn.execute(
+                "INSERT INTO shares (owner_id, target_kind, target_ref, grantee_kind, grantee_id, "
+                "perm) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (owner_id, target_kind, target_ref, "
+                "grantee_kind, grantee_id) DO UPDATE SET perm = excluded.perm",
+                (user.id, kind, ref, grantee_kind, grantee_id, perm),
+            )
+    _notify(user.id, rev)
+
+
+# ------------------------------------------------------------------ series (Garmin, private)
+
+
+def update_series(
+    db: Database, user: User, series_id: int, *, hidden: bool | None = None, name: str | None = None
+) -> None:
+    """Hide/show a whole series at once, or rename it. Series are private to their owner."""
+    with db.transaction() as conn:
+        row = conn.execute("SELECT owner_id FROM series WHERE id = ?", (series_id,)).fetchone()
+        if row is None or row["owner_id"] != user.id:
+            raise Forbidden("Serie nicht gefunden.")
+        rev = repo.bump_revision(conn)
+        if name is not None:
+            if not name.strip():
+                raise ValueError("Bitte einen Namen angeben.")
+            conn.execute("UPDATE series SET name = ? WHERE id = ?", (name.strip()[:80], series_id))
+        if hidden is not None:
+            conn.execute("UPDATE series SET hidden = ? WHERE id = ?", (int(hidden), series_id))
+            conn.execute(
+                "UPDATE items SET updated_rev = ? WHERE id IN "
+                "(SELECT item_id FROM series_members WHERE series_id = ?)",
+                (rev, series_id),
+            )
+    _notify(user.id, rev)

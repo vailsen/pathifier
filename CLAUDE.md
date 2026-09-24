@@ -13,10 +13,10 @@ Detaillierte Dokumente:
 |---|---|
 | Sprache | Python 3.12, Paketverwaltung mit `uv` |
 | UI/Server | NiceGUI (FastAPI darunter, eigene HTTP-Routen unter `/api`) |
-| Karte | MapLibre GL JS als eigene NiceGUI-Vue-Komponente |
+| Karte | MapLibre GL JS als eigene NiceGUI-Vue-Komponente (vendored unter `app/static/vendor/`) |
 | Diagramme | ECharts, **clientseitig im selben JS-Modul** wie die Detailkarte |
 | Datenbank | SQLite (WAL-Modus), einziger Ort für Index **und** Nutzer-Metadaten |
-| Parsing | `gpxpy`, `fitdecode` bzw. `garmin-fit-sdk`, KML/KMZ via `fastkml` o. ä. |
+| Parsing | `lxml` (gehärteter Parser) für GPX/KML/KMZ – schnell und verlustfreies GPX-Rückschreiben; GeoJSON via `json`; FIT via `fitdecode` bzw. `garmin-fit-sdk` (Phase 3) |
 | Geometrie | `shapely`, Douglas-Peucker-Vereinfachung beim Import |
 | Integrationen | `garminconnect` (inoffiziell!), Immich-REST via `httpx` |
 | Auth/Krypto | `argon2-cffi` (Passwörter), `cryptography.Fernet` (Tokens) |
@@ -55,7 +55,7 @@ app/
   integrations/      # garmin.py, immich.py
   api/               # FastAPI-Routen (/api/...)
   ui/                # Seiten, Komponenten, theme.py
-  static/js/         # pathifier-map.js, pathifier-detail.js (MapLibre + ECharts)
+  static/js/         # pathifier_map.js, pathifier_detail.js (MapLibre + ECharts)
 tests/
 docs/
 Dockerfile
@@ -68,16 +68,18 @@ compose.yaml
 - UI-Texte deutsch, Code und Bezeichner englisch.
 - DB-Migrationen: `app/db/migrations/NNNN_beschreibung.sql`, beim Start in Reihenfolge angewendet.
 - Konfiguration nur über Env-Variablen (`PATHIFIER_*`), Defaults in `config.py`.
-- Testdaten: kleine GPX/FIT/KML-Fixtures in `tests/fixtures/`. Für Performance-Tests einen synthetischen Generator nutzen (1000 Tracks + 5000 Aktivitäten + POIs).
+- Testdaten: kleine GPX/FIT/KML-Fixtures in `tests/fixtures/`. Für Performance-Tests den synthetischen Generator `tests/synth/` nutzen (1000 Tracks + 5000 Aktivitäten + POIs).
+- UI-Tests laufen mit NiceGUIs simuliertem `user`-Fixture (`main_file = app/main.py`); Elemente, die Tests ansprechen, per `.mark("…")` markieren.
 
 ## Befehle
 
 ```bash
 uv sync                          # Abhängigkeiten
-uv run python -m app.main        # Dev-Server
+uv run python -m app.main        # Dev-Server (braucht PATHIFIER_SECRET_KEY, s. README)
 uv run pytest                    # Tests
 uv run ruff check . && uv run ruff format .
 docker compose up --build        # lokal als Container
+uv run python -m tests.synth --out ./data   # synthetische Testdaten (1000/5000/500)
 ```
 
 ## Bekannte Stolpersteine
@@ -85,6 +87,22 @@ docker compose up --build        # lokal als Container
 - **NFS:** inotify greift auf NFS-Mounts nicht. Deshalb ist der Polling-Rescan Pflicht und kein bloßer Fallback.
 - **Syncthing:** `.stfolder`, `.stignore`, `.syncthing.*.tmp` ignorieren. `*.sync-conflict-*` nicht importieren, sondern in der UI als Konflikt melden.
 - **MapLibre `line-dasharray`** ist nicht zuverlässig data-driven. Deshalb gibt es einen Layer pro Linienmuster mit Filter.
+- **POI-Symbole** sind Garmin-`<sym>`-Namen (`app/ingest/symbols.py`). Garmins Grafiken sind proprietär – gezeichnet wird mit Material-Glyphen.
+- **Notizen** kommen in geteilten Ordnern von anderen Personen: nur über `ui.markdown` (sanitized) rendern, nie `ui.html`.
+- **NiceGUI-Komponenten:** Der JS-Dateiname wird zum JS-Bezeichner – keine Bindestriche (`pathifier_map.js`).
+- **MapLibre-Ausdrücke:** `zoom` nur ganz außen in `interpolate`/`step` – keine `["+", <zoom-interpolate>, n]`-Konstrukte.
+- **Scans:** `LibraryService.scan()` bündelt parallele Anfragen; wer aufruft, wartet, bis ein Scan *nach* seinem Aufruf fertig ist. Die Revision steigt nur bei echten Änderungen (sie ist das ETag der Übersicht).
 - **`garminconnect`** ist inoffiziell und kann durch Garmin-Änderungen oder MFA jederzeit brechen. Der Sync muss robust fehlschlagen und darf den Rest der App nie blockieren.
-- **Garmin Courses-Upload** ist noch ungeprüft (ein anderer Endpoint als Activity-Upload). Vor der Implementierung verifizieren.
+- **Garmin Courses-Upload** ist noch ungeprüft (ein anderer Endpoint als Activity-Upload). Bis dahin gibt es den FIT-Course-Export (`/api/export/course/{id}`).
+- **Garmin-Login:** MFA-Zwischenzustand hängt an der `Garmin`-Instanz (nur im Speicher). Neue Garmin-Funktionen immer gegen das Fake-Backend in `tests/test_garmin.py` testen; echtes Garmin ist aus der Entwicklungsumgebung nicht erreichbar.
+- **Garmin-Daten sind privat:** Freigaben (`shares`) dürfen nie `files.source = 'garmin'` erfassen – in jeder neuen Abfrage/Route darauf achten.
+- **Immich:** Die Proxy-Routen dienen nur lokale IDs aus dem Index des *anfragenden* Users und nur Bildtypen; nie Asset-UUIDs oder den Schlüssel an den Browser geben. Neue Immich-Funktionen gegen `tests/immich_fake.py` (`httpx.MockTransport`) testen.
+- **Karten-Style** entsteht nur in `app/static/js/pathifier_style.js` aus der Kartenkonfiguration (`app/maps.py`); beide Karten nutzen es. Neue Style-Quellen dort ergänzen, nicht in den Komponenten.
+- **3D/Terrain:** Hillshade und Terrain brauchen getrennte `raster-dem`-Quellen (`dem`, `dem-relief`). Der Karten-Screenshot wird immer aus der flachen 2D-Karte erzeugt.
+- **Filterlogik** gibt es genau einmal: `matchesFilter` in `app/static/js/pathifier_data.js` (Karte + Statistik). Änderungen dort und in `tests/js/data_test.mjs`.
+- **Typfarben** sind eine validierte Palette (Migration 0007 + `app/ingest/types.py`, synchron halten). Neue Farben nur nach Prüfung auf Farbfehlsichtigkeit und Kontrast; kein Violett. Text nie in Typfarbe, Farbe nur als Swatch/Linie.
+- **Forward-Auth-Header** (`Remote-User`) nur von `PATHIFIER_TRUSTED_PROXIES` glauben – die Middleware in `app/auth/forward.py` ist die einzige Stelle, die sie liest. Nie woanders Request-Header als Identität verwenden.
+- **Hintergrundarbeit** meldet sich über `jobs.track(...)` (`app/jobs.py`), sonst taucht sie auf der System-Seite nicht auf.
+- **Ortssuche:** Nominatim nie beim Tippen abfragen (Nutzungsrichtlinie) und nur über den Geocoder in `app/integrations/geocode.py` (Drosselung, User-Agent, Cache). Tests über `geocode._transport`.
+- **Fixture-Reihenfolge in UI-Tests:** Fixtures, die Services patchen, *vor* dem `user`-Fixture aufführen – `user` startet die App und damit die Services.
 - **Screenshot via `canvas.toDataURL()`** braucht `preserveDrawingBuffer: true` auf der Screenshot-Karteninstanz.

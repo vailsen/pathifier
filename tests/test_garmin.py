@@ -1,0 +1,271 @@
+import json
+import shutil
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import pytest
+
+from app.api.overview import FIELDS, build_payload
+from app.auth import secrets, users
+from app.config import get_settings
+from app.db import Database
+from app.ingest.fit import parse_fit
+from app.integrations.garmin import (
+    Activity,
+    GarminAuthError,
+    GarminError,
+    extract_fit,
+)
+from app.integrations.garmin_sync import GarminService
+from app.library import organise
+from app.library.service import LibraryService
+from tests.synth.generator import Config, generate
+
+PW = "password-1234"
+
+
+# ------------------------------------------------------------------ fake Garmin
+
+
+class FakeServer:
+    def __init__(self, fits: dict[int, bytes], starts: dict[int, float]) -> None:
+        self.fits = fits
+        self.starts = starts
+        self.failing: set[int] = set()
+        self.downloads: list[int] = []
+        self.pages: list[int] = []
+        self.token_version = 0
+
+    def activities(self) -> list[Activity]:  # newest first, like Garmin Connect
+        ids = sorted(self.fits, key=lambda i: self.starts[i], reverse=True)
+        return [Activity(i, f"Aktivität {i}", "road_biking", self.starts[i]) for i in ids]
+
+
+class FakeClient:
+    def __init__(self, server: FakeServer) -> None:
+        self.server = server
+
+    def list_activities(self, start: int, limit: int) -> list[Activity]:
+        self.server.pages.append(start)
+        return self.server.activities()[start : start + limit]
+
+    def download_original(self, activity_id: int) -> bytes:
+        self.server.downloads.append(activity_id)
+        if activity_id in self.server.failing:
+            raise GarminError("Kein FIT verfügbar")
+        return self.server.fits[activity_id]
+
+    def dump_tokens(self) -> str:
+        self.server.token_version += 1
+        return json.dumps({"token": f"refreshed-{self.server.token_version}"})
+
+
+class FakeLogin:
+    def __init__(self, server: FakeServer, mfa: bool) -> None:
+        self.server = server
+        self.mfa = mfa
+
+    def start(self, email: str, password: str) -> bool:
+        if password != "garmin-pass":
+            raise GarminAuthError("Garmin hat die Anmeldung abgelehnt. Bitte neu verbinden.")
+        return self.mfa
+
+    def finish_mfa(self, code: str) -> None:
+        if code != "123456":
+            raise GarminError("Falscher Code")
+
+    def tokens(self) -> str:
+        return json.dumps({"token": "secret-oauth-token"})
+
+
+class FakeBackend:
+    def __init__(self, server: FakeServer, mfa: bool = True) -> None:
+        self.server = server
+        self.mfa = mfa
+
+    def new_login(self) -> FakeLogin:
+        return FakeLogin(self.server, self.mfa)
+
+    def from_tokens(self, tokens: str) -> FakeClient:
+        if "expired" in tokens:
+            raise GarminAuthError("Garmin hat die Anmeldung abgelehnt. Bitte neu verbinden.")
+        return FakeClient(self.server)
+
+
+# ------------------------------------------------------------------ fixtures
+
+
+@pytest.fixture(scope="module")
+def synth(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    out = tmp_path_factory.mktemp("synth")
+    # 3 commute routes x 4 rides -> series; 2 library GPX exports of activities -> duplicates
+    generate(
+        Config(out=out, tracks=6, activities=24, pois=0, seed=11, duplicates=0.34,
+               commute_share=0.5, syncthing_noise=False),
+        jobs=2,
+    )  # fmt: skip
+    return out / "users" / "admin"
+
+
+@pytest.fixture
+def server(synth: Path) -> FakeServer:
+    fits, starts = {}, {}
+    for f in sorted((synth / "garmin").glob("*.fit")):
+        fits[int(f.stem)] = f.read_bytes()
+        starts[int(f.stem)] = parse_fit(f)[0].overrides["start_time"]
+    return FakeServer(fits, starts)
+
+
+@pytest.fixture
+def anna(db: Database, synth: Path) -> users.User:
+    user = users.create_user(db, "anna", PW)
+    shutil.copytree(synth / "library", get_settings().users_dir / "anna" / "library")
+    return user
+
+
+@pytest.fixture
+def services(db: Database, server: FakeServer) -> tuple[GarminService, LibraryService]:
+    library = LibraryService(db, get_settings())
+    library._pool = ThreadPoolExecutor(2)  # type: ignore[assignment]
+    garmin = GarminService(db, get_settings(), library, FakeBackend(server))
+    # the tests await sync()/scan() themselves; no NiceGUI app is running for background tasks
+    garmin.request_sync = lambda _uid: None  # type: ignore[method-assign]
+    library.request_scan = lambda _uid: None  # type: ignore[method-assign]
+    return garmin, library
+
+
+def rows(db: Database, user_id: int) -> list[dict]:
+    with db.connect() as conn:
+        _, _, raw = build_payload(conn, user_id, 0, None)
+    return [dict(zip(FIELDS, r, strict=True)) for r in json.loads(raw)["items"]]
+
+
+async def connect(garmin: GarminService, user: users.User) -> None:
+    assert await garmin.start_login(user.id, "anna@example.org", "garmin-pass")  # MFA needed
+    with pytest.raises(GarminError, match="Falscher Code"):
+        await garmin.finish_mfa(user.id, "000000")
+    await garmin.finish_mfa(user.id, "123456")  # the retry works on the same session
+
+
+# ------------------------------------------------------------------ tests
+
+
+def test_extract_fit_from_zip(synth: Path) -> None:
+    import io
+    import zipfile
+
+    fit = next((synth / "garmin").glob("*.fit")).read_bytes()
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("123_ACTIVITY.fit", fit)
+    assert extract_fit(buf.getvalue()) == fit
+    assert extract_fit(fit) == fit
+    with pytest.raises(GarminError):
+        extract_fit(b"<html>nope</html>")
+
+
+async def test_wrong_password_stores_nothing(db: Database, anna: users.User, services) -> None:
+    garmin, _ = services
+    with pytest.raises(GarminAuthError):
+        await garmin.start_login(anna.id, "anna@example.org", "wrong")
+    assert secrets.load(db, anna.id, "garmin") is None
+    assert not garmin.status(anna.id).connected
+
+
+async def test_full_sync_flow(db: Database, anna: users.User, services, server: FakeServer) -> None:
+    garmin, _ = services
+    await connect(garmin, anna)
+    # tokens encrypted at rest, password never stored
+    with db.connect() as conn:
+        stored = conn.execute("SELECT ciphertext FROM credentials").fetchone()[0]
+    assert "secret-oauth-token" not in stored and "garmin-pass" not in stored
+    assert "secret-oauth-token" in (secrets.load(db, anna.id, "garmin") or "")
+
+    await garmin.sync(anna.id)
+    status = garmin.status(anna.id)
+    assert status.state == "idle", status.message
+    assert status.connected and status.initial_done and status.activities == len(server.fits)
+    folder = get_settings().users_dir / "anna" / "garmin"
+    assert len(list(folder.glob("*.fit"))) == len(server.fits)
+    # refreshed tokens were written back
+    assert "refreshed" in (secrets.load(db, anna.id, "garmin") or "")
+
+    items = rows(db, anna.id)
+    fit_items = [r for r in items if r["src"] == "garmin"]
+    assert len(fit_items) == len(server.fits)
+    assert all(r["name"].startswith("Aktivität ") for r in fit_items)  # Garmin titles
+    assert {r["type"] for r in fit_items} == {"cycling"}  # Garmin's typeKey wins
+
+    # the two library GPX exports are recognised as duplicates of their FIT
+    dups = [r for r in items if r["dup"]]
+    assert len(dups) == 2 and all(r["src"] == "library" for r in dups)
+
+    # commute series: 3 routes (both directions) with >= 3 rides each
+    with db.connect() as conn:
+        series = conn.execute(
+            "SELECT s.id, count(*) AS n FROM series s JOIN series_members m ON m.series_id = s.id "
+            "GROUP BY s.id"
+        ).fetchall()
+    assert len(series) == 3 and all(s["n"] >= 3 for s in series)
+
+    # hiding a series hides its activities on the map
+    with db.connect() as conn:
+        conn.execute("UPDATE series SET hidden = 1 WHERE id = ?", (series[0]["id"],))
+    assert sum(1 for r in rows(db, anna.id) if r["hidden"]) == series[0]["n"]
+
+
+async def test_incremental_sync_downloads_only_new(
+    db: Database, anna: users.User, services, server: FakeServer
+) -> None:
+    garmin, _ = services
+    await connect(garmin, anna)
+    newest = max(server.starts, key=server.starts.get)
+    held_back = server.fits.pop(newest)
+    await garmin.sync(anna.id)
+    server.downloads.clear()
+    server.pages.clear()
+    server.fits[newest] = held_back
+    await garmin.sync(anna.id)
+    assert server.downloads == [newest]
+    assert server.pages == [0]  # stopped after the first page (all 24 fit into it anyway)
+    assert garmin.status(anna.id).message == "1 neue Aktivitäten"
+
+
+async def test_failed_downloads_do_not_stop_the_sync(
+    db: Database, anna: users.User, services, server: FakeServer
+) -> None:
+    garmin, _ = services
+    await connect(garmin, anna)
+    bad = next(iter(server.fits))
+    server.failing.add(bad)
+    await garmin.sync(anna.id)
+    status = garmin.status(anna.id)
+    assert status.state == "idle"
+    assert "1 nicht ladbar" in (status.message or "")
+    assert status.activities == len(server.fits) - 1
+    # the failed one is not retried on every sync
+    server.downloads.clear()
+    await garmin.sync(anna.id)
+    assert bad not in server.downloads
+
+
+async def test_expired_tokens_mark_auth_error(db: Database, anna: users.User, services) -> None:
+    garmin, _ = services
+    secrets.store(db, anna.id, "garmin", "expired")
+    await garmin.sync(anna.id)
+    assert garmin.status(anna.id).state == "auth_error"
+    garmin.disconnect(anna.id)
+    assert not garmin.status(anna.id).connected
+
+
+async def test_garmin_data_stays_private(
+    db: Database, anna: users.User, services, server: FakeServer
+) -> None:
+    garmin, _ = services
+    await connect(garmin, anna)
+    await garmin.sync(anna.id)
+    bob = users.create_user(db, "bob", PW)
+    organise.set_share(db, anna, "folder", "", "user", bob.id, "rw")  # whole library
+    seen = rows(db, bob.id)
+    assert seen and all(r["src"] == "library" for r in seen)
+    assert not any(r["dup"] for r in seen)  # bob sees anna's GPX; the FIT is not his to see

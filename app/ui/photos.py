@@ -1,0 +1,110 @@
+"""Immich photos in the detail dialog: thumbnail strip and a viewer (preview size first,
+the original only on request; upload budget)."""
+
+from collections.abc import Callable
+
+from nicegui import ui
+
+from app.integrations.immich_sync import Photo
+from app.ui import format as fmt
+
+INITIAL = 40  # thumbnails in the strip before "show all"
+
+
+def open_viewer(photos: list[Photo], index: int, immich_url: str | None) -> None:
+    state = {"i": index}
+    with ui.dialog().props("maximized transition-show=fade transition-hide=fade") as dialog:
+        with ui.card().classes("w-full h-full p-0 gap-0 pf-viewer"):
+            with ui.row().classes("w-full items-center no-wrap gap-2 px-3 py-2"):
+                counter = ui.label().classes("text-sm pf-muted")
+                caption = ui.label().classes("text-sm truncate flex-1").mark("viewer-caption")
+                open_link = ui.link("In Immich öffnen", "#", new_tab=True)
+                open_link.classes("text-sm text-primary no-underline")
+                ui.button(icon="download", on_click=lambda: download()).props(
+                    "flat round dense"
+                ).tooltip("Original herunterladen").mark("viewer-original")
+                ui.button(icon="close", on_click=dialog.close).props("flat round dense")
+            with ui.element("div").classes("pf-viewer-stage"):
+                image = ui.image().props("fit=contain").classes("pf-viewer-image")
+                image.mark("viewer-image")
+                prev_btn = ui.button(icon="chevron_left", on_click=lambda: step(-1))
+                prev_btn.props("round unelevated color=white text-color=grey-9").classes(
+                    "pf-viewer-nav pf-viewer-prev"
+                )
+                next_btn = ui.button(icon="chevron_right", on_click=lambda: step(1))
+                next_btn.mark("viewer-next")
+                next_btn.props("round unelevated color=white text-color=grey-9").classes(
+                    "pf-viewer-nav pf-viewer-next"
+                )
+            video_note = ui.label("Video – zum Abspielen das Original herunterladen.").classes(
+                "text-sm pf-muted px-3 pb-2"
+            )
+
+        def show() -> None:
+            p = photos[state["i"]]
+            image.set_source(f"/api/immich/preview/{p.id}")
+            counter.text = f"{state['i'] + 1} / {len(photos)}"
+            caption.text = " · ".join(x for x in (fmt.date_time(p.taken_at), p.name) if x)
+            open_link.set_visibility(bool(immich_url))
+            if immich_url:
+                open_link.props(f'href="{immich_url}/photos/{p.asset_id}"')
+            video_note.set_visibility(p.kind == "video")
+            prev_btn.set_visibility(state["i"] > 0)
+            next_btn.set_visibility(state["i"] < len(photos) - 1)
+
+        def step(delta: int) -> None:
+            state["i"] = max(0, min(len(photos) - 1, state["i"] + delta))
+            show()
+
+        def download() -> None:
+            ui.download.from_url(f"/api/immich/original/{photos[state['i']].id}")
+
+        def on_key(e) -> None:
+            if not e.action.keydown:
+                return
+            if e.key.arrow_left:
+                step(-1)
+            elif e.key.arrow_right:
+                step(1)
+
+        keyboard = ui.keyboard(on_key=on_key, ignore=["input", "textarea"])
+        show()
+
+    def cleanup() -> None:
+        keyboard.delete()
+        dialog.delete()
+
+    dialog.on("hide", cleanup)
+    dialog.open()
+
+
+def photo_strip(photos: list[Photo], immich_url: str | None) -> Callable[[int], None]:
+    """Thumbnails in a horizontally scrolling row (lazy-loaded by the browser). Returns a
+    function that opens the viewer at a photo index."""
+    host = ui.element("div").classes("hidden")  # the viewer (teleported) outlives rebuilds
+    row = ui.row().classes("pf-photo-strip no-wrap gap-2").mark("detail-photos")
+
+    def view(i: int) -> None:
+        with host:
+            open_viewer(photos, i, immich_url)
+
+    def fill(limit: int | None) -> None:
+        row.clear()
+        with row:
+            for i, p in enumerate(photos[:limit] if limit else photos):
+                with ui.element("div").classes("pf-photo").on("click", lambda _, i=i: view(i)):
+                    # q-img loads lazily and stays an empty tile if Immich is unreachable
+                    ui.image(f"/api/immich/thumb/{p.id}").props(
+                        "fit=cover no-spinner no-transition"
+                    ).mark("detail-photo")
+                    if p.kind == "video":
+                        ui.icon("play_circle", size="sm").classes("pf-photo-badge")
+            rest = len(photos) - INITIAL
+            if limit and rest > 0:
+                ui.button(f"+{rest}", on_click=lambda: fill(None)).props("flat no-caps").classes(
+                    "pf-photo-more"
+                ).tooltip("Alle Fotos anzeigen")
+
+    if photos:
+        fill(INITIAL)
+    return view

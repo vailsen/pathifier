@@ -1,0 +1,347 @@
+// Detail view of one item: full-resolution map + linked ECharts (hover <-> marker,
+// zoom range <-> highlighted segment) and the one-time map screenshot for the thumbnail.
+import * as maplibregl from "/static/vendor/maplibre/maplibre-gl.mjs";
+import { addDem, loadStyle, setRelief, setTerrain } from "/static/js/pathifier_style.js";
+
+const METRICS = [
+  { key: "ele", label: "Höhe", unit: "m", color: "#6E685E", area: true },
+  { key: "speed", label: "Tempo", unit: "km/h", color: "#1D4ED8" },
+  { key: "hr", label: "Puls", unit: "bpm", color: "#DC2626" },
+  { key: "cadence", label: "Kadenz", unit: "rpm", color: "#0F766E" },
+  { key: "power", label: "Leistung", unit: "W", color: "#C77700" },
+];
+const THUMB_W = 480, THUMB_H = 320;
+
+let echartsPromise = null;
+function loadEcharts() {
+  // loaded on demand: the overview page never pays for it
+  if (window.echarts) return Promise.resolve(window.echarts);
+  echartsPromise ??= new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = "/static/vendor/echarts/echarts.common.min.js";
+    s.onload = () => resolve(window.echarts);
+    s.onerror = reject;
+    document.head.appendChild(s);
+  });
+  return echartsPromise;
+}
+
+
+function lowerBound(arr, value) {
+  let lo = 0, hi = arr.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (arr[mid] < value) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+function fmtDuration(s) {
+  const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60);
+  return h ? `${h} h ${String(m).padStart(2, "0")} min` : `${m} min`;
+}
+
+export default {
+  template: `
+  <div class="pf-detail column q-gutter-y-md">
+    <div class="pf-detail-map"><div ref="map" style="position:absolute; inset:0"></div>
+      <div v-if="hasDem" class="pf-map-tools pf-map-tools--detail">
+        <q-btn round dense unelevated size="sm" :color="threeD ? 'primary' : 'white'" :text-color="threeD ? 'white' : 'grey-9'"
+               icon="3d_rotation" @click="toggle3d" aria-label="3D"><q-tooltip>3D-Gelände</q-tooltip></q-btn>
+        <q-btn round dense unelevated size="sm" :color="relief ? 'primary' : 'white'" :text-color="relief ? 'white' : 'grey-9'"
+               icon="terrain" @click="toggleRelief" aria-label="Relief"><q-tooltip>Relief</q-tooltip></q-btn>
+      </div>
+    </div>
+    <div v-if="metrics.length" class="column q-gutter-y-xs">
+      <div class="row items-center q-gutter-sm">
+        <q-btn-toggle v-model="metric" :options="metrics" no-caps unelevated dense rounded size="sm"
+                      toggle-color="primary" color="white" text-color="grey-8" class="pf-metric-toggle" />
+        <q-space />
+        <div v-if="segment" class="text-caption pf-muted">
+          Auswahl: {{ segment }}
+          <q-btn flat dense round size="xs" icon="close" @click="resetZoom" aria-label="Auswahl aufheben" />
+        </div>
+      </div>
+      <div ref="chart" class="pf-detail-chart"></div>
+    </div>
+    <div v-if="error" class="text-negative">{{ error }}</div>
+  </div>`,
+
+  props: {
+    itemId: Number,
+    mapConfig: Object, // {basemap, dem}: see app/maps.py
+    color: { type: String, default: "#2F6B4F" },
+    needsThumbnail: Boolean,
+    photos: { type: Array, default: () => [] }, // [{id, lon, lat}] of the viewer's Immich photos
+  },
+
+  emits: ["thumbnail", "photo"],
+
+  data() {
+    return { metrics: [], metric: "ele", segment: "", error: "", hasDem: false, threeD: false, relief: false };
+  },
+
+  watch: {
+    metric() { this.renderChart(); },
+  },
+
+  async mounted() {
+    const [style, streams] = await Promise.all([
+      loadStyle(this.mapConfig).then((r) => r.style),
+      fetch(`/api/items/${this.itemId}`, { credentials: "same-origin" })
+        .then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.statusText))))
+        .catch((e) => {
+          this.error = "Detaildaten konnten nicht geladen werden.";
+          return null;
+        }),
+    ]);
+    this.streams = streams;
+    this.map = new maplibregl.Map({
+      container: this.$refs.map,
+      style,
+      center: [10.5, 47.8],
+      zoom: 6,
+      attributionControl: { compact: true },
+      preserveDrawingBuffer: true, // needed for the screenshot (canvas.toBlob)
+      dragRotate: false,
+    });
+    this.map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
+    this.map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-left");
+    this.resizeObserver = new ResizeObserver(() => {
+      this.map?.resize();
+      this.chart?.resize();
+    });
+    this.resizeObserver.observe(this.$el);
+    await new Promise((resolve) => (this.map.loaded() ? resolve() : this.map.once("load", resolve)));
+    // 3D/relief stay off until asked for: the thumbnail is taken from the flat 2D map
+    this.hasDem = await addDem(this.map, this.mapConfig?.dem).catch(() => false);
+    if (!streams) return;
+    this.drawGeometry();
+    if (streams.kind === "track") {
+      this.metrics = METRICS.filter((m) => streams[m.key]?.some((v) => v != null)).map((m) => ({ label: m.label, value: m.key }));
+      if (this.metrics.length && !this.metrics.find((m) => m.value === this.metric)) this.metric = this.metrics[0].value;
+      if (this.metrics.length) {
+        await this.$nextTick();
+        await loadEcharts();
+        this.initChart();
+      }
+    }
+    if (this.needsThumbnail && streams.kind === "track") {
+      // photo markers only after the screenshot: the thumbnail shows the route alone
+      this.map.once("idle", async () => {
+        await this.captureThumbnail();
+        this.drawPhotos();
+      });
+    } else {
+      this.drawPhotos();
+    }
+  },
+
+  unmounted() {
+    this.resizeObserver?.disconnect();
+    this.chart?.dispose();
+    this.map?.remove();
+  },
+
+  methods: {
+    drawGeometry() {
+      const s = this.streams;
+      if (s.kind === "poi") {
+        new maplibregl.Marker({ color: this.color }).setLngLat([s.lon, s.lat]).addTo(this.map);
+        this.map.jumpTo({ center: [s.lon, s.lat], zoom: 14 });
+        return;
+      }
+      this.coords = s.lon.map((lon, i) => [lon, s.lat[i]]);
+      const line = { type: "Feature", geometry: { type: "LineString", coordinates: this.coords }, properties: {} };
+      this.map.addSource("track", { type: "geojson", data: line });
+      this.map.addSource("segment", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+      this.map.addSource("cursor", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+      this.map.addLayer({ id: "track-casing", type: "line", source: "track",
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": "#ffffff", "line-width": 7, "line-opacity": 0.8 } });
+      this.map.addLayer({ id: "track", type: "line", source: "track",
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": this.color, "line-width": 4 } });
+      this.map.addLayer({ id: "segment", type: "line", source: "segment",
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": "#1f2937", "line-width": 6 } });
+      this.map.addLayer({ id: "cursor", type: "circle", source: "cursor",
+        paint: { "circle-radius": 7, "circle-color": "#ffffff", "circle-stroke-color": "#1f2937", "circle-stroke-width": 3 } });
+      // start / end markers
+      const ends = [this.coords[0], this.coords[this.coords.length - 1]];
+      this.map.addSource("ends", { type: "geojson", data: { type: "FeatureCollection", features: ends.map((c, i) => ({
+        type: "Feature", geometry: { type: "Point", coordinates: c }, properties: { end: i } })) } });
+      this.map.addLayer({ id: "ends", type: "circle", source: "ends",
+        paint: { "circle-radius": 5, "circle-color": ["case", ["==", ["get", "end"], 0], "#2F6B4F", "#B3261E"],
+                 "circle-stroke-color": "#fff", "circle-stroke-width": 2 } });
+      const b = new maplibregl.LngLatBounds(this.coords[0], this.coords[0]);
+      for (const c of this.coords) b.extend(c);
+      this.map.fitBounds(b, { padding: 36, duration: 0, maxZoom: 16 });
+
+      // map hover -> chart tooltip
+      this.map.on("mousemove", (e) => {
+        if (!this.chart) return;
+        const idx = this.nearestIndex(e.lngLat, e.point);
+        if (idx == null) {
+          this.chart.dispatchAction({ type: "hideTip" });
+          this.setCursor(null);
+          return;
+        }
+        this.setCursor(idx);
+        this.chart.dispatchAction({ type: "showTip", seriesIndex: 0, dataIndex: idx });
+      });
+    },
+
+    toggle3d() {
+      this.threeD = !this.threeD;
+      setTerrain(this.map, this.threeD, 1.5);
+    },
+
+    toggleRelief() {
+      this.relief = !this.relief;
+      setRelief(this.map, this.relief, "track-casing");
+    },
+
+    drawPhotos() {
+      if (!this.photos.length || this.map.getSource("photos")) return;
+      this.map.addSource("photos", { type: "geojson", data: { type: "FeatureCollection", features: this.photos.map((p) => ({
+        type: "Feature", geometry: { type: "Point", coordinates: [p.lon, p.lat] }, properties: { id: p.id } })) } });
+      this.map.addLayer({ id: "photos", type: "circle", source: "photos",
+        paint: { "circle-radius": 7, "circle-color": "#ffffff", "circle-stroke-color": "#1f2937", "circle-stroke-width": 2 } });
+      this.map.addLayer({ id: "photos-dot", type: "circle", source: "photos",
+        paint: { "circle-radius": 2.5, "circle-color": "#1f2937" } });
+      this.map.on("mouseenter", "photos", () => (this.map.getCanvas().style.cursor = "pointer"));
+      this.map.on("mouseleave", "photos", () => (this.map.getCanvas().style.cursor = ""));
+      this.map.on("click", "photos", (e) => {
+        const f = e.features?.[0];
+        if (f) this.$emit("photo", { id: f.properties.id });
+      });
+    },
+
+    nearestIndex(lngLat, point) {
+      const p = this.map.project(lngLat);
+      let best = null, bestD = 144; // within 12 px
+      const step = Math.max(1, Math.floor(this.coords.length / 4000));
+      for (let i = 0; i < this.coords.length; i += step) {
+        const q = this.map.project(this.coords[i]);
+        const d = (q.x - p.x) ** 2 + (q.y - p.y) ** 2;
+        if (d < bestD) { bestD = d; best = i; }
+      }
+      return best;
+    },
+
+    setCursor(idx) {
+      const src = this.map.getSource("cursor");
+      if (!src) return;
+      src.setData(idx == null ? { type: "FeatureCollection", features: [] }
+        : { type: "Feature", geometry: { type: "Point", coordinates: this.coords[idx] }, properties: {} });
+    },
+
+    xValues() {
+      return this.streams.dist.map((d) => (d ?? 0) / 1000);
+    },
+
+    initChart() {
+      this.chart = window.echarts.init(this.$refs.chart, null, { renderer: "canvas" });
+      this.chart.on("updateAxisPointer", (e) => {
+        const info = e.axesInfo && e.axesInfo[0];
+        if (!info) return;
+        this.setCursor(lowerBound(this.x, info.value));
+      });
+      this.chart.on("globalout", () => this.setCursor(null));
+      this.chart.on("datazoom", () => this.onZoom());
+      this.renderChart();
+    },
+
+    renderChart() {
+      if (!this.chart) return;
+      const m = METRICS.find((mm) => mm.key === this.metric);
+      this.x = this.xValues();
+      const values = this.streams[m.key];
+      const data = this.x.map((x, i) => [x, values[i]]);
+      this.chart.setOption({
+        animation: false,
+        grid: { left: 44, right: 12, top: 10, bottom: 48 },
+        tooltip: {
+          trigger: "axis",
+          axisPointer: { type: "line", lineStyle: { color: "#26241F" } },
+          formatter: (p) => {
+            const i = p[0].dataIndex, s = this.streams;
+            const lines = [`<b>${this.x[i].toFixed(2)} km</b>`];
+            if (s.time[i] != null) lines.push(fmtDuration(s.time[i]));
+            for (const mm of METRICS) {
+              if (s[mm.key]?.[i] != null) lines.push(`${mm.label}: ${Math.round(s[mm.key][i])} ${mm.unit}`);
+            }
+            return lines.join("<br>");
+          },
+        },
+        xAxis: { type: "value", min: 0, max: this.x[this.x.length - 1], axisLabel: { formatter: (v) => `${Number(v.toFixed(1)).toLocaleString("de-DE")} km` } },
+        yAxis: { type: "value", scale: true, name: m.unit, nameGap: 6, nameTextStyle: { align: "right" },
+                 splitLine: { lineStyle: { color: "#ECE7DE" } } },
+        dataZoom: [
+          { type: "inside", xAxisIndex: 0, filterMode: "none" },
+          { type: "slider", xAxisIndex: 0, height: 18, bottom: 6, filterMode: "none",
+            fillerColor: "rgba(47,107,79,.15)", borderColor: "#E6E0D6", showDetail: false },
+        ],
+        series: [{
+          type: "line", data, showSymbol: false, sampling: "lttb", connectNulls: false,
+          lineStyle: { color: m.color, width: 1.6 }, itemStyle: { color: m.color },
+          areaStyle: m.area ? { color: "rgba(110,104,94,.15)" } : undefined,
+        }],
+      }, true);
+      this.onZoom();
+    },
+
+    onZoom() {
+      const opt = this.chart.getOption();
+      const dz = opt.dataZoom?.[0];
+      if (!dz || (dz.start <= 0.01 && dz.end >= 99.99)) {
+        this.map.getSource("segment")?.setData({ type: "FeatureCollection", features: [] });
+        this.segment = "";
+        return;
+      }
+      const max = this.x[this.x.length - 1];
+      const i0 = lowerBound(this.x, (dz.start / 100) * max);
+      const i1 = Math.max(i0 + 1, lowerBound(this.x, (dz.end / 100) * max));
+      this.map.getSource("segment")?.setData({
+        type: "Feature", geometry: { type: "LineString", coordinates: this.coords.slice(i0, i1 + 1) }, properties: {},
+      });
+      const s = this.streams;
+      let up = 0, ref = s.ele[i0];
+      for (let i = i0 + 1; i <= i1; i++) {
+        const e = s.ele[i];
+        if (e == null || ref == null) { ref = e ?? ref; continue; }
+        if (e - ref >= 5) { up += e - ref; ref = e; } else if (ref - e >= 5) ref = e;
+      }
+      const parts = [`${(this.x[i1] - this.x[i0]).toFixed(2)} km`];
+      if (s.ele[i0] != null) parts.push(`${Math.round(up)} hm ↑`);
+      if (s.time[i0] != null && s.time[i1] != null) parts.push(fmtDuration(s.time[i1] - s.time[i0]));
+      this.segment = parts.join(" · ");
+    },
+
+    resetZoom() {
+      this.chart?.dispatchAction({ type: "dataZoom", start: 0, end: 100 });
+    },
+
+    async captureThumbnail() {
+      try {
+        const src = this.map.getCanvas();
+        const out = document.createElement("canvas");
+        out.width = THUMB_W;
+        out.height = THUMB_H;
+        const scale = Math.max(THUMB_W / src.width, THUMB_H / src.height);
+        const w = src.width * scale, h = src.height * scale;
+        out.getContext("2d").drawImage(src, (THUMB_W - w) / 2, (THUMB_H - h) / 2, w, h);
+        let blob = await new Promise((r) => out.toBlob(r, "image/webp", 0.82));
+        if (!blob || blob.type !== "image/webp") blob = await new Promise((r) => out.toBlob(r, "image/jpeg", 0.85));
+        const res = await fetch(`/api/items/${this.itemId}/thumbnail`, {
+          method: "POST", body: blob, credentials: "same-origin",
+        });
+        if (res.ok) this.$emit("thumbnail", {});
+      } catch (e) {
+        console.warn("Thumbnail capture failed", e); // e.g. tainted canvas from a tile server without CORS
+      }
+    },
+  },
+};

@@ -1,0 +1,213 @@
+# Pathifier – Architektur
+
+## 1. Überblick
+
+```
+Browser (Desktop/Mobile)
+ ├─ NiceGUI-UI (Websocket)       ← nur UI-Zustand, kleine Events
+ ├─ MapLibre + ECharts (JS)      ← Filter, Styling, Hover-Sync lokal
+ ├─ HTTP /api/*                  ← Geodaten, Thumbnails, Streams (komprimiert, ETag)
+ └─ Tiles direkt vom Anbieter    ← oder /tiles/*.pmtiles vom Server (Range-Requests)
+
+Pathifier-Container
+ ├─ NiceGUI/FastAPI
+ ├─ Hintergrundjobs: Scanner/Watcher, Import-Pool, Garmin-Sync, Serien-Erkennung
+ ├─ SQLite (WAL)
+ └─ /data (Volume)
+```
+
+## 2. Speicherlayout
+
+```
+/data/
+  index.sqlite                 # Index + Nutzer-Metadaten (Backup-relevant!)
+  users/<user>/library/        # Ordnerbaum des Users (Syncthing-fähig)
+  users/<user>/garmin/         # <activityId>.fit, nur vom Sync beschrieben
+  cache/thumbs/<item_id>-<geomhash>.img  # Karten-Screenshots (Hash der Geometrie: nie veraltet)
+  cache/streams/<item_id>.bin  # optional: geparste Detail-Streams
+  tiles/basemap.pmtiles        # optional: lokale Vektorkarte (Protomaps-Schema)
+  tiles/terrain.pmtiles        # optional: lokales Höhenmodell (terrarium/mapbox)
+  tiles/basemap.style.json, tiles/fonts/, tiles/sprites/   # optional: eigener Style, Offline-Assets
+```
+
+⚠️ `index.sqlite` ist **nicht** vollständig aus den Dateien rekonstruierbar, weil Notizen, Stile, Typen und Ausblendungen nur dort liegen. Sie muss ins Backup (PBS). Für konsistente Sicherungen `sqlite3 .backup` oder `VACUUM INTO` nutzen, nicht die Datei im laufenden Betrieb kopieren.
+
+## 3. Datenmodell (SQLite, Skizze)
+
+```sql
+users(id, username, pw_hash, is_admin, map_source, settings_json, created_at)
+groups(id, name)
+group_members(group_id, user_id)
+shares(owner_id, target_kind, target_ref, grantee_kind, grantee_id, perm)
+                                                          -- Datei oder Ordner an User/Gruppe, 'r' | 'rw'
+
+credentials(user_id, service, ciphertext, updated_at)      -- service: 'garmin' | 'immich'
+immich_state(user_id, url, account, state, message, last_sync_at, last_full_at, cursor, rev)
+immich_assets(id, user_id, asset_id, taken_at, lat, lon, kind, name)   -- Foto-Index, keine Bilder
+
+files(id, owner_id, source, rel_path, sha256, size, mtime,
+      format, garmin_activity_id, status, error)          -- source: 'library' | 'garmin'
+items(id, file_id, idx_in_file, kind, name, description,  -- kind: 'track' | 'poi'
+      type_id, start_time, end_time, duration_s, moving_s,
+      distance_m, ascent_m, descent_m, ele_min, ele_max,
+      hr_avg, hr_max, speed_avg, power_avg, cadence_avg, calories,
+      lon_min, lat_min, lon_max, lat_max,
+      geom_overview BLOB,                                  -- vereinfacht, quantisiert
+      lon, lat,                                            -- für POIs
+      duplicate_of)                                        -- Dedup-Verknüpfung
+
+activity_types(id, name, icon, color)
+type_mapping(source, raw_value, type_id)                  -- FIT sport/sub_sport, GPX <type>, Locus
+
+styles(owner_id, target_kind, target_ref, icon, color, pattern)   -- icon = Garmin-Symbol
+visibility(user_id, owner_id, target_kind, target_ref, hidden)     -- pro Betrachter
+type_overrides(item_id, type_id)
+                                                          -- target_kind: 'folder' | 'file' | 'item'
+notes(item_id, markdown, updated_by, updated_at)
+smart_folders(id, owner_id, name, icon, filter_json, sort_order)
+series(id, owner_id, name, hidden)
+series_members(series_id, item_id)
+jobs(id, kind, owner_id, state, done, total, message, created_at, finished_at)
+
+-- umgesetzt ab Phase 1 zusätzlich:
+library_state(owner_id, revision)          -- steigt bei jeder Indexänderung; ETag der Übersicht
+folders(owner_id, rel_path)                -- auch leere Ordner erscheinen im Baum
+item_tombstones(owner_id, item_id, deleted_rev)  -- per Trigger, auch bei CASCADE; für ?since=
+-- files.status: 'pending' | 'ok' | 'error' | 'conflict'; items.updated_rev; items.id AUTOINCREMENT
+```
+
+Thumbnails brauchen keine Tabelle: Der Dateiname enthält einen Hash der Übersichtsgeometrie.
+
+**Identität von Library-Dateien:** Hash + Pfad als Heuristik.
+- Pfad gleich, Hash neu: Die Datei wurde bearbeitet. Die Metadaten bleiben erhalten, die Items werden neu geparst.
+- Hash gleich, Pfad neu: Die Datei wurde verschoben. Die Metadaten ziehen mit.
+- Beides neu: Die App behandelt sie als neue Datei. ⚠️ Eigene Stile und Notizen gehen dabei verloren.
+
+⚠️ Ordnerstile und ACLs hängen am Ordnerpfad. Benennt jemand einen Ordner **außerhalb** der App um (z. B. am Handy mit Sync), gehen sie verloren. Umbenennungen in der WebUI aktualisieren die Pfade in der DB mit. Das ist die bewusst akzeptierte Konsequenz von „keine Sidecars“.
+
+**Effektiver Stil:** Kaskade Ordner → Unterordner → Datei → Item (`app/library/styles.py`). Umgesetzt *ohne* Vorberechnung: Die Übersicht wird ohnehin nur einmal pro Revision gebaut, der Baum nur für offene Seiten – die Auflösung mit Ordner-Memoisierung kostet für 7000 Items Millisekunden und kann nie veralten. Eine Stiländerung markiert die betroffenen Items (`updated_rev`), damit Deltas sie mitliefern.
+
+**Ausblenden** ist pro *Betrachter* (`visibility(user_id, owner_id, …)`), nicht pro Besitzer: Wer in einem geteilten Ordner etwas ausblendet, blendet es nur für sich aus. Die spezifischste Angabe gewinnt (Item > Datei > tiefster Ordner); `hidden = 0` blendet innerhalb eines ausgeblendeten Ordners wieder ein.
+
+**Freigaben:** `shares(owner_id, target_kind, target_ref, grantee_kind, grantee_id, perm)` gibt einzelne Dateien (per Datei-ID – folgt Verschiebungen) oder Ordner (per Pfad, inkl. Unterordner) an Benutzer oder Gruppen mit `r` oder `rw`; nur der Besitzer teilt. Der Abschnitt „Geteilt“ zeigt eingehende *und* ausgehende Freigaben für alle gleich. Stile, Notizen und Typen gehören zum Element und sind für alle Betrachter gleich; ändern darf sie, wer `rw` hat. Umbenennen/Verschieben von Ordnern in der WebUI zieht Stile, Sichtbarkeit und Freigaben mit (`relocate_folder_refs`); Zeilen zu gelöschten Dateien/Items/Usern/Gruppen räumen Trigger ab.
+
+**Revision:** eine globale Revision (Tabelle `revision`), weil die Karte eines Betrachters Items mehrerer Besitzer mischt. Die Übersicht trägt zusätzlich ein `scope`-Token (Hash der sichtbaren Freigaben): Ändert es sich, lädt der Client komplett neu – so verschwinden auch Items entzogener Freigaben, für die es keine Tombstones gibt.
+
+## 4. Import-Pipeline
+
+1. Datei erkannt (Watcher, Rescan, Upload, ZIP, Garmin-Sync)
+2. Hash berechnen → Identität klären (s. o.)
+3. Parsen im Process-Pool: `gpxpy` / `fitdecode` / KML
+4. Pro Item:
+   - Stats berechnen (Höhenmeter mit Glättung, Bewegungszeit mit Geschwindigkeitsschwelle)
+   - Geometrie vereinfachen (Douglas-Peucker, ~5–10 m) und quantisieren (1e-5°)
+   - Typ über `type_mapping` bestimmen
+5. Dedup-Prüfung gegen die andere Quelle
+6. Dedup GPX↔FIT und Serien-Erkennung (Worker-Prozess, nach jedem Scan mit Änderungen)
+7. Übersichts-ETag des Users invalidieren
+
+## 5. HTTP-API (Auszug)
+
+| Methode | Pfad | Zweck |
+|---|---|---|
+| GET | `/api/overview` | Alle Items des Users als kompaktes Spaltenformat (`fields` + Zeilen), Tracks als Encoded Polyline (1e-5°) statt GeoJSON-Koordinaten (~⅓ der Größe); der Browser baut daraus GeoJSON. Brotli/gzip einmal pro Revision vorberechnet, ETag/304, Delta per `?since=<revision>` inkl. `deleted`-IDs |
+| GET | `/api/items/{id}` | Volle Geometrie + Streams (Höhe, Puls, Speed, Kadenz, Leistung) für den Detaildialog |
+| POST | `/api/items/{id}/thumbnail` | Clientseitig erzeugten Screenshot hochladen |
+| GET | `/api/items/{id}/thumbnail` | Gecachter Screenshot |
+| GET | `/api/geocode?q=&lon=&lat=&submit=` | Ortssuche (Photon, Ausweich Nominatim), serverseitig gecacht |
+| GET | `/api/immich/photos` | Fotos mit Ort aus den Zeiträumen sichtbarer Touren: `[id, lon, lat, item]` (ETag) |
+| GET | `/api/immich/thumb/{id}`, `/preview/{id}` | Proxy auf Immich-Thumbnail (~250 px) bzw. Vorschau (~1440 px); `id` ist die lokale ID aus dem eigenen Index. Der Schlüssel bleibt serverseitig |
+| GET | `/api/immich/original/{id}` | Original, gestreamt, immer als Download |
+| GET | `/api/export/file/{file_id}` | Datei, wie sie auf der Platte liegt |
+| GET | `/api/export/folder?owner=&path=` | Ordner als ZIP mit Struktur |
+| GET | `/tiles/{name}.pmtiles` | Lokale Extrakte, HTTP-Range-Requests |
+
+Die Zugriffsprüfung (Owner/ACL) erfolgt in **jeder** Route serverseitig.
+
+## 6. Frontend
+
+- **`pathifier_map.js`** (Übersicht): lädt `/api/overview`, cacht in IndexedDB und hält eine GeoJSON-Source.
+  - Layer: Tracks je Muster (durchgezogen/gestrichelt/gepunktet), POIs (Symbol-Layer mit Sprite), Heatmap, Immich-Fotos, Relief
+  - Filter: eine kombinierte `setFilter`-Expression
+  - Python → JS nur über kleine Befehle (`select`, `refresh`, `setFilterState`, `reloadPhotos`); 3D, Relief und Heatmap schaltet der Browser selbst (Einstellungen in `localStorage`)
+- **`pathifier_style.js`** (von beiden Karten importiert): baut den Style aus der Kartenkonfiguration des Users (`app/maps.py`: Online-Style-URL, lokales Protomaps-PMTiles mit `@protomaps/basemaps` oder eigener Style), registriert das `pmtiles://`-Protokoll (nur bei lokaler Karte nachgeladen), fügt das Höhenmodell als zwei `raster-dem`-Quellen hinzu (eine für Terrain, eine für Relief) und schaltet 3D (Terrain, Neigung, Drehung, Himmel) bzw. 2D (flach, genordet).
+- **`pathifier_data.js`** (von Karte und Dashboard importiert): `OverviewStore` (IndexedDB-Kopie + Delta-Requests auf `/api/overview`), das Filterprädikat `matchesFilter` (dasselbe Format wie Smart Folders) und Formatierer. Karte und Statistik zählen damit garantiert dasselbe.
+- **`pathifier_stats.js`** (Seite `/stats`): rechnet alles im Browser aus den Übersichtsdaten – Kennzahlen, gestapelte Balken pro Jahr/Monat nach Typ (ECharts, mit Tabellenansicht), Kalender-Heatmap (SVG, einfarbige Grün-Rampe nach km-Quintilen des Jahres), Rekorde, Tabelle pro Typ. Kein eigener Stats-Endpoint: das spart Upload, und die Filter reagieren ohne Server.
+- **Typfarben** (`activity_types.color`, `chart_order`): eine geprüfte kategoriale Palette (Farbfehlsichtigkeit, Mindestabstand benachbarter Farben in der festen Reihenfolge), kein Violett. Drei helle Farben liegen unter 3:1 Kontrast zum Weiß – deshalb stehen Werte immer auch als Text/Tabelle da, und Filter-Chips zeigen die Farbe nur als Swatch.
+- **Heatmap:** Punkte alle 200 m entlang der gerade gefilterten Touren (pro Tour gecacht), `heatmap`-Layer bis Zoom ~12, darüber leuchtende Linien derselben Touren. Neu berechnet nur bei Filteränderungen im Heatmap-Modus.
+- **`pathifier_detail.js`** (Dialog): Karte + ECharts in einem Modul, Hover-Sync in beide Richtungen, Zoom-Bereich im Diagramm hebt das Segment hervor. Die Detailkarte selbst läuft mit `preserveDrawingBuffer: true` und liefert beim ersten Öffnen den Screenshot (480×320, WebP) – eine zweite Instanz hätte doppelte Tile-Loads bedeutet. ECharts wird erst beim Öffnen des Dialogs nachgeladen.
+- **Datums-Slider + Histogramm:** als JS-Komponente, entprellt, wirkt direkt auf die Karte.
+- **Responsive:**
+  - Desktop: Sidebar links (Baum), Filterleiste oben, Dialog als großes Modal
+  - Mobile: Karte im Vollbild, Baum und Filter als Bottom-Sheet, Dialog im Vollbild mit gestapelten Abschnitten, touch-taugliche Slider
+
+## 6a. Performance (Messung Phase 1)
+
+Synthetischer Worst Case (Random-Walk-Tracks vereinfachen schlechter als echte GPS-Tracks):
+6000 Tracks + 1000 POIs, 10-Mbit-Drosselung, Headless-Chromium mit Software-WebGL.
+
+| Messpunkt | Ergebnis | Ziel |
+|---|---|---|
+| Erstimport 4656 Dateien (1,1 GB), 4 Worker | 31 s, UI bleibt bedienbar | Hintergrund |
+| Übersicht roh / Brotli, Aufbau + Kompression | 6,4 MB / 3,8 MB, 0,65 s einmal je Revision | – |
+| Erster Aufruf ohne Cache bis Karte fertig | 6,6 s (Übersicht nach 4,8 s übertragen) | < 5 s |
+| Folgeaufruf (IndexedDB + 304) | 2,4 s, 70 kB | Browser-Cache |
+| Filteränderung (Karte + Liste, 7000 Items) | 5 ms | < 100 ms |
+
+Der Kaltstart liegt knapp über dem Ziel. Hebel: `PATHIFIER_OVERVIEW_TOLERANCE_M=15` (−20 %, ≈ 2,9 MB),
+echte Tracks (deutlich glatter), echte GPU statt Software-Rendering.
+
+## 6b. Garmin
+
+- **Schnittstelle** `app/integrations/garmin.py`: `GarminBackend` → `LoginSession` (Passwort + optional MFA) und `GarminClient` (Aktivitäten listen, Original-FIT laden, Tokens exportieren). Echte Implementierung über `garminconnect` (`return_on_mfa=True`; der MFA-Zwischenzustand hängt an der Instanz und bleibt nur im Speicher, max. 10 min). Tests laufen gegen ein Fake-Backend.
+- **Tokens** verschlüsselt in `credentials` (Fernet, Schlüssel aus `PATHIFIER_SECRET_KEY` abgeleitet), nach jedem Sync aktualisiert zurückgeschrieben. Das Passwort wird nie gespeichert.
+- **Sync** (`GarminService`): Erstsync liest die ganze Liste, inkrementell bis zur ersten Seite ohne Neues. Downloads gedrosselt (`PATHIFIER_GARMIN_DOWNLOAD_DELAY_MS`), älteste zuerst, atomar nach `users/<u>/garmin/<activityId>.fit`. Aktivitäten ohne FIT (manuelle Einträge) werden gemerkt und nicht bei jedem Sync neu versucht. Alle 25 Downloads wird indexiert, damit sich die Karte füllt. Fehler landen in `garmin_state`, nie im Rest der App. Periodisch alle `PATHIFIER_GARMIN_SYNC_INTERVAL` Sekunden.
+- **Index:** Der Scanner behandelt den Garmin-Ordner als zweite Quelle (`files.source = 'garmin'`); Titel und Typ kommen aus `garmin_activities` (Garmin Connect), Summenwerte aus der FIT-Session.
+- **Nachbearbeitung** (im Worker-Prozess, nach jedem Scan mit Änderungen): Dedup GPX↔FIT (Start ±3 min, Dauer ±15 %, Startpunkt < 300 m; die FIT ist primär, die GPX bekommt `duplicate_of`) und Serien (Start/Ende < 300 m, auch vertauscht; Länge ±15 %; mittlere Formabweichung < 250 m; ≥ 3 Touren; IDs, Namen und Ausblenden bleiben bei Neuberechnung erhalten).
+- **Privatsphäre:** Garmin-Daten gehören nur dem Besitzer – Freigaben greifen ausschließlich auf Library-Dateien, auch bei Freigabe der ganzen Bibliothek. Duplikate werden nur beim Besitzer ausgeblendet; andere sehen seine GPX.
+- **Export:** „In Library übernehmen“ wandelt FIT → GPX (mit Puls/Kadenz/Leistung). `/api/export/course/{id}` liefert jeden Track als FIT-Course (für den Ordner `NewFiles` am Gerät oder den Import in Garmin Connect).
+
+## 6c. Immich
+
+- **Verbindung** pro User: Adresse + API-Schlüssel (verschlüsselt in `credentials`), Test über `GET /api/users/me`. Ein anderer Server verwirft den Index.
+- **Index** (`ImmichService`, `immich_assets`): `POST /api/search/metadata` seitenweise, inkl. Papierkorb (`withDeleted`), damit gelöschte Fotos herausfallen. Inkrementell über `updatedAfter` (größtes gesehenes `updatedAt`), einmal täglich voll (erkennt endgültig Gelöschtes). Ausgelassen: Papierkorb, `visibility` hidden (Bewegtteil von Live-Fotos) und locked. Die Revision in `immich_state.rev` steigt nur bei echten Änderungen (ETag des Layers).
+- **Zuordnung:** Foto gehört zur Tour, wenn `taken_at` zwischen Start − 10 min und Ende + 10 min liegt. Es zählen immer die Fotos des **Betrachters**, auch bei geteilten Touren.
+- **Detaildialog:** Thumbnail-Streifen (Lazy Loading, erst 40), Marker auf der Detailkarte (erst nach dem Kartenscreenshot gezeichnet), Viewer mit Vorschaugröße; Original nur auf Klick.
+- **Kartenlayer:** optional (Chip „Fotos“, pro Browser gemerkt), geclustert. Sichtbar ist ein Foto, wenn eine seiner Touren den aktuellen Filter passiert – gerechnet im Browser. Clusterzahlen werden als Bild gezeichnet (der Fallback-Stil hat keine Glyphen).
+- **Proxy-Sicherheit:** nur IDs aus dem eigenen Index, nur Bildtypen (JPEG/WebP/PNG/AVIF) für Thumbnails, `nosniff`, Originale immer mit `Content-Disposition: attachment`.
+
+## 6c½. Suche
+
+- **Eigene Touren** filtert das Suchfeld der Karte im Browser aus den geladenen Übersichtsdaten (bis 5 Treffer, neueste zuerst).
+- **Orte** über `/api/geocode` (`app/integrations/geocode.py`): Photon (Standard) beim Tippen, entprellt 350 ms, ab 3 Zeichen, mit dem Kartenmittelpunkt als Bias; Nominatim nur auf Enter (keine Autovervollständigung laut Nutzungsrichtlinie), serverweit höchstens 1 Anfrage/s, identifizierender User-Agent. Auf Enter springt bei Ausfall der jeweils andere Dienst ein. Cache: 1000 Anfragen, 24 h, Bias auf ganze Grad gerundet.
+- Wahl pro User in `users.settings_json` (`geocoder`), Server-Standard `PATHIFIER_GEOCODER` (`off` schaltet die Ortssuche für alle ab). Namen aus der Suche werden nur als Text gerendert.
+
+## 6d. Karten und Höhenmodell
+
+- **Quelle pro User** (`users.map_source`): `online` (Style von `PATHIFIER_MAP_STYLE_URL`, der Browser lädt beim Anbieter) oder `local` (nur wählbar, wenn `tiles/basemap.pmtiles` existiert).
+- **Höhenmodell:** bei `local` mit `tiles/terrain.pmtiles` vom Server, sonst `PATHIFIER_DEM_URL` (Standard: AWS Terrain Tiles, terrarium, bis z15; der Browser lädt direkt). Ohne beides keine 3D-/Relief-Schalter.
+- **`/tiles/{pfad}`**: nur angemeldet, nur `.pmtiles`, `basemap.style.json`, `fonts/**.pbf`, `sprites/**.{json,png}` innerhalb des Tiles-Ordners. Range-Requests über Starlettes `FileResponse` (206-Antworten werden nie gzip-komprimiert), `Cache-Control: private, max-age=86400` plus ETag.
+- **Upload-Budget:** Die lokale Karte kostet Server-Upload (Vektorkacheln ~20–60 KB); die Online-Karte keinen. Deshalb ist online der Standard.
+
+## 7. Auth
+
+- `PATHIFIER_AUTH_MODE`: `local` (Standard), `header` oder `oidc`. Alle Wege enden in einem lokalen `User`; Sessions über NiceGUI `app.storage.user` (`{user_id, session_version, via}`).
+- **Forward-Auth** (`app/auth/forward.py`): ASGI-Middleware liest `Remote-User`/`Remote-Groups` nur von Anfragen, deren Absender in `PATHIFIER_TRUSTED_PROXIES` liegt, und legt die Identität in eine Kontextvariable. `session.current_user()` folgt ihr bei jeder HTTP-Anfrage (Wechsel des Benutzers = neue Session); Websocket-Events nutzen die Session des letzten Seitenaufrufs.
+- **OIDC** (`app/auth/oidc.py`, Routen `/auth/oidc/login` und `/auth/oidc/callback`): Authorization Code mit PKCE (S256), `state` und `nonce` in der Browser-Session, max. 10 min. Das ID-Token kommt direkt vom Token-Endpoint über TLS; geprüft werden `iss`, `aud`/`azp`, `exp`, `nonce`, `sub` (OIDC Core 3.1.3.7: TLS statt Signaturprüfung). Gruppen aus dem ID-Token oder vom Userinfo-Endpoint (nur bei gleichem `sub`).
+- **Konten** (`app/auth/sso.py`): Suche per `external_id` (`<issuer>|<sub>`), sonst per Benutzername (lokales Konto wird verknüpft); anlegen mit unbenutzbarem Passwort (`!`), wenn `PATHIFIER_AUTH_AUTOCREATE`. Admin-Recht folgt `PATHIFIER_AUTH_ADMIN_GROUP`, außer beim letzten aktiven Admin. Deaktivierte Konten bleiben gesperrt.
+- Lokale Anmeldung bleibt (abschaltbar mit `PATHIFIER_AUTH_LOCAL_LOGIN=false`) als Notzugang. Admin-Bootstrap über `PATHIFIER_ADMIN_USER` / `PATHIFIER_ADMIN_PASSWORD` beim ersten Start.
+
+## 7a. Betrieb: Sicherung, Jobs, System-Seite
+
+- **Sicherung** (`app/backup.py`): SQLite-Online-Backup-API nach `backups/index-<zeit>.sqlite`, `PRAGMA quick_check` auf der Kopie, Journal `DELETE` (eine Datei), Rotation nach `PATHIFIER_BACKUP_KEEP`. Periodisch (`PATHIFIER_BACKUP_INTERVAL`), per Button und per CLI (`python -m app.backup`). Details: `docs/BACKUP.md`.
+- **Jobs** (`app/jobs.py`): Scan, Garmin-Sync, Immich-Abgleich und Sicherung melden sich in einem Register im Speicher (laufend + letzte 300). Ein Ring-Puffer am Root-Logger hält die letzten 300 Warnungen/Fehler.
+- **`/admin/system`** (nur Admins, aktualisiert sich alle 5 s): Kennzahlen (Dateiprobleme, DB- und WAL-Größe, letzte Sicherung), Jobs, Dienste pro Benutzer (Dateien, Probleme, letzter Scan, Garmin, Immich, „Neu einlesen“), unlesbare Dateien und Sync-Konflikte, Protokoll-Warnungen.
+
+## 8. Deployment
+
+- Ein Image (Python-Slim + Wheels), Healthcheck-Endpoint `/healthz`.
+- `compose.yaml`: Volume `/data`, Env-Datei mit `PATHIFIER_SECRET_KEY` und Admin-Bootstrap.
+- Läuft im Proxmox-LXC mit Docker, extern über Nginx Proxy Manager + Authelia.
+- ⚠️ Websocket-Support im NPM-Proxy-Host aktivieren, sonst funktioniert NiceGUI nicht.
+- NiceGUI-`reconnect_timeout` 20 s: kurzes App-Wechseln am Handy lädt die Seite nicht neu.
+- ⚠️ Liegt die Library auf einem NFS-Mount vom NAS, auf UID/GID-Mapping zwischen Container, LXC und NFS achten.

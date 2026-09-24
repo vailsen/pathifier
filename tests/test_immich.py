@@ -1,0 +1,273 @@
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+
+import httpx
+import pytest
+from fastapi import HTTPException
+from nicegui.testing import User
+
+from app.api.immich import _asset, photo_layer
+from app.auth import secrets, users
+from app.db import Database, get_db
+from app.integrations import immich_sync
+from app.integrations.immich import (
+    ImmichAuthError,
+    ImmichClient,
+    ImmichError,
+    normalize_url,
+    parse_asset,
+)
+from app.integrations.immich_sync import ImmichService, get_immich_service, photos_for_item
+from app.library import repo
+from tests.immich_fake import KEY, FakeImmich
+from tests.test_api import library, logged_in, scan  # noqa: F401  (fixture)
+
+URL = "http://immich.local:2283"
+
+
+def ts(text: str) -> float:
+    return datetime.fromisoformat(text).replace(tzinfo=UTC).timestamp()
+
+
+@pytest.fixture
+def fake() -> FakeImmich:
+    return FakeImmich()
+
+
+@pytest.fixture
+def service(db: Database, fake: FakeImmich) -> ImmichService:
+    from app.config import get_settings
+
+    svc = ImmichService(db, get_settings(), ImmichClient(fake.transport()))
+    svc.request_sync = lambda *_a, **_k: None  # type: ignore[method-assign]  # tests await sync()
+    return svc
+
+
+@pytest.fixture
+def anna(db: Database) -> users.User:
+    return users.create_user(db, "anna", "password-1234")
+
+
+def index(db: Database, user_id: int) -> dict[str, tuple]:
+    with db.connect() as conn:
+        return {
+            r[0]: tuple(r[1:])
+            for r in conn.execute(
+                "SELECT asset_id, taken_at, lat, lon, kind FROM immich_assets WHERE user_id = ?",
+                (user_id,),
+            )
+        }
+
+
+# ------------------------------------------------------------------ pure functions
+
+
+def test_normalize_url() -> None:
+    assert normalize_url(" https://fotos.example.org/ ") == "https://fotos.example.org"
+    assert normalize_url("http://nas:2283/api/") == "http://nas:2283"
+    for bad in ("fotos.example.org", "ftp://x", "https://"):
+        with pytest.raises(ImmichError):
+            normalize_url(bad)
+
+
+def test_parse_asset_skips_what_does_not_belong_on_a_map() -> None:
+    fake = FakeImmich()
+    ok = fake.add(ts("2024-06-01T08:05:00"), 47.5, 11.0, type="VIDEO", name="clip.mp4")
+    asset = parse_asset(ok.json())
+    assert asset and asset.kind == "video" and asset.lat == 47.5 and asset.name == "clip.mp4"
+    assert asset.taken_at == ts("2024-06-01T08:05:00")
+    no_gps = parse_asset(fake.add(ts("2024-06-01T08:06:00"), None, None).json())
+    assert no_gps and no_gps.lat is None and no_gps.lon is None
+    null_island = parse_asset(fake.add(ts("2024-06-01T08:06:00"), 0.0, 0.0).json())
+    assert null_island and null_island.lat is None
+    for changes in ({"trashed": True}, {"visibility": "hidden"}, {"visibility": "locked"}):
+        a = fake.add(ts("2024-06-01T08:07:00"), 47.5, 11.0)
+        for k, v in changes.items():
+            setattr(a, k, v)
+        assert parse_asset(a.json()) is None
+    assert parse_asset({"id": "../../etc/passwd", "fileCreatedAt": "2024-06-01T08:00:00Z"}) is None
+    assert parse_asset({**ok.json(), "fileCreatedAt": "kaputt"}) is None
+
+
+# ------------------------------------------------------------------ connect + sync
+
+
+async def test_connect_rejects_wrong_key(db: Database, anna, service: ImmichService) -> None:
+    with pytest.raises(ImmichAuthError):
+        await service.connect(anna.id, URL, "wrong")
+    assert secrets.load(db, anna.id, "immich") is None
+    assert not service.status(anna.id).connected
+
+
+async def test_unreachable_server(db: Database, anna) -> None:
+    from app.config import get_settings
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused", request=request)
+
+    svc = ImmichService(db, get_settings(), ImmichClient(httpx.MockTransport(refuse)))
+    with pytest.raises(ImmichError, match="nicht erreichbar"):
+        await svc.test(URL, KEY)
+
+
+async def test_connect_and_sync(db: Database, anna, fake: FakeImmich, service) -> None:
+    fake.page_size = 2  # paging
+    a = fake.add(ts("2024-06-01T08:05:00"), 47.5, 11.0)
+    b = fake.add(ts("2024-06-01T08:30:00"), None, None)
+    c = fake.add(ts("2023-01-01T12:00:00"), 48.1, 11.5)
+    hidden = fake.add(ts("2024-06-01T08:05:01"), 47.5, 11.0, visibility="hidden")
+
+    account = await service.connect(anna.id, URL + "/api/", KEY)
+    assert account == "Anna (anna@example.org)"
+    with db.connect() as conn:
+        stored = conn.execute("SELECT ciphertext FROM credentials").fetchone()[0]
+    assert KEY not in stored and secrets.load(db, anna.id, "immich") == KEY
+    assert service.status(anna.id).url == URL
+
+    await service.sync(anna.id)
+    status = service.status(anna.id)
+    assert status.state == "idle", status.message
+    assert (status.photos, status.located) == (3, 2)
+    assert set(index(db, anna.id)) == {a.id, b.id, c.id}
+    assert "updatedAfter" not in fake.searches[0] and len(fake.searches) == 2  # 2 pages
+    rev = service.revision(anna.id)
+
+    # incremental: only changes since the last one; trashed and hidden ones leave the index
+    fake.searches.clear()
+    new = fake.add(ts("2024-06-01T08:40:00"), 47.51, 11.01)
+    fake.touch(a, lat=47.6)
+    fake.touch(c, trashed=True)
+    await service.sync(anna.id)
+    assert fake.searches and all("updatedAfter" in s for s in fake.searches)
+    assert set(index(db, anna.id)) == {a.id, b.id, new.id}
+    assert index(db, anna.id)[a.id][1] == 47.6
+    assert service.revision(anna.id) > rev
+
+    # nothing new: the layer revision stays
+    rev = service.revision(anna.id)
+    await service.sync(anna.id)
+    assert service.revision(anna.id) == rev
+
+    # permanently deleted in Immich: only a full sync notices
+    del fake.assets[b.id]
+    await service.sync(anna.id)
+    assert b.id in index(db, anna.id)
+    await service.sync(anna.id, full=True)
+    assert set(index(db, anna.id)) == {a.id, new.id}
+    assert hidden.id not in index(db, anna.id)
+
+    # a revoked key shows up as an auth error; disconnect forgets key and index
+    fake.key = "rotated"
+    await service.sync(anna.id)
+    assert service.status(anna.id).state == "auth_error"
+    service.disconnect(anna.id)
+    assert not service.status(anna.id).connected and index(db, anna.id) == {}
+    assert secrets.load(db, anna.id, "immich") is None
+
+
+async def test_other_server_starts_a_fresh_index(db: Database, anna, fake, service) -> None:
+    fake.add(ts("2024-06-01T08:05:00"), 47.5, 11.0)
+    await service.connect(anna.id, URL, KEY)
+    await service.sync(anna.id)
+    assert len(index(db, anna.id)) == 1
+    await service.connect(anna.id, "http://other:2283", KEY)
+    assert index(db, anna.id) == {}
+
+
+# ------------------------------------------------------------------ tours, layer, proxy
+
+
+@pytest.fixture
+def fake_immich(fake: FakeImmich, monkeypatch: pytest.MonkeyPatch) -> FakeImmich:
+    """Must come before ``user``: the app creates the service on first use."""
+    monkeypatch.setattr(immich_sync, "ImmichClient", lambda: ImmichClient(fake.transport()))
+    return fake
+
+
+async def connect_admin(fake: FakeImmich) -> int:
+    admin = users.list_users(get_db())[0]
+    service = get_immich_service()
+    await service.connect(admin.id, URL, KEY)
+    await service.sync(admin.id)
+    assert service.status(admin.id).state == "idle"
+    return admin.id
+
+
+async def test_tour_photos_layer_and_proxy(
+    fake_immich: FakeImmich,
+    user: User,
+    library: Path,  # noqa: F811
+) -> None:
+    fake = fake_immich
+    # the fixture track runs 2024-06-01 08:00–09:01 UTC
+    before = fake.add(ts("2024-06-01T07:55:00"), 47.5, 11.0)  # within the margin
+    during = fake.add(ts("2024-06-01T08:30:00"), 47.502, 11.0, name="Gipfel.jpg")
+    no_gps = fake.add(ts("2024-06-01T08:40:00"), None, None)
+    fake.add(ts("2024-06-01T12:00:00"), 47.5, 11.0)  # after the tour
+    fake.add(ts("2023-05-01T08:30:00"), 47.5, 11.0)  # another day
+
+    await logged_in(user)
+    await scan()
+    admin_id = await connect_admin(fake)
+
+    with get_db().connect() as conn:
+        track_id = conn.execute("SELECT id FROM items WHERE name = 'Rundweg & Gipfel'").fetchone()[
+            0
+        ]
+        item = repo.get_item(conn, track_id)
+        photos = photos_for_item(conn, admin_id, item)
+    assert [p.asset_id for p in photos] == [before.id, during.id, no_gps.id]
+
+    r = await user.http_client.get("/api/immich/photos", headers={"Accept-Encoding": "br"})
+    assert r.status_code == 200 and r.headers["content-encoding"] == "br"
+    layer = r.json()["photos"]
+    assert {(row[3]) for row in layer} == {track_id}
+    by_id = {p.id: p for p in photos}
+    assert {by_id[row[0]].asset_id for row in layer} == {before.id, during.id}  # located only
+    again = await user.http_client.get(
+        "/api/immich/photos", headers={"If-None-Match": r.headers["etag"]}
+    )
+    assert again.status_code == 304
+
+    # thumbnails and previews come through the proxy, the key never reaches the browser
+    photo = next(p for p in photos if p.asset_id == during.id)
+    thumb = await user.http_client.get(f"/api/immich/thumb/{photo.id}")
+    assert thumb.status_code == 200 and thumb.headers["content-type"] == "image/png"
+    assert "max-age" in thumb.headers["cache-control"] and KEY not in str(thumb.headers)
+    preview = await user.http_client.get(f"/api/immich/preview/{photo.id}")
+    assert len(preview.content) > len(thumb.content)
+    original = await user.http_client.get(f"/api/immich/original/{photo.id}")
+    assert original.status_code == 200
+    assert original.headers["content-disposition"] == "attachment; filename*=UTF-8''Gipfel.jpg"
+
+    # deleted in Immich meanwhile -> 404; unknown ids -> 404
+    del fake.assets[during.id]
+    assert (await user.http_client.get(f"/api/immich/thumb/{photo.id}")).status_code == 404
+    assert (await user.http_client.get("/api/immich/thumb/999999")).status_code == 404
+
+
+async def test_proxy_only_serves_own_photos(
+    fake_immich: FakeImmich,
+    user: User,
+    library: Path,  # noqa: F811
+) -> None:
+    fake_immich.add(ts("2024-06-01T08:30:00"), 47.5, 11.0)
+    await logged_in(user)
+    await scan()
+    await connect_admin(fake_immich)
+    with get_db().connect() as conn:
+        photo_id = conn.execute("SELECT id FROM immich_assets").fetchone()[0]
+    assert (await user.http_client.get(f"/api/immich/thumb/{photo_id}")).status_code == 200
+
+    # bob must not reach admin's photo through the proxy, even with his own Immich
+    bob = users.create_user(get_db(), "bob", "bob-password-1")
+    with pytest.raises(HTTPException) as e:
+        _asset(bob.id, photo_id)
+    assert e.value.status_code == 404
+    await get_immich_service().connect(bob.id, URL, KEY)
+    with pytest.raises(HTTPException) as e:
+        _asset(bob.id, photo_id)
+    assert e.value.status_code == 404
+    # nor see admin's tour photos (his layer matches only his own index)
+    assert json.loads(photo_layer(bob.id)[1] or b"{}")["photos"] == []

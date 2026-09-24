@@ -1,0 +1,163 @@
+"""GET /api/overview: every item the user may see, as a compact payload for the map.
+
+Tracks carry an encoded polyline (1e-5 deg) instead of GeoJSON coordinates: about a third
+of the size. The browser turns it into GeoJSON and keeps it in IndexedDB; afterwards only
+deltas travel (``?since=<revision>&scope=<token>``, incl. deleted ids). The scope token
+covers the set of shares: if it changed, the client gets everything again.
+"""
+
+import asyncio
+import json
+import sqlite3
+from collections import OrderedDict
+
+from fastapi import FastAPI, Request
+from fastapi.responses import Response
+
+from app.api.common import compress, encoded_response, require_user
+from app.db import get_db
+from app.ingest.symbols import SYMBOLS
+from app.library import repo
+from app.library.access import Share, scope_token, shares_for
+from app.library.styles import Resolver, load_styles, load_visibility
+
+FORMAT_VERSION = 3
+FIELDS = ["id", "kind", "type", "start", "dist", "dur", "moving", "asc", "name", "geom",
+          "lon", "lat", "icon", "color", "pattern", "hidden", "owner", "dup", "src"]  # fmt: skip
+
+# only full payloads are cached (a few MB each); deltas are small and cheap to rebuild
+_cache: OrderedDict[tuple[int, int, str], tuple[bytes, bytes]] = OrderedDict()
+_CACHE_SIZE = 4
+
+
+def _round(value: float | None, digits: int = 0) -> float | int | None:
+    if value is None:
+        return None
+    return round(value) if digits == 0 else round(value, digits)
+
+
+def visible_scope_sql(user_id: int, shares: list[Share]) -> tuple[str, list[object]]:
+    """WHERE fragment (items i JOIN files f) for everything ``user_id`` may see. Shares only
+    ever cover library files: Garmin data is private."""
+    parts, params = ["i.owner_id = ?"], [user_id]
+    for s in shares:
+        if s.kind == "file":
+            parts.append("(i.owner_id = ? AND i.file_id = ? AND f.source = 'library')")
+            params += [s.owner_id, s.file_id]
+        elif s.path == "":
+            parts.append("(i.owner_id = ? AND f.source = 'library')")
+            params.append(s.owner_id)
+        else:
+            # substr instead of LIKE: folder names may contain % and _
+            parts.append(
+                "(i.owner_id = ? AND f.source = 'library' "
+                "AND (f.rel_path = ? OR substr(f.rel_path, 1, ?) = ?))"
+            )
+            params += [s.owner_id, s.path, len(s.path) + 1, s.path + "/"]
+    return "(" + " OR ".join(parts) + ")", params
+
+
+def build_payload(
+    conn: sqlite3.Connection, user_id: int, since: int, client_scope: str | None
+) -> tuple[int, str, bytes]:
+    rev = repo.get_revision(conn)
+    shares = shares_for(conn, user_id)
+    scope = scope_token(shares)
+    full = since <= 0 or since > rev or client_scope != scope
+    where, params = visible_scope_sql(user_id, shares)
+    rows = conn.execute(
+        "SELECT i.id, i.kind, i.file_id, f.rel_path, f.source, i.duplicate_of, i.owner_id, "
+        "u.username, t.key AS type, "
+        "(SELECT MAX(s.hidden) FROM series_members m JOIN series s ON s.id = m.series_id "
+        " WHERE m.item_id = i.id) AS series_hidden, "
+        "i.start_time, i.distance_m, i.duration_s, i.moving_s, i.ascent_m, i.name, "
+        "i.geom_overview, i.lon, i.lat, i.icon "
+        "FROM items i JOIN files f ON f.id = i.file_id JOIN users u ON u.id = i.owner_id "
+        "LEFT JOIN type_overrides o ON o.item_id = i.id "
+        "LEFT JOIN activity_types t ON t.id = COALESCE(o.type_id, i.type_id) "
+        f"WHERE {where} AND i.updated_rev > ? ORDER BY i.id",
+        (*params, 0 if full else since),
+    ).fetchall()
+    deleted: list[int] = []
+    if not full:
+        owners = {user_id, *(s.owner_id for s in shares)}
+        marks = ",".join("?" for _ in owners)
+        deleted = [
+            r[0]
+            for r in conn.execute(
+                f"SELECT item_id FROM item_tombstones WHERE owner_id IN ({marks}) "
+                "AND deleted_rev > ?",
+                (*owners, since),
+            )
+        ]
+    resolver = Resolver(
+        load_styles(conn, {r["owner_id"] for r in rows}), load_visibility(conn, user_id)
+    )
+    types = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT key, name, icon, color, chart_order AS ord FROM activity_types ORDER BY id"
+        )
+    ]
+    items = []
+    for r in rows:
+        owner, rel, file_id = r["owner_id"], r["rel_path"], r["file_id"]
+        style = resolver.style(owner, rel, file_id, r["id"])
+        icon = (style.icon or r["icon"]) if r["kind"] == "poi" else None
+        items.append([
+            r["id"], r["kind"], r["type"], _round(r["start_time"]), _round(r["distance_m"]),
+            _round(r["duration_s"]), _round(r["moving_s"]), _round(r["ascent_m"]), r["name"],
+            r["geom_overview"], _round(r["lon"], 5), _round(r["lat"], 5), icon,
+            style.color, style.pattern,
+            resolver.hidden(owner, rel, file_id, r["id"]) or bool(r["series_hidden"]),
+            None if owner == user_id else r["username"],
+            # the FIT is primary; others only see the owner's GPX (Garmin data is private)
+            bool(r["duplicate_of"]) and owner == user_id,
+            r["source"],
+        ])  # fmt: skip
+    payload = {
+        "v": FORMAT_VERSION,
+        "rev": rev,
+        "scope": scope,
+        "full": full,
+        "types": types,
+        "symbols": {s.key: s.glyph for s in SYMBOLS},
+        "fields": FIELDS,
+        "items": items,
+        "deleted": deleted,
+    }
+    body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode()
+    return rev, scope, body
+
+
+def _payload(user_id: int, since: int, client_scope: str | None) -> tuple[str, bytes, bytes]:
+    """(etag, brotli, gzip)"""
+    with get_db().connect() as conn:
+        rev = repo.get_revision(conn)
+        scope = scope_token(shares_for(conn, user_id))
+        effective_since = since if 0 < since <= rev and client_scope == scope else 0
+        key = (user_id, rev, scope)
+        if effective_since == 0 and key in _cache:
+            _cache.move_to_end(key)
+            return f'"ov{FORMAT_VERSION}-{user_id}-{rev}-{scope}-0"', *_cache[key]
+        conn.execute("BEGIN")  # one snapshot for revision, items and tombstones
+        try:
+            built_rev, built_scope, raw = build_payload(conn, user_id, effective_since, scope)
+        finally:
+            conn.execute("ROLLBACK")
+    br, gz = compress(raw)
+    if effective_since == 0:
+        _cache[(user_id, built_rev, built_scope)] = (br, gz)
+        while len(_cache) > _CACHE_SIZE:
+            _cache.popitem(last=False)
+    return f'"ov{FORMAT_VERSION}-{user_id}-{built_rev}-{built_scope}-{effective_since}"', br, gz
+
+
+def register(app: FastAPI) -> None:
+    @app.get("/api/overview", include_in_schema=False)
+    async def overview(request: Request, since: int = 0, scope: str | None = None) -> Response:
+        user = require_user()
+        etag, br, gz = await asyncio.get_running_loop().run_in_executor(
+            None, _payload, user.id, since, scope
+        )
+        return encoded_response(request, br=br, gz=gz, etag=etag)

@@ -1,0 +1,232 @@
+"""Settings from environment variables (``PATHIFIER_*``). Defaults live here only."""
+
+import hashlib
+import hmac
+import os
+from collections.abc import Mapping
+from dataclasses import dataclass
+from functools import lru_cache
+from ipaddress import IPv4Network, IPv6Network, ip_network
+from pathlib import Path
+
+MIN_SECRET_KEY_LENGTH = 32
+DEFAULT_MAP_STYLE = "https://tiles.openfreemap.org/styles/liberty"
+# AWS Open Data "Terrain Tiles" (Mapzen), loaded by the browser on demand
+DEFAULT_DEM_URL = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
+DEM_ENCODINGS = ("terrarium", "mapbox")
+AUTH_MODES = ("local", "header", "oidc")
+GEOCODERS = ("photon", "nominatim", "off")
+OIDC_TOKEN_AUTH = ("client_secret_basic", "client_secret_post")
+
+
+class ConfigError(RuntimeError):
+    """Raised when the environment does not describe a valid configuration."""
+
+
+@dataclass(frozen=True)
+class Settings:
+    data_dir: Path
+    secret_key: str
+    host: str = "0.0.0.0"
+    port: int = 8080
+    admin_user: str | None = None
+    admin_password: str | None = None
+    watch: bool = True
+    rescan_interval_s: int = 300
+    workers: int = 2
+    map_style_url: str = DEFAULT_MAP_STYLE
+    max_upload_mb: int = 200
+    overview_tolerance_m: float = 10.0
+    garmin_sync_interval_s: int = 6 * 3600
+    garmin_download_delay_s: float = 1.0
+    immich_url: str | None = None
+    immich_sync_interval_s: int = 900
+    dem_url: str | None = DEFAULT_DEM_URL
+    dem_encoding: str = "terrarium"
+    dem_maxzoom: int = 15
+    # login: local accounts, Authelia forward-auth headers or OpenID Connect
+    auth_mode: str = "local"
+    auth_local_login: bool = True
+    auth_autocreate: bool = True
+    auth_admin_group: str | None = None
+    auth_logout_url: str | None = None
+    trusted_proxies: tuple[IPv4Network | IPv6Network, ...] = ()
+    auth_header_user: str = "Remote-User"
+    auth_header_groups: str = "Remote-Groups"
+    public_url: str | None = None
+    oidc_issuer: str | None = None
+    oidc_client_id: str | None = None
+    oidc_client_secret: str | None = None
+    oidc_scopes: str = "openid profile email groups"
+    oidc_token_auth: str = "client_secret_basic"
+    oidc_name: str = "Authelia"
+    # place search (see app/integrations/geocode.py)
+    geocoder: str = "photon"
+    photon_url: str = "https://photon.komoot.io"
+    nominatim_url: str = "https://nominatim.openstreetmap.org"
+    geocoder_contact: str | None = None
+    # consistent SQLite snapshots under backup_dir
+    backup_interval_s: int = 24 * 3600
+    backup_keep: int = 7
+    backup_dir_override: Path | None = None
+
+    @property
+    def db_path(self) -> Path:
+        return self.data_dir / "index.sqlite"
+
+    @property
+    def users_dir(self) -> Path:
+        return self.data_dir / "users"
+
+    @property
+    def geocoder_user_agent(self) -> str:
+        """Nominatim's policy asks for an identifying User-Agent (with contact, if given)."""
+        return "Pathifier/1.0 (self-hosted" + (
+            f"; {self.geocoder_contact})" if self.geocoder_contact else ")"
+        )
+
+    @property
+    def backup_dir(self) -> Path:
+        return self.backup_dir_override or self.data_dir / "backups"
+
+    @property
+    def tiles_dir(self) -> Path:
+        return self.data_dir / "tiles"
+
+    @property
+    def cache_dir(self) -> Path:
+        return self.data_dir / "cache"
+
+    def derive_secret(self, purpose: str) -> str:
+        """Derive an independent secret for one purpose, so the root key is never used twice."""
+        return hmac.new(self.secret_key.encode(), purpose.encode(), hashlib.sha256).hexdigest()
+
+
+def _int(env: Mapping[str, str], key: str, default: int, minimum: int = 0) -> int:
+    raw = env.get(key)
+    if raw is None or raw == "":
+        return default
+    try:
+        value = int(raw)
+    except ValueError as e:
+        raise ConfigError(f"{key} ist keine Zahl: {raw!r}") from e
+    if value < minimum:
+        raise ConfigError(f"{key} muss mindestens {minimum} sein.")
+    return value
+
+
+def _bool(env: Mapping[str, str], key: str, default: bool) -> bool:
+    raw = env.get(key, "").strip().lower()
+    if not raw:
+        return default
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    if raw in ("0", "false", "no", "off"):
+        return False
+    raise ConfigError(f"{key} muss true oder false sein: {raw!r}")
+
+
+def _choice(env: Mapping[str, str], key: str, choices: tuple[str, ...]) -> str:
+    raw = env.get(key, "").strip().lower() or choices[0]
+    if raw not in choices:
+        raise ConfigError(f"{key} muss einer von {', '.join(choices)} sein: {raw!r}")
+    return raw
+
+
+def _networks(env: Mapping[str, str], key: str) -> tuple[IPv4Network | IPv6Network, ...]:
+    out = []
+    for part in env.get(key, "").replace(";", ",").split(","):
+        if part.strip():
+            try:
+                out.append(ip_network(part.strip(), strict=False))
+            except ValueError as e:
+                raise ConfigError(f"{key}: {part.strip()!r} ist keine IP-Adresse/-Netz.") from e
+    return tuple(out)
+
+
+def _url(env: Mapping[str, str], key: str) -> str | None:
+    raw = (env.get(key) or "").strip().rstrip("/")
+    if raw and not raw.startswith(("http://", "https://")):
+        raise ConfigError(f"{key} muss mit http:// oder https:// beginnen: {raw!r}")
+    return raw or None
+
+
+def _auth_settings(env: Mapping[str, str]) -> dict:
+    mode = _choice(env, "PATHIFIER_AUTH_MODE", AUTH_MODES)
+    out = {
+        "auth_mode": mode,
+        "auth_local_login": _bool(env, "PATHIFIER_AUTH_LOCAL_LOGIN", True),
+        "auth_autocreate": _bool(env, "PATHIFIER_AUTH_AUTOCREATE", True),
+        "auth_admin_group": (env.get("PATHIFIER_AUTH_ADMIN_GROUP") or "").strip() or None,
+        "auth_logout_url": _url(env, "PATHIFIER_AUTH_LOGOUT_URL"),
+        "trusted_proxies": _networks(env, "PATHIFIER_TRUSTED_PROXIES"),
+        "auth_header_user": env.get("PATHIFIER_AUTH_HEADER_USER") or "Remote-User",
+        "auth_header_groups": env.get("PATHIFIER_AUTH_HEADER_GROUPS") or "Remote-Groups",
+        "public_url": _url(env, "PATHIFIER_PUBLIC_URL"),
+        "oidc_issuer": _url(env, "PATHIFIER_OIDC_ISSUER"),
+        "oidc_client_id": (env.get("PATHIFIER_OIDC_CLIENT_ID") or "").strip() or None,
+        "oidc_client_secret": env.get("PATHIFIER_OIDC_CLIENT_SECRET") or None,
+        "oidc_scopes": env.get("PATHIFIER_OIDC_SCOPES") or "openid profile email groups",
+        "oidc_token_auth": _choice(env, "PATHIFIER_OIDC_TOKEN_AUTH", OIDC_TOKEN_AUTH),
+        "oidc_name": env.get("PATHIFIER_OIDC_NAME") or "Authelia",
+    }
+    if mode == "header" and not out["trusted_proxies"]:
+        raise ConfigError(
+            "PATHIFIER_AUTH_MODE=header braucht PATHIFIER_TRUSTED_PROXIES (Adresse des Reverse "
+            "Proxys): sonst könnte jeder den Benutzer-Header selbst setzen."
+        )
+    if mode == "oidc":
+        missing = [k for k in ("PATHIFIER_OIDC_ISSUER", "PATHIFIER_OIDC_CLIENT_ID",
+                               "PATHIFIER_OIDC_CLIENT_SECRET", "PATHIFIER_PUBLIC_URL")
+                   if not (env.get(k) or "").strip()]  # fmt: skip
+        if missing:
+            raise ConfigError(f"PATHIFIER_AUTH_MODE=oidc braucht {', '.join(missing)}.")
+        if "openid" not in out["oidc_scopes"].split():
+            raise ConfigError("PATHIFIER_OIDC_SCOPES muss „openid“ enthalten.")
+    return out
+
+
+def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
+    secret_key = env.get("PATHIFIER_SECRET_KEY", "")
+    if len(secret_key) < MIN_SECRET_KEY_LENGTH:
+        raise ConfigError(
+            f"PATHIFIER_SECRET_KEY muss gesetzt und mindestens {MIN_SECRET_KEY_LENGTH} Zeichen "
+            'lang sein, z. B.: python -c "import secrets; print(secrets.token_urlsafe(48))"'
+        )
+    return Settings(
+        data_dir=Path(env.get("PATHIFIER_DATA_DIR", "./data")).resolve(),
+        secret_key=secret_key,
+        host=env.get("PATHIFIER_HOST", "0.0.0.0"),
+        port=_int(env, "PATHIFIER_PORT", 8080, minimum=1),
+        admin_user=env.get("PATHIFIER_ADMIN_USER") or None,
+        admin_password=env.get("PATHIFIER_ADMIN_PASSWORD") or None,
+        watch=_bool(env, "PATHIFIER_WATCH", True),
+        rescan_interval_s=_int(env, "PATHIFIER_RESCAN_INTERVAL", 300),
+        workers=_int(env, "PATHIFIER_WORKERS", min(4, os.cpu_count() or 2), minimum=1),
+        map_style_url=env.get("PATHIFIER_MAP_STYLE_URL") or DEFAULT_MAP_STYLE,
+        max_upload_mb=_int(env, "PATHIFIER_MAX_UPLOAD_MB", 200, minimum=1),
+        overview_tolerance_m=_int(env, "PATHIFIER_OVERVIEW_TOLERANCE_M", 10, minimum=1),
+        garmin_sync_interval_s=_int(env, "PATHIFIER_GARMIN_SYNC_INTERVAL", 6 * 3600),
+        garmin_download_delay_s=_int(env, "PATHIFIER_GARMIN_DOWNLOAD_DELAY_MS", 1000) / 1000,
+        immich_url=(env.get("PATHIFIER_IMMICH_URL") or "").strip() or None,
+        immich_sync_interval_s=_int(env, "PATHIFIER_IMMICH_SYNC_INTERVAL", 900),
+        # empty string: no online DEM (3D/relief only with a local terrain.pmtiles)
+        dem_url=env.get("PATHIFIER_DEM_URL", DEFAULT_DEM_URL).strip() or None,
+        dem_encoding=_choice(env, "PATHIFIER_DEM_ENCODING", DEM_ENCODINGS),
+        dem_maxzoom=_int(env, "PATHIFIER_DEM_MAXZOOM", 15, minimum=1),
+        backup_interval_s=_int(env, "PATHIFIER_BACKUP_INTERVAL", 24 * 3600),
+        backup_keep=_int(env, "PATHIFIER_BACKUP_KEEP", 7, minimum=1),
+        backup_dir_override=Path(env["PATHIFIER_BACKUP_DIR"]).resolve()
+        if env.get("PATHIFIER_BACKUP_DIR")
+        else None,
+        geocoder=_choice(env, "PATHIFIER_GEOCODER", GEOCODERS),
+        photon_url=_url(env, "PATHIFIER_PHOTON_URL") or "https://photon.komoot.io",
+        nominatim_url=_url(env, "PATHIFIER_NOMINATIM_URL") or "https://nominatim.openstreetmap.org",
+        geocoder_contact=(env.get("PATHIFIER_GEOCODER_CONTACT") or "").strip() or None,
+        **_auth_settings(env),
+    )
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return load_settings()

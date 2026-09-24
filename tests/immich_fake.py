@@ -1,0 +1,208 @@
+"""A fake Immich server: for tests (``httpx.MockTransport``) and for trying the UI locally.
+
+Local use (photos along the tracks of an existing Pathifier data dir):
+
+    uv run python -m tests.immich_fake --data ./data --user admin --port 2283
+
+then connect in Pathifier with address ``http://localhost:2283`` and key ``fake-key``.
+"""
+
+import argparse
+import colorsys
+import json
+import random
+import struct
+import uuid
+import zlib
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+
+import httpx
+
+KEY = "fake-key"
+
+
+def png(width: int, height: int, hue: float) -> bytes:
+    """A small gradient PNG (no imaging library needed)."""
+    rows = []
+    for y in range(height):
+        r, g, b = colorsys.hsv_to_rgb(hue, 0.45, 0.55 + 0.4 * (1 - y / height))
+        rows.append(b"\x00" + bytes([int(r * 255), int(g * 255), int(b * 255)]) * width)
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+        )
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+        + chunk(b"IDAT", zlib.compress(b"".join(rows), 6)) + chunk(b"IEND", b"")
+    )  # fmt: skip
+
+
+def iso(ts: float) -> str:
+    return datetime.fromtimestamp(ts, UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+@dataclass
+class FakeAsset:
+    id: str
+    taken_at: float
+    lat: float | None
+    lon: float | None
+    type: str = "IMAGE"
+    name: str = "IMG.jpg"
+    updated_at: float = 0.0
+    trashed: bool = False
+    visibility: str = "timeline"
+
+    def json(self) -> dict:
+        return {
+            "id": self.id, "type": self.type, "originalFileName": self.name,
+            "fileCreatedAt": iso(self.taken_at), "updatedAt": iso(self.updated_at),
+            "isTrashed": self.trashed, "visibility": self.visibility,
+            "exifInfo": {"latitude": self.lat, "longitude": self.lon},
+        }  # fmt: skip
+
+
+@dataclass
+class FakeImmich:
+    assets: dict[str, FakeAsset] = field(default_factory=dict)
+    key: str = KEY
+    clock: float = 1_700_000_000.0
+    searches: list[dict] = field(default_factory=list)
+    page_size: int | None = None  # forces small pages in tests
+
+    def add(self, taken_at: float, lat: float | None, lon: float | None, **kw: object) -> FakeAsset:
+        self.clock += 1
+        asset = FakeAsset(str(uuid.uuid4()), taken_at, lat, lon, updated_at=self.clock)
+        for k, v in kw.items():
+            setattr(asset, k, v)
+        self.assets[asset.id] = asset
+        return asset
+
+    def touch(self, asset: FakeAsset, **changes: object) -> None:
+        self.clock += 1
+        for k, v in changes.items():
+            setattr(asset, k, v)
+        asset.updated_at = self.clock
+
+    # ------------------------------------------------------------ HTTP
+
+    def handle(self, method: str, path: str, query: dict, headers: dict, body: bytes):
+        """-> (status, content type, body)"""
+        if headers.get("x-api-key") != self.key:
+            return 401, "application/json", b'{"message":"Invalid API key"}'
+        if method == "GET" and path == "/api/users/me":
+            return 200, "application/json", b'{"name":"Anna","email":"anna@example.org"}'
+        if method == "POST" and path == "/api/search/metadata":
+            return self._search(json.loads(body or b"{}"))
+        parts = path.strip("/").split("/")
+        if method == "GET" and len(parts) == 4 and parts[:2] == ["api", "assets"]:
+            asset = self.assets.get(parts[2])
+            if asset is None:
+                return 404, "application/json", b'{"message":"Not found"}'
+            hue = int(asset.id[:6], 16) / 0xFFFFFF
+            if parts[3] == "thumbnail":
+                size = (250, 188) if query.get("size", "thumbnail") == "thumbnail" else (960, 720)
+                return 200, "image/png", png(*size, hue)
+            if parts[3] == "original":
+                return 200, "image/png", png(1600, 1200, hue)
+        return 404, "application/json", b'{"message":"Not found"}'
+
+    def _search(self, body: dict):
+        self.searches.append(body)
+        items = sorted(self.assets.values(), key=lambda a: a.taken_at, reverse=True)
+        if not body.get("withDeleted"):
+            items = [a for a in items if not a.trashed]
+        if after := body.get("updatedAfter"):
+            ts = datetime.fromisoformat(after.replace("Z", "+00:00")).timestamp()
+            items = [a for a in items if a.updated_at > ts]
+        size = min(int(body.get("size", 250)), self.page_size or 1000)
+        page = int(body.get("page", 1))
+        chunk = items[(page - 1) * size : page * size]
+        next_page = str(page + 1) if page * size < len(items) else None
+        items_json = [a.json() for a in chunk]
+        result = {"assets": {"count": len(chunk), "items": items_json, "nextPage": next_page}}
+        return 200, "application/json", json.dumps(result).encode()
+
+    def transport(self) -> httpx.MockTransport:
+        def handler(request: httpx.Request) -> httpx.Response:
+            status, ctype, data = self.handle(
+                request.method, request.url.path, dict(request.url.params),
+                dict(request.headers), request.content,
+            )  # fmt: skip
+            return httpx.Response(status, headers={"content-type": ctype}, content=data)
+
+        return httpx.MockTransport(handler)
+
+
+# ---------------------------------------------------------------- local server
+
+
+def photos_along_tracks(data_dir: str, username: str, seed: int = 1) -> FakeImmich:
+    """2–8 photos on most tracks of the user, some without GPS."""
+    import os
+
+    from app.config import load_settings
+    from app.db import Database
+    from app.ingest.geometry import decode_polyline
+
+    settings = load_settings({**os.environ, "PATHIFIER_DATA_DIR": data_dir})
+    db = Database(settings.db_path)
+    rnd = random.Random(seed)
+    fake = FakeImmich()
+    with db.connect() as conn:
+        rows = conn.execute(
+            "SELECT i.start_time, COALESCE(i.end_time, i.start_time + i.duration_s), "
+            "i.geom_overview FROM items i JOIN users u ON u.id = i.owner_id "
+            "WHERE u.username = ? AND i.kind = 'track' AND i.start_time IS NOT NULL "
+            "AND i.geom_overview IS NOT NULL",
+            (username,),
+        ).fetchall()
+    for start, end, geom in rows:
+        if rnd.random() < 0.3:
+            continue
+        points = decode_polyline(geom)
+        for _ in range(rnd.randint(2, 8)):
+            f = rnd.random()
+            lat, lon = points[min(len(points) - 1, int(f * len(points)))]
+            located = rnd.random() > 0.15
+            fake.add(
+                start + f * max(0.0, (end or start) - start),
+                lat if located else None, lon if located else None,
+                type="VIDEO" if rnd.random() < 0.05 else "IMAGE",
+                name=f"IMG_{rnd.randint(1000, 9999)}.jpg",
+            )  # fmt: skip
+    return fake
+
+
+def main() -> None:
+    import uvicorn
+    from starlette.applications import Starlette
+    from starlette.requests import Request
+    from starlette.responses import Response
+    from starlette.routing import Route
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data", default="./data")
+    parser.add_argument("--user", default="admin")
+    parser.add_argument("--port", type=int, default=2283)
+    args = parser.parse_args()
+    fake = photos_along_tracks(args.data, args.user)
+    print(f"{len(fake.assets)} fake photos; key: {KEY}")
+
+    async def endpoint(request: Request) -> Response:
+        status, ctype, data = fake.handle(
+            request.method, request.url.path, dict(request.query_params),
+            dict(request.headers), await request.body(),
+        )  # fmt: skip
+        return Response(data, status_code=status, media_type=ctype)
+
+    app = Starlette(routes=[Route("/{path:path}", endpoint, methods=["GET", "POST"])])
+    uvicorn.run(app, host="127.0.0.1", port=args.port)
+
+
+if __name__ == "__main__":
+    main()

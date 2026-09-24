@@ -1,0 +1,208 @@
+// Shared by the overview map and the dashboard: the overview data (IndexedDB copy + delta
+// requests), the filter predicate and formatting helpers. One source of truth for "which
+// items does this filter select", so map and statistics always agree.
+
+const CACHE_VERSION = 3;
+
+export const MONTHS = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
+
+
+export function decodePolyline(str, precision = 5) {
+  const factor = 10 ** precision;
+  const coords = [];
+  let lat = 0, lon = 0, i = 0;
+  while (i < str.length) {
+    for (const which of [0, 1]) {
+      let result = 0, shift = 0, b;
+      do {
+        b = str.charCodeAt(i++) - 63;
+        result |= (b & 0x1f) << shift;
+        shift += 5;
+      } while (b >= 0x20);
+      const delta = result & 1 ? ~(result >> 1) : result >> 1;
+      if (which === 0) lat += delta;
+      else lon += delta;
+    }
+    coords.push([lon / factor, lat / factor]);
+  }
+  return coords;
+}
+
+export function openDb() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open("pathifier", 1);
+    req.onupgradeneeded = () => req.result.createObjectStore("overview");
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function cacheGet(key) {
+  try {
+    const db = await openDb();
+    return await new Promise((resolve, reject) => {
+      const req = db.transaction("overview").objectStore("overview").get(key);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  } catch (e) {
+    return undefined; // private mode, blocked storage: just load from the server
+  }
+}
+
+export async function cachePut(key, value) {
+  try {
+    const db = await openDb();
+    db.transaction("overview", "readwrite").objectStore("overview").put(value, key);
+  } catch (e) {
+    /* cache is a convenience only */
+  }
+}
+
+export function monthIndex(ts) {
+  const d = new Date(ts * 1000);
+  return d.getUTCFullYear() * 12 + d.getUTCMonth();
+}
+
+export function monthLabel(idx) {
+  return `${MONTHS[idx % 12]} ${Math.floor(idx / 12)}`;
+}
+
+export function formatDuration(s) {
+  if (s == null) return "–";
+  const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60);
+  return h ? `${h} h ${String(m).padStart(2, "0")} min` : `${m} min`;
+}
+
+// one formatter instance: toLocaleDateString() builds a new one per call (~0.15 ms each)
+const DATE_FORMAT = new Intl.DateTimeFormat("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" });
+
+export function formatDate(ts) {
+  if (ts == null) return "ohne Datum";
+  return DATE_FORMAT.format(new Date(ts * 1000));
+}
+
+export function niceMax(v) {
+  if (v <= 0) return 1;
+  const p = 10 ** Math.floor(Math.log10(v));
+  return Math.ceil(v / p) * p;
+}
+
+const OTHER_TYPE = { key: "other", name: "Sonstiges", color: "#6B7280", icon: "route", ord: 99 };
+
+export function typeInfo(types, key) {
+  return types.find((t) => t.key === key) || OTHER_TYPE;
+}
+
+// Items of /api/overview for one user. ``load()`` merges the IndexedDB copy (first call only)
+// and the server delta; the cache is rewritten whenever the server sent something new.
+export class OverviewStore {
+  constructor(dataUrl, cacheKey) {
+    this.dataUrl = dataUrl;
+    this.cacheKey = cacheKey;
+    this.items = new Map(); // id -> {id, kind, type, start, dist, dur, moving, asc, name, ...}
+    this.types = [];
+    this.symbols = {};
+    this.rev = 0;
+    this.scope = "";
+  }
+
+  // -> {cached, data}: the IndexedDB copy (first call only) and the server delta/full set
+  async fetch() {
+    let cached;
+    if (this.items.size === 0 && this.cacheKey) {
+      cached = await cacheGet(this.cacheKey);
+      if (!cached || cached.v !== CACHE_VERSION) cached = undefined;
+    }
+    const since = cached ? cached.rev : this.rev;
+    const scope = cached ? cached.scope : this.scope;
+    try {
+      const res = await fetch(`${this.dataUrl}?since=${since || 0}&scope=${scope || ""}`, { credentials: "same-origin" });
+      if (res.status === 401) {
+        window.location.href = "/login";
+        return { cached };
+      }
+      return { cached, data: res.ok ? await res.json() : null };
+    } catch (e) {
+      console.error("Loading overview failed", e);
+      return { cached };
+    }
+  }
+
+  // -> {cached: bool, data: bool}
+  async load(pending = null) {
+    const { cached, data } = await (pending ?? this.fetch());
+    if (cached) {
+      this.types = cached.types;
+      this.symbols = cached.symbols;
+      for (const row of cached.items) this.items.set(row.id, row);
+      this.rev = cached.rev;
+      this.scope = cached.scope;
+    }
+    const before = this.rev;
+    if (data) this.apply(data);
+    if (data && this.cacheKey && (data.items.length || data.deleted.length || !cached || data.rev !== before)) {
+      cachePut(this.cacheKey, {
+        v: CACHE_VERSION, rev: this.rev, scope: this.scope, types: this.types, symbols: this.symbols,
+        items: [...this.items.values()],
+      });
+    }
+    return { cached: !!cached, data: !!data };
+  }
+
+  apply(data) {
+    if (data.full) this.items.clear();
+    const f = data.fields;
+    for (const row of data.items) {
+      const item = {};
+      for (let i = 0; i < f.length; i++) item[f[i]] = row[i];
+      this.items.set(item.id, item);
+    }
+    for (const id of data.deleted || []) this.items.delete(id);
+    this.types = data.types;
+    this.symbols = data.symbols || {};
+    this.rev = data.rev;
+    this.scope = data.scope;
+  }
+
+  // what both views count: not hidden, not the GPX copy of a Garmin activity
+  *visible() {
+    for (const it of this.items.values()) if (!it.hidden && !it.dup) yield it;
+  }
+}
+
+// The filter as the map serializes it (also stored in smart folders):
+// {text, types: [keys] | null, from, to (epoch s, month bounds) | null,
+//  distMin, distMax (km), durMin, durMax (h) | null, pois: bool}
+export function matchesFilter(it, f, typeKey) {
+  const name = (it.name || "").toLowerCase();
+  if (f.text && !name.includes(f.text.toLowerCase())) return false;
+  if (it.kind === "poi") return f.pois !== false;
+  if (!it.geom) return false;
+  if (f.types && !f.types.includes(typeKey)) return false;
+  if (f.from != null && (it.start == null || it.start < f.from || it.start >= f.to)) return false;
+  const km = (it.dist ?? 0) / 1000, h = (it.dur ?? -3600) / 3600;
+  if (f.distMin != null && km < f.distMin) return false;
+  if (f.distMax != null && km > f.distMax) return false;
+  if ((f.durMin != null || f.durMax != null) && h < 0) return false;
+  if (f.durMin != null && h < f.durMin) return false;
+  if (f.durMax != null && h > f.durMax) return false;
+  return true;
+}
+
+// the map's last filter, so the dashboard can start where the map left off (per browser)
+export function saveLastFilter(cacheKey, filter) {
+  try {
+    localStorage.setItem(`pf-filter-${cacheKey}`, JSON.stringify(filter));
+  } catch (e) {
+    /* convenience only */
+  }
+}
+
+export function loadLastFilter(cacheKey) {
+  try {
+    return JSON.parse(localStorage.getItem(`pf-filter-${cacheKey}`) || "null");
+  } catch (e) {
+    return null;
+  }
+}

@@ -1,0 +1,250 @@
+"""Detail dialog of one item: title, gallery, map + charts, stats, type, description, notes."""
+
+import time
+from collections.abc import Awaitable, Callable
+
+from nicegui import run, ui
+
+from app.api.items import item_file_path, load_item, thumbnail_path
+from app.auth.users import User
+from app.db import get_db
+from app.ingest.types import ACTIVITY_TYPES
+from app.integrations.immich_sync import get_immich_service, photos_for_item
+from app.library import ops, organise
+from app.library.access import can_write
+from app.library.organise import Forbidden
+from app.library.service import get_library_service
+from app.ui import format as fmt
+from app.ui.components.map import DetailView, user_map_config
+from app.ui.photos import photo_strip
+
+
+def _stat(label: str, value: str) -> None:
+    with ui.element("div").classes("pf-stat"):
+        ui.label(value).classes("pf-stat-value")
+        ui.label(label).classes("pf-stat-label")
+
+
+def _stats(item) -> None:
+    with ui.row().classes("gap-x-8 gap-y-4"):
+        _stat("Distanz", fmt.km(item["distance_m"]))
+        _stat("Dauer", fmt.duration(item["duration_s"]))
+        _stat("in Bewegung", fmt.duration(item["moving_s"]))
+        _stat("Aufstieg", fmt.meters(item["ascent_m"]))
+        _stat("Abstieg", fmt.meters(item["descent_m"]))
+        _stat("Höhe min/max", f"{fmt.meters(item['ele_min'])} / {fmt.meters(item['ele_max'])}")
+        _stat("Ø Tempo", fmt.speed(item["speed_avg"]))
+        if item["hr_avg"] is not None:
+            _stat("Ø / max Puls", f"{round(item['hr_avg'])} / {fmt.number(item['hr_max'], 'bpm')}")
+        if item["cadence_avg"] is not None:
+            _stat("Ø Kadenz", fmt.number(item["cadence_avg"], "rpm"))
+        if item["power_avg"] is not None:
+            _stat("Ø Leistung", fmt.number(item["power_avg"], "W"))
+        if item["calories"] is not None:
+            _stat("Kalorien", fmt.number(item["calories"], "kcal"))
+
+
+def _notes(user: User, item_id: int, writable: bool) -> None:
+    db = get_db()
+    state = {"text": organise.get_note(db, item_id), "editing": False}
+    box = ui.column().classes("w-full gap-2")
+
+    def render() -> None:
+        box.clear()
+        with box:
+            with ui.row().classes("w-full items-center"):
+                ui.label("Notizen").classes("text-sm font-medium")
+                ui.space()
+                if writable and not state["editing"]:
+                    ui.button("Bearbeiten", icon="edit", on_click=edit).props(
+                        "flat dense no-caps size=sm"
+                    ).mark("notes-edit")
+            if state["editing"]:
+                area = ui.textarea(
+                    value=state["text"], placeholder="Markdown, z. B. **fett**, - Liste"
+                )
+                area.props("outlined autogrow autofocus").classes("w-full").mark("notes-input")
+
+                async def save() -> None:
+                    try:
+                        await run.io_bound(organise.update_note, db, user, item_id, area.value)
+                    except Forbidden as e:
+                        ui.notify(str(e), type="negative")
+                        return
+                    state["text"], state["editing"] = area.value, False
+                    render()
+                    ui.notify("Notiz gespeichert.", type="positive")
+
+                with ui.row().classes("w-full justify-end gap-2"):
+                    ui.button("Abbrechen", on_click=cancel).props("flat")
+                    ui.button("Notiz speichern", on_click=save).mark("notes-save")
+            elif state["text"].strip():
+                # sanitized by NiceGUI: notes in shared folders come from other people
+                ui.markdown(state["text"]).classes("w-full pf-notes")
+            else:
+                ui.label("Noch keine Notizen.").classes("text-sm pf-muted")
+
+    def edit() -> None:
+        state["editing"] = True
+        render()
+
+    def cancel() -> None:
+        state["editing"] = False
+        render()
+
+    render()
+
+
+async def open_detail(
+    user: User, item_id: int, on_saved: Callable[[], Awaitable[None] | None]
+) -> None:
+    found = load_item(user, item_id)
+    if found is None:
+        ui.notify("Element nicht gefunden.", type="warning")
+        return
+    item, perm = found
+    writable = can_write(perm)
+    editable_file = writable and item["source"] == "library" and item["format"] == "gpx"
+    is_track = item["kind"] == "track"
+    color = item["type_color"] or "#2F6B4F"
+    db = get_db()
+    immich = get_immich_service()
+    photos, immich_url = [], None
+    if is_track and immich.is_connected(user.id):
+        # the viewer's own photos of that time, also on tours shared with them
+        with db.connect() as conn:
+            photos = photos_for_item(conn, user.id, item)
+        immich_url = immich.status(user.id).url
+
+    with (
+        ui.dialog().props(':maximized="window.innerWidth < 800"') as dialog,
+        ui.card().classes("w-full max-w-5xl p-0 gap-0"),
+    ):
+        with ui.row().classes("w-full items-center no-wrap gap-2 px-4 pt-3 pb-2"):
+            icon = item["type_icon"] if is_track else "place"
+            ui.icon(icon or "route", size="sm").style(f"color: {color}")
+            title = ui.input(value=item["name"] or "").props("borderless dense")
+            title.props(remove="outlined")  # the global input default; the title stays borderless
+            title.props("placeholder='Ohne Titel' input-class='text-xl font-semibold'")
+            title.classes("flex-1 text-xl font-semibold").mark("detail-title")
+            if not editable_file:
+                title.props("readonly").tooltip(
+                    "Der Titel kommt aus Garmin Connect"
+                    if item["source"] == "garmin"
+                    else "Titel lassen sich nur in GPX-Dateien mit Schreibrecht ändern"
+                )
+            ui.button(icon="close", on_click=dialog.close).props("flat round").classes(
+                "text-grey-8"
+            )
+
+        with ui.column().classes("w-full gap-5 px-4 pb-5"):
+            with ui.row().classes("items-center gap-2 text-sm pf-muted -mt-1"):
+                if is_track:
+                    ui.label(item["type_name"] or "")
+                    ui.label("·")
+                ui.label(fmt.date_time(item["start_time"]))
+                ui.label("·")
+                if item["source"] == "garmin":
+                    ui.label(f"Garmin Connect · Aktivität {item['rel_path'].removesuffix('.fit')}")
+                else:
+                    owner = "" if item["owner_id"] == user.id else f"{item['owner_name']}: "
+                    ui.label(f"{owner}{item['rel_path']}").classes("truncate")
+                if perm == "r":
+                    ui.badge("nur lesen").props("color=grey-6")
+
+            with ui.row().classes("w-full no-wrap gap-3 items-start"):
+                gallery = ui.row().classes("gap-3 shrink-0")
+                view_photo = photo_strip(photos, immich_url)
+            thumb_exists = is_track and thumbnail_path(item).is_file()
+
+            def show_gallery() -> None:
+                # the map screenshot comes first; the Immich photos follow in their strip
+                gallery.clear()
+                with gallery:
+                    if is_track and thumbnail_path(item).is_file():
+                        ui.image(f"/api/items/{item_id}/thumbnail?t={int(time.time())}").classes(
+                            "pf-thumb"
+                        )
+
+            show_gallery()
+            located = [
+                {"id": p.id, "lon": p.lon, "lat": p.lat} for p in photos if p.lat is not None
+            ]
+            index = {p.id: i for i, p in enumerate(photos)}
+
+            def on_photo(e) -> None:
+                if e.args.get("id") in index:
+                    view_photo(index[e.args["id"]])
+
+            DetailView(
+                item_id=item_id,
+                map_config=user_map_config(user.id),
+                color=color,
+                needs_thumbnail=is_track and not thumb_exists,
+                photos=located,
+            ).classes("w-full").on("thumbnail", show_gallery).on("photo", on_photo)
+
+            if is_track:
+                _stats(item)
+                ui.button(
+                    "Als Garmin-Strecke (FIT)",
+                    icon="route",
+                    on_click=lambda: ui.download.from_url(f"/api/export/course/{item_id}"),
+                ).props("flat dense no-caps").classes("self-start -mt-2").tooltip(
+                    "FIT-Course für Garmin-Geräte (Ordner NewFiles) "
+                    "oder den Import in Garmin Connect"
+                ).mark("detail-course")
+                if writable:
+                    options = {"": "aus der Datei", **{t.key: t.name for t in ACTIVITY_TYPES}}
+                    current = item["type_key"] if item["type_override"] else ""
+
+                    async def change_type(e) -> None:
+                        try:
+                            await run.io_bound(
+                                organise.update_type, db, user, item_id, e.value or None
+                            )
+                        except Forbidden as err:
+                            ui.notify(str(err), type="negative")
+                            return
+                        ui.notify("Typ geändert.", type="positive")
+
+                    ui.select(
+                        options, value=current, label="Aktivitätstyp", on_change=change_type
+                    ).classes("w-64").mark("detail-type")
+            elif item["ele_min"] is not None:
+                _stat("Höhe", fmt.meters(item["ele_min"]))
+
+            description = ui.textarea("Beschreibung", value=item["description"] or "")
+            description.props("outlined autogrow").classes("w-full")
+            if not editable_file:
+                description.props("readonly")
+
+            async def save() -> None:
+                try:
+                    await run.io_bound(
+                        ops.write_gpx_metadata,
+                        item_file_path(item),
+                        item["idx_in_file"],
+                        title.value,
+                        description.value,
+                    )
+                except (ops.OpsError, OSError) as e:
+                    ui.notify(f"Speichern fehlgeschlagen: {e}", type="negative")
+                    return
+                await get_library_service().scan(item["owner_id"])
+                ui.notify("Gespeichert – auch in der GPX-Datei.", type="positive")
+                dialog.close()
+                result = on_saved()
+                if result is not None:
+                    await result
+
+            if editable_file:
+                with ui.row().classes("w-full justify-end gap-2 -mt-2"):
+                    ui.button("Titel & Beschreibung speichern", icon="save", on_click=save).props(
+                        "flat"
+                    ).mark("detail-save")
+
+            ui.separator()
+            _notes(user, item_id, writable)
+    dialog.on("hide", dialog.delete)
+    dialog.open()

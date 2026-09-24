@@ -1,0 +1,71 @@
+from pathlib import Path
+
+from nicegui import ui
+
+from app import maps, prefs
+from app.config import get_settings
+from app.db import get_db
+
+JS_DIR = Path(__file__).resolve().parents[2] / "static" / "js"
+
+
+class OverviewMap(ui.element, component=JS_DIR / "pathifier_map.js"):
+    """MapLibre overview incl. filters and result list (all client-side).
+
+    Events: ``select`` ({id}), ``open`` ({id}), ``loaded`` ({total}),
+    ``save-filter`` ({filter}) when the user wants to keep the current filter as smart folder.
+    """
+
+    def __init__(
+        self, *, map_config: dict, cache_key: str, photos_url: str = "", geocoder: str = "photon"
+    ) -> None:
+        super().__init__()
+        self._props["geocoder"] = geocoder  # photon | nominatim | off
+        self._props["mapConfig"] = map_config
+        self._props["cacheKey"] = cache_key
+        self._props["photosUrl"] = photos_url  # empty: no Immich, no photo layer toggle
+
+    def fly_to(self, item_id: int) -> None:
+        self.run_method("select", item_id)
+
+    def refresh(self) -> None:
+        self.run_method("refresh")
+
+    def reload_photos(self) -> None:
+        """The Immich index changed; the browser revalidates the layer (a 304 if unchanged)."""
+        self.run_method("reloadPhotos")
+
+    def apply_filter(self, filter_: dict) -> None:
+        """Apply a saved filter (smart folder); the map does the rest client-side."""
+        self.run_method("setFilterState", filter_)
+
+
+class DetailView(ui.element, component=JS_DIR / "pathifier_detail.js"):
+    """Full-resolution map + linked charts for one item.
+
+    Events: ``thumbnail`` (screenshot stored), ``photo`` ({id}: a photo marker was clicked).
+    """
+
+    def __init__(
+        self, *, item_id: int, map_config: dict, color: str, needs_thumbnail: bool,
+        photos: list[dict] | None = None,
+    ) -> None:  # fmt: skip
+        super().__init__()
+        self._props["photos"] = photos or []
+        self._props["itemId"] = item_id
+        self._props["mapConfig"] = map_config
+        self._props["color"] = color
+        self._props["needsThumbnail"] = needs_thumbnail
+
+
+def user_map_config(user_id: int) -> dict:
+    """The map config (basemap + DEM) for this user's map source."""
+    with get_db().connect() as conn:
+        source = maps.get_source(conn, user_id)
+    return maps.map_config(get_settings(), source)
+
+
+def user_geocoder(user_id: int) -> str:
+    """photon | nominatim | off for this user's place search."""
+    with get_db().connect() as conn:
+        return prefs.geocoder(conn, user_id, get_settings())
