@@ -1,7 +1,10 @@
-"""GPX in the library vs. FIT from Garmin: the same tour is shown once, the FIT is primary.
+"""GPX in the library vs. FIT from Garmin: the same tour is shown and counted once.
 
-A library track is a duplicate of a Garmin activity of the same owner if it starts within
-three minutes, lasts about as long and starts at the same place.
+A library track is a twin of a Garmin activity of the same owner if it starts within three
+minutes, lasts about as long and starts at the same place. The library copy wins: it carries
+the user's title, folder, notes and shares, and it is what others see. The Garmin twin stays in
+the Garmin tree (marked "in der Bibliothek") but is left out of the map and the statistics.
+``items.duplicate_of`` sits on the library item and points to its Garmin twin.
 """
 
 import bisect
@@ -83,4 +86,7 @@ def link_duplicates(conn: sqlite3.Connection, owner_id: int, rev: int) -> int:
         "UPDATE items SET duplicate_of = ?, updated_rev = ? WHERE id = ?",
         [(target, rev, item) for item, target in changes.items()],
     )
+    # the Garmin side's "has a library twin" flag changed too (old and new twins)
+    twins = {t for i in changes for t in (current.get(i), wanted.get(i)) if t is not None}
+    conn.executemany("UPDATE items SET updated_rev = ? WHERE id = ?", [(rev, t) for t in twins])
     return len(changes)

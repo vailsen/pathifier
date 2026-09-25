@@ -95,6 +95,23 @@ def _notes(user: User, item_id: int, writable: bool) -> None:
     render()
 
 
+def _twin(user: User, item) -> tuple[int, str] | None:
+    """The other half of a Garmin activity and its library copy (both the user's own)."""
+    if item["owner_id"] != user.id:
+        return None  # Garmin data is private: others never learn about the twin
+    if item["source"] == "library":
+        if item["duplicate_of"] is None:
+            return None
+        return item["duplicate_of"], "Auch in Garmin Connect"
+    with get_db().connect() as conn:
+        row = conn.execute(
+            "SELECT i.id, f.rel_path FROM items i JOIN files f ON f.id = i.file_id "
+            "WHERE i.duplicate_of = ? AND i.owner_id = ? ORDER BY i.id LIMIT 1",
+            (item["id"], user.id),
+        ).fetchone()
+    return (row[0], f"In der Bibliothek: {row[1]}") if row else None
+
+
 async def open_detail(
     user: User, item_id: int, on_saved: Callable[[], Awaitable[None] | None]
 ) -> None:
@@ -151,6 +168,20 @@ async def open_detail(
                     ui.label(f"{owner}{item['rel_path']}").classes("truncate")
                 if perm == "r":
                     ui.badge("nur lesen").props("color=grey-6")
+            twin = _twin(user, item)
+            if twin:
+
+                async def open_twin(twin_id: int = twin[0]) -> None:
+                    dialog.close()  # deleted when hidden: the new dialog must live outside it
+                    with dialog.parent_slot or ui.context.client.layout.default_slot:
+                        await open_detail(user, twin_id, on_saved)
+
+                icon = "watch" if item["source"] == "library" else "library_books"
+                ui.button(twin[1], icon=icon, on_click=open_twin).props(
+                    "flat dense no-caps size=sm"
+                ).classes("self-start -mt-4 text-grey-8").tooltip(
+                    "Dieselbe Tour – gezeigt und gezählt wird die Kopie in der Bibliothek"
+                ).mark("detail-twin")
 
             with ui.row().classes("w-full no-wrap gap-3 items-start"):
                 gallery = ui.row().classes("gap-3 shrink-0")

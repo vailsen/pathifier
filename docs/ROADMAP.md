@@ -18,7 +18,9 @@ Jede Phase endet mit einem lauffähigen, deploybaren Stand.
 - [x] Filter: Datums-Slider mit Histogramm, Titel, Länge, Dauer, Typ, live auf der Karte
 - [x] Detaildialog: Titel, Screenshot-Galerie, Detailkarte, verknüpfte Diagramme, Stats
 - [x] **Performance-Abnahme mit dem vollen Mengengerüst** (Ergebnisse in ARCHITECTURE.md §6a; Kaltstart knapp über Ziel)
-- [ ] Drag & Drop im Baum (Verschieben geht per Dialog/Mehrfachauswahl)
+- [x] Drag & Drop im Baum: Ablegen = verschieben, Strg/⌥ + Ablegen = kopieren, in/aus fremden Bibliotheken immer kopieren (Touch: Dialog „Kopieren“/„Verschieben“)
+- [x] Kopieren von Dateien/Ordnern, auch aus Freigaben (Leserecht genügt); Notizen, Typ und Stile kommen mit, Freigaben nicht
+- [x] Sortierung im Baum pro User: Dateien nach Name/Datum/Länge/Anstieg, Ordner nach Name/Erstelldatum
 
 ## Phase 2 – Organisation
 - [x] Stil-Kaskade: Icons, Farben, Muster mit Vererbung + Overrides
@@ -34,7 +36,7 @@ Jede Phase endet mit einem lauffähigen, deploybaren Stand.
 - [x] Erstsync + inkrementeller Sync als Hintergrundjob
 - [x] FIT-Parsing (Streams: Puls, Leistung, Kadenz …), FIT auch in der Library
 - [x] Virtueller Baum: Zeit / Typ / Serien
-- [x] Dedup GPX↔FIT, „In Library übernehmen“ (als GPX)
+- [x] Dedup GPX↔FIT (die Library-Kopie gewinnt, der Garmin-Zwilling bleibt im Garmin-Baum markiert), „In Library übernehmen“ (als GPX)
 - [x] Serien-Erkennung (auch Hin-/Rückweg), Serien gesammelt ausblendbar
 - [x] „An Garmin-Strecken senden“: vorerst als **FIT-Course-Export** (Download für Gerät/Garmin Connect). Der direkte Upload über die inoffizielle API bleibt ungeprüft.
 

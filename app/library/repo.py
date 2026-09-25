@@ -144,7 +144,21 @@ def set_folders(conn: sqlite3.Connection, owner_id: int, folders: set[str]) -> b
         "INSERT INTO folders (owner_id, rel_path) VALUES (?, ?)",
         [(owner_id, f) for f in folders - current],
     )
+    fill_folder_dates(conn, owner_id)
     return True
+
+
+def fill_folder_dates(conn: sqlite3.Connection, owner_id: int) -> None:
+    """Creation date of newly seen folders: the oldest file inside, else now."""
+    conn.execute(
+        "UPDATE folders SET created_at = COALESCE("
+        " (SELECT MIN(f.mtime_ns) / 1e9 FROM files f WHERE f.owner_id = folders.owner_id "
+        "  AND f.source = 'library' "
+        "  AND substr(f.rel_path, 1, length(folders.rel_path) + 1) = folders.rel_path || '/'),"
+        " (julianday('now') - 2440587.5) * 86400.0) "
+        "WHERE owner_id = ? AND created_at IS NULL",
+        (owner_id,),
+    )
 
 
 def get_item(conn: sqlite3.Connection, item_id: int) -> sqlite3.Row | None:

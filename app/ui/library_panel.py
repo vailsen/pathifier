@@ -4,38 +4,67 @@ file operations, styles, visibility, sharing and export."""
 import asyncio
 import tempfile
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path, PurePosixPath
 from urllib.parse import quote
 
 from nicegui import background_tasks, events, run, ui
 
+from app import prefs
 from app.auth.groups import list_groups
 from app.auth.users import User, list_users
 from app.db import get_db
 from app.ingest.symbols import SYMBOLS
 from app.library import ops, organise
-from app.library.access import Perm, can_write, permission, shares_for
+from app.library.access import Perm, can_write, permission, shares_for, under
 from app.library.organise import Forbidden, Target
 from app.library.paths import PathError, parent_of
 from app.library.service import ScanStatus, get_library_service
 from app.library.styles import PALETTE, Style, get_style
-from app.library.tree import SHARED_PREFIX, NodeTarget, TreeData, build_tree
+from app.library.tree import (
+    FILE_SORTS,
+    FOLDER_SORTS,
+    SHARED_PREFIX,
+    NodeTarget,
+    TreeData,
+    build_tree,
+)
 from app.ui.components.map import OverviewMap
 
 ACCEPT = ".gpx,.kml,.kmz,.geojson,.json,.zip"
 _ERRORS = (ops.OpsError, PathError, OSError, Forbidden, ValueError)
 _PATTERN_LABELS = {"solid": "durchgezogen", "dash": "gestrichelt", "dot": "gepunktet"}
 
-# icon + label, greyed with an eye-off marker when hidden
+DRAG_TYPE = "text/x-pathifier"
+# icon + label, greyed with an eye-off marker when hidden. Files and folders can be dragged
+# onto folders: drop moves, Ctrl/Alt + drop copies (into another user's library: always a copy)
 _NODE_HEADER = """
-<div class="row items-center no-wrap pf-node" :class="{ 'pf-node-hidden': props.node.hidden }">
+<div class="row items-center no-wrap pf-node" :class="{ 'pf-node-hidden': props.node.hidden }"
+     :draggable="!!props.node.drag"
+     @dragstart="(e) => { e.dataTransfer.setData('DRAG_TYPE', props.node.id);
+                          e.dataTransfer.effectAllowed = 'copyMove'; }"
+     @dragover="(e) => { if (!props.node.drop) return; e.preventDefault();
+                         e.dataTransfer.dropEffect = (e.ctrlKey || e.altKey) ? 'copy' : 'move';
+                         e.currentTarget.classList.add('pf-drop-over'); }"
+     @dragleave="(e) => e.currentTarget.classList.remove('pf-drop-over')"
+     @drop="(e) => { if (!props.node.drop) return; e.preventDefault();
+                     e.currentTarget.classList.remove('pf-drop-over');
+                     $parent.$emit('node_drop', { source: e.dataTransfer.getData('DRAG_TYPE'),
+                                                  target: props.node.id,
+                                                  copy: e.ctrlKey || e.altKey }); }">
   <q-icon :name="props.node.icon" :style="{ color: props.node.iconColor }" size="18px"
           class="q-mr-xs" />
   <span class="ellipsis">{{ props.node.label }}</span>
   <q-icon v-if="props.node.shared" name="group" size="14px" class="q-ml-xs pf-muted" />
   <q-icon v-if="props.node.hidden" name="visibility_off" size="14px" class="q-ml-xs pf-muted" />
 </div>
-"""
+""".replace("DRAG_TYPE", DRAG_TYPE)
+_ROOT_DRAGOVER = "(e) => { e.preventDefault(); e.currentTarget.classList.add('pf-drop-over'); }"
+_ROOT_DRAGLEAVE = "(e) => e.currentTarget.classList.remove('pf-drop-over')"
+_ROOT_DROP = (
+    "(e) => { e.preventDefault(); e.currentTarget.classList.remove('pf-drop-over'); "
+    "emit({ source: e.dataTransfer.getData('DRAG_TYPE'), copy: e.ctrlKey || e.altKey }); }"
+).replace("DRAG_TYPE", DRAG_TYPE)
 
 
 def _dismiss(dialog: ui.dialog) -> None:
@@ -82,11 +111,12 @@ class LibraryPanel:
         # dialogs live here: the action bar that opens them is rebuilt on every change
         self.dialog_host = ui.element("div")
         with ui.column().classes("w-full gap-2 no-wrap"):
-            with _section("folder", "Bibliothek"):
+            with _section("folder", "Bibliothek") as root_row:
                 _icon_button(
                     "create_new_folder", "Neuer Ordner", self.new_folder_dialog, "new-folder"
                 )
                 _icon_button("upload", "Dateien oder ZIP hochladen", self.upload_dialog, "upload")
+                self._sort_button()
                 self.multi = _icon_button("checklist", "Mehrfachauswahl", self.toggle_multi)
                 _icon_button("sync", "Neu einlesen", self.rescan)
 
@@ -118,6 +148,13 @@ class LibraryPanel:
                 _section("filter_alt", "Smart Folders")
                 self.smart_box = ui.column().classes("w-full gap-0")
 
+        # dropping onto the "Bibliothek" heading: into the top level of the own library
+        root_row.classes("pf-drop-root")
+        root_row.on("dragover", js_handler=_ROOT_DRAGOVER)
+        root_row.on("dragleave", js_handler=_ROOT_DRAGLEAVE)
+        root_row.on("drop", self.on_root_drop, js_handler=_ROOT_DROP)
+        for tree in (self.tree, self.shared_tree):
+            tree.on("node_drop", self.on_drop)
         self.service.changed.subscribe(self._on_changed)
         self.service.progress.subscribe(self._on_progress)
         self.map.on("save-filter", lambda e: self.save_smart_dialog(e.args.get("filter") or {}))
@@ -134,11 +171,33 @@ class LibraryPanel:
         tree._props["tick-strategy"] = "none"  # checkboxes only in multi-select mode
         return tree
 
+    def _sort_button(self) -> None:
+        with self.db.connect() as conn:
+            self.sort = prefs.tree_sort(conn, self.user.id)
+        with _icon_button("sort", "Sortieren", lambda: None, "tree-sort"):
+            with ui.menu().props("anchor='bottom right' self='top right'"):
+                with ui.column().classes("gap-1 p-3"):
+                    ui.label("Dateien").classes("pf-section-title")
+                    ui.radio(FILE_SORTS, value=self.sort.files,
+                             on_change=lambda e: self.set_sort(files=e.value)).props(
+                        "dense").classes("text-sm").mark("sort-files")  # fmt: skip
+                    ui.label("Ordner").classes("pf-section-title mt-2")
+                    ui.radio(FOLDER_SORTS, value=self.sort.folders,
+                             on_change=lambda e: self.set_sort(folders=e.value)).props(
+                        "dense").classes("text-sm").mark("sort-folders")  # fmt: skip
+
+    def set_sort(self, **changes: str) -> None:
+        """Change and remember (per user) how the trees are sorted."""
+        self.sort = replace(self.sort, **changes)
+        with self.db.transaction() as conn:
+            prefs.set_tree_sort(conn, self.user.id, self.sort)
+        self.reload()
+
     # ------------------------------------------------------------ data
 
     def reload(self) -> None:
         with self.db.connect() as conn:
-            self.data = build_tree(conn, self.user.id)
+            self.data = build_tree(conn, self.user.id, self.sort)
             for row in conn.execute("SELECT id, username FROM users"):
                 self.owner_names[row["id"]] = row["username"]
         self.nodes_by_id = {}
@@ -291,6 +350,10 @@ class LibraryPanel:
             if single and single.kind != "item" and writable and single.rel_path:
                 _icon_button("edit", "Umbenennen", lambda: self.rename_dialog(single),
                              "action-rename")  # fmt: skip
+            copyable = [t for t in paths if t.rel_path]
+            if copyable and len(copyable) == len(paths) and same_owner:
+                _icon_button("content_copy", "Kopieren", lambda: self.copy_dialog(paths),
+                             "action-copy")  # fmt: skip
             # the root of a share is not movable/deletable for the recipient
             movable = [t for t in paths if t.rel_path and (t.perm == "owner" or not t.share_root)]
             if movable and len(movable) == len(paths) and writable and same_owner:
@@ -473,6 +536,148 @@ class LibraryPanel:
 
         self._name_dialog("Umbenennen", PurePosixPath(target.rel_path).name, "Umbenennen", ok)
 
+    # ------------------------------------------------------------ drag and drop
+
+    def _dragged(self, source_id: str) -> list[NodeTarget]:
+        """The dragged node, or all ticked nodes if it is one of them (multi-select)."""
+        source = self.data.targets.get(source_id)
+        if source is None or source.kind == "item" or not source.rel_path:
+            return []
+        if source_id in self.ticked:
+            group = [self.data.targets[t] for t in self.ticked if t in self.data.targets]
+            if all(t.owner_id == source.owner_id and t.rel_path for t in group):
+                return group
+        return [source]
+
+    async def on_drop(self, e: events.GenericEventArguments) -> None:
+        args = e.args if isinstance(e.args, dict) else {}
+        dest = self.data.targets.get(str(args.get("target", "")))
+        if dest is None or dest.kind != "folder":
+            return
+        await self._drop(str(args.get("source", "")), dest.owner_id, dest.rel_path,
+                         bool(args.get("copy")))  # fmt: skip
+
+    async def on_root_drop(self, e: events.GenericEventArguments) -> None:
+        args = e.args if isinstance(e.args, dict) else {}
+        await self._drop(str(args.get("source", "")), self.user.id, "", bool(args.get("copy")))
+
+    async def _drop(self, source_id: str, dst_owner: int, dst_folder: str, copy: bool) -> None:
+        sources = self._dragged(source_id)
+        if not sources:
+            return
+        src = sources[0]
+        if any(t.kind == "folder" and t.owner_id == dst_owner and under(t.rel_path, dst_folder)
+               for t in sources):  # fmt: skip
+            ui.notify("Ein Ordner kann nicht in sich selbst abgelegt werden.", type="warning")
+            return
+        if src.owner_id != dst_owner or copy:
+            # into someone else's library (or out of it): always a copy, never a move
+            await self.copy_to(sources, dst_owner, dst_folder)
+            return
+        if all(parent_of(t.rel_path) == dst_folder for t in sources):
+            return  # dropped where it already is
+        movable = all(can_write(t.perm) and (t.perm == "owner" or not t.share_root)
+                      for t in sources)  # fmt: skip
+        if not movable:
+            ui.notify(
+                "Keine Schreibrechte zum Verschieben – mit Strg/⌥ wird kopiert.", type="warning"
+            )
+            return
+        await self.move_to(sources, dst_folder)
+
+    def _writable_folders(self) -> dict[str, str]:
+        """Copy targets: the own library and folders others share with write access.
+        Keys are "<owner>:<folder>"."""
+        options = {f"{self.user.id}:": "Meine Bibliothek"}
+        foreign: dict[str, str] = {}
+        with self.db.connect() as conn:
+            for (f,) in conn.execute(
+                "SELECT rel_path FROM folders WHERE owner_id = ? ORDER BY rel_path",
+                (self.user.id,),
+            ):
+                options[f"{self.user.id}:{f}"] = f"Meine Bibliothek / {f}"
+            for s in shares_for(conn, self.user.id):
+                if s.kind != "folder" or not can_write(s.perm):
+                    continue
+                owner = self.owner_names.get(s.owner_id, "?")
+                if s.path == "":
+                    foreign[f"{s.owner_id}:"] = f"Bibliothek · {owner}"
+                for (f,) in conn.execute(
+                    "SELECT rel_path FROM folders WHERE owner_id = ?", (s.owner_id,)
+                ):
+                    if under(s.path, f):
+                        foreign[f"{s.owner_id}:{f}"] = f"{f} · {owner}"
+        options.update(dict(sorted(foreign.items(), key=lambda kv: kv[1].casefold())))
+        return options
+
+    async def copy_to(self, targets: list[NodeTarget], dst_owner: int, dst_folder: str) -> bool:
+        """Copy into a folder the user may write to; notes, types and styles come along."""
+        src_owner = targets[0].owner_id
+        rels = [t.rel_path for t in targets]
+        if src_owner != self.user.id and not all(self._perm(src_owner, r) for r in rels):
+            ui.notify("Kein Zugriff (mehr) auf die Quelle.", type="negative")
+            self.reload()
+            return False
+        if dst_owner != self.user.id and not can_write(self._perm(dst_owner, dst_folder)):
+            ui.notify("Keine Schreibrechte (mehr) für den Zielordner.", type="negative")
+            self.reload()
+            return False
+        try:
+            pairs = await run.io_bound(
+                ops.copy, self._root(src_owner), rels, self._root(dst_owner), dst_folder
+            )
+        except _ERRORS as e:
+            ui.notify(str(e), type="negative")
+            return False
+        await self.service.scan(dst_owner)
+        await run.io_bound(organise.copy_metadata, self.db, self.user, src_owner, dst_owner, pairs)
+        where = PurePosixPath(dst_folder).name or "Bibliothek"
+        n = len(targets)
+        ui.notify(f"{'Kopiert' if n == 1 else f'{n} Elemente kopiert'} nach „{where}“.",
+                  type="positive")  # fmt: skip
+        self.map.refresh()
+        return True
+
+    async def move_to(self, targets: list[NodeTarget], dst_folder: str) -> bool:
+        owner = targets[0].owner_id
+        rels = [t.rel_path for t in targets]
+        moved = await self._run(owner, ops.move, rels, dst_folder, paths=(*rels, dst_folder))
+        if not moved:
+            return False
+        for t, new in zip(targets, moved, strict=True):
+            if t.kind == "folder" and new != t.rel_path:
+                organise.folder_renamed(self.db, owner, t.rel_path, new)
+        await self.service.scan(owner)
+        ui.notify("Verschoben.", type="positive")
+        return True
+
+    def copy_dialog(self, targets: list[NodeTarget]) -> None:
+        options = self._writable_folders()
+        with (
+            self.dialog_host,
+            ui.dialog() as dialog,
+            ui.card().classes("w-full max-w-md p-5 gap-4"),
+        ):
+            n = len(targets)
+            what = f"„{PurePosixPath(targets[0].rel_path).name}“" if n == 1 else f"{n} Elemente"
+            ui.label(f"{what} kopieren nach").classes("text-lg font-medium")
+            target = ui.select(options, value=next(iter(options)), with_input=True)
+            target.classes("w-full").mark("copy-target")
+            ui.label(
+                "Notizen, Typ und Stil werden mitkopiert. Freigaben nicht – die Kopie ist "
+                "zunächst privat."
+            ).classes("text-sm pf-muted")
+
+            async def ok() -> None:
+                owner, _, folder = str(target.value).partition(":")
+                if await self.copy_to(targets, int(owner), folder):
+                    _dismiss(dialog)
+
+            with ui.row().classes("w-full justify-end gap-2"):
+                ui.button("Abbrechen", on_click=lambda: _dismiss(dialog)).props("flat")
+                ui.button("Kopieren", on_click=ok).mark("copy-ok")
+        dialog.open()
+
     def move_dialog(self, targets: list[NodeTarget]) -> None:
         owner = targets[0].owner_id
         rels = [t.rel_path for t in targets]
@@ -499,19 +704,8 @@ class LibraryPanel:
             target.classes("w-full").mark("move-target")
 
             async def ok() -> None:
-                if target.value is None:
-                    return
-                moved = await self._run(
-                    owner, ops.move, rels, target.value, paths=(*rels, target.value)
-                )
-                if not moved:
-                    return
-                for t, new in zip(targets, moved, strict=True):
-                    if t.kind == "folder" and new != t.rel_path:
-                        organise.folder_renamed(self.db, owner, t.rel_path, new)
-                await self.service.scan(owner)
-                ui.notify("Verschoben.", type="positive")
-                _dismiss(dialog)
+                if target.value is not None and await self.move_to(targets, target.value):
+                    _dismiss(dialog)
 
             with ui.row().classes("w-full justify-end gap-2"):
                 ui.button("Abbrechen", on_click=lambda: _dismiss(dialog)).props("flat")

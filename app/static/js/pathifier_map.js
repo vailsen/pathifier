@@ -727,7 +727,7 @@ export default {
       this.heatSamples.clear();
       let totalM = 0;
       for (const it of this.items.values()) {
-        if (it.dup) continue; // GPX copy of a Garmin activity: the FIT is shown instead
+        if (it.dup) continue; // Garmin activity with a library twin: the library copy is shown
         if (it.hidden) {
           hidden++;
           continue; // hidden stays in the tree (greyed), but not on the map or in the list

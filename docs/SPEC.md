@@ -15,7 +15,8 @@
 - Befüllung auf drei Wegen:
   - Export aus **Locus Map 3** und manuelles Einfügen
   - **Syncthing** o. ä. als laufender Sync
-  - **WebUI**: Ordner anlegen, Dateien importieren, **ZIP mit Ordnerstruktur** importieren, umbenennen, verschieben, löschen, bearbeiten
+  - **WebUI**: Ordner anlegen, Dateien importieren, **ZIP mit Ordnerstruktur** importieren, umbenennen, verschieben (auch per Drag & Drop), kopieren (auch aus Freigaben in die eigene Bibliothek), löschen, bearbeiten
+- Baum sortierbar (pro User gespeichert): Dateien nach Name, Datum, Länge oder Anstieg, Ordner nach Name oder Erstelldatum
 - Externe Änderungen erkennt die App automatisch (Watcher + Polling-Rescan).
 - Syncthing-Konfliktdateien werden nicht importiert, sondern angezeigt.
 - **Datei ≠ Item:** Eine Datei kann mehrere Tracks und POIs enthalten. Im Baum ist sie aufklappbar.
@@ -32,7 +33,7 @@
   - **Typ:** Typ → Jahr
   - **Serien:** automatisch erkannte, wiederkehrende Strecken (Pendeln, Hausrunde), gesammelt ausblendbar
 - „In Library übernehmen“ kopiert eine Aktivität als Datei in einen Library-Ordner. Dort gelten dann Ordnerstile und Freigaben.
-- **Deduplizierung:** Liegt dieselbe Tour als GPX in der Library und als FIT bei Garmin (Startzeit ± Toleranz, Dauer, Startpunkt), gilt die FIT als primär. Die GPX wird verknüpft und nicht doppelt gezeigt.
+- **Deduplizierung:** Liegt dieselbe Tour als GPX in der Library und als FIT bei Garmin (Startzeit ± Toleranz, Dauer, Startpunkt), gewinnt die Library-Kopie: Sie trägt Titel, Ordner, Notizen und Freigaben des Users und wird auf der Karte und in der Statistik gezeigt und gezählt. Die Garmin-Aktivität bleibt im Garmin-Baum (markiert „in der Bibliothek“), beide sind im Detaildialog miteinander verlinkt. Grund: Die meisten Library-Touren stammen ohnehin aus Garmin; was der User in die Library legt, hat er bewusst einsortiert.
 
 ### 2.3 Immich
 - Pro User eigener API-Token.

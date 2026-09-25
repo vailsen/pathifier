@@ -66,7 +66,8 @@ def build_payload(
     full = since <= 0 or since > rev or client_scope != scope
     where, params = visible_scope_sql(user_id, shares)
     rows = conn.execute(
-        "SELECT i.id, i.kind, i.file_id, f.rel_path, f.source, i.duplicate_of, i.owner_id, "
+        "SELECT i.id, i.kind, i.file_id, f.rel_path, f.source, i.owner_id, "
+        "EXISTS (SELECT 1 FROM items d WHERE d.duplicate_of = i.id) AS has_twin, "
         "u.username, t.key AS type, "
         "(SELECT MAX(s.hidden) FROM series_members m JOIN series s ON s.id = m.series_id "
         " WHERE m.item_id = i.id) AS series_hidden, "
@@ -111,8 +112,8 @@ def build_payload(
             style.color, style.pattern,
             resolver.hidden(owner, rel, file_id, r["id"]) or bool(r["series_hidden"]),
             None if owner == user_id else r["username"],
-            # the FIT is primary; others only see the owner's GPX (Garmin data is private)
-            bool(r["duplicate_of"]) and owner == user_id,
+            # a Garmin activity with a library twin: the library copy is shown and counted
+            bool(r["has_twin"]),
             r["source"],
         ])  # fmt: skip
     payload = {

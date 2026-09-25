@@ -210,3 +210,8 @@
   .pf-search, .pf-search--beside { top: 8px; left: 8px; right: 52px; width: auto; }
   .pf-map-note { top: 58px; }
 }
+
+/* drag and drop in the library tree */
+.pf-node[draggable="true"] { cursor: grab; }
+.pf-drop-over { background: rgba(47, 107, 79, .14); border-radius: 6px; outline: 1px dashed var(--pf-accent); }
+.pf-drop-root { border-radius: 6px; }

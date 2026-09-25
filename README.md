@@ -78,6 +78,13 @@ Syncthing oder direkt im Dateisystem; Änderungen erkennt der Watcher bzw. der R
 Syncthing-Artefakte (`.stfolder`, `.syncthing.*.tmp`, …) werden ignoriert, `*.sync-conflict-*`
 erscheinen als Konflikt in der Seitenleiste.
 
+Im Baum lassen sich Dateien und Ordner per Drag & Drop verschieben; mit gedrückter Strg-/⌥-Taste
+wird kopiert, in fremde Bibliotheken (Freigabe mit Schreibrecht) und aus ihnen heraus immer. Auf
+Touch-Geräten gibt es dafür „Kopieren“ und „Verschieben“ in der Aktionsleiste. Kopien aus
+Freigaben (Leserecht genügt) nehmen Notizen, Typ und Stile mit und sind zunächst privat. Die
+Sortierung (Dateien nach Name, Datum, Länge oder Anstieg; Ordner nach Name oder Erstelldatum) wählt
+jeder Benutzer über das Sortier-Symbol; sie wird gespeichert.
+
 ## Garmin
 
 In der Seitenleiste unter „Garmin“ verbinden (E-Mail, Passwort, ggf. MFA-Code). Gespeichert werden nur
@@ -85,6 +92,11 @@ die OAuth-Tokens, verschlüsselt mit einem aus `PATHIFIER_SECRET_KEY` abgeleitet
 sich der Schlüssel, muss neu verbunden werden. Die Aktivitäten landen als FIT unter
 `$PATHIFIER_DATA_DIR/users/<benutzer>/garmin/` und sind privat. `garminconnect` ist inoffiziell und
 kann bei Änderungen durch Garmin jederzeit brechen; der Rest der App läuft dann unverändert weiter.
+
+Liegt dieselbe Tour auch in der Bibliothek (Start ±3 min, ähnliche Dauer, gleicher Startpunkt),
+gewinnt die Bibliotheks-Kopie: Nur sie erscheint auf der Karte und zählt in der Statistik. Die
+Garmin-Aktivität bleibt im Garmin-Baum, markiert mit „in der Bibliothek“; im Detaildialog sind beide
+verlinkt.
 
 ## Immich
 

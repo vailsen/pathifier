@@ -28,6 +28,7 @@ class Activity:
     color: str
     series_id: int | None
     hidden: bool
+    twin: bool = False  # a copy of it is in the library (which is shown and counted instead)
 
     @property
     def year(self) -> int | None:
@@ -61,6 +62,15 @@ class GarminTree:
             "ORDER BY i.start_time DESC",
             (owner_id,),
         ).fetchall()
+        # Garmin item id -> its library twin (the copy that is shown and counted)
+        self.twins: dict[int, int] = {
+            r[0]: r[1]
+            for r in conn.execute(
+                "SELECT duplicate_of, id FROM items WHERE owner_id = ? "
+                "AND duplicate_of IS NOT NULL",
+                (owner_id,),
+            )
+        }
         self.activities = [
             Activity(
                 r["id"],
@@ -73,6 +83,7 @@ class GarminTree:
                 r["color"] or "#6B7280",
                 r["series_id"],
                 resolver.hidden(owner_id, r["rel_path"], r["file_id"], r["id"]),
+                r["id"] in self.twins,
             )
             for r in rows
         ]
@@ -170,5 +181,6 @@ class GarminTree:
                 else ""
             )
             nodes.append({"id": f"gi:{a.item_id}", "label": day + a.name, "icon": a.icon,
-                          "iconColor": a.color, "hidden": self.is_hidden(a)})  # fmt: skip
+                          "iconColor": a.color, "hidden": self.is_hidden(a),
+                          "twin": a.twin})  # fmt: skip
         return nodes

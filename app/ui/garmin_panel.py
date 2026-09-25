@@ -24,6 +24,9 @@ _HEADER = """
   <q-icon :name="props.node.icon" :style="{ color: props.node.iconColor }" size="18px"
           class="q-mr-xs" />
   <span class="ellipsis">{{ props.node.label }}</span>
+  <q-icon v-if="props.node.twin" name="library_books" size="14px" class="q-ml-xs pf-muted">
+    <q-tooltip>in der Bibliothek – dort gezeigt und gezählt</q-tooltip>
+  </q-icon>
   <q-icon v-if="props.node.hidden" name="visibility_off" size="14px" class="q-ml-xs pf-muted" />
 </div>
 """
@@ -213,8 +216,9 @@ class GarminPanel:
     def _on_select(self, e: events.ValueChangeEventArguments) -> None:
         self.selected = e.value
         item_id = self._selected_item()
-        if item_id is not None:
-            self.map.fly_to(item_id)
+        if item_id is not None and self.data is not None:
+            # a twin is drawn as its library copy
+            self.map.fly_to(self.data.twins.get(item_id, item_id))
         self._render_actions()
 
     def reveal(self, item_id: int | None) -> bool:
@@ -248,8 +252,13 @@ class GarminPanel:
                         "Einblenden" if a.hidden else "Ausblenden",
                         lambda: self._hide_item(a.item_id, not a.hidden),
                         "garmin-hide")  # fmt: skip
-                _button("drive_file_move", "In Library übernehmen (als GPX)",
-                        lambda: self.adopt_dialog(item_id), "garmin-adopt")  # fmt: skip
+                if a.twin:
+                    twin = self.data.twins[item_id]
+                    _button("library_books", "Ist in der Bibliothek – dort öffnen",
+                            lambda: self.on_open(twin), "garmin-twin")  # fmt: skip
+                else:
+                    _button("drive_file_move", "In Library übernehmen (als GPX)",
+                            lambda: self.adopt_dialog(item_id), "garmin-adopt")  # fmt: skip
                 _button("route", "Als Garmin-Strecke (FIT) herunterladen",
                         lambda: ui.download.from_url(f"/api/export/course/{item_id}"))  # fmt: skip
             elif series_id is not None and series_id in self.data.series:
