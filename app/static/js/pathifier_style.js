@@ -125,8 +125,9 @@ export async function addDem(map, dem) {
 // and labels | basemap labels | our tracks, POIs, photos. Satellite therefore shows with the
 // basemap's place and road names on top (hybrid), and relief/contours work over both bases.
 
-export const LAYERS_DEFAULT = { base: "map", relief: false, contours: false };
-const OVERLAY_IDS = ["satellite", "relief", "contour-lines", "contour-labels"];
+export const LAYERS_DEFAULT = { base: "map", relief: false, contours: false, vary: true };
+const OVERLAY_IDS = ["plain", "satellite", "relief", "contour-lines", "contour-labels"];
+const PLAIN_COLOR = "#F2F0EA";
 const CONTOUR_THRESHOLDS = { 10: [200, 1000], 11: [100, 500], 12: [50, 250], 13: [20, 100], 15: [10, 50] };
 
 // the first basemap label layer (everything we add goes below it), else our first own layer
@@ -225,6 +226,11 @@ async function addContours(map, dem, before) {
 // Returns {satellite, dem}: what this map offers (for the layer menu).
 export async function setupOverlays(map, config, ownFirstLayer) {
   const before = overlayAnchor(map, ownFirstLayer);
+  // "plain": one calm colour over the basemap's areas and roads (names stay) - tracks stand out
+  if (!map.getLayer("plain")) {
+    map.addLayer({ id: "plain", type: "background", layout: { visibility: "none" },
+      paint: { "background-color": PLAIN_COLOR } }, before);
+  }
   addSatellite(map, config?.satellite, before);
   const dem = await addDem(map, config?.dem).catch((e) => {
     console.warn("No elevation model", e);
@@ -238,6 +244,7 @@ export async function setupOverlays(map, config, ownFirstLayer) {
 export async function applyLayers(map, config, layers) {
   const show = (id, on) => map.getLayer(id) && map.setLayoutProperty(id, "visibility", on ? "visible" : "none");
   const satellite = layers.base === "satellite" && !!map.getLayer("satellite");
+  show("plain", layers.base === "plain");
   show("satellite", satellite);
   show("relief", layers.relief);
   if (layers.contours && !map.getSource("contours") && map.getSource("dem")) {
@@ -268,22 +275,23 @@ export function setRelief(map, on, ownFirstLayer) {
 
 // the layer menu, shared by both map components; expects data `layers`, `offer` and the
 // method `setLayer(key, value)`. size: Quasar button size ("md" overview, "sm" detail)
-export const layerMenu = (size) => `
-  <q-btn v-if="offer.satellite || offer.dem" round dense unelevated color="white" text-color="grey-9"
+export const layerMenu = (size, { vary = false } = {}) => `
+  <q-btn round dense unelevated color="white" text-color="grey-9"
          icon="layers" class="pf-tool-layers"  size="${size}" aria-label="Kartenebenen">
     <q-tooltip>Kartenebenen</q-tooltip>
     <q-menu anchor="top left" self="top right" :offset="[6, 0]">
       <div class="pf-layer-menu column q-pa-sm">
-        <template v-if="offer.satellite">
-          <div class="pf-filter-label">Hintergrund</div>
-          <q-radio dense size="sm" val="map" label="Karte" :model-value="layers.base" @update:model-value="setLayer('base', $event)" class="pf-layer-map" />
-          <q-radio dense size="sm" val="satellite" label="Satellit / Luftbild" :model-value="layers.base" @update:model-value="setLayer('base', $event)" class="pf-layer-satellite" />
-        </template>
+        <div class="pf-filter-label">Hintergrund</div>
+        <q-radio dense size="sm" val="map" label="Karte" :model-value="layers.base" @update:model-value="setLayer('base', $event)" class="pf-layer-map" />
+        <q-radio dense size="sm" val="plain" label="Einfarbig (Touren im Vordergrund)" :model-value="layers.base" @update:model-value="setLayer('base', $event)" class="pf-layer-plain" />
+        <q-radio v-if="offer.satellite" dense size="sm" val="satellite" label="Satellit / Luftbild" :model-value="layers.base" @update:model-value="setLayer('base', $event)" class="pf-layer-satellite" />
         <template v-if="offer.dem">
           <div class="pf-filter-label q-mt-sm">Höhen</div>
           <q-toggle dense size="sm" label="Relief (Schummerung)" :model-value="layers.relief" @update:model-value="setLayer('relief', $event)" class="pf-layer-relief" />
           <q-toggle dense size="sm" label="Höhenlinien" :model-value="layers.contours" @update:model-value="setLayer('contours', $event)" class="pf-layer-contours" />
-        </template>
+        </template>${vary ? `
+        <div class="pf-filter-label q-mt-sm">Touren</div>
+        <q-toggle dense size="sm" label="Farbe je Tour leicht abstufen" :model-value="layers.vary" @update:model-value="setLayer('vary', $event)" class="pf-layer-vary" />` : ""}
       </div>
     </q-menu>
   </q-btn>`;

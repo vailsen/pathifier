@@ -14,7 +14,7 @@ from app import prefs
 from app.auth.groups import list_groups
 from app.auth.users import User, list_users
 from app.db import get_db
-from app.ingest.symbols import SYMBOLS
+from app.ingest.symbols import SYMBOLS, map_symbol
 from app.library import groups, ops, organise
 from app.library.access import Perm, can_write, permission, shares_for, under
 from app.library.organise import Forbidden, Target
@@ -446,13 +446,35 @@ class LibraryPanel:
                     "sobald es mindestens drei davon gibt."
                 ).classes("text-xs pf-muted")
             for r in rows if show_all else rows[: self.GROUPS_SHOWN]:
-                b = ui.button(f"{r['name']} · {r['n']}", icon="repeat",
-                              on_click=lambda gid=r["id"]: self.open_group(gid, None))  # fmt: skip
-                b.props("flat dense no-caps align=left").classes("w-full text-grey-9").mark(
-                    f"group-{r['id']}"
-                )
-                if r["hidden"]:
-                    b.classes("pf-node-hidden")
+                gid = r["id"]
+                with ui.row().classes("w-full items-center no-wrap gap-0") as row:
+                    b = ui.button(f"{r['name']} · {r['n']}", icon="repeat",
+                                  on_click=lambda g=gid: self.open_group(g, None))  # fmt: skip
+                    b.props("flat dense no-caps align=left").classes(
+                        "flex-1 min-w-0 text-grey-9"
+                    ).mark(f"group-{gid}")
+                    if r["hidden"]:
+                        b.classes("pf-node-hidden")
+                    with (
+                        ui.button(icon="more_vert")
+                        .props("flat round dense size=sm")
+                        .classes("text-grey-7")
+                        .mark(f"group-menu-{gid}"),
+                        ui.menu(),
+                    ):
+                        ui.menu_item("Auf der Karte zeigen",
+                                     lambda g=gid: self.map.run_method("fitGroup", g))  # fmt: skip
+                        ui.menu_item(
+                            "Umbenennen", lambda g=gid, n=r["name"]: self._rename_group(g, n)
+                        ).mark(f"group-rename-{gid}")
+                        hide_label = "Einblenden" if r["hidden"] else "Ausblenden"
+                        ui.menu_item(
+                            hide_label, lambda g=gid, h=r["hidden"]: self._hide_group(g, not h)
+                        )
+                # hovering highlights the group on the map - in the browser, no server round trip
+                map_js = f"getElement({self.map.id})"
+                row.on("mouseenter", js_handler=f"() => {map_js}.highlightGroup({gid})")
+                row.on("mouseleave", js_handler=f"() => {map_js}.highlightGroup(null)")
             if len(rows) > self.GROUPS_SHOWN and not show_all:
                 more = ui.button(
                     f"Alle {len(rows)} Gruppen", on_click=lambda: self._render_groups(True)
@@ -463,6 +485,105 @@ class LibraryPanel:
                           on_click=lambda sid=seg.id: self.open_segment(sid)).props(
                     "flat dense no-caps align=left").classes("w-full text-grey-9").mark(
                     f"segment-{seg.id}")  # fmt: skip
+
+    def save_place_dialog(self, place: dict) -> None:
+        """A place from the search as a POI: into a new GPX file or an existing one."""
+        folders = self._writable_folders()
+        with (
+            ui.context.client.layout,
+            ui.dialog() as dialog,
+            ui.card().classes("w-full max-w-md p-5 gap-3"),
+        ):
+            ui.label("Als POI speichern").classes("text-lg font-medium")
+            name = ui.input("Name", value=place.get("name") or "").classes("w-full")
+            name.mark("place-name")
+            folder = ui.select(folders, value=next(iter(folders)), label="Ordner",
+                               with_input=True).classes("w-full").mark("place-folder")  # fmt: skip
+            target = ui.select({"": "Neue Datei"}, value="", label="Datei").classes("w-full")
+            target.mark("place-file")
+
+            def files_in(key: str) -> dict[str, str]:
+                owner, _, rel = key.partition(":")
+                with self.db.connect() as conn:
+                    rows = conn.execute(
+                        "SELECT rel_path FROM files WHERE owner_id = ? AND source = 'library' "
+                        "AND format = 'gpx' AND status = 'ok' ORDER BY rel_path",
+                        (int(owner),),
+                    ).fetchall()
+                return {
+                    "": "Neue Datei",
+                    **{r[0]: PurePosixPath(r[0]).name for r in rows if parent_of(r[0]) == rel},
+                }
+
+            def refresh_files() -> None:
+                target.options = files_in(str(folder.value))
+                target.value = ""
+                target.update()
+
+            folder.on_value_change(lambda _: refresh_files())
+            refresh_files()
+            ui.label(place.get("detail") or "").classes("text-xs pf-muted")
+
+            async def ok() -> None:
+                owner, _, rel = str(folder.value).partition(":")
+                owner_id = int(owner)
+                if owner_id != self.user.id and not can_write(self._perm(owner_id, rel)):
+                    ui.notify("Keine Schreibrechte für diesen Ordner.", type="negative")
+                    return
+                sym = map_symbol(place.get("kind"), name.value)
+                try:
+                    written = await run.io_bound(
+                        ops.add_waypoint, self._root(owner_id), rel, target.value or None,
+                        name.value or "", float(place["lat"]), float(place["lon"]), sym,
+                        place.get("detail") or None,
+                    )  # fmt: skip
+                except _ERRORS as e:
+                    ui.notify(str(e), type="negative")
+                    return
+                await self.service.scan(owner_id)
+                dialog.close()
+                ui.notify(f"Gespeichert in „{written}“.", type="positive")
+                self.map.refresh()
+
+            with ui.row().classes("w-full justify-end gap-2"):
+                ui.button("Abbrechen", on_click=dialog.close).props("flat")
+                ui.button("Speichern", on_click=ok).mark("place-save")
+        dialog.on("hide", dialog.delete)
+        dialog.open()
+
+    def _rename_group(self, series_id: int, current: str) -> None:
+        with (
+            ui.context.client.layout,
+            ui.dialog() as dialog,
+            ui.card().classes("w-full max-w-sm p-5 gap-4"),
+        ):
+            ui.label("Gruppe umbenennen").classes("text-lg font-medium")
+            name = ui.input("Name", value=current).props("autofocus").classes("w-full")
+            name.mark("group-rename-name")
+
+            def ok() -> None:
+                try:
+                    organise.update_series(self.db, self.user, series_id, name=name.value or "")
+                except (ValueError, Forbidden) as e:
+                    ui.notify(str(e), type="warning")
+                    return
+                dialog.close()
+                self._render_groups()
+
+            name.on("keydown.enter", ok)
+            with ui.row().classes("w-full justify-end gap-2"):
+                ui.button("Abbrechen", on_click=dialog.close).props("flat")
+                ui.button("Umbenennen", on_click=ok).mark("group-rename-ok")
+        dialog.on("hide", dialog.delete)
+        dialog.open()
+
+    def _hide_group(self, series_id: int, hidden: bool) -> None:
+        try:
+            organise.update_series(self.db, self.user, series_id, hidden=hidden)
+        except Forbidden as e:
+            ui.notify(str(e), type="negative")
+            return
+        self._render_groups()
 
     def _group_changed(self) -> None:
         self.reload()

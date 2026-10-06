@@ -38,6 +38,8 @@ from app.integrations.garmin import (
 )
 from app.integrations.garmin_import import ImportResult
 from app.jobs import jobs
+from app.library import repo
+from app.library.garmin_index import refresh_garmin_titles
 from app.library.ops import _atomic_write
 from app.library.service import LibraryService, get_library_service
 
@@ -302,6 +304,8 @@ class GarminService:
                         done=0, total=0)  # fmt: skip
         fits, activities = await run.io_bound(gi.collect, sources, staging)
         result = ImportResult(activities=activities)
+        # titles and types first: the map is indexed while importing (see request_scan below)
+        self._save_export_metadata(user_id, activities, store)
         with self.db.connect() as conn:
             rows = conn.execute(
                 "SELECT f.garmin_activity_id, i.start_time FROM files f "
@@ -340,7 +344,24 @@ class GarminService:
                             done=done, total=total)  # fmt: skip
             if result.imported and (start // IMPORT_BATCH) % 10 == 9:
                 self.library.request_scan(user_id)  # the map fills while importing
-        # Garmin's titles and types for the tree; imported ids count as downloaded
+        self._save_export_metadata(user_id, activities, store)  # imported ids: downloaded
+        await self.library.scan(user_id)
+        # also for activities indexed before (an earlier import, progressive scans)
+        with self.db.transaction() as conn:
+            rev = repo.get_revision(conn) + 1  # the revision only moves on real changes
+            changed = refresh_garmin_titles(conn, user_id, rev)
+            if changed:
+                repo.bump_revision(conn, user_id)
+        if changed:
+            self.library.changed.emit(user_id, rev)
+        self._set_state(user_id, state="idle", message=result.message, done=0, total=0)
+        return result
+
+    def _save_export_metadata(
+        self, user_id: int, activities: list[gi.ExportActivity], store: Path
+    ) -> None:
+        """Garmin's titles and types from the export; ids whose file is there count as
+        downloaded (the sync does not fetch them again)."""
         with self.db.connect() as conn:
             conn.executemany(
                 "INSERT INTO garmin_activities (user_id, activity_id, name, type_key, start_time, "
@@ -352,9 +373,6 @@ class GarminService:
                 [(user_id, a.id, a.name, a.type_key, a.start_time,
                   int((store / f"{a.id}.fit").exists())) for a in activities],
             )  # fmt: skip
-        await self.library.scan(user_id)
-        self._set_state(user_id, state="idle", message=result.message, done=0, total=0)
-        return result
 
     def _adopt_imported(
         self, user_id: int, folder: Path, todo: list[Activity], garmin_ids: set[int]

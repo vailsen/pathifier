@@ -7,11 +7,13 @@ import {
 } from "/static/js/pathifier_style.js";
 import {
   OverviewStore, decodePolyline, formatDate, formatDuration, matchesFilter, monthIndex, monthLabel, niceMax,
+  tourShade,
   saveLastFilter, typeInfo,
 } from "/static/js/pathifier_data.js";
 
 const ACCENT = "#2F6B4F";
 const PATTERNS = ["solid", "dash", "dot"];
+const MIN_VIEW_MONTHS = 6; // the zoomed time slider never shows less than half a year
 const DASHES = { dash: [2.2, 1.6], dot: [0.1, 1.9] };
 // POI markers: a Material Icons glyph on a white disc, drawn once per icon name
 async function poiImage(icon, color = ACCENT) {
@@ -141,7 +143,7 @@ export default {
       <q-btn v-if="hasDem" round dense unelevated :color="prefs.threeD ? 'primary' : 'white'"
              :text-color="prefs.threeD ? 'white' : 'grey-9'" icon="3d_rotation" class="pf-tool-3d"
              @click="toggle('threeD')" aria-label="3D"><q-tooltip>3D-Gelände</q-tooltip></q-btn>
-      ${layerMenu("md")}
+      ${layerMenu("md", { vary: true })}
       <q-btn round dense unelevated :color="prefs.heat ? 'primary' : 'white'"
              :text-color="prefs.heat ? 'white' : 'grey-9'" icon="local_fire_department" class="pf-tool-heat"
              @click="toggle('heat')" aria-label="Heatmap"><q-tooltip>Heatmap der gefilterten Touren</q-tooltip></q-btn>
@@ -174,14 +176,18 @@ export default {
         </q-input>
 
         <div v-if="months.length > 1" class="pf-filter-block">
-          <div class="pf-filter-label">Zeitraum <span>{{ dateLabel }}</span></div>
-          <svg class="pf-histogram" :viewBox="'0 0 ' + months.length + ' 30'" preserveAspectRatio="none">
-            <rect v-for="(c, i) in histogram" :key="i" :x="i + 0.1" :width="0.8"
+          <div class="pf-filter-label">Zeitraum <span>{{ dateLabel }}
+            <q-btn v-if="zoomed" flat round dense size="xs" icon="zoom_out_map" class="pf-date-zoomout"
+                   @click="zoomOutDates" aria-label="Ganzen Zeitraum zeigen"><q-tooltip>Ganzen Zeitraum zeigen</q-tooltip></q-btn></span></div>
+          <!-- after a drag the selection fills 3/4 of the slider: finer steps inside, the grey
+               margins left and right lead back out (drag a handle into them) -->
+          <svg class="pf-histogram" :viewBox="'0 0 ' + (view.max - view.min + 1) + ' 30'" preserveAspectRatio="none">
+            <rect v-for="c in visibleBars" :key="c.i" :x="c.i - view.min + 0.1" :width="0.8"
                   :y="30 - c.h" :height="c.h"
-                  :class="(i >= dateRange.min && i <= dateRange.max) ? 'pf-bar-in' : 'pf-bar-out'" />
+                  :class="(c.i >= dateRange.min && c.i <= dateRange.max) ? 'pf-bar-in' : 'pf-bar-out'" />
           </svg>
-          <q-range v-model="dateRange" :min="0" :max="months.length - 1" :step="1" dense
-                   color="primary" class="pf-range" />
+          <q-range v-model="dateRange" :min="view.min" :max="view.max" :step="1" dense
+                   color="primary" class="pf-range" :class="{ 'pf-range--zoomed': zoomed }" @change="fitView" />
         </div>
 
         <div class="pf-filter-block">
@@ -264,7 +270,7 @@ export default {
     geocoder: { type: String, default: "photon" }, // photon | nominatim | off (place search)
   },
 
-  emits: ["select", "open", "loaded", "save-filter"],
+  emits: ["select", "open", "group", "loaded", "save-filter", "save-place"],
 
   data() {
     return {
@@ -291,6 +297,7 @@ export default {
       months: [],
       histogram: [],
       dateRange: { min: 0, max: 0 },
+      view: { min: 0, max: 0 }, // the part of the time axis the slider shows (zoom)
       distMax: 100,
       distStep: 1,
       distRange: { min: 0, max: 100 },
@@ -313,10 +320,17 @@ export default {
 
   computed: {
     layers() {
-      return { base: this.prefs.base, relief: this.prefs.relief, contours: this.prefs.contours };
+      return { base: this.prefs.base, relief: this.prefs.relief, contours: this.prefs.contours,
+               vary: this.prefs.vary !== false };
     },
     providerName() {
       return PROVIDER_NAMES[this.placeProvider] || "";
+    },
+    visibleBars() {
+      return this.histogram.slice(this.view.min, this.view.max + 1).map((c, j) => ({ ...c, i: this.view.min + j }));
+    },
+    zoomed() {
+      return this.months.length > 0 && (this.view.min > 0 || this.view.max < this.months.length - 1);
     },
     dateLabel() {
       if (!this.months.length) return "";
@@ -522,7 +536,25 @@ export default {
       const label = document.createElement("span");
       label.textContent = p.name; // text only: names come from a third-party service
       el.appendChild(label);
-      this.placeMarker = new maplibregl.Marker({ element: el, anchor: "bottom" }).setLngLat([p.lon, p.lat]).addTo(this.map);
+      // offer to keep the place as a POI in the library
+      const box = document.createElement("div");
+      box.className = "pf-item-popup";
+      const title = document.createElement("div");
+      title.className = "pf-photo-popup-title";
+      title.textContent = p.name;
+      const save = document.createElement("button");
+      save.type = "button";
+      save.className = "pf-popup-details pf-save-place";
+      save.textContent = "Als POI speichern";
+      save.addEventListener("click", () => {
+        this.placePopup?.remove();
+        this.$emit("save-place", { name: p.name, detail: p.detail, lat: p.lat, lon: p.lon, kind: p.kind });
+      });
+      box.append(title, save);
+      this.placePopup = new maplibregl.Popup({ closeButton: true, maxWidth: "260px", offset: 34 }).setDOMContent(box);
+      this.placeMarker = new maplibregl.Marker({ element: el, anchor: "bottom" }).setLngLat([p.lon, p.lat])
+        .setPopup(this.placePopup).addTo(this.map);
+      this.placeMarker.togglePopup();
       const b = p.bbox;
       const small = !b || (Math.abs(b[2] - b[0]) < 0.01 && Math.abs(b[3] - b[1]) < 0.01);
       if (small) this.map.flyTo({ center: [p.lon, p.lat], zoom: Math.max(this.map.getZoom(), 13) });
@@ -557,7 +589,8 @@ export default {
     setLayer(key, value) {
       this.prefs[key] = value;
       savePrefs(`pf-map-${this.cacheKey}`, this.prefs);
-      applyLayers(this.map, this.mapConfig, this.layers);
+      if (key === "vary") this.rebuild(false);
+      else applyLayers(this.map, this.mapConfig, this.layers);
     },
 
     applyExaggeration() {
@@ -698,6 +731,64 @@ export default {
       this.selectItem(item);
     },
 
+    // small popup at the click: open the details, or the tour's group of similar tours
+    itemPopup(id, lngLat) {
+      this.popup?.remove();
+      const it = this.items.get(id);
+      if (!it) return;
+      const box = document.createElement("div");
+      box.className = "pf-item-popup";
+      const title = document.createElement("div");
+      title.className = "pf-photo-popup-title";
+      title.textContent = it.name || "Ohne Titel";
+      const row = document.createElement("div");
+      row.className = "pf-item-popup-row";
+      const button = (label, cls, handler) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.textContent = label;
+        b.className = cls;
+        b.addEventListener("click", () => {
+          this.popup?.remove();
+          handler();
+        });
+        row.append(b);
+      };
+      button("Details", "pf-popup-details", () => this.$emit("open", { id }));
+      if (it.grp != null) {
+        let n = 0;
+        for (const other of this.items.values()) if (other.grp === it.grp) n++;
+        button(`Gruppe · ${n} ähnliche`, "pf-popup-group", () => this.$emit("group", { id: it.grp, item: id }));
+      }
+      box.append(title, row);
+      this.popup = new maplibregl.Popup({ closeButton: false, maxWidth: "260px", offset: 10 })
+        .setLngLat(lngLat)
+        .setDOMContent(box)
+        .addTo(this.map);
+    },
+
+    // a group hovered in the sidebar: its tours stand out (client-side, no server round trip)
+    highlightGroup(groupId) {
+      if (!this.map?.getLayer("tracks-group")) return;
+      const ids = groupId == null ? [] : [...this.items.values()].filter((it) => it.grp === groupId).map((it) => it.id);
+      this.map.setFilter("tracks-group", ["in", ["get", "id"], ["literal", ids]]);
+      this.map.setFilter("tracks-group-casing", ["in", ["get", "id"], ["literal", ids]]);
+    },
+
+    fitGroup(groupId) {
+      let minX = 180, minY = 90, maxX = -180, maxY = -90;
+      for (const it of this.items.values()) {
+        const b = it.grp === groupId ? this.bboxes.get(it.id) : null;
+        if (!b) continue;
+        minX = Math.min(minX, b[0]); minY = Math.min(minY, b[1]);
+        maxX = Math.max(maxX, b[2]); maxY = Math.max(maxY, b[3]);
+      }
+      if (minX > maxX) return;
+      this.map.fitBounds([[minX, minY], [maxX, maxY]], { padding: this.fitPadding(), maxZoom: 15 });
+      this.highlightGroup(groupId);
+      setTimeout(() => this.highlightGroup(null), 2500);
+    },
+
     glyph(symbol) {
       return (symbol && this.symbols[symbol]) || "place";
     },
@@ -733,6 +824,7 @@ export default {
       } else {
         this.dateRange = { min: 0, max: Math.max(0, this.months.length - 1) };
       }
+      this.fitView();
       this.distRange = { min: f.distMin ?? 0, max: Math.min(f.distMax ?? this.distMax, this.distMax) };
       this.durRange = { min: f.durMin ?? 0, max: Math.min(f.durMax ?? this.durMax, this.durMax) };
       this.panelOpen = true;
@@ -789,7 +881,8 @@ export default {
           type: "Feature", id: it.id,
           geometry: { type: "LineString", coordinates: coords },
           properties: {
-            id: it.id, kind: "track", type: t.key, color: it.color || t.color, pattern: it.pattern || "solid",
+            id: it.id, kind: "track", type: t.key, pattern: it.pattern || "solid",
+            color: it.color || (this.prefs.vary !== false ? tourShade(t.color, it.id) : t.color),
             plan: !!it.plan, start: it.start ?? -1, dist: (it.dist ?? 0) / 1000, dur: (it.dur ?? -3600) / 3600, search,
           },
         });
@@ -818,6 +911,7 @@ export default {
         const hi = this.months.indexOf(oldMonths[oldRange.max]);
         this.dateRange = { min: lo, max: hi < 0 ? this.months.length - 1 : hi };
       }
+      this.fitView();
 
       const newDistMax = niceMax(maxDist);
       if (this.distRange.max === this.distMax) this.distRange = { min: this.distRange.min, max: newDistMax };
@@ -888,7 +982,7 @@ export default {
       const poi = ["all", ["==", ["get", "kind"], "poi"], this.showPois];
       if (f.text) poi.push(["in", f.text, ["get", "search"]]);
       const trackFilter = ["all", ["==", ["get", "kind"], "track"], track];
-      for (const id of ["tracks-casing", "tracks-hover"]) this.map.setFilter(id, trackFilter);
+      for (const id of ["tracks-casing", "tracks-hover", "tracks-hit"]) this.map.setFilter(id, trackFilter);
       this.map.setFilter("tracks-planned", ["all", trackFilter, ["==", ["get", "plan"], true]]);
       for (const p of PATTERNS) {
         this.map.setFilter(`tracks-${p}`, ["all", trackFilter, ["==", ["get", "pattern"], p]]);
@@ -935,8 +1029,35 @@ export default {
       this.showRecorded = true;
       this.showPlanned = true;
       this.dateRange = { min: 0, max: Math.max(0, this.months.length - 1) };
+      this.fitView();
       this.distRange = { min: 0, max: this.distMax };
       this.durRange = { min: 0, max: this.durMax };
+    },
+
+    // Zoom the time axis so the selection takes ~3/4 of the slider (1/8 grey margin each side).
+    // Dragging a handle into a margin and letting go widens the view again on that side.
+    fitView() {
+      const n = this.months.length;
+      if (!n) {
+        this.view = { min: 0, max: 0 };
+        return;
+      }
+      const { min, max } = this.dateRange;
+      const sel = max - min + 1;
+      if (sel >= n * 0.75) {
+        this.view = { min: 0, max: n - 1 };
+        return;
+      }
+      const width = Math.min(n, Math.max(MIN_VIEW_MONTHS, Math.ceil(sel / 0.75)));
+      let lo = min - Math.floor((width - sel) / 2);
+      let hi = lo + width - 1;
+      if (lo < 0) { hi -= lo; lo = 0; }
+      if (hi > n - 1) { lo -= hi - (n - 1); hi = n - 1; }
+      this.view = { min: Math.max(0, lo), max: hi };
+    },
+
+    zoomOutDates() {
+      this.view = { min: 0, max: Math.max(0, this.months.length - 1) };
     },
 
     toggleType(key) {
@@ -950,12 +1071,12 @@ export default {
     addLayers() {
       this.map.addSource("items", { type: "geojson", data: { type: "FeatureCollection", features: [] }, promoteId: "id" });
       // "zoom" may only appear at the top of an interpolate, so each width is its own ramp
-      const width = (extra = 0) => ["interpolate", ["linear"], ["zoom"], 5, 1.4 + extra, 10, 2.6 + extra, 14, 4 + extra];
+      const width = (extra = 0) => ["interpolate", ["linear"], ["zoom"], 5, 2 + extra, 10, 3 + extra, 14, 4.2 + extra];
       // planned routes are wider, with a white core (hollow) - recorded tours stay solid
       const lineWidth = (extra = 0) => ["interpolate", ["linear"], ["zoom"],
-        5, ["case", ["get", "plan"], 2.4 + extra, 1.4 + extra],
-        10, ["case", ["get", "plan"], 4 + extra, 2.6 + extra],
-        14, ["case", ["get", "plan"], 6 + extra, 4 + extra]];
+        5, ["case", ["get", "plan"], 3 + extra, 2 + extra],
+        10, ["case", ["get", "plan"], 4.4 + extra, 3 + extra],
+        14, ["case", ["get", "plan"], 6.2 + extra, 4.2 + extra]];
       this.map.addLayer({
         id: "tracks-casing", type: "line", source: "items",
         layout: { "line-cap": "round", "line-join": "round" },
@@ -987,6 +1108,18 @@ export default {
         },
       });
       this.map.addLayer({
+        id: "tracks-group-casing", type: "line", source: "items",
+        filter: ["in", ["get", "id"], ["literal", []]],
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": "#1f2937", "line-width": width(5), "line-opacity": 0.85 },
+      });
+      this.map.addLayer({
+        id: "tracks-group", type: "line", source: "items",
+        filter: ["in", ["get", "id"], ["literal", []]],
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": "#FDE68A", "line-width": width(2) },
+      });
+      this.map.addLayer({
         id: "tracks-selected", type: "line", source: "items",
         filter: ["==", ["get", "id"], -1],
         layout: { "line-cap": "round", "line-join": "round" },
@@ -997,6 +1130,13 @@ export default {
         filter: ["==", ["get", "id"], -1],
         layout: { "line-cap": "round", "line-join": "round" },
         paint: { "line-color": ["get", "color"], "line-width": width(1) },
+      });
+      // invisible and finger-wide: tracks stay easy to tap, also while the heatmap hides them
+      this.map.addLayer({
+        id: "tracks-hit", type: "line", source: "items",
+        filter: ["==", ["get", "kind"], "track"],
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": "#000000", "line-width": 14, "line-opacity": 0.01 },
       });
       this.map.addLayer({
         id: "pois-dot", type: "circle", source: "items", maxzoom: 11,
@@ -1052,10 +1192,10 @@ export default {
     },
 
     bindEvents() {
-      const layers = [...PATTERNS.map((p) => `tracks-${p}`), "pois-dot", "pois-icon"];
+      const layers = ["tracks-hit", "pois-dot", "pois-icon"];
       let hovered = null;
       const featureAt = (point) => {
-        const r = 6;
+        const r = 4;
         const hits = this.map.queryRenderedFeatures([[point.x - r, point.y - r], [point.x + r, point.y + r]], { layers });
         return hits.find((h) => h.properties.kind === "poi") || hits[0];
       };
@@ -1092,6 +1232,8 @@ export default {
         }
         const hit = featureAt(e.point);
         this.selectItem(hit ? hit.properties.id : null);
+        if (hit) this.itemPopup(hit.properties.id, e.lngLat);
+        else this.popup?.remove();
       });
       this.map.on("dblclick", (e) => {
         const hit = featureAt(e.point);

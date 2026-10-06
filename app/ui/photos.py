@@ -78,11 +78,32 @@ def open_viewer(photos: list[Photo], index: int, immich_url: str | None) -> None
     dialog.open()
 
 
+_WHEEL = (
+    "(e) => { const el = e.currentTarget;"
+    " if (el.scrollWidth <= el.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;"
+    " el.scrollLeft += e.deltaY; e.preventDefault(); }"
+)
+
+
 def photo_strip(photos: list[Photo], immich_url: str | None) -> Callable[[int], None]:
     """Thumbnails in a horizontally scrolling row (lazy-loaded by the browser). Returns a
     function that opens the viewer at a photo index."""
     host = ui.element("div").classes("hidden")  # the viewer (teleported) outlives rebuilds
-    row = ui.row().classes("pf-photo-strip no-wrap gap-2").mark("detail-photos")
+    with ui.element("div").classes("pf-photo-strip-wrap"):
+        row = ui.row().classes("pf-photo-strip no-wrap gap-2").mark("detail-photos")
+        strip = f"document.getElementById('c{row.id}')"
+        # a mouse wheel scrolls the strip sideways (only Shift+wheel would otherwise)
+        row.on("wheel", js_handler=_WHEEL)
+        for side, icon in (("left", "chevron_left"), ("right", "chevron_right")):
+            sign = "-" if side == "left" else ""
+            nav = ui.button(icon=icon).props(
+                "round dense unelevated size=sm color=white text-color=grey-9"
+            )
+            nav.classes(f"pf-strip-nav pf-strip-nav--{side}")
+            nav.on("click", js_handler=(
+                f"() => {strip}.scrollBy("
+                f"{{left: {sign}{strip}.clientWidth * 0.8, behavior: 'smooth'}})"
+            ))  # fmt: skip
 
     def view(i: int) -> None:
         with host:

@@ -230,3 +230,21 @@
 .pf-group-table .q-table tbody tr { cursor: pointer; }
 .pf-group-table .pf-row-focus { background: #EAF1EC; }
 .pf-best { color: #2F6B4F; font-weight: 600; }
+/* click popup on a tour */
+.pf-item-popup { display: flex; flex-direction: column; gap: 6px; min-width: 150px; }
+.pf-item-popup-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.pf-item-popup button { border: 0; border-radius: 999px; cursor: pointer; font: inherit;
+  font-size: .8rem; padding: 5px 12px; }
+.pf-item-popup .pf-popup-details { background: var(--pf-accent); color: #fff; }
+.pf-item-popup .pf-popup-group { background: #EAF1EC; color: var(--pf-accent); }
+/* photo strip: arrows on devices with a mouse, thin visible scrollbar */
+.pf-photo-strip-wrap { position: relative; flex: 1; min-width: 0; }
+.pf-photo-strip-wrap .pf-photo-strip { width: 100%; scrollbar-width: thin; }
+.pf-strip-nav { position: absolute; top: 44px; z-index: 1; box-shadow: 0 1px 4px rgba(0,0,0,.25); }
+.pf-strip-nav--left { left: 4px; }
+.pf-strip-nav--right { right: 4px; }
+@media (hover: none) { .pf-strip-nav { display: none; } }
+@media (max-width: 599px) { .pf-strip-nav { top: 32px; } }
+.pf-group-chart { display: flex; flex-direction: column; gap: 6px; width: 100%; }
+.pf-group-chart-canvas { width: 100%; height: 200px; }
+.pf-date-zoomout { margin-left: 2px; color: var(--pf-accent); }

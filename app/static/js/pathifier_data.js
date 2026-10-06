@@ -2,7 +2,7 @@
 // requests), the filter predicate and formatting helpers. One source of truth for "which
 // items does this filter select", so map and statistics always agree.
 
-const CACHE_VERSION = 4;
+const CACHE_VERSION = 5;
 
 export const MONTHS = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
 
@@ -86,6 +86,25 @@ export function niceMax(v) {
   if (v <= 0) return 1;
   const p = 10 ** Math.floor(Math.log10(v));
   return Math.ceil(v / p) * p;
+}
+
+// A tour's own shade of its type colour: neighbouring tours of one type stay apart while the
+// type stays recognisable (only lighter/darker, the hue never changes).
+const SHADES = [0, -0.18, 0.16, -0.32, 0.3];
+export function tourShade(hex, id, spread = 1) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || "");
+  if (!m) return hex;
+  let h = id | 0; // integer hash: consecutive ids (one import) still get mixed shades
+  h = Math.imul(h ^ (h >>> 16), 0x45d9f3b);
+  h = Math.imul(h ^ (h >>> 16), 0x45d9f3b);
+  h ^= h >>> 16;
+  let k = SHADES[(h >>> 0) % SHADES.length] * spread;
+  const n = parseInt(m[1], 16);
+  const luma = (0.2126 * ((n >> 16) & 255) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255;
+  if (luma > 0.5) k = -Math.abs(k); // light colours (yellow, pink) only get darker: contrast on the map
+  const ch = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((c) =>
+    Math.round(k < 0 ? c * (1 + k) : c + (255 - c) * k));
+  return "#" + ch.map((c) => Math.max(0, Math.min(255, c)).toString(16).padStart(2, "0")).join("");
 }
 
 const OTHER_TYPE = { key: "other", name: "Sonstiges", color: "#6B7280", icon: "route", ord: 99 };

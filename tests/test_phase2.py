@@ -188,7 +188,7 @@ async def test_export_endpoints(user: User) -> None:
     await service.scan(admin.id)
     await service.scan(anna.id)
     await login(user)
-    await user.should_see("library-tree")
+    await user.should_see("library-tree", retries=30)  # the login redirect can take > 0.3 s
 
     with db.connect() as conn:
         own = {

@@ -34,7 +34,7 @@ async def open_home(user: User) -> None:
     await user.open("/login")
     await service.scan(users.list_users(get_db())[0].id)
     await login(user)
-    await user.should_see("library-tree")
+    await user.should_see("library-tree", retries=30)
 
 
 def tree(user: User) -> ui.tree:

@@ -86,6 +86,19 @@ class GroupMap(ui.element, component=JS_DIR / "pathifier_group.js"):
         self.update()
 
 
+class GroupChart(ui.element, component=JS_DIR / "pathifier_groupchart.js"):
+    """Progress chart of a group/segment: date vs time, tempo, heart rate or power.
+    Events: ``select`` ({id}) when a point is clicked."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._props["points"] = []
+
+    def show(self, points: list[dict], time_label: str, focus: int | None) -> None:
+        self._props.update(points=points, timeLabel=time_label, focus=focus)
+        self.update()
+
+
 def user_map_config(user_id: int) -> dict:
     """The map config (basemap + DEM) for this user's map source."""
     with get_db().connect() as conn:

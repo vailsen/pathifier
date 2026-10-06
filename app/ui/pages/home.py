@@ -7,6 +7,7 @@ from app.integrations.immich_sync import get_immich_service
 from app.ui.components.map import OverviewMap, user_geocoder, user_map_config
 from app.ui.detail import open_detail
 from app.ui.garmin_panel import GarminPanel
+from app.ui.group import open_group
 from app.ui.layout import frame
 from app.ui.library_panel import LibraryPanel
 
@@ -48,4 +49,11 @@ def home_page(request: Request) -> RedirectResponse | None:
 
         overview.on("select", lambda e: reveal(e.args.get("id")))
         overview.on("open", lambda e: open_item(e.args["id"]))
+
+        async def open_tour_group(e) -> None:
+            await open_group(user, e.args["id"], focus=e.args.get("item"), on_open=open_item,
+                             on_changed=overview.refresh)  # fmt: skip
+
+        overview.on("group", open_tour_group)
+        overview.on("save-place", lambda e: panel.save_place_dialog(e.args))
     return None

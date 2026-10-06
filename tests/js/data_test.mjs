@@ -1,6 +1,6 @@
 // Run by tests/test_stats.py: the filter predicate shared by map and dashboard.
 import assert from "node:assert/strict";
-import { matchesFilter, typeInfo, monthIndex, niceMax } from "../../app/static/js/pathifier_data.js";
+import { matchesFilter, typeInfo, monthIndex, niceMax, tourShade } from "../../app/static/js/pathifier_data.js";
 
 const hike = { id: 1, kind: "track", type: "hiking", geom: "abc", name: "Rundweg & Gipfel",
                start: Date.UTC(2024, 5, 1) / 1000, dist: 12500, dur: 4 * 3600 };
@@ -34,4 +34,10 @@ assert.ok(matchesFilter(poi, { ...all, rec: "none" }, "other")); // POIs are nei
 assert.equal(typeInfo([{ key: "hiking", name: "Wandern" }], "nope").key, "other");
 assert.equal(monthIndex(Date.UTC(2024, 5, 15) / 1000), 2024 * 12 + 5);
 assert.equal(niceMax(37), 40);
+// per-tour shades: same hue, a few distinct steps; light colours only darker; bad input unchanged
+const shades = new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((i) => tourShade("#2A78D6", i)));
+assert.ok(shades.size >= 4);
+assert.equal(tourShade("#2A78D6", 7), tourShade("#2A78D6", 7)); // stable
+for (let i = 1; i < 30; i++) assert.ok(parseInt(tourShade("#EDA100", i).slice(1, 3), 16) <= 0xED);
+assert.equal(tourShade("nope", 3), "nope");
 console.log("ok");
