@@ -15,6 +15,7 @@ from app.library.access import Perm, can_write, permission_for
 from app.library.service import get_library_service
 from app.library.styles import (
     Style,
+    clear_hidden_below,
     drop_folder_refs,
     relocate_folder_refs,
     set_hidden,
@@ -61,6 +62,8 @@ def update_hidden(db: Database, user: User, target: Target, hidden: bool | None)
         if _perm(conn, user, target) is None:
             raise Forbidden("Kein Zugriff.")
         rev = repo.bump_revision(conn)
+        if target.kind == "folder":
+            clear_hidden_below(conn, user.id, target.owner_id, target.ref)
         set_hidden(conn, user.id, target.owner_id, target.kind, target.ref, hidden)
         touch_target(conn, target.owner_id, target.kind, target.ref, rev)
     _notify(target.owner_id, rev)

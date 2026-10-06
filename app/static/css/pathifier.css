@@ -248,3 +248,10 @@
 .pf-group-chart { display: flex; flex-direction: column; gap: 6px; width: 100%; }
 .pf-group-chart-canvas { width: 100%; height: 200px; }
 .pf-date-zoomout { margin-left: 2px; color: var(--pf-accent); }
+/* start/finish flags on the group map */
+.pf-end-marker { display: flex; align-items: center; justify-content: center; width: 26px; height: 26px;
+  border-radius: 50% 50% 50% 0; color: #fff; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
+.pf-end-marker .material-icons { font-size: 16px; }
+.pf-end-start { background: #2F6B4F; }
+.pf-end-finish { background: #1f2937; }
+.pf-popup-coords { font-size: .75rem; color: var(--pf-muted); font-variant-numeric: tabular-nums; }

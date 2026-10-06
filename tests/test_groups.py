@@ -112,6 +112,13 @@ async def test_segment_efforts_show_progress(db: Database, commutes: users.User)
     assert seg.name == "Kirchberg-Anstieg" and seg.a == a and seg.series_id == group.id
     with pytest.raises(ValueError):
         groups.save_segment(db, commutes, "  ", a, b, ref, None)
-    groups.delete_segment(db, commutes, sid)
+    # the group's list offers only segments its tours pass, wherever they were drawn
+    far = groups.save_segment(db, commutes, "Woanders", (50.0, 12.0), (50.01, 12.0), 1100, None)
+    near = groups.save_segment(db, commutes, "Ohne Gruppe", a, b, ref, None)
+    with db.connect() as conn:
+        offered = {s.id for s in groups.segments_for_group(conn, commutes.id, group.id)}
+    assert offered == {sid, near} and far not in offered
+    for s_id in (sid, far, near):
+        groups.delete_segment(db, commutes, s_id)
     with db.connect() as conn:
         assert groups.list_segments(conn, commutes.id) == []

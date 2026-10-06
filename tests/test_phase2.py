@@ -121,6 +121,16 @@ async def test_hidden_is_per_viewer(db: Database, people: dict) -> None:
         db, bob, Target(anna.id, "item", str(iid), "Touren/Alpen/Runde.gpx"), False
     )
     assert by_name(payload(db, bob.id))["Gipfel"]["hidden"] is False
+    # ... until the folder is hidden again: that applies to everything inside
+    organise.update_hidden(db, bob, Target(anna.id, "folder", "Touren", "Touren"), True)
+    assert by_name(payload(db, bob.id))["Gipfel"]["hidden"] is True
+    # showing the folder also shows what was hidden one by one inside it
+    organise.update_hidden(
+        db, bob, Target(anna.id, "item", str(iid), "Touren/Alpen/Runde.gpx"), True
+    )
+    organise.update_hidden(db, bob, Target(anna.id, "folder", "Touren", "Touren"), False)
+    assert by_name(payload(db, bob.id))["Gipfel"]["hidden"] is False
+    organise.update_hidden(db, bob, Target(anna.id, "folder", "Touren", "Touren"), True)
     with db.connect() as conn:
         tree = build_tree(conn, bob.id)
     shared_root = tree.shared[0]

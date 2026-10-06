@@ -52,3 +52,19 @@ async def test_save_place_from_search(user: User) -> None:
     assert isinstance(poi, ParsedPoi) and poi.raw_icon == "Summit" and poi.description
     with get_db().connect() as conn:
         assert conn.execute("SELECT 1 FROM items WHERE name = 'Nebelhorn'").fetchone()
+
+
+async def test_save_point_from_map(user: User) -> None:
+    library("admin")
+    await login(user)
+    await user.should_see("Bibliothek", retries=30)
+    # what the right-click / long-press popup sends: only coordinates
+    user.find(kind=OverviewMap).trigger(
+        "savePlace", {"name": "", "detail": "", "lat": 47.5, "lon": 11.2, "kind": ""}
+    )
+    await user.should_see("Als POI speichern")
+    user.find(marker="place-name").clear().type("Brotzeitplatz")
+    user.find(marker="place-save").click()
+    await user.should_see("Gespeichert in „Brotzeitplatz.gpx“", retries=30)
+    [poi] = parse_gpx(root("admin") / "Brotzeitplatz.gpx")
+    assert isinstance(poi, ParsedPoi) and (poi.lat, poi.lon) == (47.5, 11.2)

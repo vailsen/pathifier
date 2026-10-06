@@ -165,6 +165,29 @@ def set_hidden(
     )
 
 
+def clear_hidden_below(conn: sqlite3.Connection, user_id: int, owner_id: int, folder: str) -> None:
+    """Hiding or showing a folder applies to everything in it: the viewer's own exceptions
+    below it (sub-folders, files, items - e.g. from a group's "show all") are dropped."""
+    under = "(? = '' OR {col} = ? OR substr({col}, 1, length(?) + 1) = ? || '/')"
+    conn.execute(
+        "DELETE FROM visibility WHERE user_id = ? AND owner_id = ? AND target_kind = 'folder' "
+        f"AND target_ref != ? AND {under.format(col='target_ref')}",
+        (user_id, owner_id, folder, folder, folder, folder, folder),
+    )
+    files = f"SELECT id FROM files WHERE owner_id = ? AND {under.format(col='rel_path')}"
+    params = (owner_id, folder, folder, folder, folder)
+    conn.execute(
+        "DELETE FROM visibility WHERE user_id = ? AND owner_id = ? AND target_kind = 'file' "
+        f"AND CAST(target_ref AS INTEGER) IN ({files})",
+        (user_id, owner_id, *params),
+    )
+    conn.execute(
+        "DELETE FROM visibility WHERE user_id = ? AND owner_id = ? AND target_kind = 'item' "
+        f"AND CAST(target_ref AS INTEGER) IN (SELECT id FROM items WHERE file_id IN ({files}))",
+        (user_id, owner_id, *params),
+    )
+
+
 def touch_target(conn: sqlite3.Connection, owner_id: int, kind: str, ref: str, rev: int) -> None:
     """Mark the items below a target as changed so overview deltas carry the new style."""
     if kind == "item":

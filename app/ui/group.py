@@ -405,7 +405,7 @@ class GroupDialog:
                 "die Tabelle zeigt dann nur diesen Abschnitt"
             )
             with self.db.connect() as conn:
-                saved = groups.list_segments(conn, self.user.id)
+                saved = groups.segments_for_group(conn, self.user.id, self.series_id)
             if saved:
                 options = {seg.id: seg.name for seg in saved}
                 ui.select(
