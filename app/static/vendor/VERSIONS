@@ -1,1 +1,2 @@
 maplibre-gl 6.11.0, echarts 6.1.0 (common build), pmtiles 4.5.0 (IIFE), @protomaps/basemaps 5.7.2 (IIFE)
+maplibre-contour 0.1.1 (BSD-3-Clause, dist/index.mjs)

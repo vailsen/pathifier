@@ -1,5 +1,5 @@
-"""Derived data after a scan: GPX<->FIT duplicates and series. Runs in a worker process
-(clustering thousands of routes is CPU work) with its own database connection."""
+"""Derived data after a scan: GPX<->FIT twins and groups of similar tours (series). Runs in a
+worker process (clustering thousands of routes is CPU work) with its own database connection."""
 
 from pathlib import Path
 

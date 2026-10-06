@@ -88,14 +88,21 @@ class GarminTree:
             for r in rows
         ]
         self.by_id = {a.item_id: a for a in self.activities}
+        # groups may also hold library tours: here only those with Garmin activities, counted
+        # by their Garmin activities
+        garmin_counts: dict[int, int] = {}
+        for a in self.activities:
+            if a.series_id is not None:
+                garmin_counts[a.series_id] = garmin_counts.get(a.series_id, 0) + 1
         self.series = {
-            r["id"]: Series(r["id"], r["name"], bool(r["hidden"]), r["n"])
-            for r in conn.execute(
-                "SELECT s.id, s.name, s.hidden, count(m.item_id) AS n FROM series s "
-                "LEFT JOIN series_members m ON m.series_id = s.id WHERE s.owner_id = ? "
-                "GROUP BY s.id ORDER BY n DESC",
-                (owner_id,),
+            r["id"]: Series(r["id"], r["name"], bool(r["hidden"]), garmin_counts[r["id"]])
+            for r in sorted(
+                conn.execute(
+                    "SELECT id, name, hidden FROM series WHERE owner_id = ?", (owner_id,)
+                ).fetchall(),
+                key=lambda r: -garmin_counts.get(r["id"], 0),
             )
+            if r["id"] in garmin_counts
         }
 
     # ------------------------------------------------------------ grouping

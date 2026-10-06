@@ -1,4 +1,7 @@
-"""Recurring routes among Garmin activities (commute, home loop).
+"""Recurring routes (commute, home loop): groups of very similar recorded tours.
+
+Members are the owner's recorded tracks: library tracks and Garmin activities, where a Garmin
+activity with a library twin is represented by its library copy. Planned routes take no part.
 
 Two activities belong to the same series if start and end are close (also swapped: the way
 back from work), the distance is similar and the shapes match (mean distance of 16 points
@@ -13,6 +16,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from app.ingest.geometry import decode_polyline
+from app.library.repo import RECORDED_SQL
 
 MIN_MEMBERS = 3
 ENDPOINT_M = 300.0
@@ -73,8 +77,11 @@ def cluster_routes(conn: sqlite3.Connection, owner_id: int) -> list[list[int]]:
     rows = conn.execute(
         "SELECT i.id, i.distance_m, i.geom_overview, t.key AS type_key FROM items i "
         "JOIN files f ON f.id = i.file_id LEFT JOIN activity_types t ON t.id = i.type_id "
-        "WHERE i.owner_id = ? AND f.source = 'garmin' AND i.kind = 'track' "
-        "AND i.geom_overview IS NOT NULL ORDER BY i.start_time",
+        "WHERE i.owner_id = ? AND i.kind = 'track' AND f.status = 'ok' "
+        "AND i.geom_overview IS NOT NULL AND i.start_time IS NOT NULL "
+        f"AND {RECORDED_SQL} = 1 "
+        "AND NOT EXISTS (SELECT 1 FROM items d WHERE d.duplicate_of = i.id) "
+        "ORDER BY i.start_time",
         (owner_id,),
     ).fetchall()
     clusters: list[list[_Route]] = []

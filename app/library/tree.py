@@ -22,6 +22,7 @@ from app.library.access import (
     shares_for,
     under,
 )
+from app.library.duplicates import Duplicate, find_duplicates
 from app.library.paths import parent_of
 from app.library.styles import Resolver, load_styles, load_visibility
 
@@ -125,6 +126,7 @@ class _Builder:
         self.shared_files = {s.file_id for s in self.outgoing if s.kind == "file"}
         self.data = TreeData(nodes=[])
         self.metrics: dict[str, _Metrics] = {}
+        self._dupes: dict[int, dict[int, list[Duplicate]]] = {}
         self._rows: dict[
             int, tuple[dict[str, float | None], list[sqlite3.Row], dict[int, list[sqlite3.Row]]]
         ] = {}
@@ -146,8 +148,10 @@ class _Builder:
             by_file: dict[int, list[sqlite3.Row]] = {}
             for it in self.conn.execute(
                 "SELECT i.id, i.file_id, i.kind, i.name, i.icon, t.icon AS type_icon, t.color, "
-                "i.start_time, i.distance_m, i.ascent_m "
+                "i.start_time, i.distance_m, i.ascent_m, "
+                "COALESCE(ro.recorded, i.recorded) AS recorded "
                 "FROM items i LEFT JOIN type_overrides o ON o.item_id = i.id "
+                "LEFT JOIN recorded_overrides ro ON ro.item_id = i.id "
                 "LEFT JOIN activity_types t ON t.id = COALESCE(o.type_id, i.type_id) "
                 "WHERE i.owner_id = ? ORDER BY i.file_id, i.idx_in_file",
                 (owner_id,),
@@ -155,6 +159,14 @@ class _Builder:
                 by_file.setdefault(it["file_id"], []).append(it)
             self._rows[owner_id] = (folders, files, by_file)
         return self._rows[owner_id]
+
+    def dupes(self, owner_id: int) -> dict[int, list[Duplicate]]:
+        """Only for the viewer's own library: the notes name paths outside any share."""
+        if owner_id != self.viewer_id:
+            return {}
+        if owner_id not in self._dupes:
+            self._dupes[owner_id] = find_duplicates(self.conn, owner_id)
+        return self._dupes[owner_id]
 
     def perm(self, owner_id: int, rel: str) -> Perm:
         p = permission(self.incoming, self.viewer_id, owner_id, rel)
@@ -200,6 +212,16 @@ class _Builder:
             for rel in sorted(f for f in folders if under(prefix, f) and f != prefix):
                 folder(rel)
 
+        dupes = self.dupes(owner_id)
+
+        def dupe_note(item_ids: list[int]) -> str | None:
+            """Tooltip for duplicates: where the other copies are."""
+            if not item_ids or not all(i in dupes for i in item_ids):
+                return None
+            others = sorted({d.rel_path for i in item_ids for d in dupes[i]})
+            more = f" (+{len(others) - 2})" if len(others) > 2 else ""
+            return "Duplikat – auch in: " + ", ".join(others[:2]) + more
+
         def item_node(it: sqlite3.Row, rel: str, label: str) -> dict:
             style = self.resolver.style(owner_id, rel, it["file_id"], it["id"])
             if it["kind"] == "poi":
@@ -209,6 +231,8 @@ class _Builder:
             return {
                 "id": f"{id_prefix}i:{it['id']}", "label": label, "icon": icon, "iconColor": color,
                 "hidden": self.resolver.hidden(owner_id, rel, it["file_id"], it["id"]),
+                "plan": it["kind"] == "track" and it["recorded"] == 0,
+                "dupe": dupe_note([it["id"]]),
             }  # fmt: skip
 
         for f in files:
@@ -239,7 +263,11 @@ class _Builder:
                 }  # fmt: skip
             node["shared"] = own and f["id"] in self.shared_files
             node["drag"] = True  # a whole file (items inside multi-item files are not draggable)
-            starts = [it["start_time"] for it in file_items if it["start_time"] is not None]
+            if len(file_items) > 1:  # a whole file that duplicates others
+                node["dupe"] = dupe_note([it["id"] for it in file_items])
+            # sorting by date: planned routes have no real date
+            starts = [it["start_time"] for it in file_items
+                      if it["start_time"] is not None and it["recorded"] != 0]  # fmt: skip
             self.metrics[node["id"]] = _Metrics(
                 min(starts) if starts else None,
                 sum(it["distance_m"] or 0 for it in file_items),

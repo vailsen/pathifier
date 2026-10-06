@@ -21,9 +21,10 @@ from app.library import repo
 from app.library.access import Share, scope_token, shares_for
 from app.library.styles import Resolver, load_styles, load_visibility
 
-FORMAT_VERSION = 3
+FORMAT_VERSION = 4
 FIELDS = ["id", "kind", "type", "start", "dist", "dur", "moving", "asc", "name", "geom",
-          "lon", "lat", "icon", "color", "pattern", "hidden", "owner", "dup", "src"]  # fmt: skip
+          "lon", "lat", "icon", "color", "pattern", "hidden", "owner", "dup", "src",
+          "plan"]  # fmt: skip
 
 # only full payloads are cached (a few MB each); deltas are small and cheap to rebuild
 _cache: OrderedDict[tuple[int, int, str], tuple[bytes, bytes]] = OrderedDict()
@@ -72,9 +73,10 @@ def build_payload(
         "(SELECT MAX(s.hidden) FROM series_members m JOIN series s ON s.id = m.series_id "
         " WHERE m.item_id = i.id) AS series_hidden, "
         "i.start_time, i.distance_m, i.duration_s, i.moving_s, i.ascent_m, i.name, "
-        "i.geom_overview, i.lon, i.lat, i.icon "
+        "i.geom_overview, i.lon, i.lat, i.icon, COALESCE(ro.recorded, i.recorded) AS recorded "
         "FROM items i JOIN files f ON f.id = i.file_id JOIN users u ON u.id = i.owner_id "
         "LEFT JOIN type_overrides o ON o.item_id = i.id "
+        "LEFT JOIN recorded_overrides ro ON ro.item_id = i.id "
         "LEFT JOIN activity_types t ON t.id = COALESCE(o.type_id, i.type_id) "
         f"WHERE {where} AND i.updated_rev > ? ORDER BY i.id",
         (*params, 0 if full else since),
@@ -105,9 +107,14 @@ def build_payload(
         owner, rel, file_id = r["owner_id"], r["rel_path"], r["file_id"]
         style = resolver.style(owner, rel, file_id, r["id"])
         icon = (style.icon or r["icon"]) if r["kind"] == "poi" else None
+        # planned routes: their times (if any) are made up by the planner, not a date of a tour
+        plan = r["kind"] == "track" and not r["recorded"]
+        start, dur, moving = (
+            (None, None, None) if plan else (r["start_time"], r["duration_s"], r["moving_s"])
+        )
         items.append([
-            r["id"], r["kind"], r["type"], _round(r["start_time"]), _round(r["distance_m"]),
-            _round(r["duration_s"]), _round(r["moving_s"]), _round(r["ascent_m"]), r["name"],
+            r["id"], r["kind"], r["type"], _round(start), _round(r["distance_m"]),
+            _round(dur), _round(moving), _round(r["ascent_m"]), r["name"],
             r["geom_overview"], _round(r["lon"], 5), _round(r["lat"], 5), icon,
             style.color, style.pattern,
             resolver.hidden(owner, rel, file_id, r["id"]) or bool(r["series_hidden"]),
@@ -115,6 +122,7 @@ def build_payload(
             # a Garmin activity with a library twin: the library copy is shown and counted
             bool(r["has_twin"]),
             r["source"],
+            plan,
         ])  # fmt: skip
     payload = {
         "v": FORMAT_VERSION,

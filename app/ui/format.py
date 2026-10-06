@@ -36,3 +36,18 @@ def date_time(ts: float | None) -> str:
     if ts is None:
         return "ohne Datum"
     return datetime.fromtimestamp(ts, UTC).astimezone().strftime("%d.%m.%Y, %H:%M")
+
+
+def date(ts: float | None) -> str:
+    if ts is None:
+        return "ohne Datum"
+    return datetime.fromtimestamp(ts, UTC).astimezone().strftime("%d.%m.%Y")
+
+
+def clock(seconds: float | None) -> str:
+    """Stopwatch style for segment times: 6:32 or 1:02:10."""
+    if seconds is None:
+        return "–"
+    h, rest = divmod(round(seconds), 3600)
+    m, s = divmod(rest, 60)
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"

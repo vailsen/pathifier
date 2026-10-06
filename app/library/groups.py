@@ -1,0 +1,232 @@
+"""Groups of similar tours (series) and favourite segments: data for the group dialog.
+
+Both are private to their owner (they may contain Garmin activities).
+"""
+
+import asyncio
+import sqlite3
+from dataclasses import dataclass
+
+from app.auth.users import User
+from app.config import get_settings
+from app.db import Database
+from app.library import repo
+from app.library.organise import Forbidden, Target, update_hidden
+from app.library.segments import compute_efforts, near_on_overview, reference_length
+from app.library.styles import Resolver, load_styles, load_visibility
+
+MEMBER_SQL = (
+    "SELECT i.id, i.name, i.start_time, i.distance_m, i.duration_s, i.moving_s, i.speed_avg, "
+    "i.ascent_m, i.hr_avg, i.power_avg, i.file_id, i.idx_in_file, i.geom_overview, "
+    "f.rel_path, f.source, u.username AS owner_name, t.color, t.name AS type_name "
+    "FROM items i JOIN files f ON f.id = i.file_id JOIN users u ON u.id = i.owner_id "
+    "LEFT JOIN type_overrides o ON o.item_id = i.id "
+    "LEFT JOIN activity_types t ON t.id = COALESCE(o.type_id, i.type_id) "
+)
+
+
+@dataclass(frozen=True)
+class Group:
+    id: int
+    name: str
+    hidden: bool
+    count: int
+
+
+@dataclass(frozen=True)
+class Segment:
+    id: int
+    name: str
+    a: tuple[float, float]  # (lat, lon)
+    b: tuple[float, float]
+    distance_m: float
+    series_id: int | None
+
+
+def group_of(conn: sqlite3.Connection, user_id: int, item_id: int) -> Group | None:
+    row = conn.execute(
+        "SELECT s.id, s.name, s.hidden, (SELECT count(*) FROM series_members x "
+        " WHERE x.series_id = s.id) AS n FROM series_members m JOIN series s ON s.id = m.series_id "
+        "WHERE m.item_id = ? AND s.owner_id = ?",
+        (item_id, user_id),
+    ).fetchone()
+    return Group(row["id"], row["name"], bool(row["hidden"]), row["n"]) if row else None
+
+
+def get_group(conn: sqlite3.Connection, user_id: int, series_id: int) -> Group | None:
+    row = conn.execute(
+        "SELECT s.id, s.name, s.hidden, (SELECT count(*) FROM series_members x "
+        " WHERE x.series_id = s.id) AS n FROM series s WHERE s.id = ? AND s.owner_id = ?",
+        (series_id, user_id),
+    ).fetchone()
+    return Group(row["id"], row["name"], bool(row["hidden"]), row["n"]) if row else None
+
+
+def members(conn: sqlite3.Connection, user_id: int, series_id: int) -> list[dict]:
+    """The group's tours with their whole-track metrics and visibility, newest first."""
+    rows = conn.execute(
+        MEMBER_SQL
+        + "JOIN series_members m ON m.item_id = i.id JOIN series s ON s.id = m.series_id "
+        "WHERE m.series_id = ? AND s.owner_id = ? ORDER BY i.start_time DESC",
+        (series_id, user_id),
+    ).fetchall()
+    resolver = Resolver(load_styles(conn, {user_id}), load_visibility(conn, user_id))
+    out = []
+    for r in rows:
+        style = resolver.style(user_id, r["rel_path"], r["file_id"], r["id"])
+        out.append({
+            "id": r["id"], "name": r["name"] or "Ohne Titel", "start": r["start_time"],
+            "distance_m": r["distance_m"], "duration_s": r["duration_s"],
+            "moving_s": r["moving_s"],
+            "speed_kmh": r["speed_avg"] * 3.6 if r["speed_avg"] else None,
+            "ascent_m": r["ascent_m"], "hr_avg": r["hr_avg"], "power_avg": r["power_avg"],
+            "hidden": resolver.hidden(user_id, r["rel_path"], r["file_id"], r["id"]),
+            "src": r["source"], "rel_path": r["rel_path"],
+            "color": style.color or r["color"] or "#6B7280",
+        })  # fmt: skip
+    return out
+
+
+def visibility(conn: sqlite3.Connection, user_id: int, item_ids: list[int]) -> list[dict]:
+    """[{id, hidden}] for the viewer's own items (as the eye toggle sees them)."""
+    if not item_ids:
+        return []
+    resolver = Resolver(load_styles(conn, {user_id}), load_visibility(conn, user_id))
+    rows = conn.execute(
+        "SELECT i.id, i.file_id, f.rel_path FROM items i JOIN files f ON f.id = i.file_id "
+        f"WHERE i.owner_id = ? AND i.id IN ({','.join('?' for _ in item_ids)})",
+        (user_id, *item_ids),
+    ).fetchall()
+    return [{"id": r["id"], "hidden": resolver.hidden(user_id, r["rel_path"], r["file_id"],
+                                                      r["id"])} for r in rows]  # fmt: skip
+
+
+def set_member_visibility(
+    db: Database, user: User, series_id: int, show: set[int] | None, hide: set[int]
+) -> None:
+    """Show ``show`` (None: all members) and hide ``hide`` - per viewer, like the eye toggle."""
+    with db.connect() as conn:
+        if get_group(conn, user.id, series_id) is None:
+            raise Forbidden("Diese Gruppe gibt es nicht (mehr).")
+        rows = {r["id"]: r for r in conn.execute(
+            "SELECT i.id, f.rel_path FROM series_members m JOIN items i ON i.id = m.item_id "
+            "JOIN files f ON f.id = i.file_id WHERE m.series_id = ?", (series_id,))}  # fmt: skip
+    for item_id in set(rows) if show is None else show & set(rows):
+        update_hidden(db, user, Target(user.id, "item", str(item_id), rows[item_id]["rel_path"]),
+                      False)  # fmt: skip
+    for item_id in hide & set(rows):
+        update_hidden(db, user, Target(user.id, "item", str(item_id), rows[item_id]["rel_path"]),
+                      True)  # fmt: skip
+
+
+# ------------------------------------------------------------------ segments
+
+
+def list_segments(conn: sqlite3.Connection, user_id: int) -> list[Segment]:
+    return [
+        Segment(
+            r["id"],
+            r["name"],
+            (r["a_lat"], r["a_lon"]),
+            (r["b_lat"], r["b_lon"]),
+            r["distance_m"],
+            r["series_id"],
+        )
+        for r in conn.execute(
+            "SELECT * FROM segments WHERE owner_id = ? ORDER BY name COLLATE NOCASE", (user_id,)
+        )
+    ]
+
+
+def get_segment(conn: sqlite3.Connection, user_id: int, segment_id: int) -> Segment | None:
+    return next((s for s in list_segments(conn, user_id) if s.id == segment_id), None)
+
+
+def save_segment(
+    db: Database,
+    user: User,
+    name: str,
+    a: tuple[float, float],
+    b: tuple[float, float],
+    distance_m: float,
+    series_id: int | None,
+) -> int:
+    name = name.strip()
+    if not name:
+        raise ValueError("Bitte einen Namen angeben.")
+    with db.transaction() as conn:
+        return conn.execute(
+            "INSERT INTO segments (owner_id, name, a_lat, a_lon, b_lat, b_lon, distance_m, "
+            "series_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+            (user.id, name, a[0], a[1], b[0], b[1], distance_m, series_id),
+        ).fetchone()[0]
+
+
+def rename_segment(db: Database, user: User, segment_id: int, name: str) -> None:
+    name = name.strip()
+    if not name:
+        raise ValueError("Bitte einen Namen angeben.")
+    with db.transaction() as conn:
+        conn.execute(
+            "UPDATE segments SET name = ? WHERE id = ? AND owner_id = ?",
+            (name, segment_id, user.id),
+        )
+
+
+def delete_segment(db: Database, user: User, segment_id: int) -> None:
+    with db.transaction() as conn:
+        conn.execute("DELETE FROM segments WHERE id = ? AND owner_id = ?", (segment_id, user.id))
+
+
+def segment_length(conn: sqlite3.Connection, item_id: int, a, b) -> float:
+    row = conn.execute("SELECT geom_overview FROM items WHERE id = ?", (item_id,)).fetchone()
+    return reference_length(row[0] if row else "", a, b)
+
+
+def _candidates(
+    conn: sqlite3.Connection, user_id: int, a, b, among: list[int] | None
+) -> list[sqlite3.Row]:
+    """Recorded tours of the user that may pass A and B (bounding box, then the overview line)."""
+    margin = 0.003  # ~300 m
+    lat_lo, lat_hi = min(a[0], b[0]), max(a[0], b[0])
+    lon_lo, lon_hi = min(a[1], b[1]), max(a[1], b[1])
+    sql = (
+        MEMBER_SQL + "WHERE i.owner_id = ? AND i.kind = 'track' AND f.status = 'ok' "
+        f"AND i.start_time IS NOT NULL AND {repo.RECORDED_SQL} = 1 "
+        "AND NOT EXISTS (SELECT 1 FROM items d WHERE d.duplicate_of = i.id) "
+        "AND i.lat_min <= ? AND i.lat_max >= ? AND i.lon_min <= ? AND i.lon_max >= ? "
+    )
+    params: list = [user_id, lat_lo + margin, lat_hi - margin, lon_lo + margin, lon_hi - margin]
+    if among is not None:
+        sql += f"AND i.id IN ({','.join('?' for _ in among)}) "
+        params += among
+    rows = conn.execute(sql + "ORDER BY i.start_time DESC", params).fetchall()
+    return [r for r in rows if near_on_overview(r["geom_overview"], a, b)]
+
+
+async def efforts(
+    db: Database, pool, user_id: int, a, b, ref_m: float, among: list[int] | None = None
+) -> list[dict]:
+    """Every recorded tour of the user (or only ``among``) on the segment A → B, with the
+    metrics of that stretch; tours that do not pass both points are left out."""
+    with db.connect() as conn:
+        rows = _candidates(conn, user_id, a, b, among)
+    users_dir = get_settings().users_dir
+    jobs = [
+        (r["id"], str(users_dir / r["owner_name"] / r["source"] / r["rel_path"]), r["idx_in_file"])
+        for r in rows
+    ]
+    if not jobs:
+        return []
+    found = await asyncio.get_running_loop().run_in_executor(
+        pool, compute_efforts, jobs, tuple(a), tuple(b), ref_m
+    )
+    out = []
+    for r in rows:
+        e = found.get(r["id"])
+        if e:
+            out.append({
+                "id": r["id"], "name": r["name"] or "Ohne Titel", "src": r["source"],
+                "color": r["color"] or "#6B7280", "type_name": r["type_name"], **e,
+            })  # fmt: skip
+    return out

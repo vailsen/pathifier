@@ -12,6 +12,7 @@ import math
 import sqlite3
 
 from app.ingest.geometry import decode_polyline
+from app.library.repo import RECORDED_SQL
 
 MAX_START_DIFF_S = 180
 MAX_DURATION_RATIO = 1.15
@@ -44,7 +45,7 @@ def find_duplicates(conn: sqlite3.Connection, owner_id: int) -> dict[int, int]:
     rows = conn.execute(
         "SELECT i.id, f.source, i.start_time, i.duration_s, i.geom_overview FROM items i "
         "JOIN files f ON f.id = i.file_id WHERE i.owner_id = ? AND i.kind = 'track' "
-        "AND i.start_time IS NOT NULL",
+        f"AND i.start_time IS NOT NULL AND {RECORDED_SQL} = 1",  # planned times are made up
         (owner_id,),
     ).fetchall()
     garmin = sorted((r for r in rows if r["source"] == "garmin"), key=lambda r: r["start_time"])

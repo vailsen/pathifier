@@ -2,7 +2,7 @@
 // requests), the filter predicate and formatting helpers. One source of truth for "which
 // items does this filter select", so map and statistics always agree.
 
-const CACHE_VERSION = 3;
+const CACHE_VERSION = 4;
 
 export const MONTHS = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
 
@@ -173,13 +173,15 @@ export class OverviewStore {
 
 // The filter as the map serializes it (also stored in smart folders):
 // {text, types: [keys] | null, from, to (epoch s, month bounds) | null,
-//  distMin, distMax (km), durMin, durMax (h) | null, pois: bool}
+//  distMin, distMax (km), durMin, durMax (h) | null, pois: bool,
+//  rec: "recorded" | "planned" | "none" | null (both)}
 export function matchesFilter(it, f, typeKey) {
   const name = (it.name || "").toLowerCase();
   if (f.text && !name.includes(f.text.toLowerCase())) return false;
   if (it.kind === "poi") return f.pois !== false;
   if (!it.geom) return false;
   if (f.types && !f.types.includes(typeKey)) return false;
+  if (f.rec != null && (f.rec === "none" || (f.rec === "planned") !== !!it.plan)) return false;
   if (f.from != null && (it.start == null || it.start < f.from || it.start >= f.to)) return false;
   const km = (it.dist ?? 0) / 1000, h = (it.dur ?? -3600) / 3600;
   if (f.distMin != null && km < f.distMin) return false;

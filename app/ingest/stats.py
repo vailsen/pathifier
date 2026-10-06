@@ -95,3 +95,33 @@ def compute_stats(track: ParsedTrack) -> TrackStats:
         cadence_avg=_nanmean(track.cadence, positive=True),
         power_avg=_nanmean(track.power),
     )
+
+
+MIN_RECORDED_S = 60  # a recording lasts at least a minute
+UNIFORM_SPEED_CV = 0.03  # planners write times at one constant speed; GPS never is that even
+
+
+def is_recorded(track: ParsedTrack) -> bool:
+    """Recorded (a real activity) or planned (a route drawn in a planner)?
+
+    Planned: the file says so (GPX ``<rte>``, FIT course), most points have no time, the times
+    span less than a minute, or every step was "walked" at the same speed – route planners
+    (Komoot, Garmin courses, …) fill in times like that for their exports.
+    """
+    if track.planned:
+        return False
+    times = track.time
+    valid = ~np.isnan(times)
+    if valid.sum() < max(2, len(times) // 2):
+        return False
+    t = times[valid]
+    if t[-1] - t[0] < MIN_RECORDED_S:
+        return False
+    steps = step_distances(track.lat, track.lon, track.segment_starts)
+    dt = np.diff(times)
+    ok = ~np.isnan(dt) & (dt > 0) & (steps > 1)
+    if ok.sum() >= 20:
+        speed = steps[ok] / dt[ok]
+        if speed.std() / speed.mean() < UNIFORM_SPEED_CV:
+            return False
+    return True

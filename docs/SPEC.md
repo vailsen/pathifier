@@ -31,7 +31,9 @@
 - In der UI als **virtueller, read-only Bereich** mit umschaltbarer Gruppierung:
   - **Zeit:** Jahr → Monat (Default)
   - **Typ:** Typ → Jahr
-  - **Serien:** automatisch erkannte, wiederkehrende Strecken (Pendeln, Hausrunde), gesammelt ausblendbar
+  - **Serien/Gruppen:** automatisch erkannte, wiederkehrende Strecken (Pendeln, Hausrunde) aus Bibliothek und Garmin, gesammelt ausblendbar; Gruppendialog mit sortierbarer Tabelle, „Nur diese zeigen“ und Abschnitts-Auswertung (A → B, als Favorit speicherbar)
+  - **Geplant vs. aufgezeichnet:** geplante Routen (ohne echte Zeiten) sind sichtbar unterschieden und zählen nicht in der Statistik
+  - **Duplikate** in der eigenen Bibliothek werden markiert
 - „In Library übernehmen“ kopiert eine Aktivität als Datei in einen Library-Ordner. Dort gelten dann Ordnerstile und Freigaben.
 - **Deduplizierung:** Liegt dieselbe Tour als GPX in der Library und als FIT bei Garmin (Startzeit ± Toleranz, Dauer, Startpunkt), gewinnt die Library-Kopie: Sie trägt Titel, Ordner, Notizen und Freigaben des Users und wird auf der Karte und in der Statistik gezeigt und gezählt. Die Garmin-Aktivität bleibt im Garmin-Baum (markiert „in der Bibliothek“), beide sind im Detaildialog miteinander verlinkt. Grund: Die meisten Library-Touren stammen ohnehin aus Garmin; was der User in die Library legt, hat er bewusst einsortiert.
 

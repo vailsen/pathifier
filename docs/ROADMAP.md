@@ -66,6 +66,14 @@ Jede Phase endet mit einem lauffähigen, deploybaren Stand.
 - [x] Suchfeld auf der Karte: eigene Touren + Orte (Photon Standard, Nominatim als Ausweich, pro User wählbar)
 - ⚠️ Nur gegen nachgebaute Photon-/Nominatim-Antworten getestet; die öffentlichen Dienste sind aus der Entwicklungsumgebung nicht erreichbar
 
+## Nachtrag – Auswertung und Karten
+- [x] Geplante Routen vs. aufgezeichnete Touren (Erkennung beim Import, korrigierbar; hohl gezeichnet, eigener Filter, nicht in der Statistik)
+- [x] Duplikate in der eigenen Bibliothek rot markiert (Baum, Detaildialog)
+- [x] Gruppen ähnlicher Touren aus Bibliothek und Garmin, Gruppendialog mit sortierbarer Tabelle, Ein-/Ausblenden, „Nur diese“
+- [x] Abschnitte A → B: Auswertung pro Tour aus den vollen Dateien, als Favorit speicherbar (bibliotheksweit)
+- [x] Satellit/Luftbild als Hintergrund, Relief und Höhenlinien über jedem Hintergrund (alle Karten)
+- ⚠️ Online-Luftbilder (Esri) aus der Entwicklungsumgebung nicht erreichbar; geprüft mit lokalem Test-Luftbild
+
 ## Name
 Entschieden: **Pathifier** (*path* = Weg und Dateipfad). Stand der Prüfung:
 - PyPI frei, keine GitHub-Repos mit diesem Namen im Karten-/Tracking-Umfeld

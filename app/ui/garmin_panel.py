@@ -18,6 +18,7 @@ from app.library.organise import Forbidden, Target
 from app.library.paths import PathError
 from app.library.service import get_library_service
 from app.ui.components.map import OverviewMap
+from app.ui.group import open_group
 
 _HEADER = """
 <div class="row items-center no-wrap pf-node" :class="{ 'pf-node-hidden': props.node.hidden }">
@@ -270,6 +271,10 @@ class GarminPanel:
                         "series-hide")  # fmt: skip
                 _button("edit", "Umbenennen", lambda: self._rename_series(series_id, s.name),
                         "series-rename")  # fmt: skip
+                _button("table_chart", "Gruppe vergleichen (Tabelle, Abschnitte)",
+                        lambda: open_group(self.user, series_id, focus=None, on_open=self.on_open,
+                                           on_changed=self.map.refresh),
+                        "series-open")  # fmt: skip
 
     # ------------------------------------------------------------ actions
 

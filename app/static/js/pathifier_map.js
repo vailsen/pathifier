@@ -2,7 +2,9 @@
 // Everything interactive happens here; Python only receives "select"/"open" events and
 // sends small commands (flyToItem, select, refresh).
 import * as maplibregl from "/static/vendor/maplibre/maplibre-gl.mjs";
-import { addDem, loadPrefs, loadStyle, savePrefs, setRelief, setTerrain } from "/static/js/pathifier_style.js";
+import {
+  LAYERS_DEFAULT, applyLayers, layerMenu, loadPrefs, loadStyle, savePrefs, setTerrain, setupOverlays,
+} from "/static/js/pathifier_style.js";
 import {
   OverviewStore, decodePolyline, formatDate, formatDuration, matchesFilter, monthIndex, monthLabel, niceMax,
   saveLastFilter, typeInfo,
@@ -139,9 +141,7 @@ export default {
       <q-btn v-if="hasDem" round dense unelevated :color="prefs.threeD ? 'primary' : 'white'"
              :text-color="prefs.threeD ? 'white' : 'grey-9'" icon="3d_rotation" class="pf-tool-3d"
              @click="toggle('threeD')" aria-label="3D"><q-tooltip>3D-Gelände</q-tooltip></q-btn>
-      <q-btn v-if="hasDem" round dense unelevated :color="prefs.relief ? 'primary' : 'white'"
-             :text-color="prefs.relief ? 'white' : 'grey-9'" icon="terrain" class="pf-tool-relief"
-             @click="toggle('relief')" aria-label="Relief"><q-tooltip>Relief (Schummerung)</q-tooltip></q-btn>
+      ${layerMenu("md")}
       <q-btn round dense unelevated :color="prefs.heat ? 'primary' : 'white'"
              :text-color="prefs.heat ? 'white' : 'grey-9'" icon="local_fire_department" class="pf-tool-heat"
              @click="toggle('heat')" aria-label="Heatmap"><q-tooltip>Heatmap der gefilterten Touren</q-tooltip></q-btn>
@@ -194,6 +194,18 @@ export default {
               <span class="pf-swatch" :style="{ background: t.color }"></span>
               <q-icon :name="t.icon" size="16px" class="q-mr-xs" :style="{ color: t.color }" />{{ t.name }}
             </q-chip>
+            <template v-if="planCount && planCount < trackCount">
+              <q-chip clickable dense size="md" class="pf-type-chip pf-rec-chip" :class="{ 'pf-type-chip--off': !showRecorded }"
+                      :aria-pressed="showRecorded" @click="showRecorded = !showRecorded">
+                <q-icon name="gps_fixed" size="16px" class="q-mr-xs" />Aufgezeichnet
+                <q-tooltip>Touren mit Aufzeichnung (Zeit, ggf. Puls …)</q-tooltip>
+              </q-chip>
+              <q-chip clickable dense size="md" class="pf-type-chip pf-plan-chip" :class="{ 'pf-type-chip--off': !showPlanned }"
+                      :aria-pressed="showPlanned" @click="showPlanned = !showPlanned">
+                <q-icon name="edit_road" size="16px" class="q-mr-xs" />Geplant
+                <q-tooltip>Geplante Routen ohne Aufzeichnung – auf der Karte hohl gezeichnet</q-tooltip>
+              </q-chip>
+            </template>
             <q-chip v-if="poiCount" clickable dense size="md" :outline="!showPois"
                     :style="showPois ? { background: '${ACCENT}', color: '#fff' } : { color: '${ACCENT}' }"
                     @click="showPois = !showPois">
@@ -259,7 +271,8 @@ export default {
       loading: true,
       basemapMissing: false,
       hasDem: false,
-      prefs: { threeD: false, relief: false, exaggeration: 1.5, heat: false },
+      offer: { satellite: false, dem: false },
+      prefs: { threeD: false, exaggeration: 1.5, heat: false, ...LAYERS_DEFAULT },
       panelOpen: window.innerWidth >= 800,
       total: 0,
       poiCount: 0,
@@ -270,6 +283,10 @@ export default {
       presentTypes: [],
       activeTypes: [],
       showPois: true,
+      showRecorded: true,
+      showPlanned: true,
+      planCount: 0,
+      trackCount: 0,
       text: "",
       months: [],
       histogram: [],
@@ -295,6 +312,9 @@ export default {
   },
 
   computed: {
+    layers() {
+      return { base: this.prefs.base, relief: this.prefs.relief, contours: this.prefs.contours };
+    },
     providerName() {
       return PROVIDER_NAMES[this.placeProvider] || "";
     },
@@ -306,7 +326,7 @@ export default {
       return (
         !!this.text ||
         this.activeTypes.length !== this.presentTypes.length ||
-        !this.showPois ||
+        !this.showPois || !this.showRecorded || !this.showPlanned ||
         this.dateRange.min > 0 || this.dateRange.max < this.months.length - 1 ||
         this.distRange.min > 0 || this.distRange.max < this.distMax ||
         this.durRange.min > 0 || this.durRange.max < this.durMax
@@ -318,6 +338,8 @@ export default {
     text() { this.scheduleFilter(); },
     activeTypes() { this.scheduleFilter(); },
     showPois() { this.scheduleFilter(); },
+    showRecorded() { this.scheduleFilter(); },
+    showPlanned() { this.scheduleFilter(); },
     dateRange() { this.scheduleFilter(); },
     distRange() { this.scheduleFilter(); },
     durRange() { this.scheduleFilter(); },
@@ -371,14 +393,10 @@ export default {
     this.addPhotoLayers();
     this.addHeatLayers();
     this.bindEvents();
-    this.hasDem = await addDem(this.map, this.mapConfig?.dem).catch((e) => {
-      console.warn("No elevation model", e);
-      return false;
-    });
-    if (this.hasDem) {
-      setRelief(this.map, this.prefs.relief, "tracks-casing");
-      if (this.prefs.threeD) setTerrain(this.map, true, this.prefs.exaggeration);
-    }
+    this.offer = await setupOverlays(this.map, this.mapConfig, "tracks-casing");
+    this.hasDem = this.offer.dem;
+    applyLayers(this.map, this.mapConfig, this.layers);
+    if (this.hasDem && this.prefs.threeD) setTerrain(this.map, true, this.prefs.exaggeration);
     await this.load(!view, dataPromise);
     try {
       if (this.photosUrl && localStorage.getItem(`pf-photos-${this.cacheKey}`) === "1") this.showPhotos = true;
@@ -532,8 +550,14 @@ export default {
       this.prefs[key] = !this.prefs[key];
       savePrefs(`pf-map-${this.cacheKey}`, this.prefs);
       if (key === "threeD") setTerrain(this.map, this.prefs.threeD, this.prefs.exaggeration);
-      else if (key === "relief") setRelief(this.map, this.prefs.relief, "tracks-casing");
       else if (key === "heat") this.applyHeat();
+    },
+
+    // base map (map/satellite) and elevation overlays (relief, contour lines)
+    setLayer(key, value) {
+      this.prefs[key] = value;
+      savePrefs(`pf-map-${this.cacheKey}`, this.prefs);
+      applyLayers(this.map, this.mapConfig, this.layers);
     },
 
     applyExaggeration() {
@@ -684,6 +708,7 @@ export default {
       return {
         text: f.text || "", types: f.types, from: f.from, to: f.to,
         distMin: f.distMin, distMax: f.distMax, durMin: f.durMin, durMax: f.durMax, pois: this.showPois,
+        rec: f.rec,
       };
     },
 
@@ -696,6 +721,8 @@ export default {
       this.activeTypes = f.types ? this.presentTypes.map((t) => t.key).filter((k) => f.types.includes(k))
         : this.presentTypes.map((t) => t.key);
       this.showPois = f.pois !== false;
+      this.showRecorded = f.rec == null || f.rec === "recorded";
+      this.showPlanned = f.rec == null || f.rec === "planned";
       const monthOf = (ts) => monthIndex(ts);
       if (f.from != null && this.months.length) {
         const lo = this.months.findIndex((m) => m >= monthOf(f.from));
@@ -720,7 +747,7 @@ export default {
       const features = [];
       const months = new Map();
       const presentTypes = new Set();
-      let maxDist = 0, maxDur = 0, pois = 0, hidden = 0;
+      let maxDist = 0, maxDur = 0, pois = 0, hidden = 0, planned = 0, tracks = 0;
       this.bboxes.clear();
       this.entries.clear();
       this.coords.clear();
@@ -756,12 +783,14 @@ export default {
         this.bboxes.set(it.id, [minX, minY, maxX, maxY]);
         const t = this.typeInfo(it.type);
         presentTypes.add(t.key);
+        tracks++;
+        if (it.plan) planned++;
         features.push({
           type: "Feature", id: it.id,
           geometry: { type: "LineString", coordinates: coords },
           properties: {
             id: it.id, kind: "track", type: t.key, color: it.color || t.color, pattern: it.pattern || "solid",
-            start: it.start ?? -1, dist: (it.dist ?? 0) / 1000, dur: (it.dur ?? -3600) / 3600, search,
+            plan: !!it.plan, start: it.start ?? -1, dist: (it.dist ?? 0) / 1000, dur: (it.dur ?? -3600) / 3600, search,
           },
         });
         if (it.start != null) {
@@ -806,6 +835,8 @@ export default {
       this.total = features.length;
       this.hiddenCount = hidden;
       this.poiCount = pois;
+      this.planCount = planned;
+      this.trackCount = tracks;
       this.applyFilter();
       if (fitAll && this.bboxes.size) this.fitAll();
       if (this.selectedId && !this.items.has(this.selectedId)) this.selectItem(null);
@@ -835,6 +866,9 @@ export default {
         distMax: this.distRange.max < this.distMax ? this.distRange.max : null,
         durMin: this.durRange.min > 0 ? this.durRange.min : null,
         durMax: this.durRange.max < this.durMax ? this.durRange.max : null,
+        // recorded activities / planned routes: null = both
+        rec: this.showRecorded && this.showPlanned ? null
+          : this.showRecorded ? "recorded" : this.showPlanned ? "planned" : "none",
       };
     },
 
@@ -850,10 +884,12 @@ export default {
       if (f.durMin != null || f.durMax != null) track.push([">=", ["get", "dur"], 0]);
       if (f.durMin != null) track.push([">=", ["get", "dur"], f.durMin]);
       if (f.durMax != null) track.push(["<=", ["get", "dur"], f.durMax]);
+      if (f.rec != null) track.push(["==", ["get", "plan"], f.rec === "planned" ? true : f.rec === "recorded" ? false : null]);
       const poi = ["all", ["==", ["get", "kind"], "poi"], this.showPois];
       if (f.text) poi.push(["in", f.text, ["get", "search"]]);
       const trackFilter = ["all", ["==", ["get", "kind"], "track"], track];
       for (const id of ["tracks-casing", "tracks-hover"]) this.map.setFilter(id, trackFilter);
+      this.map.setFilter("tracks-planned", ["all", trackFilter, ["==", ["get", "plan"], true]]);
       for (const p of PATTERNS) {
         this.map.setFilter(`tracks-${p}`, ["all", trackFilter, ["==", ["get", "pattern"], p]]);
       }
@@ -885,7 +921,7 @@ export default {
                  caption: `POI${owner}` };
       }
       const t = this.typeInfo(it.type);
-      const parts = [formatDate(it.start), `${((it.dist ?? 0) / 1000).toFixed(1)} km`];
+      const parts = [it.plan ? "Geplant" : formatDate(it.start), `${((it.dist ?? 0) / 1000).toFixed(1)} km`];
       if (it.dur != null) parts.push(formatDuration(it.dur));
       if (it.asc) parts.push(`${it.asc} hm`);
       return { id: it.id, name: it.name, start: it.start, icon: t.icon, color: it.color || t.color,
@@ -896,6 +932,8 @@ export default {
       this.text = "";
       this.activeTypes = this.presentTypes.map((t) => t.key);
       this.showPois = true;
+      this.showRecorded = true;
+      this.showPlanned = true;
       this.dateRange = { min: 0, max: Math.max(0, this.months.length - 1) };
       this.distRange = { min: 0, max: this.distMax };
       this.durRange = { min: 0, max: this.durMax };
@@ -913,20 +951,32 @@ export default {
       this.map.addSource("items", { type: "geojson", data: { type: "FeatureCollection", features: [] }, promoteId: "id" });
       // "zoom" may only appear at the top of an interpolate, so each width is its own ramp
       const width = (extra = 0) => ["interpolate", ["linear"], ["zoom"], 5, 1.4 + extra, 10, 2.6 + extra, 14, 4 + extra];
+      // planned routes are wider, with a white core (hollow) - recorded tours stay solid
+      const lineWidth = (extra = 0) => ["interpolate", ["linear"], ["zoom"],
+        5, ["case", ["get", "plan"], 2.4 + extra, 1.4 + extra],
+        10, ["case", ["get", "plan"], 4 + extra, 2.6 + extra],
+        14, ["case", ["get", "plan"], 6 + extra, 4 + extra]];
       this.map.addLayer({
         id: "tracks-casing", type: "line", source: "items",
         layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": "#ffffff", "line-width": width(2), "line-opacity": 0.7 },
+        paint: { "line-color": "#ffffff", "line-width": lineWidth(2), "line-opacity": 0.7 },
       });
       // one layer per pattern: line-dasharray is not reliably data-driven (see CLAUDE.md)
       for (const p of PATTERNS) {
-        const paint = { "line-color": ["get", "color"], "line-width": width(), "line-opacity": 0.9 };
+        const paint = { "line-color": ["get", "color"], "line-width": lineWidth(), "line-opacity": 0.9 };
         if (p !== "solid") paint["line-dasharray"] = DASHES[p];
         this.map.addLayer({
           id: `tracks-${p}`, type: "line", source: "items",
           layout: { "line-cap": p === "dot" ? "round" : "butt", "line-join": "round" }, paint,
         });
       }
+      // planned routes are drawn hollow: a white core inside the coloured line
+      this.map.addLayer({
+        id: "tracks-planned", type: "line", source: "items",
+        filter: ["==", ["get", "plan"], true],
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": "#ffffff", "line-width": ["interpolate", ["linear"], ["zoom"], 5, 1, 10, 1.8, 14, 2.8] },
+      });
       this.map.addLayer({
         id: "tracks-hover", type: "line", source: "items",
         layout: { "line-cap": "round", "line-join": "round" },

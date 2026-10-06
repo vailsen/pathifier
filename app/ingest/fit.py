@@ -50,6 +50,8 @@ def parse_fit(source: Path | bytes) -> list[ParsedItem]:
     points: list[tuple[float, ...]] = []
     segments: list[list[tuple[float, ...]]] = []
     session: dict[str, Any] = {}
+    file_type: object = None
+    course_name: str | None = None
     try:
         reader = fitdecode.FitReader(
             source if isinstance(source, Path) else io.BytesIO(source),
@@ -79,6 +81,10 @@ def parse_fit(source: Path | bytes) -> list[ParsedItem]:
                     ) and points:  # fmt: skip
                         segments.append(points)
                         points = []
+                elif frame.name == "file_id":
+                    file_type = frame.get_value("type", fallback=None)
+                elif frame.name == "course":
+                    course_name = frame.get_value("name", fallback=None)
                 elif frame.name == "session" and not session:
                     session = {f.name: f.value for f in frame.fields}
     except (fitdecode.FitError, EOFError, OSError, ValueError) as e:
@@ -89,9 +95,14 @@ def parse_fit(source: Path | bytes) -> list[ParsedItem]:
         raise ParseError("Die FIT-Datei enthält keine Aktivität.")
 
     sport, sub_sport = session.get("sport"), session.get("sub_sport")
-    track = track_from_points(None, None, fit_activity_type(sport, sub_sport), segments)
+    track = track_from_points(
+        course_name if isinstance(course_name, str) else None, None,
+        fit_activity_type(sport, sub_sport), segments,
+    )  # fmt: skip
     if track is None:
         return []  # indoor activity without positions: nothing to draw
+    if file_type in ("course", 6):  # a course (e.g. our own FIT export) is a plan
+        track.planned = True
     overrides = {
         "distance_m": session.get("total_distance"),
         "duration_s": session.get("total_elapsed_time"),

@@ -58,6 +58,34 @@ class DetailView(ui.element, component=JS_DIR / "pathifier_detail.js"):
         self._props["needsThumbnail"] = needs_thumbnail
 
 
+class GroupMap(ui.element, component=JS_DIR / "pathifier_group.js"):
+    """Tours of a group (or on a segment) with one in focus and the segment A → B.
+
+    Geometries come from the browser's overview cache; here only ids and state.
+    Events: ``pick`` ({which: "a"|"b", lat, lon}) in pick mode, ``select`` ({id}).
+    """
+
+    def __init__(self, *, map_config: dict, cache_key: str) -> None:
+        super().__init__()
+        self._props["mapConfig"] = map_config
+        self._props["cacheKey"] = cache_key
+
+    def show(
+        self,
+        ids: list[int],
+        colors: dict[int, str],
+        hidden: list[int],
+        focus: int | None,
+        segment: dict | None,
+        picking: str | None,
+    ) -> None:
+        self._props.update(
+            ids=ids, colors={str(k): v for k, v in colors.items()}, hiddenIds=hidden,
+            focus=focus, segment=segment, picking=picking,
+        )  # fmt: skip
+        self.update()
+
+
 def user_map_config(user_id: int) -> dict:
     """The map config (basemap + DEM) for this user's map source."""
     with get_db().connect() as conn:

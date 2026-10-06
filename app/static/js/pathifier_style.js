@@ -1,6 +1,7 @@
 // Shared by the overview and the detail map: basemap style from the user's map config
-// (online style URL, local Protomaps PMTiles or an own style), elevation model (DEM),
-// relief (hillshade) and 3D terrain. All toggles are client-side; Python only passes the config.
+// (online style URL, local Protomaps PMTiles or an own style), satellite imagery as an
+// alternative base, elevation model (DEM), relief (hillshade), contour lines and 3D terrain.
+// All toggles are client-side; Python only passes the config.
 import * as maplibregl from "/static/vendor/maplibre/maplibre-gl.mjs";
 
 export const FALLBACK_STYLE = {
@@ -119,25 +120,173 @@ export async function addDem(map, dem) {
   return true;
 }
 
-// the relief goes below the basemap labels, or below the first of our own layers
-export function setRelief(map, on, ownFirstLayer) {
-  if (!map.getSource("dem-relief")) return;
-  if (!map.getLayer("relief")) {
-    if (!on) return;
-    const labels = map.getStyle().layers.find((l) => l.type === "symbol" && !l.id.startsWith("pois") && !l.id.startsWith("photos"));
-    const before = labels?.id || (map.getLayer(ownFirstLayer) ? ownFirstLayer : undefined);
+// ------------------------------------------------------------------ base + overlays
+// Layer order from bottom to top: basemap areas and lines | satellite | relief | contour lines
+// and labels | basemap labels | our tracks, POIs, photos. Satellite therefore shows with the
+// basemap's place and road names on top (hybrid), and relief/contours work over both bases.
+
+export const LAYERS_DEFAULT = { base: "map", relief: false, contours: false };
+const OVERLAY_IDS = ["satellite", "relief", "contour-lines", "contour-labels"];
+const CONTOUR_THRESHOLDS = { 10: [200, 1000], 11: [100, 500], 12: [50, 250], 13: [20, 100], 15: [10, 50] };
+
+// the first basemap label layer (everything we add goes below it), else our first own layer
+function overlayAnchor(map, ownFirstLayer) {
+  const labels = map.getStyle().layers.find((l) => l.type === "symbol" && !OVERLAY_IDS.includes(l.id)
+    && !l.id.startsWith("pois") && !l.id.startsWith("photos") && !l.id.startsWith("track"));
+  return labels?.id || (map.getLayer(ownFirstLayer) ? ownFirstLayer : undefined);
+}
+
+function addSatellite(map, sat, before) {
+  if (!sat || map.getSource("satellite")) return;
+  const source = sat.kind === "pmtiles"
+    ? { type: "raster", url: `pmtiles://${absolute(sat.url)}`, tileSize: 256 }
+    : { type: "raster", tiles: sat.tiles, tileSize: 256, maxzoom: sat.maxzoom || 19, attribution: sat.attribution || "" };
+  map.addSource("satellite", source);
+  map.addLayer({ id: "satellite", type: "raster", source: "satellite", layout: { visibility: "none" },
+    paint: { "raster-fade-duration": 150 } }, before);
+}
+
+function addRelief(map, before) {
+  if (!map.getSource("dem-relief") || map.getLayer("relief")) return;
+  map.addLayer({
+    id: "relief", type: "hillshade", source: "dem-relief", layout: { visibility: "none" },
+    paint: {
+      "hillshade-exaggeration": 0.45,
+      "hillshade-shadow-color": "#4a4336",
+      "hillshade-highlight-color": "#ffffff",
+      "hillshade-accent-color": "#6e685e",
+    },
+  }, before);
+}
+
+let contourModule = null;
+const demSources = new Map(); // one contour generator per DEM per page (shared tile cache)
+async function contourSource(dem) {
+  const key = JSON.stringify(dem);
+  if (demSources.has(key)) return demSources.get(key);
+  contourModule ??= import("/static/vendor/maplibre-contour/index.mjs").then((m) => m.default);
+  const mlcontour = await contourModule;
+  let source;
+  if (dem.kind === "pmtiles") {
+    // local terrain: tiles come out of the PMTiles archive instead of a URL template
+    const pm = await ensurePmtiles();
+    const archive = new pm.PMTiles(absolute(dem.url));
+    const header = await archive.getHeader();
+    const meta = (await archive.getMetadata().catch(() => ({}))) || {};
+    source = new mlcontour.DemSource({ url: "pmtiles-dem/{z}/{x}/{y}", encoding: meta.encoding || "terrarium",
+      maxzoom: header.maxZoom, worker: false });
+    source.manager.getTile = async (url, abort) => {
+      const [z, x, y] = url.split("/").slice(1).map(Number);
+      const tile = await archive.getZxy(z, x, y, abort.signal);
+      if (!tile) throw new Error(`no DEM tile ${url}`);
+      return { data: new Blob([tile.data]) };
+    };
+  } else {
+    source = new mlcontour.DemSource({ url: dem.tiles[0], encoding: dem.encoding || "terrarium",
+      maxzoom: Math.min(dem.maxzoom || 13, 13), worker: true });
+  }
+  source.setupMaplibre(maplibregl);
+  demSources.set(key, source);
+  return source;
+}
+
+async function addContours(map, dem, before) {
+  if (!dem || map.getSource("contours")) return;
+  const demSource = await contourSource(dem);
+  if (map.getSource("contours")) return;
+  map.addSource("contours", { type: "vector", maxzoom: 15,
+    tiles: [demSource.contourProtocolUrl({ thresholds: CONTOUR_THRESHOLDS, contourLayer: "contours",
+      elevationKey: "ele", levelKey: "level", extent: 4096, buffer: 1 })] });
+  map.addLayer({
+    id: "contour-lines", type: "line", source: "contours", "source-layer": "contours", minzoom: 10,
+    layout: { visibility: "none" },
+    paint: {
+      "line-color": "#8a6a3c",
+      "line-opacity": ["interpolate", ["linear"], ["zoom"], 10, 0.35, 14, 0.6],
+      "line-width": ["match", ["get", "level"], 1, 1.1, 0.5],
+    },
+  }, before);
+  // labels need the basemap's glyphs: reuse its font (no labels without glyphs)
+  const font = map.getStyle().layers.find((l) => l.type === "symbol" && l.layout?.["text-font"])?.layout["text-font"];
+  if (map.getStyle().glyphs && font) {
     map.addLayer({
-      id: "relief", type: "hillshade", source: "dem-relief",
-      paint: {
-        "hillshade-exaggeration": 0.45,
-        "hillshade-shadow-color": "#4a4336",
-        "hillshade-highlight-color": "#ffffff",
-        "hillshade-accent-color": "#6e685e",
+      id: "contour-labels", type: "symbol", source: "contours", "source-layer": "contours", minzoom: 12,
+      filter: [">", ["get", "level"], 0],
+      layout: {
+        visibility: "none", "symbol-placement": "line", "text-size": 10, "text-font": font,
+        "text-field": ["concat", ["number-format", ["get", "ele"], {}], " m"],
       },
+      paint: { "text-color": "#6b5330", "text-halo-color": "rgba(255,255,255,0.8)", "text-halo-width": 1.2 },
     }, before);
   }
+}
+
+// Adds the satellite, relief and contour layers once (hidden), then applies the choice.
+// Returns {satellite, dem}: what this map offers (for the layer menu).
+export async function setupOverlays(map, config, ownFirstLayer) {
+  const before = overlayAnchor(map, ownFirstLayer);
+  addSatellite(map, config?.satellite, before);
+  const dem = await addDem(map, config?.dem).catch((e) => {
+    console.warn("No elevation model", e);
+    return false;
+  });
+  if (dem) addRelief(map, before);
+  return { satellite: !!map.getLayer("satellite"), dem };
+}
+
+// layers: {base: "map" | "satellite", relief: bool, contours: bool}
+export async function applyLayers(map, config, layers) {
+  const show = (id, on) => map.getLayer(id) && map.setLayoutProperty(id, "visibility", on ? "visible" : "none");
+  const satellite = layers.base === "satellite" && !!map.getLayer("satellite");
+  show("satellite", satellite);
+  show("relief", layers.relief);
+  if (layers.contours && !map.getSource("contours") && map.getSource("dem")) {
+    try {
+      await addContours(map, config?.dem, overlayAnchor(map)); // above the relief, below labels
+    } catch (e) {
+      console.warn("Contour lines not available", e);
+    }
+  }
+  show("contour-lines", layers.contours);
+  show("contour-labels", layers.contours);
+  if (map.getLayer("contour-lines")) {
+    // over imagery, light contours read better than brown ones
+    map.setPaintProperty("contour-lines", "line-color", satellite ? "#f4efe2" : "#8a6a3c");
+    if (map.getLayer("contour-labels")) {
+      map.setPaintProperty("contour-labels", "text-color", satellite ? "#ffffff" : "#6b5330");
+      map.setPaintProperty("contour-labels", "text-halo-color", satellite ? "rgba(0,0,0,0.6)" : "rgba(255,255,255,0.8)");
+    }
+  }
+}
+
+// kept for callers that only know relief (true/false)
+export function setRelief(map, on, ownFirstLayer) {
+  if (!map.getSource("dem-relief")) return;
+  if (!map.getLayer("relief")) addRelief(map, overlayAnchor(map, ownFirstLayer));
   map.setLayoutProperty("relief", "visibility", on ? "visible" : "none");
 }
+
+// the layer menu, shared by both map components; expects data `layers`, `offer` and the
+// method `setLayer(key, value)`. size: Quasar button size ("md" overview, "sm" detail)
+export const layerMenu = (size) => `
+  <q-btn v-if="offer.satellite || offer.dem" round dense unelevated color="white" text-color="grey-9"
+         icon="layers" class="pf-tool-layers"  size="${size}" aria-label="Kartenebenen">
+    <q-tooltip>Kartenebenen</q-tooltip>
+    <q-menu anchor="top left" self="top right" :offset="[6, 0]">
+      <div class="pf-layer-menu column q-pa-sm">
+        <template v-if="offer.satellite">
+          <div class="pf-filter-label">Hintergrund</div>
+          <q-radio dense size="sm" val="map" label="Karte" :model-value="layers.base" @update:model-value="setLayer('base', $event)" class="pf-layer-map" />
+          <q-radio dense size="sm" val="satellite" label="Satellit / Luftbild" :model-value="layers.base" @update:model-value="setLayer('base', $event)" class="pf-layer-satellite" />
+        </template>
+        <template v-if="offer.dem">
+          <div class="pf-filter-label q-mt-sm">Höhen</div>
+          <q-toggle dense size="sm" label="Relief (Schummerung)" :model-value="layers.relief" @update:model-value="setLayer('relief', $event)" class="pf-layer-relief" />
+          <q-toggle dense size="sm" label="Höhenlinien" :model-value="layers.contours" @update:model-value="setLayer('contours', $event)" class="pf-layer-contours" />
+        </template>
+      </div>
+    </q-menu>
+  </q-btn>`;
 
 // 3D: terrain + pitch + rotation; 2D: flat, north up, rotation off (as before)
 export function setTerrain(map, on, exaggeration = 1.5) {

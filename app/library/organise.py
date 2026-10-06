@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 from app.auth.users import User
 from app.db import Database
-from app.library import repo
+from app.library import dedup, repo
 from app.library.access import Perm, can_write, permission_for
 from app.library.service import get_library_service
 from app.library.styles import (
@@ -113,6 +113,27 @@ def update_type(db: Database, user: User, item_id: int, type_key: str | None) ->
                 (item_id, type_id),
             )
         touch_target(conn, target.owner_id, "item", str(item_id), rev)
+    _notify(target.owner_id, rev)
+
+
+def update_recorded(db: Database, user: User, item_id: int, recorded: bool | None) -> None:
+    """Recorded activity (True) or planned route (False); ``None`` goes back to the parser's
+    decision. Garmin twins are re-linked right away (planned routes have none)."""
+    with db.transaction() as conn:
+        target = _item_target(conn, item_id)
+        if not can_write(_perm(conn, user, target)):
+            raise Forbidden("Das darf nur ändern, wer Schreibrechte hat.")
+        rev = repo.bump_revision(conn)
+        if recorded is None:
+            conn.execute("DELETE FROM recorded_overrides WHERE item_id = ?", (item_id,))
+        else:
+            conn.execute(
+                "INSERT INTO recorded_overrides (item_id, recorded) VALUES (?, ?) "
+                "ON CONFLICT (item_id) DO UPDATE SET recorded = excluded.recorded",
+                (item_id, int(recorded)),
+            )
+        touch_target(conn, target.owner_id, "item", str(item_id), rev)
+        dedup.link_duplicates(conn, target.owner_id, rev)
     _notify(target.owner_id, rev)
 
 

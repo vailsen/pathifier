@@ -65,8 +65,12 @@ type_overrides(item_id, type_id)
                                                           -- target_kind: 'folder' | 'file' | 'item'
 notes(item_id, markdown, updated_by, updated_at)
 smart_folders(id, owner_id, name, icon, filter_json, sort_order)
-series(id, owner_id, name, hidden)
+series(id, owner_id, name, hidden)           -- Gruppen ähnlicher Touren (Bibliothek + Garmin)
 series_members(series_id, item_id)
+segments(id, owner_id, name, a_lat, a_lon, b_lat, b_lon, distance_m, series_id)  -- Favoriten
+recorded_overrides(item_id, recorded)       -- Nutzerkorrektur „geplant/aufgezeichnet“
+-- items.recorded: 1 aufgezeichnet, 0 geplant (Parser: stats.is_recorded); wirksam ist
+-- COALESCE(Override, items.recorded) = repo.RECORDED_SQL
 jobs(id, kind, owner_id, state, done, total, message, created_at, finished_at)
 
 -- umgesetzt ab Phase 1 zusätzlich:
@@ -164,7 +168,11 @@ echte Tracks (deutlich glatter), echte GPU statt Software-Rendering.
 - **Tokens** verschlüsselt in `credentials` (Fernet, Schlüssel aus `PATHIFIER_SECRET_KEY` abgeleitet), nach jedem Sync aktualisiert zurückgeschrieben. Das Passwort wird nie gespeichert.
 - **Sync** (`GarminService`): Erstsync liest die ganze Liste, inkrementell bis zur ersten Seite ohne Neues. Downloads gedrosselt (`PATHIFIER_GARMIN_DOWNLOAD_DELAY_MS`), älteste zuerst, atomar nach `users/<u>/garmin/<activityId>.fit`. Aktivitäten ohne FIT (manuelle Einträge) werden gemerkt und nicht bei jedem Sync neu versucht. Alle 25 Downloads wird indexiert, damit sich die Karte füllt. Fehler landen in `garmin_state`, nie im Rest der App. Periodisch alle `PATHIFIER_GARMIN_SYNC_INTERVAL` Sekunden.
 - **Index:** Der Scanner behandelt den Garmin-Ordner als zweite Quelle (`files.source = 'garmin'`); Titel und Typ kommen aus `garmin_activities` (Garmin Connect), Summenwerte aus der FIT-Session.
-- **Nachbearbeitung** (im Worker-Prozess, nach jedem Scan mit Änderungen): Dedup GPX↔FIT (Start ±3 min, Dauer ±15 %, Startpunkt < 300 m; die Library-Kopie bekommt `duplicate_of` → Garmin-Item und gewinnt: In `/api/overview` trägt das *Garmin*-Item `dup` und fällt aus Karte, Statistik, Heatmap und Fotoebene; neue/entfernte Verknüpfungen erhöhen `updated_rev` auf beiden Seiten) und Serien (Start/Ende < 300 m, auch vertauscht; Länge ±15 %; mittlere Formabweichung < 250 m; ≥ 3 Touren; IDs, Namen und Ausblenden bleiben bei Neuberechnung erhalten).
+- **Nachbearbeitung** (im Worker-Prozess, nach jedem Scan mit Änderungen): Dedup GPX↔FIT (Start ±3 min, Dauer ±15 %, Startpunkt < 300 m; die Library-Kopie bekommt `duplicate_of` → Garmin-Item und gewinnt: In `/api/overview` trägt das *Garmin*-Item `dup` und fällt aus Karte, Statistik, Heatmap und Fotoebene; neue/entfernte Verknüpfungen erhöhen `updated_rev` auf beiden Seiten) und Serien/Gruppen (aufgezeichnete Touren aus Bibliothek und Garmin, Garmin-Zwillinge nur über ihre Library-Kopie; Start/Ende < 300 m, auch vertauscht; Länge ±15 %; mittlere Formabweichung < 250 m; ≥ 3 Touren; IDs, Namen und Ausblenden bleiben bei Neuberechnung erhalten).
+- **Abschnitte** (`app/library/segments.py`, im Worker-Pool): Kandidaten per Bounding-Box und vereinfachter Linie, dann aus der vollen Datei die schnellste Passage erst nahe A (40 m), dann nahe B, höchstens 1,6× so lang wie A → B auf der Referenz. Kennzahlen: Zeit, Distanz, Anstieg, Ø Puls/Leistung.
+- **Geplant/aufgezeichnet:** `<rte>` und FIT-Courses sind geplant; sonst entscheiden Zeitstempel (≥ 50 % der Punkte, ≥ 60 s) und die Gleichmäßigkeit der Geschwindigkeit (Variationskoeffizient < 3 % = vom Planer ausgefüllt). Geplante Touren schicken in `/api/overview` keine Zeiten (`plan`), nehmen nicht an Dedup, Gruppen, Fotos und Statistik teil.
+- **Duplikate** (`app/library/duplicates.py`): nur innerhalb der eigenen Bibliothek und nur für den Besitzer sichtbar (die Hinweise nennen Pfade außerhalb von Freigaben).
+- **Kartenebenen** (`pathifier_style.js`): Reihenfolge Basiskarte-Flächen | Satellit | Relief | Höhenlinien | Basiskarten-Beschriftung | eigene Layer. Höhenlinien erzeugt `maplibre-contour` (vendored) im Browser aus derselben DEM-Quelle, lokal direkt aus `terrain.pmtiles`.
 - **Privatsphäre:** Garmin-Daten gehören nur dem Besitzer – Freigaben greifen ausschließlich auf Library-Dateien, auch bei Freigabe der ganzen Bibliothek. Andere sehen die Library-Kopie wie jede andere Datei; von ihrem Garmin-Zwilling erfahren sie nichts (der Detaildialog verlinkt die Zwillinge nur für den Besitzer).
 - **Export:** „In Library übernehmen“ wandelt FIT → GPX (mit Puls/Kadenz/Leistung). `/api/export/course/{id}` liefert jeden Track als FIT-Course (für den Ordner `NewFiles` am Gerät oder den Import in Garmin Connect).
 

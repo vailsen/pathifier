@@ -1,0 +1,587 @@
+"""Group dialog: very similar tours side by side, and segments (A → B) compared over time.
+
+Two ways in:
+- a group (series): its tours with their metrics; hide, show or "only this one" per tour;
+  mark a stretch on the map and the table shows only that stretch; save it as a favourite;
+- a saved segment: every recorded tour of the user that passes it, from the whole library.
+
+The table sorts in the browser (raw numbers per column, formatted text in the cell).
+"""
+
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+
+from nicegui import run, ui
+
+from app.auth.users import User
+from app.db import get_db
+from app.library import groups
+from app.library.organise import Forbidden, update_series
+from app.library.service import get_library_service
+from app.ui import format as fmt
+from app.ui.components.map import GroupMap, user_map_config
+
+OnOpen = Callable[[int], Awaitable[None] | None]
+
+
+@dataclass
+class _Col:
+    name: str
+    label: str
+    text: Callable[[dict], str]
+    value: Callable[[dict], float | str | None]
+    align: str = "right"
+
+
+TOUR_COLS = [
+    _Col("start", "Datum", lambda r: fmt.date(r["start"]), lambda r: r["start"], "left"),
+    _Col("distance_m", "Distanz", lambda r: fmt.km(r["distance_m"]), lambda r: r["distance_m"]),
+    _Col("moving_s", "in Bewegung", lambda r: fmt.duration(r["moving_s"]), lambda r: r["moving_s"]),
+    _Col(
+        "speed_kmh",
+        "Ø Tempo",
+        lambda r: fmt.number(r["speed_kmh"], "km/h"),
+        lambda r: r["speed_kmh"],
+    ),
+    _Col("ascent_m", "Aufstieg", lambda r: fmt.meters(r["ascent_m"]), lambda r: r["ascent_m"]),
+    _Col("hr_avg", "Ø Puls", lambda r: fmt.number(r["hr_avg"], "bpm"), lambda r: r["hr_avg"]),
+    _Col(
+        "power_avg",
+        "Ø Leistung",
+        lambda r: fmt.number(r["power_avg"], "W"),
+        lambda r: r["power_avg"],
+    ),
+]
+SEGMENT_COLS = [
+    _Col("start", "Datum", lambda r: fmt.date(r["start"]), lambda r: r["start"], "left"),
+    _Col(
+        "elapsed_s", "Zeit", lambda r: fmt.clock(r.get("elapsed_s")), lambda r: r.get("elapsed_s")
+    ),
+    _Col(
+        "behind_s", "Δ Bestzeit", lambda r: _behind(r.get("behind_s")), lambda r: r.get("behind_s")
+    ),
+    _Col(
+        "seg_speed",
+        "Ø Tempo",
+        lambda r: fmt.number(r.get("seg_speed"), "km/h"),
+        lambda r: r.get("seg_speed"),
+    ),
+    _Col(
+        "seg_ascent",
+        "Anstieg",
+        lambda r: fmt.meters(r.get("seg_ascent")),
+        lambda r: r.get("seg_ascent"),
+    ),
+    _Col(
+        "seg_hr", "Ø Puls", lambda r: fmt.number(r.get("seg_hr"), "bpm"), lambda r: r.get("seg_hr")
+    ),
+    _Col(
+        "seg_power",
+        "Ø Leistung",
+        lambda r: fmt.number(r.get("seg_power"), "W"),
+        lambda r: r.get("seg_power"),
+    ),
+]
+
+_NAME_CELL = """
+<q-td :props="props" class="pf-group-name">
+  <span class="pf-swatch" :style="{ background: props.row.color }"></span>
+  <span :class="{ 'pf-muted': props.row.hidden }">{{ props.row.name }}</span>
+  <q-icon v-if="props.row.src === 'garmin'" name="watch" size="14px" class="q-ml-xs pf-muted" />
+  <q-badge v-if="props.row.best" color="primary" class="q-ml-xs">Bestzeit</q-badge>
+</q-td>"""
+_ACTIONS_CELL = """
+<q-td :props="props" auto-width>
+  <q-btn flat round dense size="sm" :icon="props.row.hidden ? 'visibility_off' : 'visibility'"
+         @click.stop="() => $parent.$emit('toggle', props.row.id)">
+    <q-tooltip>{{ props.row.hidden ? 'Einblenden' : 'Ausblenden' }}</q-tooltip></q-btn>
+  <q-btn flat round dense size="sm" icon="filter_center_focus"
+         @click.stop="() => $parent.$emit('only', props.row.id)">
+    <q-tooltip>Nur diese Tour der Gruppe zeigen</q-tooltip></q-btn>
+  <q-btn flat round dense size="sm" icon="open_in_full"
+         @click.stop="() => $parent.$emit('open', props.row.id)">
+    <q-tooltip>Details</q-tooltip></q-btn>
+</q-td>"""
+
+
+def _behind(seconds: float | None) -> str:
+    if seconds is None:
+        return "–"
+    return "Bestzeit" if seconds < 0.5 else "+" + fmt.clock(seconds)
+
+
+@dataclass
+class _State:
+    rows: list[dict] = field(default_factory=list)
+    efforts: dict[int, dict] = field(default_factory=dict)
+    segment: dict | None = None  # {"a": [lat, lon], "b": [lat, lon]}
+    ref_m: float = 0.0
+    picking: str | None = None
+    focus: int | None = None
+    saved_id: int | None = None
+
+
+class GroupDialog:
+    def __init__(
+        self,
+        user: User,
+        *,
+        series_id: int | None = None,
+        segment: groups.Segment | None = None,
+        focus: int | None = None,
+        on_open: OnOpen,
+        on_changed: Callable[[], None],
+    ) -> None:
+        self.user = user
+        self.db = get_db()
+        self.series_id = series_id
+        self.on_open = on_open
+        self.on_changed = on_changed
+        self.state = _State(focus=focus)
+        if segment is not None:
+            self.state.segment = {"a": list(segment.a), "b": list(segment.b)}
+            self.state.ref_m = segment.distance_m
+            self.state.saved_id = segment.id
+        self.saved = segment
+
+    # ------------------------------------------------------------ building
+
+    async def open(self) -> None:
+        with self.db.connect() as conn:
+            group = groups.get_group(conn, self.user.id, self.series_id) if self.series_id else None
+        if self.series_id and group is None:
+            ui.notify("Diese Gruppe gibt es nicht mehr.", type="warning")
+            return
+        # at the page root: the button that opened it may sit in a list that gets rebuilt
+        with (
+            ui.context.client.layout,
+            ui.dialog().props(':maximized="window.innerWidth < 800"') as self.dialog,
+            ui.card().classes("w-full max-w-6xl p-0 gap-0"),
+        ):
+            with ui.row().classes("w-full items-center no-wrap gap-2 px-4 pt-3 pb-2"):
+                ui.icon("repeat" if group else "flag", size="sm").classes("text-primary")
+                title = group.name if group else (self.saved.name if self.saved else "")
+                self.title = ui.input(value=title).props("borderless dense")
+                self.title.props(remove="outlined")
+                self.title.props("input-class='text-xl font-semibold'").classes("flex-1")
+                self.title.on("blur", self.rename).on("keydown.enter", self.rename)
+                self.title.mark("group-title")
+                if group:
+                    self.hide_btn = (
+                        ui.button(
+                            icon="visibility_off" if not group.hidden else "visibility",
+                            on_click=self.toggle_group,
+                        )
+                        .props("flat round")
+                        .classes("text-grey-8")
+                        .mark("group-hide")
+                    )
+                    self.hide_btn.tooltip("Ganze Gruppe auf der Karte aus-/einblenden")
+                    self.group_hidden = group.hidden
+                else:
+                    ui.button(icon="delete", on_click=self.delete_segment).props(
+                        "flat round"
+                    ).classes("text-grey-8").tooltip("Abschnitt löschen").mark("segment-delete")
+                ui.button(icon="close", on_click=self.dialog.close).props("flat round").classes(
+                    "text-grey-8"
+                )
+            with ui.column().classes("w-full gap-3 px-4 pb-5"):
+                self.summary = ui.label().classes("text-sm pf-muted -mt-2").mark("group-summary")
+                self.map = GroupMap(
+                    map_config=user_map_config(self.user.id), cache_key=f"u{self.user.id}"
+                )
+                self.map.on("pick", self.on_pick).on(
+                    "select", lambda e: self.set_focus(e.args["id"])
+                )
+                self.segment_bar = ui.row().classes("w-full items-center gap-2")
+                self.table = (
+                    ui.table(columns=[], rows=[], row_key="id")
+                    .props(
+                        "flat dense binary-state-sort :rows-per-page-options='[0]' hide-pagination "
+                        ":table-row-class-fn=\"row => row.focus ? 'pf-row-focus' : ''\""
+                    )
+                    .classes("w-full pf-group-table")
+                    .mark("group-table")
+                )
+                self.table.on("rowClick", lambda e: self.set_focus(e.args[1]["id"]))
+                self.table.on("toggle", lambda e: self.toggle_member(e.args))
+                self.table.on("only", lambda e: self.only(e.args))
+                self.table.on("open", lambda e: self.open_item(e.args))
+                if group:
+                    with ui.row().classes("w-full justify-end gap-2"):
+                        ui.button("Alle zeigen", icon="visibility", on_click=self.show_all).props(
+                            "flat no-caps"
+                        ).mark("group-show-all")
+        self.dialog.on("hide", self.dialog.delete)
+        self.dialog.open()
+        await self.load()
+
+    async def load(self) -> None:
+        s = self.state
+        if self.series_id:
+            with self.db.connect() as conn:
+                s.rows = groups.members(conn, self.user.id, self.series_id)
+            if s.focus not in {r["id"] for r in s.rows}:
+                s.focus = s.rows[0]["id"] if s.rows else None
+            if s.segment and s.segment.get("b"):
+                await self.compute(among=[r["id"] for r in s.rows])
+        elif s.segment:
+            await self.compute(among=None)  # saved segment: the whole library
+        self.render()
+
+    async def compute(self, among: list[int] | None) -> None:
+        s = self.state
+        assert s.segment and s.segment.get("a") and s.segment.get("b")
+        self.summary.text = "Abschnitt wird ausgewertet …"
+        try:
+            found = await groups.efforts(
+                self.db,
+                get_library_service().pool,
+                self.user.id,
+                tuple(s.segment["a"]),
+                tuple(s.segment["b"]),
+                s.ref_m,
+                among=among,
+            )
+        except Exception as e:  # unreadable files must not break the dialog
+            ui.notify(f"Auswertung fehlgeschlagen: {e}", type="negative")
+            found = []
+        s.efforts = {e["id"]: e for e in found}
+        if among is not None and found and s.focus not in s.efforts:
+            s.focus = found[0]["id"]
+        if among is None:  # saved segment: the tours on it are the rows
+            with self.db.connect() as conn:
+                hidden = {
+                    r["id"]: r["hidden"]
+                    for r in groups.visibility(conn, self.user.id, list(s.efforts))
+                }
+            s.rows = [{**e, "hidden": hidden.get(e["id"], False)} for e in found]
+            if s.focus not in s.efforts:
+                s.focus = found[0]["id"] if found else None
+
+    # ------------------------------------------------------------ rendering
+
+    def render(self) -> None:
+        s = self.state
+        seg_on = bool(s.segment and s.segment.get("b"))
+        cols = SEGMENT_COLS if seg_on else TOUR_COLS
+        # with a segment: only the tours that ride it from A to B (not the way back)
+        rows = [r for r in s.rows if r["id"] in s.efforts] if seg_on else s.rows
+        best = min((e["elapsed_s"] for e in s.efforts.values()), default=None) if seg_on else None
+        table_rows = []
+        for r in rows:
+            row = dict(r)
+            e = s.efforts.get(r["id"]) if seg_on else None
+            if seg_on:
+                row["start"] = (e or {}).get("start", r.get("start"))
+                row["elapsed_s"] = e["elapsed_s"] if e else None
+                row["behind_s"] = e["elapsed_s"] - best if e and best is not None else None
+                row["seg_speed"] = e["speed_kmh"] if e else None
+                row["seg_ascent"] = e["ascent_m"] if e else None
+                row["seg_hr"] = e["hr_avg"] if e else None
+                row["seg_power"] = e["power_avg"] if e else None
+                row["best"] = bool(e) and row["behind_s"] is not None and row["behind_s"] < 0.5
+            row["focus"] = r["id"] == s.focus
+            for c in cols:
+                row[f"{c.name}_txt"] = c.text(row)
+                row[c.name] = c.value(row)
+            table_rows.append(row)
+        # columns without any value (no heart rate, no power meter) are left out
+        shown = [
+            c
+            for c in cols
+            if c.name in ("start", "elapsed_s", "behind_s", "distance_m")
+            or any(row.get(c.name) is not None for row in table_rows)
+        ]
+        columns = [
+            {"name": "name", "label": "Tour", "field": "name", "align": "left", "sortable": True}
+        ]
+        columns[0:0] = [
+            {
+                "name": shown[0].name,
+                "label": shown[0].label,
+                "field": shown[0].name,
+                "align": "left",
+                "sortable": True,
+            }
+        ]
+        for c in shown[1:]:
+            columns.append(
+                {
+                    "name": c.name,
+                    "label": c.label,
+                    "field": c.name,
+                    "align": c.align,
+                    "sortable": True,
+                }
+            )
+        if self.series_id:
+            columns.append({"name": "actions", "label": "", "field": "id", "align": "right"})
+        self.table.columns = columns
+        self.table.rows = table_rows
+        # nulls sort last in both directions
+        self.table._props[":sort-method"] = (
+            "(rows, by, desc) => [...rows].sort((a, b) => { const x = a[by], y = b[by];"
+            " if (x == null && y == null) return 0; if (x == null) return 1;"
+            " if (y == null) return -1;"
+            " const r = typeof x === 'string' ? x.localeCompare(y) : x - y;"
+            " return desc ? -r : r; })"
+        )
+        self.table.add_slot("body-cell-name", _NAME_CELL)
+        for c in shown:
+            self.table.add_slot(
+                f"body-cell-{c.name}",
+                f'<q-td :props="props" :class="{{ \'pf-best\': props.row.best && '
+                f"'{c.name}' === 'elapsed_s' }}\">{{{{ props.row.{c.name}_txt }}}}</q-td>",
+            )
+        if self.series_id:
+            self.table.add_slot("body-cell-actions", _ACTIONS_CELL)
+        self.table.update()
+
+        ids = [r["id"] for r in rows]
+        self.map.show(
+            ids,
+            {r["id"]: r["color"] for r in rows},
+            [r["id"] for r in rows if r["hidden"]],
+            s.focus,
+            s.segment,
+            s.picking,
+        )
+        n = len(rows)
+        if seg_on:
+            done = len(s.efforts)
+            where = "in dieser Gruppe" if self.series_id else "in der Bibliothek"
+            self.summary.text = (
+                f"Abschnitt {fmt.km(s.ref_m)} · {done} von {len(s.rows)} Touren {where} "
+                "fahren ihn von A nach B"
+                if self.series_id
+                else f"Abschnitt {fmt.km(s.ref_m)} · {done} Touren {where}"
+            )
+        else:
+            self.summary.text = f"{n} ähnliche Touren · gleiche Strecke, auch in Gegenrichtung"
+        self.render_segment_bar()
+
+    def render_segment_bar(self) -> None:
+        s = self.state
+        self.segment_bar.clear()
+        with self.segment_bar:
+            if s.picking:
+                ui.label(
+                    "Tippe auf der Karte auf den Anfang (A)"
+                    if s.picking == "a"
+                    else "… und jetzt auf das Ende (B)"
+                ).classes("text-sm")
+                ui.button("Abbrechen", on_click=self.cancel_pick).props("flat dense no-caps")
+                return
+            if not self.series_id:
+                return  # a saved segment: A and B are fixed
+            ui.button("Abschnitt wählen", icon="straighten", on_click=self.start_pick).props(
+                "outline dense no-caps"
+            ).mark("segment-pick").tooltip(
+                "Anfang und Ende einer Stelle (z. B. eines Anstiegs) auf der Karte antippen – "
+                "die Tabelle zeigt dann nur diesen Abschnitt"
+            )
+            with self.db.connect() as conn:
+                saved = groups.list_segments(conn, self.user.id)
+            if saved:
+                options = {seg.id: seg.name for seg in saved}
+                ui.select(
+                    options,
+                    value=s.saved_id,
+                    label="Gespeicherte Abschnitte",
+                    on_change=lambda e: self.apply_saved(e.value),
+                ).props("dense outlined clearable").classes("w-56").mark("segment-saved")
+            if s.segment and s.segment.get("b"):
+                if s.saved_id is None:
+                    ui.button(
+                        "Als Favorit speichern", icon="star", on_click=self.save_dialog
+                    ).props("flat dense no-caps").mark("segment-save")
+                ui.button("Ganze Touren", icon="close", on_click=self.clear_segment).props(
+                    "flat dense no-caps"
+                ).mark("segment-clear")
+
+    # ------------------------------------------------------------ actions
+
+    def set_focus(self, item_id: int) -> None:
+        if self.state.picking:
+            return
+        self.state.focus = item_id
+        self.render()
+
+    def start_pick(self) -> None:
+        self.state.picking, self.state.segment, self.state.efforts = "a", None, {}
+        self.state.saved_id = None
+        self.render()
+
+    def cancel_pick(self) -> None:
+        self.state.picking = None
+        self.state.segment = None
+        self.render()
+
+    async def on_pick(self, e) -> None:
+        s = self.state
+        point = [e.args["lat"], e.args["lon"]]
+        if e.args.get("which") == "a" or s.segment is None:
+            s.segment, s.picking = {"a": point}, "b"
+            self.render()
+            return
+        s.segment["b"], s.picking = point, None
+        with self.db.connect() as conn:
+            s.ref_m = groups.segment_length(conn, s.focus or 0, s.segment["a"], point)
+        if s.ref_m < 50:
+            ui.notify(
+                "Der Abschnitt ist zu kurz – bitte weiter auseinander tippen.", type="warning"
+            )
+            s.segment, s.picking = None, None
+            self.render()
+            return
+        await self.compute(among=[r["id"] for r in s.rows])
+        self.render()
+
+    async def apply_saved(self, segment_id: int | None) -> None:
+        s = self.state
+        if segment_id is None:
+            self.clear_segment()
+            return
+        with self.db.connect() as conn:
+            seg = groups.get_segment(conn, self.user.id, segment_id)
+        if seg is None:
+            return
+        s.segment, s.ref_m, s.saved_id = (
+            {"a": list(seg.a), "b": list(seg.b)},
+            seg.distance_m,
+            seg.id,
+        )
+        await self.compute(among=[r["id"] for r in s.rows])
+        self.render()
+
+    def clear_segment(self) -> None:
+        self.state.segment, self.state.efforts, self.state.saved_id = None, {}, None
+        self.render()
+
+    def save_dialog(self) -> None:
+        with ui.dialog() as dialog, ui.card().classes("w-full max-w-sm p-5 gap-4"):
+            ui.label("Abschnitt als Favorit speichern").classes("text-lg font-medium")
+            name = ui.input("Name", placeholder="z. B. Kirchberg-Anstieg").props("autofocus")
+            name.classes("w-full").mark("segment-name")
+
+            def ok() -> None:
+                s = self.state
+                assert s.segment
+                try:
+                    s.saved_id = groups.save_segment(
+                        self.db,
+                        self.user,
+                        name.value or "",
+                        tuple(s.segment["a"]),
+                        tuple(s.segment["b"]),
+                        s.ref_m,
+                        self.series_id,
+                    )
+                except ValueError as err:
+                    ui.notify(str(err), type="warning")
+                    return
+                dialog.close()
+                ui.notify("Gespeichert – unter „Abschnitte“ in der Seitenleiste.", type="positive")
+                self.render()
+                self.on_changed()
+
+            name.on("keydown.enter", ok)
+            with ui.row().classes("w-full justify-end gap-2"):
+                ui.button("Abbrechen", on_click=dialog.close).props("flat")
+                ui.button("Speichern", on_click=ok).mark("segment-save-ok")
+        dialog.on("hide", dialog.delete)
+        dialog.open()
+
+    def _visibility(self, show: set[int] | None, hide: set[int]) -> None:
+        try:
+            groups.set_member_visibility(self.db, self.user, self.series_id or 0, show, hide)
+        except Forbidden as e:
+            ui.notify(str(e), type="negative")
+            return
+        with self.db.connect() as conn:
+            fresh = {
+                r["id"]: r["hidden"]
+                for r in groups.members(conn, self.user.id, self.series_id or 0)
+            }
+        for r in self.state.rows:
+            r["hidden"] = fresh.get(r["id"], r["hidden"])
+        self.render()
+        self.on_changed()
+
+    def toggle_member(self, item_id: int) -> None:
+        row = next((r for r in self.state.rows if r["id"] == item_id), None)
+        if row is not None:
+            self._visibility(
+                set() if not row["hidden"] else {item_id}, {item_id} if not row["hidden"] else set()
+            )
+
+    def only(self, item_id: int) -> None:
+        others = {r["id"] for r in self.state.rows} - {item_id}
+        self._visibility({item_id}, others)
+        self.state.focus = item_id
+        self.render()
+
+    def show_all(self) -> None:
+        self._visibility(None, set())
+
+    async def toggle_group(self) -> None:
+        assert self.series_id
+        self.group_hidden = not self.group_hidden
+        await run.io_bound(
+            update_series, self.db, self.user, self.series_id, hidden=self.group_hidden
+        )
+        self.hide_btn.props(f"icon={'visibility' if self.group_hidden else 'visibility_off'}")
+        ui.notify("Gruppe ausgeblendet." if self.group_hidden else "Gruppe eingeblendet.")
+        self.on_changed()
+
+    def rename(self) -> None:
+        name = (self.title.value or "").strip()
+        try:
+            if self.series_id:
+                update_series(self.db, self.user, self.series_id, name=name)
+            elif self.saved:
+                groups.rename_segment(self.db, self.user, self.saved.id, name)
+        except (ValueError, Forbidden) as e:
+            ui.notify(str(e), type="warning")
+            return
+        self.on_changed()
+
+    def delete_segment(self) -> None:
+        if self.saved is None:
+            return
+        groups.delete_segment(self.db, self.user, self.saved.id)
+        ui.notify("Abschnitt gelöscht.")
+        self.dialog.close()
+        self.on_changed()
+
+    async def open_item(self, item_id: int) -> None:
+        self.dialog.close()
+        with ui.context.client.layout:
+            result = self.on_open(item_id)
+            if result is not None:
+                await result
+
+
+async def open_group(
+    user: User,
+    series_id: int,
+    *,
+    focus: int | None,
+    on_open: OnOpen,
+    on_changed: Callable[[], None],
+) -> None:
+    await GroupDialog(
+        user, series_id=series_id, focus=focus, on_open=on_open, on_changed=on_changed
+    ).open()
+
+
+async def open_segment(
+    user: User, segment_id: int, *, on_open: OnOpen, on_changed: Callable[[], None]
+) -> None:
+    with get_db().connect() as conn:
+        seg = groups.get_segment(conn, user.id, segment_id)
+    if seg is None:
+        ui.notify("Diesen Abschnitt gibt es nicht mehr.", type="warning")
+        return
+    await GroupDialog(user, segment=seg, on_open=on_open, on_changed=on_changed).open()

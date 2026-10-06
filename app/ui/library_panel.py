@@ -15,7 +15,7 @@ from app.auth.groups import list_groups
 from app.auth.users import User, list_users
 from app.db import get_db
 from app.ingest.symbols import SYMBOLS
-from app.library import ops, organise
+from app.library import groups, ops, organise
 from app.library.access import Perm, can_write, permission, shares_for, under
 from app.library.organise import Forbidden, Target
 from app.library.paths import PathError, parent_of
@@ -30,6 +30,8 @@ from app.library.tree import (
     build_tree,
 )
 from app.ui.components.map import OverviewMap
+from app.ui.format import km as fmt_km
+from app.ui.group import open_group, open_segment
 
 ACCEPT = ".gpx,.kml,.kmz,.geojson,.json,.zip"
 _ERRORS = (ops.OpsError, PathError, OSError, Forbidden, ValueError)
@@ -54,7 +56,15 @@ _NODE_HEADER = """
                                                   copy: e.ctrlKey || e.altKey }); }">
   <q-icon :name="props.node.icon" :style="{ color: props.node.iconColor }" size="18px"
           class="q-mr-xs" />
-  <span class="ellipsis">{{ props.node.label }}</span>
+  <span class="ellipsis"
+        :class="{ 'pf-node-plan': props.node.plan, 'pf-node-dupe': props.node.dupe }"
+  >{{ props.node.label }}</span>
+  <q-icon v-if="props.node.dupe" name="warning" size="15px" class="q-ml-xs pf-dupe-icon">
+    <q-tooltip>{{ props.node.dupe }}</q-tooltip>
+  </q-icon>
+  <q-icon v-if="props.node.plan" name="edit_road" size="14px" class="q-ml-xs pf-muted">
+    <q-tooltip>Geplante Route (keine Aufzeichnung)</q-tooltip>
+  </q-icon>
   <q-icon v-if="props.node.shared" name="group" size="14px" class="q-ml-xs pf-muted" />
   <q-icon v-if="props.node.hidden" name="visibility_off" size="14px" class="q-ml-xs pf-muted" />
 </div>
@@ -148,6 +158,10 @@ class LibraryPanel:
                 _section("filter_alt", "Smart Folders")
                 self.smart_box = ui.column().classes("w-full gap-0")
 
+            with ui.column().classes("w-full gap-1 mt-3"):
+                _section("repeat", "Gruppen & Abschnitte")
+                self.groups_box = ui.column().classes("w-full gap-0")
+
         # dropping onto the "Bibliothek" heading: into the top level of the own library
         root_row.classes("pf-drop-root")
         root_row.on("dragover", js_handler=_ROOT_DRAGOVER)
@@ -217,6 +231,7 @@ class LibraryPanel:
         self._render_conflicts()
         self._render_actions()
         self._render_smart_folders()
+        self._render_groups()
 
     def _on_changed(self, owner_id: int, _revision: int) -> None:
         visible = {self.user.id, *(t.owner_id for t in self.data.targets.values())}
@@ -333,6 +348,13 @@ class LibraryPanel:
             if single and single.item_id is not None:
                 _icon_button("open_in_full", "Details", lambda: self.on_open(single.item_id),
                              "action-details")  # fmt: skip
+                if single.owner_id == self.user.id:
+                    with self.db.connect() as conn:
+                        group = groups.group_of(conn, self.user.id, single.item_id)
+                    if group:
+                        _icon_button("repeat", f"Gruppe „{group.name}“ ({group.count} Touren)",
+                                     lambda g=group, i=single.item_id: self.open_group(g.id, i),
+                                     "action-group")  # fmt: skip
             _icon_button(
                 "visibility" if hidden else "visibility_off",
                 "Einblenden" if hidden else "Ausblenden",
@@ -402,6 +424,57 @@ class LibraryPanel:
                     )
 
     # ------------------------------------------------------------ smart folders
+
+    # ------------------------------------------------------------ groups and segments
+
+    GROUPS_SHOWN = 5
+
+    def _render_groups(self, show_all: bool = False) -> None:
+        self.groups_box.clear()
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                "SELECT s.id, s.name, s.hidden, count(m.item_id) AS n FROM series s "
+                "JOIN series_members m ON m.series_id = s.id WHERE s.owner_id = ? "
+                "GROUP BY s.id ORDER BY n DESC, s.name",
+                (self.user.id,),
+            ).fetchall()
+            segments = groups.list_segments(conn, self.user.id)
+        with self.groups_box:
+            if not rows and not segments:
+                ui.label(
+                    "Ähnliche Touren (z. B. der Arbeitsweg) werden automatisch gruppiert, "
+                    "sobald es mindestens drei davon gibt."
+                ).classes("text-xs pf-muted")
+            for r in rows if show_all else rows[: self.GROUPS_SHOWN]:
+                b = ui.button(f"{r['name']} · {r['n']}", icon="repeat",
+                              on_click=lambda gid=r["id"]: self.open_group(gid, None))  # fmt: skip
+                b.props("flat dense no-caps align=left").classes("w-full text-grey-9").mark(
+                    f"group-{r['id']}"
+                )
+                if r["hidden"]:
+                    b.classes("pf-node-hidden")
+            if len(rows) > self.GROUPS_SHOWN and not show_all:
+                more = ui.button(
+                    f"Alle {len(rows)} Gruppen", on_click=lambda: self._render_groups(True)
+                )
+                more.props("flat dense no-caps size=sm").classes("text-primary")
+            for seg in segments:
+                ui.button(f"{seg.name} · {fmt_km(seg.distance_m)}", icon="flag",
+                          on_click=lambda sid=seg.id: self.open_segment(sid)).props(
+                    "flat dense no-caps align=left").classes("w-full text-grey-9").mark(
+                    f"segment-{seg.id}")  # fmt: skip
+
+    def _group_changed(self) -> None:
+        self.reload()
+        self.map.refresh()
+
+    async def open_group(self, series_id: int, focus: int | None) -> None:
+        await open_group(self.user, series_id, focus=focus, on_open=self.on_open,
+                         on_changed=self._group_changed)  # fmt: skip
+
+    async def open_segment(self, segment_id: int) -> None:
+        await open_segment(self.user, segment_id, on_open=self.on_open,
+                           on_changed=self._group_changed)  # fmt: skip
 
     def _render_smart_folders(self) -> None:
         self.smart_box.clear()
