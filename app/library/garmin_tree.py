@@ -28,6 +28,7 @@ class Activity:
     color: str
     series_id: int | None
     hidden: bool
+    twin: bool = False  # a copy of it is in the library (which is shown and counted instead)
 
     @property
     def year(self) -> int | None:
@@ -61,6 +62,15 @@ class GarminTree:
             "ORDER BY i.start_time DESC",
             (owner_id,),
         ).fetchall()
+        # Garmin item id -> its library twin (the copy that is shown and counted)
+        self.twins: dict[int, int] = {
+            r[0]: r[1]
+            for r in conn.execute(
+                "SELECT duplicate_of, id FROM items WHERE owner_id = ? "
+                "AND duplicate_of IS NOT NULL",
+                (owner_id,),
+            )
+        }
         self.activities = [
             Activity(
                 r["id"],
@@ -73,18 +83,26 @@ class GarminTree:
                 r["color"] or "#6B7280",
                 r["series_id"],
                 resolver.hidden(owner_id, r["rel_path"], r["file_id"], r["id"]),
+                r["id"] in self.twins,
             )
             for r in rows
         ]
         self.by_id = {a.item_id: a for a in self.activities}
+        # groups may also hold library tours: here only those with Garmin activities, counted
+        # by their Garmin activities
+        garmin_counts: dict[int, int] = {}
+        for a in self.activities:
+            if a.series_id is not None:
+                garmin_counts[a.series_id] = garmin_counts.get(a.series_id, 0) + 1
         self.series = {
-            r["id"]: Series(r["id"], r["name"], bool(r["hidden"]), r["n"])
-            for r in conn.execute(
-                "SELECT s.id, s.name, s.hidden, count(m.item_id) AS n FROM series s "
-                "LEFT JOIN series_members m ON m.series_id = s.id WHERE s.owner_id = ? "
-                "GROUP BY s.id ORDER BY n DESC",
-                (owner_id,),
+            r["id"]: Series(r["id"], r["name"], bool(r["hidden"]), garmin_counts[r["id"]])
+            for r in sorted(
+                conn.execute(
+                    "SELECT id, name, hidden FROM series WHERE owner_id = ?", (owner_id,)
+                ).fetchall(),
+                key=lambda r: -garmin_counts.get(r["id"], 0),
             )
+            if r["id"] in garmin_counts
         }
 
     # ------------------------------------------------------------ grouping
@@ -170,5 +188,6 @@ class GarminTree:
                 else ""
             )
             nodes.append({"id": f"gi:{a.item_id}", "label": day + a.name, "icon": a.icon,
-                          "iconColor": a.color, "hidden": self.is_hidden(a)})  # fmt: skip
+                          "iconColor": a.color, "hidden": self.is_hidden(a),
+                          "twin": a.twin})  # fmt: skip
         return nodes

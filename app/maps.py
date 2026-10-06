@@ -11,7 +11,8 @@ Files in the tiles directory (all optional):
                           build.protomaps.com: ``pmtiles extract ... --bbox=...``)
     basemap.style.json    own MapLibre style instead of the generated Protomaps "light"
                           style; sources may point to ``pmtiles:///tiles/basemap.pmtiles``
-    terrain.pmtiles       raster DEM (terrarium or mapbox encoding) for 3D and relief
+    terrain.pmtiles       raster DEM (terrarium or mapbox encoding) for 3D, relief, contours
+    satellite.pmtiles     raster aerial/satellite imagery (instead of the online imagery)
     fonts/, sprites/      glyphs and sprites for offline labels; otherwise the browser
                           loads them from protomaps.github.io
 """
@@ -31,6 +32,7 @@ class LocalTiles:
     basemap: bool
     style: bool
     terrain: bool
+    satellite: bool
     fonts: bool
     sprites: bool
 
@@ -41,6 +43,7 @@ def local_tiles(settings: Settings) -> LocalTiles:
         basemap=(d / "basemap.pmtiles").is_file(),
         style=(d / "basemap.style.json").is_file(),
         terrain=(d / "terrain.pmtiles").is_file(),
+        satellite=(d / "satellite.pmtiles").is_file(),
         fonts=(d / "fonts").is_dir(),
         sprites=(d / "sprites").is_dir(),
     )
@@ -91,7 +94,26 @@ def map_config(settings: Settings, source: str) -> dict:
         }
     else:
         dem = None
-    return {"source": "local" if local else "online", "basemap": basemap, "dem": dem}
+
+    # aerial imagery as an alternative base; relief and contours can lie over either base
+    satellite: dict | None
+    if source == "local" and tiles.satellite:
+        satellite = {"kind": "pmtiles", "url": "/tiles/satellite.pmtiles"}
+    elif settings.satellite_url:
+        satellite = {
+            "kind": "tiles",
+            "tiles": [settings.satellite_url],
+            "attribution": settings.satellite_attribution,
+            "maxzoom": settings.satellite_maxzoom,
+        }
+    else:
+        satellite = None
+    return {
+        "source": "local" if local else "online",
+        "basemap": basemap,
+        "dem": dem,
+        "satellite": satellite,
+    }
 
 
 def tile_file(settings: Settings, rel: str) -> Path | None:

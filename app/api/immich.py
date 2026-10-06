@@ -48,10 +48,11 @@ def photo_layer(user_id: int, known_etags: str = "") -> tuple[str, bytes | None]
                 "  BETWEEN i.start_time - ? "
                 "  AND COALESCE(i.end_time, i.start_time + COALESCE(i.duration_s, 0)) + ? "
                 f"WHERE {where} AND i.kind = 'track' AND i.start_time IS NOT NULL "
-                # the owner's GPX copies of Garmin activities are not drawn; their FIT is
-                "AND NOT (i.duplicate_of IS NOT NULL AND i.owner_id = ?) "
+                f"AND {repo.RECORDED_SQL} = 1 "
+                # Garmin activities with a library twin are not drawn; the library copy is
+                "AND NOT EXISTS (SELECT 1 FROM items d WHERE d.duplicate_of = i.id) "
                 "ORDER BY a.id",
-                (user_id, MARGIN_S, MARGIN_S, *params, user_id),
+                (user_id, MARGIN_S, MARGIN_S, *params),
             ).fetchall()
         finally:
             conn.execute("ROLLBACK")

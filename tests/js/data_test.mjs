@@ -21,6 +21,15 @@ assert.ok(matchesFilter(hike, { ...all, distMin: 10, distMax: 13 }, "hiking"));
 assert.ok(!matchesFilter(hike, { ...all, distMin: 13 }, "hiking"));
 assert.ok(!matchesFilter(undated, { ...all, durMax: 5 }, "cycling")); // no duration: out of a duration range
 assert.ok(!matchesFilter({ ...hike, geom: null }, all, "hiking")); // tracks without geometry never match
+// recorded activities vs planned routes
+const plan = { ...undated, plan: true };
+assert.ok(matchesFilter(plan, all, "cycling") && matchesFilter(hike, all, "hiking"));
+assert.ok(matchesFilter(plan, { ...all, rec: "planned" }, "cycling"));
+assert.ok(!matchesFilter(hike, { ...all, rec: "planned" }, "hiking"));
+assert.ok(!matchesFilter(plan, { ...all, rec: "recorded" }, "cycling"));
+assert.ok(matchesFilter(hike, { ...all, rec: "recorded" }, "hiking"));
+assert.ok(!matchesFilter(hike, { ...all, rec: "none" }, "hiking"));
+assert.ok(matchesFilter(poi, { ...all, rec: "none" }, "other")); // POIs are neither
 
 assert.equal(typeInfo([{ key: "hiking", name: "Wandern" }], "nope").key, "other");
 assert.equal(monthIndex(Date.UTC(2024, 5, 15) / 1000), 2024 * 12 + 5);

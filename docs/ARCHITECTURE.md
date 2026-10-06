@@ -65,13 +65,18 @@ type_overrides(item_id, type_id)
                                                           -- target_kind: 'folder' | 'file' | 'item'
 notes(item_id, markdown, updated_by, updated_at)
 smart_folders(id, owner_id, name, icon, filter_json, sort_order)
-series(id, owner_id, name, hidden)
+series(id, owner_id, name, hidden)           -- Gruppen ähnlicher Touren (Bibliothek + Garmin)
 series_members(series_id, item_id)
+segments(id, owner_id, name, a_lat, a_lon, b_lat, b_lon, distance_m, series_id)  -- Favoriten
+recorded_overrides(item_id, recorded)       -- Nutzerkorrektur „geplant/aufgezeichnet“
+-- items.recorded: 1 aufgezeichnet, 0 geplant (Parser: stats.is_recorded); wirksam ist
+-- COALESCE(Override, items.recorded) = repo.RECORDED_SQL
 jobs(id, kind, owner_id, state, done, total, message, created_at, finished_at)
 
 -- umgesetzt ab Phase 1 zusätzlich:
 library_state(owner_id, revision)          -- steigt bei jeder Indexänderung; ETag der Übersicht
-folders(owner_id, rel_path)                -- auch leere Ordner erscheinen im Baum
+folders(owner_id, rel_path, created_at)    -- auch leere Ordner erscheinen im Baum; created_at = älteste
+                                           -- Datei beim ersten Sehen, sonst jetzt (Sortierung)
 item_tombstones(owner_id, item_id, deleted_rev)  -- per Trigger, auch bei CASCADE; für ?since=
 -- files.status: 'pending' | 'ok' | 'error' | 'conflict'; items.updated_rev; items.id AUTOINCREMENT
 ```
@@ -89,7 +94,7 @@ Thumbnails brauchen keine Tabelle: Der Dateiname enthält einen Hash der Übersi
 
 **Ausblenden** ist pro *Betrachter* (`visibility(user_id, owner_id, …)`), nicht pro Besitzer: Wer in einem geteilten Ordner etwas ausblendet, blendet es nur für sich aus. Die spezifischste Angabe gewinnt (Item > Datei > tiefster Ordner); `hidden = 0` blendet innerhalb eines ausgeblendeten Ordners wieder ein.
 
-**Freigaben:** `shares(owner_id, target_kind, target_ref, grantee_kind, grantee_id, perm)` gibt einzelne Dateien (per Datei-ID – folgt Verschiebungen) oder Ordner (per Pfad, inkl. Unterordner) an Benutzer oder Gruppen mit `r` oder `rw`; nur der Besitzer teilt. Der Abschnitt „Geteilt“ zeigt eingehende *und* ausgehende Freigaben für alle gleich. Stile, Notizen und Typen gehören zum Element und sind für alle Betrachter gleich; ändern darf sie, wer `rw` hat. Umbenennen/Verschieben von Ordnern in der WebUI zieht Stile, Sichtbarkeit und Freigaben mit (`relocate_folder_refs`); Zeilen zu gelöschten Dateien/Items/Usern/Gruppen räumen Trigger ab.
+**Freigaben:** `shares(owner_id, target_kind, target_ref, grantee_kind, grantee_id, perm)` gibt einzelne Dateien (per Datei-ID – folgt Verschiebungen) oder Ordner (per Pfad, inkl. Unterordner) an Benutzer oder Gruppen mit `r` oder `rw`; nur der Besitzer teilt. Der Abschnitt „Geteilt“ zeigt eingehende *und* ausgehende Freigaben für alle gleich. Stile, Notizen und Typen gehören zum Element und sind für alle Betrachter gleich; ändern darf sie, wer `rw` hat. Umbenennen/Verschieben von Ordnern in der WebUI zieht Stile, Sichtbarkeit, Freigaben und die `folders`-Zeile (Erstelldatum) mit (`relocate_folder_refs`); **Kopieren** (`ops.copy` + `organise.copy_metadata`, auch aus Freigaben mit Leserecht in eigene oder `rw`-Ordner) nimmt Notizen, Typ-Overrides und Stile mit (Items per `idx_in_file`), aber keine Freigaben und kein Ausblenden – die Kopie ist privat; Zeilen zu gelöschten Dateien/Items/Usern/Gruppen räumen Trigger ab.
 
 **Revision:** eine globale Revision (Tabelle `revision`), weil die Karte eines Betrachters Items mehrerer Besitzer mischt. Die Übersicht trägt zusätzlich ein `scope`-Token (Hash der sichtbaren Freigaben): Ändert es sich, lädt der Client komplett neu – so verschwinden auch Items entzogener Freigaben, für die es keine Tombstones gibt.
 
@@ -163,8 +168,13 @@ echte Tracks (deutlich glatter), echte GPU statt Software-Rendering.
 - **Tokens** verschlüsselt in `credentials` (Fernet, Schlüssel aus `PATHIFIER_SECRET_KEY` abgeleitet), nach jedem Sync aktualisiert zurückgeschrieben. Das Passwort wird nie gespeichert.
 - **Sync** (`GarminService`): Erstsync liest die ganze Liste, inkrementell bis zur ersten Seite ohne Neues. Downloads gedrosselt (`PATHIFIER_GARMIN_DOWNLOAD_DELAY_MS`), älteste zuerst, atomar nach `users/<u>/garmin/<activityId>.fit`. Aktivitäten ohne FIT (manuelle Einträge) werden gemerkt und nicht bei jedem Sync neu versucht. Alle 25 Downloads wird indexiert, damit sich die Karte füllt. Fehler landen in `garmin_state`, nie im Rest der App. Periodisch alle `PATHIFIER_GARMIN_SYNC_INTERVAL` Sekunden.
 - **Index:** Der Scanner behandelt den Garmin-Ordner als zweite Quelle (`files.source = 'garmin'`); Titel und Typ kommen aus `garmin_activities` (Garmin Connect), Summenwerte aus der FIT-Session.
-- **Nachbearbeitung** (im Worker-Prozess, nach jedem Scan mit Änderungen): Dedup GPX↔FIT (Start ±3 min, Dauer ±15 %, Startpunkt < 300 m; die FIT ist primär, die GPX bekommt `duplicate_of`) und Serien (Start/Ende < 300 m, auch vertauscht; Länge ±15 %; mittlere Formabweichung < 250 m; ≥ 3 Touren; IDs, Namen und Ausblenden bleiben bei Neuberechnung erhalten).
-- **Privatsphäre:** Garmin-Daten gehören nur dem Besitzer – Freigaben greifen ausschließlich auf Library-Dateien, auch bei Freigabe der ganzen Bibliothek. Duplikate werden nur beim Besitzer ausgeblendet; andere sehen seine GPX.
+- **Nachbearbeitung** (im Worker-Prozess, nach jedem Scan mit Änderungen): Dedup GPX↔FIT (Start ±3 min, Dauer ±15 %, Startpunkt < 300 m; die Library-Kopie bekommt `duplicate_of` → Garmin-Item und gewinnt: In `/api/overview` trägt das *Garmin*-Item `dup` und fällt aus Karte, Statistik, Heatmap und Fotoebene; neue/entfernte Verknüpfungen erhöhen `updated_rev` auf beiden Seiten) und Serien/Gruppen (aufgezeichnete Touren aus Bibliothek und Garmin, Garmin-Zwillinge nur über ihre Library-Kopie; Start/Ende < 300 m, auch vertauscht; Länge ±15 %; mittlere Formabweichung < 250 m; ≥ 3 Touren; IDs, Namen und Ausblenden bleiben bei Neuberechnung erhalten).
+- **Garmin-Export-Import** (`app/integrations/garmin_import.py`, über `GarminService.import_export`, gleiche Sperre wie der Sync): entpacken (auch verschachtelte ZIPs) in `data/tmp/`, FITs im Worker-Pool prüfen (nur Aktivitäten mit GPS), als `<activityId>.fit` bzw. `import-<start>.fit` in den Garmin-Speicher kopieren, Titel/Typen aus `*summarizedActivities*.json` nach `garmin_activities` (downloaded = 1). Der Sync benennt Dateien, deren Name keine bekannte Aktivitäts-ID ist, bei gleicher Startzeit (± 1 min) um, statt herunterzuladen (`_adopt_imported`).
+- **Abschnitte** (`app/library/segments.py`, im Worker-Pool): Kandidaten per Bounding-Box und vereinfachter Linie, dann aus der vollen Datei die schnellste Passage erst nahe A (40 m), dann nahe B, höchstens 1,6× so lang wie A → B auf der Referenz. Kennzahlen: Zeit, Distanz, Anstieg, Ø Puls/Leistung.
+- **Geplant/aufgezeichnet:** `<rte>` und FIT-Courses sind geplant; sonst entscheiden Zeitstempel (≥ 50 % der Punkte, ≥ 60 s) und die Gleichmäßigkeit der Geschwindigkeit (Variationskoeffizient < 3 % = vom Planer ausgefüllt). Geplante Touren schicken in `/api/overview` keine Zeiten (`plan`), nehmen nicht an Dedup, Gruppen, Fotos und Statistik teil.
+- **Duplikate** (`app/library/duplicates.py`): nur innerhalb der eigenen Bibliothek und nur für den Besitzer sichtbar (die Hinweise nennen Pfade außerhalb von Freigaben).
+- **Kartenebenen** (`pathifier_style.js`): Reihenfolge Basiskarte-Flächen | Satellit | Relief | Höhenlinien | Basiskarten-Beschriftung | eigene Layer. Höhenlinien erzeugt `maplibre-contour` (vendored) im Browser aus derselben DEM-Quelle, lokal direkt aus `terrain.pmtiles`.
+- **Privatsphäre:** Garmin-Daten gehören nur dem Besitzer – Freigaben greifen ausschließlich auf Library-Dateien, auch bei Freigabe der ganzen Bibliothek. Andere sehen die Library-Kopie wie jede andere Datei; von ihrem Garmin-Zwilling erfahren sie nichts (der Detaildialog verlinkt die Zwillinge nur für den Besitzer).
 - **Export:** „In Library übernehmen“ wandelt FIT → GPX (mit Puls/Kadenz/Leistung). `/api/export/course/{id}` liefert jeden Track als FIT-Course (für den Ordner `NewFiles` am Gerät oder den Import in Garmin Connect).
 
 ## 6c. Immich

@@ -14,6 +14,12 @@ DEFAULT_MAP_STYLE = "https://tiles.openfreemap.org/styles/liberty"
 # AWS Open Data "Terrain Tiles" (Mapzen), loaded by the browser on demand
 DEFAULT_DEM_URL = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
 DEM_ENCODINGS = ("terrarium", "mapbox")
+# Esri World Imagery: aerial/satellite imagery without an API key, loaded by the browser.
+# Esri's terms apply (attribution required); PATHIFIER_SATELLITE_URL switches to another source.
+DEFAULT_SATELLITE_URL = (
+    "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+)
+DEFAULT_SATELLITE_ATTRIBUTION = "Esri, Maxar, Earthstar Geographics, GIS User Community"
 AUTH_MODES = ("local", "header", "oidc")
 GEOCODERS = ("photon", "nominatim", "off")
 OIDC_TOKEN_AUTH = ("client_secret_basic", "client_secret_post")
@@ -36,6 +42,7 @@ class Settings:
     workers: int = 2
     map_style_url: str = DEFAULT_MAP_STYLE
     max_upload_mb: int = 200
+    garmin_import_max_mb: int = 8192
     overview_tolerance_m: float = 10.0
     garmin_sync_interval_s: int = 6 * 3600
     garmin_download_delay_s: float = 1.0
@@ -44,6 +51,9 @@ class Settings:
     dem_url: str | None = DEFAULT_DEM_URL
     dem_encoding: str = "terrarium"
     dem_maxzoom: int = 15
+    satellite_url: str | None = DEFAULT_SATELLITE_URL
+    satellite_attribution: str = DEFAULT_SATELLITE_ATTRIBUTION
+    satellite_maxzoom: int = 19
     # login: local accounts, Authelia forward-auth headers or OpenID Connect
     auth_mode: str = "local"
     auth_local_login: bool = True
@@ -205,6 +215,7 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         workers=_int(env, "PATHIFIER_WORKERS", min(4, os.cpu_count() or 2), minimum=1),
         map_style_url=env.get("PATHIFIER_MAP_STYLE_URL") or DEFAULT_MAP_STYLE,
         max_upload_mb=_int(env, "PATHIFIER_MAX_UPLOAD_MB", 200, minimum=1),
+        garmin_import_max_mb=_int(env, "PATHIFIER_GARMIN_IMPORT_MAX_MB", 8192, minimum=1),
         overview_tolerance_m=_int(env, "PATHIFIER_OVERVIEW_TOLERANCE_M", 10, minimum=1),
         garmin_sync_interval_s=_int(env, "PATHIFIER_GARMIN_SYNC_INTERVAL", 6 * 3600),
         garmin_download_delay_s=_int(env, "PATHIFIER_GARMIN_DOWNLOAD_DELAY_MS", 1000) / 1000,
@@ -214,6 +225,11 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         dem_url=env.get("PATHIFIER_DEM_URL", DEFAULT_DEM_URL).strip() or None,
         dem_encoding=_choice(env, "PATHIFIER_DEM_ENCODING", DEM_ENCODINGS),
         dem_maxzoom=_int(env, "PATHIFIER_DEM_MAXZOOM", 15, minimum=1),
+        # empty string: no satellite layer (unless a local satellite.pmtiles exists)
+        satellite_url=env.get("PATHIFIER_SATELLITE_URL", DEFAULT_SATELLITE_URL).strip() or None,
+        satellite_attribution=env.get("PATHIFIER_SATELLITE_ATTRIBUTION")
+        or (DEFAULT_SATELLITE_ATTRIBUTION if "PATHIFIER_SATELLITE_URL" not in env else ""),
+        satellite_maxzoom=_int(env, "PATHIFIER_SATELLITE_MAXZOOM", 19, minimum=1),
         backup_interval_s=_int(env, "PATHIFIER_BACKUP_INTERVAL", 24 * 3600),
         backup_keep=_int(env, "PATHIFIER_BACKUP_KEEP", 7, minimum=1),
         backup_dir_override=Path(env["PATHIFIER_BACKUP_DIR"]).resolve()

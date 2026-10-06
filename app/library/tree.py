@@ -22,12 +22,25 @@ from app.library.access import (
     shares_for,
     under,
 )
+from app.library.duplicates import Duplicate, find_duplicates
 from app.library.paths import parent_of
 from app.library.styles import Resolver, load_styles, load_visibility
 
 FOLDER_COLOR = "#D59B2A"
 POI_COLOR = "#2F6B4F"
 SHARED_PREFIX = "s|"
+FILE_SORTS = {
+    "name": "Name",
+    "date_desc": "Datum, neueste zuerst",
+    "date_asc": "Datum, älteste zuerst",
+    "distance": "Länge, längste zuerst",
+    "ascent": "Anstieg, meiste zuerst",
+}
+FOLDER_SORTS = {
+    "name": "Name",
+    "created_desc": "Erstellt, neueste zuerst",
+    "created_asc": "Erstellt, älteste zuerst",
+}
 _STATUS_NODES = {
     "conflict": ("sync_problem", "#C77700"),
     "error": ("error_outline", "#B3261E"),
@@ -46,6 +59,21 @@ class NodeTarget:
     share_root: bool = False  # root of a share in the shared section
 
 
+@dataclass(frozen=True)
+class TreeSort:
+    files: str = "name"  # a key of FILE_SORTS
+    folders: str = "name"  # a key of FOLDER_SORTS
+
+
+@dataclass(frozen=True)
+class _Metrics:
+    """What a node can be sorted by (kept out of the node dicts: they go to the browser)."""
+
+    date: float | None = None  # file: earliest start; folder: creation date
+    distance: float | None = None
+    ascent: float | None = None
+
+
 @dataclass
 class TreeData:
     nodes: list[dict]
@@ -58,12 +86,32 @@ class TreeData:
     errors: dict[str, str] = field(default_factory=dict)  # node id -> message
 
 
-def _sort(nodes: list[dict]) -> None:
-    nodes.sort(key=lambda n: (0 if n["icon"] in ("folder", "folder_shared") else 1,
-                              n["label"].casefold()))  # fmt: skip
+def _is_folder(node: dict) -> bool:
+    return node["icon"] in ("folder", "folder_shared")
+
+
+def _sort(nodes: list[dict], sort: TreeSort, metrics: dict[str, _Metrics]) -> None:
+    """Folders first, then files; each by the chosen key, ties and missing values by name.
+    Items inside a multi-item file keep their order in the file."""
+
+    def key(n: dict) -> tuple:
+        m = metrics.get(n["id"], _Metrics())
+        how = sort.folders if _is_folder(n) else sort.files
+        value: float | None = None
+        if how in ("date_desc", "created_desc"):
+            value = -m.date if m.date is not None else None
+        elif how in ("date_asc", "created_asc"):
+            value = m.date
+        elif how == "distance":
+            value = -m.distance if m.distance else None
+        elif how == "ascent":
+            value = -m.ascent if m.ascent else None
+        return (0 if _is_folder(n) else 1, value is None, value or 0, n["label"].casefold())
+
+    nodes.sort(key=key)
     for n in nodes:
-        if "children" in n:
-            _sort(n["children"])
+        if "children" in n and (_is_folder(n) or n["id"] not in metrics):
+            _sort(n["children"], sort, metrics)
 
 
 class _Builder:
@@ -77,16 +125,21 @@ class _Builder:
         self.shared_folders = {s.path for s in self.outgoing if s.kind == "folder"}
         self.shared_files = {s.file_id for s in self.outgoing if s.kind == "file"}
         self.data = TreeData(nodes=[])
+        self.metrics: dict[str, _Metrics] = {}
+        self._dupes: dict[int, dict[int, list[Duplicate]]] = {}
         self._rows: dict[
-            int, tuple[list[str], list[sqlite3.Row], dict[int, list[sqlite3.Row]]]
+            int, tuple[dict[str, float | None], list[sqlite3.Row], dict[int, list[sqlite3.Row]]]
         ] = {}
 
     def rows(
         self, owner_id: int
-    ) -> tuple[list[str], list[sqlite3.Row], dict[int, list[sqlite3.Row]]]:
+    ) -> tuple[dict[str, float | None], list[sqlite3.Row], dict[int, list[sqlite3.Row]]]:
         if owner_id not in self._rows:
-            folders = [r[0] for r in self.conn.execute(
-                "SELECT rel_path FROM folders WHERE owner_id = ?", (owner_id,))]  # fmt: skip
+            folders = dict(
+                self.conn.execute(
+                    "SELECT rel_path, created_at FROM folders WHERE owner_id = ?", (owner_id,)
+                ).fetchall()
+            )
             files = self.conn.execute(
                 "SELECT id, rel_path, status, error FROM files WHERE owner_id = ? "
                 "AND source = 'library'",
@@ -94,8 +147,11 @@ class _Builder:
             ).fetchall()
             by_file: dict[int, list[sqlite3.Row]] = {}
             for it in self.conn.execute(
-                "SELECT i.id, i.file_id, i.kind, i.name, i.icon, t.icon AS type_icon, t.color "
+                "SELECT i.id, i.file_id, i.kind, i.name, i.icon, t.icon AS type_icon, t.color, "
+                "i.start_time, i.distance_m, i.ascent_m, "
+                "COALESCE(ro.recorded, i.recorded) AS recorded "
                 "FROM items i LEFT JOIN type_overrides o ON o.item_id = i.id "
+                "LEFT JOIN recorded_overrides ro ON ro.item_id = i.id "
                 "LEFT JOIN activity_types t ON t.id = COALESCE(o.type_id, i.type_id) "
                 "WHERE i.owner_id = ? ORDER BY i.file_id, i.idx_in_file",
                 (owner_id,),
@@ -103,6 +159,14 @@ class _Builder:
                 by_file.setdefault(it["file_id"], []).append(it)
             self._rows[owner_id] = (folders, files, by_file)
         return self._rows[owner_id]
+
+    def dupes(self, owner_id: int) -> dict[int, list[Duplicate]]:
+        """Only for the viewer's own library: the notes name paths outside any share."""
+        if owner_id != self.viewer_id:
+            return {}
+        if owner_id not in self._dupes:
+            self._dupes[owner_id] = find_duplicates(self.conn, owner_id)
+        return self._dupes[owner_id]
 
     def perm(self, owner_id: int, rel: str) -> Perm:
         p = permission(self.incoming, self.viewer_id, owner_id, rel)
@@ -134,9 +198,10 @@ class _Builder:
                     "id": f"{id_prefix}d:{owner_id}:{rel}", "label": PurePosixPath(rel).name,
                     "icon": "folder", "iconColor": FOLDER_COLOR, "children": [],
                     "hidden": self.resolver.folder_hidden(owner_id, rel),
-                    "shared": own and rel in self.shared_folders,
+                    "shared": own and rel in self.shared_folders, "drag": True, "drop": True,
                 }  # fmt: skip
                 folder_nodes[rel] = node
+                self.metrics[node["id"]] = _Metrics(date=folders.get(rel))
                 self.data.targets[node["id"]] = NodeTarget(
                     "folder", owner_id, rel, None, None, self.perm(owner_id, rel)
                 )
@@ -147,6 +212,16 @@ class _Builder:
             for rel in sorted(f for f in folders if under(prefix, f) and f != prefix):
                 folder(rel)
 
+        dupes = self.dupes(owner_id)
+
+        def dupe_note(item_ids: list[int]) -> str | None:
+            """Tooltip for duplicates: where the other copies are."""
+            if not item_ids or not all(i in dupes for i in item_ids):
+                return None
+            others = sorted({d.rel_path for i in item_ids for d in dupes[i]})
+            more = f" (+{len(others) - 2})" if len(others) > 2 else ""
+            return "Duplikat – auch in: " + ", ".join(others[:2]) + more
+
         def item_node(it: sqlite3.Row, rel: str, label: str) -> dict:
             style = self.resolver.style(owner_id, rel, it["file_id"], it["id"])
             if it["kind"] == "poi":
@@ -156,6 +231,8 @@ class _Builder:
             return {
                 "id": f"{id_prefix}i:{it['id']}", "label": label, "icon": icon, "iconColor": color,
                 "hidden": self.resolver.hidden(owner_id, rel, it["file_id"], it["id"]),
+                "plan": it["kind"] == "track" and it["recorded"] == 0,
+                "dupe": dupe_note([it["id"]]),
             }  # fmt: skip
 
         for f in files:
@@ -185,6 +262,17 @@ class _Builder:
                                  for it in file_items],
                 }  # fmt: skip
             node["shared"] = own and f["id"] in self.shared_files
+            node["drag"] = True  # a whole file (items inside multi-item files are not draggable)
+            if len(file_items) > 1:  # a whole file that duplicates others
+                node["dupe"] = dupe_note([it["id"] for it in file_items])
+            # sorting by date: planned routes have no real date
+            starts = [it["start_time"] for it in file_items
+                      if it["start_time"] is not None and it["recorded"] != 0]  # fmt: skip
+            self.metrics[node["id"]] = _Metrics(
+                min(starts) if starts else None,
+                sum(it["distance_m"] or 0 for it in file_items),
+                sum(it["ascent_m"] or 0 for it in file_items),
+            )
             folder(parent).append(node)
             p = self.perm(owner_id, rel)
             is_root = only_file is not None
@@ -211,7 +299,8 @@ class _Builder:
                     self.data.ancestors[it["id"]] = ancestors
 
 
-def build_tree(conn: sqlite3.Connection, viewer_id: int) -> TreeData:
+def build_tree(conn: sqlite3.Connection, viewer_id: int, sort: TreeSort | None = None) -> TreeData:
+    sort = sort or TreeSort()
     b = _Builder(conn, viewer_id)
     b.add(viewer_id, b.data.nodes)
 
@@ -228,15 +317,17 @@ def build_tree(conn: sqlite3.Connection, viewer_id: int) -> TreeData:
         root = {
             "id": root_id, "label": label, "icon": "folder_shared", "iconColor": FOLDER_COLOR,
             "children": [], "hidden": b.resolver.folder_hidden(s.owner_id, s.path),
+            "drag": bool(s.path), "drop": True,
         }  # fmt: skip
+        b.metrics[root_id] = _Metrics(date=b.rows(s.owner_id)[0].get(s.path))
         b.data.targets[root_id] = NodeTarget(
             "folder", s.owner_id, s.path, None, None, b.perm(s.owner_id, s.path), True
         )
         b.add(s.owner_id, root["children"], prefix=s.path, root_ancestors=[root_id],
               id_prefix=SHARED_PREFIX)  # fmt: skip
         b.data.shared.append(root)
-    _sort(b.data.nodes)
-    _sort(b.data.shared)
+    _sort(b.data.nodes, sort, b.metrics)
+    _sort(b.data.shared, sort, b.metrics)
     return b.data
 
 

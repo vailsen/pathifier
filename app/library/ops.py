@@ -135,6 +135,47 @@ def move(root: Path, rels: list[str], target_folder: str) -> list[str]:
     return moved
 
 
+def copy(
+    src_root: Path, rels: list[str], dst_root: Path, target_folder: str
+) -> list[tuple[str, str]]:
+    """Copy files/folders (possibly into another user's library). Name clashes get a
+    " (2)" suffix instead of an error. Returns (source rel, copy rel) for every copied file and
+    folder, so notes and styles can follow. Syncthing artefacts and conflicts stay behind."""
+    folder = resolve_rel(dst_root, target_folder)
+    if not folder.is_dir():
+        raise OpsError("Zielordner existiert nicht.")
+    sources = [resolve_rel(src_root, r) for r in rels]
+    for src in sources:
+        if not src.exists() or src == src_root.resolve():
+            raise OpsError(f"„{src.name}“ nicht gefunden.")
+        if src.is_dir() and (folder == src or src in folder.parents):
+            raise OpsError("Ein Ordner kann nicht in sich selbst kopiert werden.")
+    pairs: list[tuple[str, str]] = []
+    for src in sources:
+        target = unique_path(folder, src.name)
+        if src.is_file():
+            shutil.copy2(src, target)
+            pairs.append((_rel(src_root, src), _rel(dst_root, target)))
+            continue
+        target.mkdir()
+        pairs.append((_rel(src_root, src), _rel(dst_root, target)))
+        for dirpath, dirnames, filenames in os.walk(src):
+            base = Path(dirpath)
+            dirnames[:] = sorted(d for d in dirnames if not is_ignored(d))
+            for d in dirnames:
+                (target / (base / d).relative_to(src)).mkdir()
+                pairs.append(
+                    (_rel(src_root, base / d), _rel(dst_root, target / (base / d).relative_to(src)))
+                )
+            for name in sorted(filenames):
+                if is_ignored(name) or is_conflict(name):
+                    continue
+                dst = target / (base / name).relative_to(src)
+                shutil.copy2(base / name, dst)
+                pairs.append((_rel(src_root, base / name), _rel(dst_root, dst)))
+    return pairs
+
+
 def delete(root: Path, rels: list[str]) -> None:
     for rel in rels:
         path = resolve_rel(root, rel)

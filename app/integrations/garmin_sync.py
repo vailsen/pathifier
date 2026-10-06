@@ -10,7 +10,9 @@
 
 import asyncio
 import logging
+import shutil
 import time
+import uuid
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -21,6 +23,7 @@ from app.auth import secrets
 from app.auth.users import get_user
 from app.config import Settings, get_settings
 from app.db import Database, get_db
+from app.integrations import garmin_import as gi
 from app.integrations.garmin import (
     PAGE_SIZE,
     Activity,
@@ -33,6 +36,7 @@ from app.integrations.garmin import (
     LoginSession,
     extract_fit,
 )
+from app.integrations.garmin_import import ImportResult
 from app.jobs import jobs
 from app.library.ops import _atomic_write
 from app.library.service import LibraryService, get_library_service
@@ -41,6 +45,7 @@ log = logging.getLogger(__name__)
 
 LOGIN_TTL_S = 600
 INDEX_EVERY = 25  # downloads between progressive index runs
+IMPORT_BATCH = 25  # export files analysed per worker call
 
 
 @dataclass
@@ -215,6 +220,13 @@ class GarminService:
             (a for a in listed if a.id not in known and not (folder / f"{a.id}.fit").exists()),
             key=lambda a: a.start_time or 0,
         )
+        # activities that came in with the data export: rename, do not download again
+        adopted = await run.io_bound(
+            self._adopt_imported, user_id, folder, todo, known | {a.id for a in listed}
+        )
+        for aid in adopted:
+            self._mark(user_id, aid, downloaded=True, error=None)
+        todo = [a for a in todo if a.id not in adopted]
         errors = 0
         self._set_state(user_id, total=len(todo), done=0, message=f"Lade {len(todo)} Aktivitäten …")
         for i, activity in enumerate(todo, 1):
@@ -247,6 +259,129 @@ class GarminService:
             user_id, state="idle", message=message, initial_done=1,
             last_sync_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         )  # fmt: skip
+
+    # ------------------------------------------------------------ export import
+
+    def import_dir(self, username: str) -> Path:
+        """Drop folder for big exports (Syncthing, SMB ...): ``/data/users/<u>/garmin-import``."""
+        return self.settings.users_dir / username / "garmin-import"
+
+    def request_import(self, user_id: int, sources: list[Path], cleanup: list[Path]) -> None:
+        background_tasks.create(
+            self.import_export(user_id, sources, cleanup), name=f"garmin-import-{user_id}"
+        )
+
+    async def import_export(
+        self, user_id: int, sources: list[Path], cleanup: list[Path] | None = None
+    ) -> ImportResult | None:
+        """Import Garmin's data export (ZIPs, folders, FIT files) into the Garmin store.
+        Waits for a running sync; works without a Garmin connection."""
+        lock = self._locks.setdefault(user_id, asyncio.Lock())
+        async with lock:
+            with jobs.track("garmin-import", "Garmin-Export importieren", user_id) as job:
+                staging = self.settings.data_dir / "tmp" / f"garmin-import-{uuid.uuid4().hex}"
+                try:
+                    result = await self._import(user_id, sources, staging)
+                except Exception as e:
+                    log.exception("Garmin-Export-Import für %s fehlgeschlagen", user_id)
+                    self._set_state(user_id, state="error", message=f"Import fehlgeschlagen: {e}")
+                    job.ok, job.message = False, str(e)
+                    return None
+                finally:
+                    for path in [staging, *(cleanup or [])]:
+                        await run.io_bound(shutil.rmtree, path, ignore_errors=True)
+                job.message = result.message
+                return result
+
+    async def _import(self, user_id: int, sources: list[Path], staging: Path) -> ImportResult:
+        user = get_user(self.db, user_id)
+        assert user is not None
+        store = garmin_dir(self.settings, user.username)
+        store.mkdir(parents=True, exist_ok=True)
+        self._set_state(user_id, state="running", message="Entpacke Garmin-Export …",
+                        done=0, total=0)  # fmt: skip
+        fits, activities = await run.io_bound(gi.collect, sources, staging)
+        result = ImportResult(activities=activities)
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                "SELECT f.garmin_activity_id, i.start_time FROM files f "
+                "LEFT JOIN items i ON i.file_id = f.id "
+                "WHERE f.owner_id = ? AND f.source = 'garmin'",
+                (user_id,),
+            ).fetchall()
+        present_ids = {r[0] for r in rows if r[0] is not None}
+        present_ids |= {int(p.stem) for p in store.glob("*.fit") if p.stem.isdigit()}
+        present = gi._Starts([(r[1], r[0]) for r in rows if r[1] is not None])
+        summary = gi._Starts([(a.start_time, a.id) for a in activities if a.start_time])
+        summary_ids = {a.id for a in activities}
+        total = len(fits)
+        loop = asyncio.get_running_loop()
+        for start in range(0, total, IMPORT_BATCH):
+            batch = fits[start : start + IMPORT_BATCH]
+            analysed = await loop.run_in_executor(
+                self.library.pool, gi.analyze_batch, [str(p) for p in batch]
+            )
+
+            def place_batch(batch=batch, analysed=analysed) -> None:
+                for path, info in zip(batch, analysed, strict=True):
+                    if "error" in info:
+                        result.failed += 1
+                    elif info.get("skip"):
+                        result.no_gps += 1
+                    elif gi.place(path, info["start"], store, summary, summary_ids, present,
+                                  present_ids):  # fmt: skip
+                        result.imported += 1
+                    else:
+                        result.known += 1
+
+            await run.io_bound(place_batch)
+            done = min(total, start + IMPORT_BATCH)
+            self._set_state(user_id, message=f"Importiere Garmin-Export … {done}/{total}",
+                            done=done, total=total)  # fmt: skip
+            if result.imported and (start // IMPORT_BATCH) % 10 == 9:
+                self.library.request_scan(user_id)  # the map fills while importing
+        # Garmin's titles and types for the tree; imported ids count as downloaded
+        with self.db.connect() as conn:
+            conn.executemany(
+                "INSERT INTO garmin_activities (user_id, activity_id, name, type_key, start_time, "
+                "downloaded) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (user_id, activity_id) DO "
+                "UPDATE SET name = COALESCE(excluded.name, name), "
+                "type_key = COALESCE(excluded.type_key, type_key), "
+                "start_time = COALESCE(excluded.start_time, start_time), "
+                "downloaded = MAX(downloaded, excluded.downloaded)",
+                [(user_id, a.id, a.name, a.type_key, a.start_time,
+                  int((store / f"{a.id}.fit").exists())) for a in activities],
+            )  # fmt: skip
+        await self.library.scan(user_id)
+        self._set_state(user_id, state="idle", message=result.message, done=0, total=0)
+        return result
+
+    def _adopt_imported(
+        self, user_id: int, folder: Path, todo: list[Activity], garmin_ids: set[int]
+    ) -> set[int]:
+        """Imported files not named by a Garmin activity id (``import-…`` or a number from the
+        export that is no activity id): rename to the activity starting at the same time
+        instead of downloading it again."""
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                "SELECT f.rel_path, i.start_time FROM files f JOIN items i ON i.file_id = f.id "
+                "WHERE f.owner_id = ? AND f.source = 'garmin' AND i.start_time IS NOT NULL",
+                (user_id,),
+            ).fetchall()
+        ids = {str(i) for i in garmin_ids}
+        loose = gi._Starts([(r[1], i) for i, r in enumerate(rows) if Path(r[0]).stem not in ids])
+        adopted: set[int] = set()
+        for a in todo:
+            hit = loose.near(a.start_time) if a.start_time else None
+            if hit is None:
+                continue
+            src, dest = folder / rows[hit[1]][0], folder / f"{a.id}.fit"
+            if src.exists() and not dest.exists():
+                src.rename(dest)
+                adopted.add(a.id)
+                loose.items.remove(hit)
+                loose.keys.remove(hit[0])
+        return adopted
 
     def _save_metadata(self, user_id: int, activities: list[Activity]) -> None:
         with self.db.connect() as conn:

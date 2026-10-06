@@ -72,8 +72,8 @@ def photos_between(conn: sqlite3.Connection, user_id: int, start: float, end: fl
 def photos_for_item(conn: sqlite3.Connection, user_id: int, item: sqlite3.Row) -> list[Photo]:
     """The viewer's photos taken during the tour (empty without start time)."""
     start = item["start_time"]
-    if start is None or item["kind"] != "track":
-        return []
+    if start is None or item["kind"] != "track" or item["is_recorded"] == 0:
+        return []  # a planned route's times are made up
     end = item["end_time"] or start + (item["duration_s"] or 0)
     return photos_between(conn, user_id, start, end)
 

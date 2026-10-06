@@ -21,6 +21,9 @@ class ParsedTrack:
     # device totals (FIT session) that beat values computed from the points, keyed like
     # ItemRecord fields: distance_m, duration_s, moving_s, ascent_m, calories, hr_avg, ...
     overrides: dict[str, float] = field(default_factory=dict)
+    # True for what the file itself marks as planned (GPX <rte>, FIT course); None: decided
+    # from the points (see stats.is_recorded)
+    planned: bool | None = None
 
     kind = "track"
 

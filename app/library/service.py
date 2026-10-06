@@ -128,7 +128,7 @@ class LibraryService:
             derived = 0
             if result.touched or garmin.touched:
                 derived = await asyncio.get_running_loop().run_in_executor(
-                    self.pool, postprocess, str(self.db.path), owner_id, garmin.touched
+                    self.pool, postprocess, str(self.db.path), owner_id, True
                 )
         except Exception as e:
             log.exception("Scan für %s fehlgeschlagen", user.username)

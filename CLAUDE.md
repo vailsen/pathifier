@@ -105,4 +105,12 @@ uv run python -m tests.synth --out ./data   # synthetische Testdaten (1000/5000/
 - **Hintergrundarbeit** meldet sich über `jobs.track(...)` (`app/jobs.py`), sonst taucht sie auf der System-Seite nicht auf.
 - **Ortssuche:** Nominatim nie beim Tippen abfragen (Nutzungsrichtlinie) und nur über den Geocoder in `app/integrations/geocode.py` (Drosselung, User-Agent, Cache). Tests über `geocode._transport`.
 - **Fixture-Reihenfolge in UI-Tests:** Fixtures, die Services patchen, *vor* dem `user`-Fixture aufführen – `user` startet die App und damit die Services.
+- **Garmin-Zwillinge:** `items.duplicate_of` sitzt auf der Library-Kopie und zeigt aufs Garmin-Item. Die Library-Kopie gewinnt; `dup` in `/api/overview` markiert das *Garmin*-Item. Neue Abfragen, die Touren zählen/zeigen, Garmin-Items mit Zwilling auslassen (`EXISTS (… d.duplicate_of = i.id)`).
+- **Drag & Drop im Baum:** Slot-Template emittiert `node_drop` {source, target, copy}. Ablegen = verschieben, Strg/⌥ = kopieren, über Besitzergrenzen immer kopieren. Touch-Geräte nutzen die Dialoge.
+- **Baum-Sortierung:** Sortierwerte stehen in `_Builder.metrics`, nicht in den Node-Dicts (die gehen über den Websocket). Items einer Mehrfach-Datei behalten die Dateireihenfolge.
+- **Geplant vs. aufgezeichnet:** wirksamer Wert immer über `repo.RECORDED_SQL` (Override schlägt Parser). Neue Auswertungen, die Zeiten nutzen (Statistik, Gruppen, Fotos, Dedup), planen geplante Routen aus.
+- **Kartenebenen** nur über `setupOverlays`/`applyLayers`/`layerMenu` in `pathifier_style.js`; eigene Symbol-Layer mit Präfix `pois`/`photos`/`track`, sonst hält der Anker sie für Basiskarten-Beschriftung.
+- **Dialoge aus Listen öffnen**, die neu gerendert werden (Seitenleiste, Aktionsleiste): Dialog unter `ui.context.client.layout` anlegen, sonst löscht das nächste `clear()` ihn mit.
+- **Gruppen und Abschnitte sind privat** (enthalten Garmin-Daten); Duplikat-Hinweise nur für den Besitzer.
+- **Garmin-Speicher** bleibt app-geschrieben: Sync und Export-Import (`garmin_import.py`) schreiben dorthin, der User nie. Dateiname = Aktivitäts-ID (`<id>.fit`), sonst `import-<start>.fit`; der Sync gleicht über die Startzeit ab.
 - **Screenshot via `canvas.toDataURL()`** braucht `preserveDrawingBuffer: true` auf der Screenshot-Karteninstanz.

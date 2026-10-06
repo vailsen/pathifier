@@ -18,7 +18,9 @@ Jede Phase endet mit einem lauffähigen, deploybaren Stand.
 - [x] Filter: Datums-Slider mit Histogramm, Titel, Länge, Dauer, Typ, live auf der Karte
 - [x] Detaildialog: Titel, Screenshot-Galerie, Detailkarte, verknüpfte Diagramme, Stats
 - [x] **Performance-Abnahme mit dem vollen Mengengerüst** (Ergebnisse in ARCHITECTURE.md §6a; Kaltstart knapp über Ziel)
-- [ ] Drag & Drop im Baum (Verschieben geht per Dialog/Mehrfachauswahl)
+- [x] Drag & Drop im Baum: Ablegen = verschieben, Strg/⌥ + Ablegen = kopieren, in/aus fremden Bibliotheken immer kopieren (Touch: Dialog „Kopieren“/„Verschieben“)
+- [x] Kopieren von Dateien/Ordnern, auch aus Freigaben (Leserecht genügt); Notizen, Typ und Stile kommen mit, Freigaben nicht
+- [x] Sortierung im Baum pro User: Dateien nach Name/Datum/Länge/Anstieg, Ordner nach Name/Erstelldatum
 
 ## Phase 2 – Organisation
 - [x] Stil-Kaskade: Icons, Farben, Muster mit Vererbung + Overrides
@@ -34,7 +36,8 @@ Jede Phase endet mit einem lauffähigen, deploybaren Stand.
 - [x] Erstsync + inkrementeller Sync als Hintergrundjob
 - [x] FIT-Parsing (Streams: Puls, Leistung, Kadenz …), FIT auch in der Library
 - [x] Virtueller Baum: Zeit / Typ / Serien
-- [x] Dedup GPX↔FIT, „In Library übernehmen“ (als GPX)
+- [x] Import von Garmins Datenexport („Export Your Data“) in den Garmin-Speicher, abgestimmt mit dem Sync (⚠ nur mit nachgebautem Export getestet)
+- [x] Dedup GPX↔FIT (die Library-Kopie gewinnt, der Garmin-Zwilling bleibt im Garmin-Baum markiert), „In Library übernehmen“ (als GPX)
 - [x] Serien-Erkennung (auch Hin-/Rückweg), Serien gesammelt ausblendbar
 - [x] „An Garmin-Strecken senden“: vorerst als **FIT-Course-Export** (Download für Gerät/Garmin Connect). Der direkte Upload über die inoffizielle API bleibt ungeprüft.
 
@@ -63,6 +66,14 @@ Jede Phase endet mit einem lauffähigen, deploybaren Stand.
 ## Nachtrag – Suche
 - [x] Suchfeld auf der Karte: eigene Touren + Orte (Photon Standard, Nominatim als Ausweich, pro User wählbar)
 - ⚠️ Nur gegen nachgebaute Photon-/Nominatim-Antworten getestet; die öffentlichen Dienste sind aus der Entwicklungsumgebung nicht erreichbar
+
+## Nachtrag – Auswertung und Karten
+- [x] Geplante Routen vs. aufgezeichnete Touren (Erkennung beim Import, korrigierbar; hohl gezeichnet, eigener Filter, nicht in der Statistik)
+- [x] Duplikate in der eigenen Bibliothek rot markiert (Baum, Detaildialog)
+- [x] Gruppen ähnlicher Touren aus Bibliothek und Garmin, Gruppendialog mit sortierbarer Tabelle, Ein-/Ausblenden, „Nur diese“
+- [x] Abschnitte A → B: Auswertung pro Tour aus den vollen Dateien, als Favorit speicherbar (bibliotheksweit)
+- [x] Satellit/Luftbild als Hintergrund, Relief und Höhenlinien über jedem Hintergrund (alle Karten)
+- ⚠️ Online-Luftbilder (Esri) aus der Entwicklungsumgebung nicht erreichbar; geprüft mit lokalem Test-Luftbild
 
 ## Name
 Entschieden: **Pathifier** (*path* = Weg und Dateipfad). Stand der Prüfung:

@@ -183,7 +183,8 @@ def touch_target(conn: sqlite3.Connection, owner_id: int, kind: str, ref: str, r
 
 
 def relocate_folder_refs(conn: sqlite3.Connection, owner_id: int, old: str, new: str) -> None:
-    """After a WebUI rename/move of a folder: styles, visibility and shares follow it."""
+    """After a WebUI rename/move of a folder: styles, visibility, shares and its index row
+    (creation date) follow it."""
     assert old, "the library root cannot be renamed"
     for table in ("styles", "visibility", "shares"):
         conn.execute(
@@ -192,6 +193,12 @@ def relocate_folder_refs(conn: sqlite3.Connection, owner_id: int, old: str, new:
             "OR substr(target_ref, 1, length(?) + 1) = ? || '/')",
             (new, old, owner_id, old, old, old),
         )
+    # the folder rows move along (with their creation date); the next scan finds them in place
+    conn.execute(
+        "UPDATE OR IGNORE folders SET rel_path = ? || substr(rel_path, length(?) + 1) "
+        "WHERE owner_id = ? AND (rel_path = ? OR substr(rel_path, 1, length(?) + 1) = ? || '/')",
+        (new, old, owner_id, old, old, old),
+    )
 
 
 def drop_folder_refs(conn: sqlite3.Connection, owner_id: int, folder: str) -> None:

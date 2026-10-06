@@ -32,12 +32,16 @@ uv run ruff check . && uv run ruff format .
 | `PATHIFIER_WORKERS` | `min(4, CPUs)` | Prozesse fürs Parsen |
 | `PATHIFIER_MAX_UPLOAD_MB` | `200` | Maximale Größe pro hochgeladener Datei/ZIP |
 | `PATHIFIER_GARMIN_SYNC_INTERVAL` | `21600` | Sekunden zwischen automatischen Garmin-Syncs (`0` = nur manuell) |
+| `PATHIFIER_GARMIN_IMPORT_MAX_MB` | `8192` | Größte Datei beim Hochladen eines Garmin-Exports |
 | `PATHIFIER_GARMIN_DOWNLOAD_DELAY_MS` | `1000` | Pause zwischen zwei Aktivitäts-Downloads (schont Garmins Rate-Limit) |
 | `PATHIFIER_IMMICH_URL` | – | Vorschlag für die Immich-Adresse im Konto (jeder User kann eine eigene angeben) |
 | `PATHIFIER_IMMICH_SYNC_INTERVAL` | `900` | Sekunden zwischen Abgleichen des Foto-Index (`0` = nur manuell) |
 | `PATHIFIER_DEM_URL` | AWS Terrain Tiles | Höhenmodell-Kacheln für 3D und Relief (`{z}/{x}/{y}`, lädt der Browser direkt); leer = nur lokal |
 | `PATHIFIER_DEM_ENCODING` | `terrarium` | Kodierung dieser Kacheln (`terrarium` oder `mapbox`) |
 | `PATHIFIER_DEM_MAXZOOM` | `15` | Höchste Zoomstufe dieser Kacheln |
+| `PATHIFIER_SATELLITE_URL` | Esri World Imagery | Luftbild-Kacheln (`{z}/{x}/{y}` bzw. `{z}/{y}/{x}`, lädt der Browser direkt); leer = kein Satellitenbild (außer lokal) |
+| `PATHIFIER_SATELLITE_ATTRIBUTION` | Esri-Quellenangabe | Quellenangabe der Luftbilder (bei eigener URL leer) |
+| `PATHIFIER_SATELLITE_MAXZOOM` | `19` | Höchste Zoomstufe der Luftbilder |
 | `PATHIFIER_GEOCODER` | `photon` | Standard der Ortssuche: `photon`, `nominatim` oder `off` (abgeschaltet); jeder User kann unter Konto → Karte umstellen |
 | `PATHIFIER_PHOTON_URL` | `https://photon.komoot.io` | Photon-Server (öffentlich oder selbst gehostet) |
 | `PATHIFIER_NOMINATIM_URL` | `https://nominatim.openstreetmap.org` | Nominatim-Server (Ausweichdienst) |
@@ -78,6 +82,13 @@ Syncthing oder direkt im Dateisystem; Änderungen erkennt der Watcher bzw. der R
 Syncthing-Artefakte (`.stfolder`, `.syncthing.*.tmp`, …) werden ignoriert, `*.sync-conflict-*`
 erscheinen als Konflikt in der Seitenleiste.
 
+Im Baum lassen sich Dateien und Ordner per Drag & Drop verschieben; mit gedrückter Strg-/⌥-Taste
+wird kopiert, in fremde Bibliotheken (Freigabe mit Schreibrecht) und aus ihnen heraus immer. Auf
+Touch-Geräten gibt es dafür „Kopieren“ und „Verschieben“ in der Aktionsleiste. Kopien aus
+Freigaben (Leserecht genügt) nehmen Notizen, Typ und Stile mit und sind zunächst privat. Die
+Sortierung (Dateien nach Name, Datum, Länge oder Anstieg; Ordner nach Name oder Erstelldatum) wählt
+jeder Benutzer über das Sortier-Symbol; sie wird gespeichert.
+
 ## Garmin
 
 In der Seitenleiste unter „Garmin“ verbinden (E-Mail, Passwort, ggf. MFA-Code). Gespeichert werden nur
@@ -85,6 +96,27 @@ die OAuth-Tokens, verschlüsselt mit einem aus `PATHIFIER_SECRET_KEY` abgeleitet
 sich der Schlüssel, muss neu verbunden werden. Die Aktivitäten landen als FIT unter
 `$PATHIFIER_DATA_DIR/users/<benutzer>/garmin/` und sind privat. `garminconnect` ist inoffiziell und
 kann bei Änderungen durch Garmin jederzeit brechen; der Rest der App läuft dann unverändert weiter.
+
+**Garmin-Export importieren** (Symbol mit Pfeil im Abschnitt „Garmin“): Den Export von Garmin
+(*Konto → Datenverwaltung → Daten exportieren*, kommt per Mail als ZIP) hochladen – so, wie er ist.
+Sehr große Exporte lieber auf den Server legen, nach `$PATHIFIER_DATA_DIR/users/<benutzer>/garmin-import/`
+(Syncthing, Netzlaufwerk …), und „Aus dem Import-Ordner“ wählen. Der Import
+
+- öffnet auch die ZIPs im ZIP, übernimmt nur **Aktivitäten mit GPS** (keine Gesundheits-/Schlafdaten,
+  keine Indoor-Einheiten, keine Courses) und überspringt, was schon da ist;
+- legt sie wie der Sync als `<Aktivitäts-ID>.fit` in den Garmin-Speicher – die ID kommt aus Garmins
+  Aktivitätsliste im Export (`*summarizedActivities*.json`, über die Startzeit zugeordnet) oder aus dem
+  Dateinamen; Titel und Typ übernimmt er ebenfalls;
+- braucht keine Garmin-Verbindung. Wird später verbunden, lädt der Sync nur, was fehlt; Dateien ohne
+  erkannte ID benennt er passend um, statt sie erneut zu laden.
+
+Der Import-Ordner bleibt unangetastet und kann danach geleert werden. ⚠️ Getestet mit einem
+nachgebauten Export; Garmins genaue Datei- und Ordnernamen konnte ich nicht prüfen.
+
+Liegt dieselbe Tour auch in der Bibliothek (Start ±3 min, ähnliche Dauer, gleicher Startpunkt),
+gewinnt die Bibliotheks-Kopie: Nur sie erscheint auf der Karte und zählt in der Statistik. Die
+Garmin-Aktivität bleibt im Garmin-Baum, markiert mit „in der Bibliothek“; im Detaildialog sind beide
+verlinkt.
 
 ## Immich
 
@@ -154,12 +186,21 @@ Gefiltert wird mit derselben Logik wie auf der Karte; „Kartenfilter“ überni
 Karte eingestellten Filter, Smart Folders lassen sich direkt anwenden. Berechnet wird im Browser aus
 den ohnehin geladenen Kartendaten – die Seite kostet kaum Server-Upload.
 
-## Karten: 3D, Relief, Heatmap, lokale PMTiles
+## Karten: Satellit, Höhenlinien, 3D, Heatmap, lokale PMTiles
 
 Rechts auf der Karte: **3D** (Gelände mit Überhöhung 1–3×, Tracks liegen auf dem Gelände; kippen mit
-rechter Maustaste bzw. zwei Fingern), **Relief** (Schummerung) und **Heatmap** (über alle gerade
-gefilterten Touren). Die Detailkarte hat 3D und Relief ebenfalls. Alles läuft im Browser; die
-Einstellungen merkt sich der Browser.
+rechter Maustaste bzw. zwei Fingern), **Kartenebenen** und **Heatmap** (über alle gerade gefilterten
+Touren). Unter Kartenebenen: Hintergrund **Karte** oder **Satellit/Luftbild** (Orts- und
+Straßennamen bleiben darüber), dazu über jedem Hintergrund **Relief** (Schummerung) und
+**Höhenlinien** (im Browser aus dem Höhenmodell berechnet, ab Zoom 10, mit Höhenangaben ab Zoom 12).
+Detailkarte und Gruppenkarte haben dasselbe Menü. Alles läuft im Browser; die Einstellungen merkt
+sich der Browser.
+
+Luftbilder kommen standardmäßig von **Esri World Imagery** (ohne Schlüssel, Quellenangabe Pflicht;
+es gelten Esris Nutzungsbedingungen). Alternativen über `PATHIFIER_SATELLITE_URL`, z. B. EOX
+Sentinel-2 cloudless (frei für nicht-kommerzielle Nutzung, 10 m Auflösung) oder die freien
+Luftbilder eines Bundeslandes, sofern sie als XYZ-Kacheln angeboten werden. ⚠️ Esri war aus der
+Entwicklungsumgebung nicht erreichbar; geprüft ist das Menü mit einem lokalen Test-Luftbild.
 
 Unter **Konto → Karte** wählt jeder User zwischen der Online-Karte (Standard, Kacheln direkt vom
 Anbieter) und einer **lokalen Karte**. Dafür legt der Admin PMTiles-Extrakte nach
@@ -168,14 +209,46 @@ Anbieter) und einer **lokalen Karte**. Dafür legt der Admin PMTiles-Extrakte na
 | Datei | Inhalt |
 |---|---|
 | `basemap.pmtiles` | Vektorkarte im Protomaps-Schema, z. B. `pmtiles extract https://build.protomaps.com/<datum>.pmtiles basemap.pmtiles --bbox=5.5,45.5,17.5,55.2` (DACH) |
-| `terrain.pmtiles` | optional: Höhenmodell (terrarium/mapbox-PNG oder -WebP) für 3D/Relief ohne Drittanbieter; die Kodierung steht in den Metadaten (`encoding`) |
+| `terrain.pmtiles` | optional: Höhenmodell (terrarium/mapbox-PNG oder -WebP) für 3D, Relief und Höhenlinien ohne Drittanbieter; die Kodierung steht in den Metadaten (`encoding`) |
+| `satellite.pmtiles` | optional: Luftbilder (Raster-PNG/JPEG) statt der Online-Luftbilder |
 | `basemap.style.json` | optional: eigener MapLibre-Style statt des generierten Protomaps-„light“; Quellen dürfen `pmtiles:///tiles/basemap.pmtiles` verwenden |
 | `fonts/`, `sprites/` | optional: Schriften und Sprites für Beschriftungen offline (sonst von protomaps.github.io) |
 
 Der Server liefert die Dateien mit HTTP-Range-Requests aus (`/tiles/…`, nur angemeldet). Tiles werden
 nie massenhaft von OSM geladen. Ausprobieren ohne echten Extrakt:
 `uv run python -m tests.tiles_fake --out ./data/tiles --bbox 10.3,51.7,11.0,52.0` (synthetische
-Karte; mit `--aws-dem` echtes Gelände für die Box).
+Karte, Test-Luftbild; mit `--aws-dem` echtes Gelände für die Box).
+
+## Geplant oder aufgezeichnet, Duplikate
+
+Pathifier unterscheidet **aufgezeichnete Touren** (mit Zeitstempeln, ggf. Puls …) von **geplanten
+Routen** (aus Planern wie Komoot, Locus, Garmin-Courses). Geplant ist: eine GPX-`<rte>`, ein
+FIT-Course, eine Spur ohne (oder fast ohne) Zeiten oder eine, deren Zeiten der Planer mit
+gleichbleibender Geschwindigkeit ausgefüllt hat. Geplante Routen sind auf der Karte **hohl**
+gezeichnet (weiße Mitte), im Baum *kursiv* mit Planungs-Symbol, im Filter getrennt wählbar
+(„Aufgezeichnet“/„Geplant“) und zählen nicht in der Statistik. Im Detaildialog lässt sich die Art
+korrigieren („Art“).
+
+**Duplikate** in der eigenen Bibliothek (dieselbe Datei zweimal, oder dieselbe Aufzeichnung von Uhr
+und Handy: Start binnen einer Minute, Länge ±3 %; POIs: gleicher Name am gleichen Punkt) stehen im
+Baum **rot mit Warnsymbol**; der Tooltip und der Detaildialog nennen die anderen Fundorte. Der
+Garmin-Zwilling einer Bibliotheksdatei ist kein Duplikat (siehe Garmin).
+
+## Gruppen ähnlicher Touren und Abschnitte
+
+Sehr ähnliche aufgezeichnete Touren (gleiche Strecke, auch in Gegenrichtung, mindestens drei – z. B.
+der Arbeitsweg) werden automatisch **gruppiert**, aus Bibliothek und Garmin zusammen. Jede Tour
+bleibt einzeln sichtbar. Die Gruppe öffnet sich über den Detaildialog („Gruppe …“), die
+Aktionsleiste im Baum oder die Seitenleiste („Gruppen & Abschnitte“):
+
+- Karte aller Touren der Gruppe, Tabelle mit Datum, Distanz, Zeit in Bewegung, Tempo, Aufstieg,
+  Puls, Leistung – nach jeder Spalte sortierbar;
+- pro Tour ein-/ausblenden, **„Nur diese zeigen“**, „Alle zeigen“, die ganze Gruppe ausblenden;
+- **„Abschnitt wählen“**: Anfang (A) und Ende (B) auf der Karte antippen (z. B. Fuß und Gipfel eines
+  Anstiegs). Die Tabelle zeigt dann nur diesen Abschnitt: Zeit, Abstand zur Bestzeit, Tempo,
+  Anstieg, Puls, Leistung – berechnet aus den vollständigen Dateien;
+- **„Als Favorit speichern“**: Der Abschnitt steht dann in der Seitenleiste und wertet beim Öffnen
+  *alle* Touren der Bibliothek aus, die ihn von A nach B fahren – unabhängig von Gruppen.
 
 ## Testdaten
 

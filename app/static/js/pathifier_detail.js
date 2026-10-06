@@ -1,7 +1,9 @@
 // Detail view of one item: full-resolution map + linked ECharts (hover <-> marker,
 // zoom range <-> highlighted segment) and the one-time map screenshot for the thumbnail.
 import * as maplibregl from "/static/vendor/maplibre/maplibre-gl.mjs";
-import { addDem, loadStyle, setRelief, setTerrain } from "/static/js/pathifier_style.js";
+import {
+  LAYERS_DEFAULT, applyLayers, layerMenu, loadStyle, setTerrain, setupOverlays,
+} from "/static/js/pathifier_style.js";
 
 const METRICS = [
   { key: "ele", label: "Höhe", unit: "m", color: "#6E685E", area: true },
@@ -46,11 +48,10 @@ export default {
   template: `
   <div class="pf-detail column q-gutter-y-md">
     <div class="pf-detail-map"><div ref="map" style="position:absolute; inset:0"></div>
-      <div v-if="hasDem" class="pf-map-tools pf-map-tools--detail">
-        <q-btn round dense unelevated size="sm" :color="threeD ? 'primary' : 'white'" :text-color="threeD ? 'white' : 'grey-9'"
+      <div v-if="hasDem || offer.satellite" class="pf-map-tools pf-map-tools--detail">
+        <q-btn v-if="hasDem" round dense unelevated size="sm" :color="threeD ? 'primary' : 'white'" :text-color="threeD ? 'white' : 'grey-9'"
                icon="3d_rotation" @click="toggle3d" aria-label="3D"><q-tooltip>3D-Gelände</q-tooltip></q-btn>
-        <q-btn round dense unelevated size="sm" :color="relief ? 'primary' : 'white'" :text-color="relief ? 'white' : 'grey-9'"
-               icon="terrain" @click="toggleRelief" aria-label="Relief"><q-tooltip>Relief</q-tooltip></q-btn>
+        ${layerMenu("sm")}
       </div>
     </div>
     <div v-if="metrics.length" class="column q-gutter-y-xs">
@@ -79,7 +80,8 @@ export default {
   emits: ["thumbnail", "photo"],
 
   data() {
-    return { metrics: [], metric: "ele", segment: "", error: "", hasDem: false, threeD: false, relief: false };
+    return { metrics: [], metric: "ele", segment: "", error: "", hasDem: false, threeD: false,
+      offer: { satellite: false, dem: false }, layers: { ...LAYERS_DEFAULT } };
   },
 
   watch: {
@@ -114,8 +116,10 @@ export default {
     });
     this.resizeObserver.observe(this.$el);
     await new Promise((resolve) => (this.map.loaded() ? resolve() : this.map.once("load", resolve)));
-    // 3D/relief stay off until asked for: the thumbnail is taken from the flat 2D map
-    this.hasDem = await addDem(this.map, this.mapConfig?.dem).catch(() => false);
+    // 3D, satellite and overlays stay off until asked for: the thumbnail is taken from the
+    // flat 2D map with the plain basemap
+    this.offer = await setupOverlays(this.map, this.mapConfig, "track-casing");
+    this.hasDem = this.offer.dem;
     if (!streams) return;
     this.drawGeometry();
     if (streams.kind === "track") {
@@ -198,9 +202,9 @@ export default {
       setTerrain(this.map, this.threeD, 1.5);
     },
 
-    toggleRelief() {
-      this.relief = !this.relief;
-      setRelief(this.map, this.relief, "track-casing");
+    setLayer(key, value) {
+      this.layers = { ...this.layers, [key]: value };
+      applyLayers(this.map, this.mapConfig, this.layers);
     },
 
     drawPhotos() {

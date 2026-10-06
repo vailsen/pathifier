@@ -1,7 +1,10 @@
-"""GPX in the library vs. FIT from Garmin: the same tour is shown once, the FIT is primary.
+"""GPX in the library vs. FIT from Garmin: the same tour is shown and counted once.
 
-A library track is a duplicate of a Garmin activity of the same owner if it starts within
-three minutes, lasts about as long and starts at the same place.
+A library track is a twin of a Garmin activity of the same owner if it starts within three
+minutes, lasts about as long and starts at the same place. The library copy wins: it carries
+the user's title, folder, notes and shares, and it is what others see. The Garmin twin stays in
+the Garmin tree (marked "in der Bibliothek") but is left out of the map and the statistics.
+``items.duplicate_of`` sits on the library item and points to its Garmin twin.
 """
 
 import bisect
@@ -9,6 +12,7 @@ import math
 import sqlite3
 
 from app.ingest.geometry import decode_polyline
+from app.library.repo import RECORDED_SQL
 
 MAX_START_DIFF_S = 180
 MAX_DURATION_RATIO = 1.15
@@ -41,7 +45,7 @@ def find_duplicates(conn: sqlite3.Connection, owner_id: int) -> dict[int, int]:
     rows = conn.execute(
         "SELECT i.id, f.source, i.start_time, i.duration_s, i.geom_overview FROM items i "
         "JOIN files f ON f.id = i.file_id WHERE i.owner_id = ? AND i.kind = 'track' "
-        "AND i.start_time IS NOT NULL",
+        f"AND i.start_time IS NOT NULL AND {RECORDED_SQL} = 1",  # planned times are made up
         (owner_id,),
     ).fetchall()
     garmin = sorted((r for r in rows if r["source"] == "garmin"), key=lambda r: r["start_time"])
@@ -83,4 +87,7 @@ def link_duplicates(conn: sqlite3.Connection, owner_id: int, rev: int) -> int:
         "UPDATE items SET duplicate_of = ?, updated_rev = ? WHERE id = ?",
         [(target, rev, item) for item, target in changes.items()],
     )
+    # the Garmin side's "has a library twin" flag changed too (old and new twins)
+    twins = {t for i in changes for t in (current.get(i), wanted.get(i)) if t is not None}
+    conn.executemany("UPDATE items SET updated_rev = ? WHERE id = ?", [(rev, t) for t in twins])
     return len(changes)

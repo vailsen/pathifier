@@ -217,7 +217,8 @@ export default {
     allTracks() {
       void this.version;
       if (!this.store) return []; // watchers evaluate before created()
-      return [...this.store.visible()].filter((it) => it.kind === "track" && it.geom);
+      // statistics count what was done: planned routes stay out
+      return [...this.store.visible()].filter((it) => it.kind === "track" && it.geom && !it.plan);
     },
     presentTypes() {
       const keys = new Set(this.allTracks.map((it) => typeInfo(this.types, it.type).key));

@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 from app.auth.users import User
 from app.db import Database
-from app.library import repo
+from app.library import dedup, repo
 from app.library.access import Perm, can_write, permission_for
 from app.library.service import get_library_service
 from app.library.styles import (
@@ -116,6 +116,27 @@ def update_type(db: Database, user: User, item_id: int, type_key: str | None) ->
     _notify(target.owner_id, rev)
 
 
+def update_recorded(db: Database, user: User, item_id: int, recorded: bool | None) -> None:
+    """Recorded activity (True) or planned route (False); ``None`` goes back to the parser's
+    decision. Garmin twins are re-linked right away (planned routes have none)."""
+    with db.transaction() as conn:
+        target = _item_target(conn, item_id)
+        if not can_write(_perm(conn, user, target)):
+            raise Forbidden("Das darf nur ändern, wer Schreibrechte hat.")
+        rev = repo.bump_revision(conn)
+        if recorded is None:
+            conn.execute("DELETE FROM recorded_overrides WHERE item_id = ?", (item_id,))
+        else:
+            conn.execute(
+                "INSERT INTO recorded_overrides (item_id, recorded) VALUES (?, ?) "
+                "ON CONFLICT (item_id) DO UPDATE SET recorded = excluded.recorded",
+                (item_id, int(recorded)),
+            )
+        touch_target(conn, target.owner_id, "item", str(item_id), rev)
+        dedup.link_duplicates(conn, target.owner_id, rev)
+    _notify(target.owner_id, rev)
+
+
 def folder_renamed(db: Database, owner_id: int, old: str, new: str) -> None:
     with db.transaction() as conn:
         relocate_folder_refs(conn, owner_id, old, new)
@@ -124,6 +145,88 @@ def folder_renamed(db: Database, owner_id: int, old: str, new: str) -> None:
 def folder_deleted(db: Database, owner_id: int, folder: str) -> None:
     with db.transaction() as conn:
         drop_folder_refs(conn, owner_id, folder)
+
+
+def copy_metadata(
+    db: Database, user: User, src_owner: int, dst_owner: int, pairs: list[tuple[str, str]]
+) -> int:
+    """After a copy (and the scan that indexed it): notes, type overrides and styles of the
+    originals follow to the copies. Items are matched by their position in the file. Shares
+    and per-viewer visibility are not copied (a copy starts private). Returns items updated."""
+    done = 0
+    with db.transaction() as conn:
+        rev = repo.bump_revision(conn)
+        for src_rel, dst_rel in pairs:
+            src = conn.execute(
+                "SELECT id FROM files WHERE owner_id = ? AND rel_path = ? AND source = 'library'",
+                (src_owner, src_rel),
+            ).fetchone()
+            if src is None:  # a folder: its own folder-level style
+                style = conn.execute(
+                    "SELECT color, pattern, icon FROM styles WHERE owner_id = ? "
+                    "AND target_kind = 'folder' AND target_ref = ?",
+                    (src_owner, src_rel),
+                ).fetchone()
+                if style:
+                    _put_style(conn, dst_owner, "folder", dst_rel, style)
+                continue
+            dst = conn.execute(
+                "SELECT id FROM files WHERE owner_id = ? AND rel_path = ? AND source = 'library'",
+                (dst_owner, dst_rel),
+            ).fetchone()
+            if dst is None:
+                continue  # not indexed (e.g. unreadable): nothing to attach to
+            style = conn.execute(
+                "SELECT color, pattern, icon FROM styles WHERE owner_id = ? "
+                "AND target_kind = 'file' AND target_ref = ?",
+                (src_owner, str(src["id"])),
+            ).fetchone()
+            if style:
+                _put_style(conn, dst_owner, "file", str(dst["id"]), style)
+            new_items = {
+                r["idx_in_file"]: r["id"]
+                for r in conn.execute(
+                    "SELECT id, idx_in_file FROM items WHERE file_id = ?", (dst["id"],)
+                )
+            }
+            for it in conn.execute(
+                "SELECT i.id, i.idx_in_file, n.markdown, o.type_id FROM items i "
+                "LEFT JOIN notes n ON n.item_id = i.id "
+                "LEFT JOIN type_overrides o ON o.item_id = i.id WHERE i.file_id = ?",
+                (src["id"],),
+            ).fetchall():
+                new_id = new_items.get(it["idx_in_file"])
+                if new_id is None:
+                    continue
+                if it["markdown"]:
+                    conn.execute(
+                        "INSERT INTO notes (item_id, markdown, updated_by) VALUES (?, ?, ?) "
+                        "ON CONFLICT (item_id) DO UPDATE SET markdown = excluded.markdown",
+                        (new_id, it["markdown"], user.id),
+                    )
+                if it["type_id"] is not None:
+                    conn.execute(
+                        "INSERT OR REPLACE INTO type_overrides (item_id, type_id) VALUES (?, ?)",
+                        (new_id, it["type_id"]),
+                    )
+                style = conn.execute(
+                    "SELECT color, pattern, icon FROM styles WHERE owner_id = ? "
+                    "AND target_kind = 'item' AND target_ref = ?",
+                    (src_owner, str(it["id"])),
+                ).fetchone()
+                if style:
+                    _put_style(conn, dst_owner, "item", str(new_id), style)
+                conn.execute("UPDATE items SET updated_rev = ? WHERE id = ?", (rev, new_id))
+                done += 1
+    return done
+
+
+def _put_style(conn, owner_id: int, kind: str, ref: str, style) -> None:
+    conn.execute(
+        "INSERT OR REPLACE INTO styles (owner_id, target_kind, target_ref, color, pattern, icon) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (owner_id, kind, ref, style["color"], style["pattern"], style["icon"]),
+    )
 
 
 # ------------------------------------------------------------------ smart folders

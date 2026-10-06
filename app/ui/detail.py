@@ -3,19 +3,21 @@
 import time
 from collections.abc import Awaitable, Callable
 
-from nicegui import run, ui
+from nicegui import background_tasks, run, ui
 
 from app.api.items import item_file_path, load_item, thumbnail_path
 from app.auth.users import User
 from app.db import get_db
 from app.ingest.types import ACTIVITY_TYPES
 from app.integrations.immich_sync import get_immich_service, photos_for_item
-from app.library import ops, organise
+from app.library import groups, ops, organise
 from app.library.access import can_write
+from app.library.duplicates import find_duplicates
 from app.library.organise import Forbidden
 from app.library.service import get_library_service
 from app.ui import format as fmt
 from app.ui.components.map import DetailView, user_map_config
+from app.ui.group import open_group
 from app.ui.photos import photo_strip
 
 
@@ -25,9 +27,14 @@ def _stat(label: str, value: str) -> None:
         ui.label(label).classes("pf-stat-label")
 
 
-def _stats(item) -> None:
+def _stats(item, planned: bool) -> None:
     with ui.row().classes("gap-x-8 gap-y-4"):
         _stat("Distanz", fmt.km(item["distance_m"]))
+        if planned:  # times of a planned route are the planner's guess, not a performance
+            _stat("Aufstieg", fmt.meters(item["ascent_m"]))
+            _stat("Abstieg", fmt.meters(item["descent_m"]))
+            _stat("Höhe min/max", f"{fmt.meters(item['ele_min'])} / {fmt.meters(item['ele_max'])}")
+            return
         _stat("Dauer", fmt.duration(item["duration_s"]))
         _stat("in Bewegung", fmt.duration(item["moving_s"]))
         _stat("Aufstieg", fmt.meters(item["ascent_m"]))
@@ -95,6 +102,23 @@ def _notes(user: User, item_id: int, writable: bool) -> None:
     render()
 
 
+def _twin(user: User, item) -> tuple[int, str] | None:
+    """The other half of a Garmin activity and its library copy (both the user's own)."""
+    if item["owner_id"] != user.id:
+        return None  # Garmin data is private: others never learn about the twin
+    if item["source"] == "library":
+        if item["duplicate_of"] is None:
+            return None
+        return item["duplicate_of"], "Auch in Garmin Connect"
+    with get_db().connect() as conn:
+        row = conn.execute(
+            "SELECT i.id, f.rel_path FROM items i JOIN files f ON f.id = i.file_id "
+            "WHERE i.duplicate_of = ? AND i.owner_id = ? ORDER BY i.id LIMIT 1",
+            (item["id"], user.id),
+        ).fetchone()
+    return (row[0], f"In der Bibliothek: {row[1]}") if row else None
+
+
 async def open_detail(
     user: User, item_id: int, on_saved: Callable[[], Awaitable[None] | None]
 ) -> None:
@@ -106,6 +130,7 @@ async def open_detail(
     writable = can_write(perm)
     editable_file = writable and item["source"] == "library" and item["format"] == "gpx"
     is_track = item["kind"] == "track"
+    planned = is_track and item["is_recorded"] == 0
     color = item["type_color"] or "#2F6B4F"
     db = get_db()
     immich = get_immich_service()
@@ -140,10 +165,19 @@ async def open_detail(
         with ui.column().classes("w-full gap-5 px-4 pb-5"):
             with ui.row().classes("items-center gap-2 text-sm pf-muted -mt-1"):
                 if is_track:
+                    if planned:
+                        ui.badge("Geplant").props("outline color=grey-8").classes(
+                            "pf-kind-badge"
+                        ).tooltip("Geplante Route ohne Aufzeichnung").mark("detail-planned")
+                    else:
+                        ui.badge("Aufgezeichnet").props("outline color=primary").classes(
+                            "pf-kind-badge"
+                        ).mark("detail-recorded")
                     ui.label(item["type_name"] or "")
                     ui.label("·")
-                ui.label(fmt.date_time(item["start_time"]))
-                ui.label("·")
+                if not planned:
+                    ui.label(fmt.date_time(item["start_time"]))
+                    ui.label("·")
                 if item["source"] == "garmin":
                     ui.label(f"Garmin Connect · Aktivität {item['rel_path'].removesuffix('.fit')}")
                 else:
@@ -151,6 +185,68 @@ async def open_detail(
                     ui.label(f"{owner}{item['rel_path']}").classes("truncate")
                 if perm == "r":
                     ui.badge("nur lesen").props("color=grey-6")
+            if item["owner_id"] == user.id and item["source"] == "library":
+                with db.connect() as conn:
+                    copies = find_duplicates(conn, user.id).get(item_id, [])
+                if copies:
+                    with ui.row().classes("items-center gap-1 no-wrap -mt-3 pf-dupe-row"):
+                        ui.icon("warning", size="xs").classes("pf-dupe-icon")
+                        ui.label("Duplikat – auch in:").classes("text-sm pf-node-dupe")
+                        for d in copies[:3]:
+
+                            async def open_copy(copy_id: int = d.item_id) -> None:
+                                dialog.close()
+                                with ui.context.client.layout:
+                                    await open_detail(user, copy_id, on_saved)
+
+                            ui.button(d.rel_path, on_click=open_copy).props(
+                                "flat dense no-caps size=sm"
+                            ).classes("text-grey-8").mark("detail-dupe")
+            group = None
+            if item["owner_id"] == user.id and is_track:
+                with db.connect() as conn:
+                    group = groups.group_of(conn, user.id, item_id)
+            if group:
+
+                async def show_group(series_id: int = group.id) -> None:
+                    dialog.close()
+                    with ui.context.client.layout:
+
+                        async def reopen(other: int) -> None:
+                            await open_detail(user, other, on_saved)
+
+                        def changed() -> None:
+                            result = on_saved()
+                            if result is not None:
+                                background_tasks.create(result, name="refresh")
+
+                        await open_group(user, series_id, focus=item_id, on_open=reopen,
+                                         on_changed=changed)  # fmt: skip
+
+                ui.button(
+                    f"Gruppe „{group.name}“ · {group.count} ähnliche Touren",
+                    icon="repeat",
+                    on_click=show_group,
+                ).props("flat dense no-caps size=sm").classes(
+                    "self-start -mt-4 text-primary"
+                ).tooltip(
+                    "Alle Touren dieser Strecke vergleichen, einzelne ein-/ausblenden, "
+                    "Abschnitte auswerten"
+                ).mark("detail-group")
+            twin = _twin(user, item)
+            if twin:
+
+                async def open_twin(twin_id: int = twin[0]) -> None:
+                    dialog.close()  # deleted when hidden: the new dialog must live outside it
+                    with ui.context.client.layout:
+                        await open_detail(user, twin_id, on_saved)
+
+                icon = "watch" if item["source"] == "library" else "library_books"
+                ui.button(twin[1], icon=icon, on_click=open_twin).props(
+                    "flat dense no-caps size=sm"
+                ).classes("self-start -mt-4 text-grey-8").tooltip(
+                    "Dieselbe Tour – gezeigt und gezählt wird die Kopie in der Bibliothek"
+                ).mark("detail-twin")
 
             with ui.row().classes("w-full no-wrap gap-3 items-start"):
                 gallery = ui.row().classes("gap-3 shrink-0")
@@ -185,7 +281,7 @@ async def open_detail(
             ).classes("w-full").on("thumbnail", show_gallery).on("photo", on_photo)
 
             if is_track:
-                _stats(item)
+                _stats(item, planned)
                 ui.button(
                     "Als Garmin-Strecke (FIT)",
                     icon="route",
@@ -208,9 +304,29 @@ async def open_detail(
                             return
                         ui.notify("Typ geändert.", type="positive")
 
-                    ui.select(
-                        options, value=current, label="Aktivitätstyp", on_change=change_type
-                    ).classes("w-64").mark("detail-type")
+                    auto = "geplant" if item["recorded"] == 0 else "aufgezeichnet"
+                    kinds = {"": f"automatisch ({auto})", "recorded": "Aufgezeichnet",
+                             "planned": "Geplante Route"}  # fmt: skip
+                    override = item["recorded_override"]
+                    kind_now = "" if override is None else ("recorded" if override else "planned")
+
+                    async def change_kind(e) -> None:
+                        value = {"": None, "recorded": True, "planned": False}[e.value]
+                        try:
+                            await run.io_bound(organise.update_recorded, db, user, item_id, value)
+                        except Forbidden as err:
+                            ui.notify(str(err), type="negative")
+                            return
+                        ui.notify("Gespeichert.", type="positive")
+
+                    with ui.row().classes("gap-3"):
+                        ui.select(
+                            options, value=current, label="Aktivitätstyp", on_change=change_type
+                        ).classes("w-64").mark("detail-type")
+                        kind_select = ui.select(
+                            kinds, value=kind_now, label="Art", on_change=change_kind
+                        )
+                        kind_select.classes("w-64").mark("detail-kind")
             elif item["ele_min"] is not None:
                 _stat("Höhe", fmt.meters(item["ele_min"]))
 

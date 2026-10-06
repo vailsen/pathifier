@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from app.api.overview import FIELDS, build_payload
+from app.api.overview import FIELDS, build_payload, scope_token
 from app.auth import secrets, users
 from app.config import get_settings
 from app.db import Database
@@ -18,6 +18,7 @@ from app.integrations.garmin import (
 )
 from app.integrations.garmin_sync import GarminService
 from app.library import organise
+from app.library.garmin_tree import GarminTree
 from app.library.service import LibraryService
 from tests.synth.generator import Config, generate
 
@@ -196,9 +197,17 @@ async def test_full_sync_flow(db: Database, anna: users.User, services, server: 
     assert all(r["name"].startswith("Aktivität ") for r in fit_items)  # Garmin titles
     assert {r["type"] for r in fit_items} == {"cycling"}  # Garmin's typeKey wins
 
-    # the two library GPX exports are recognised as duplicates of their FIT
+    # the two library GPX exports are recognised as twins of their FIT; the library copy wins
     dups = [r for r in items if r["dup"]]
-    assert len(dups) == 2 and all(r["src"] == "library" for r in dups)
+    assert len(dups) == 2 and all(r["src"] == "garmin" for r in dups)
+    with db.connect() as conn:
+        links = conn.execute(
+            "SELECT i.id, i.duplicate_of FROM items i WHERE i.duplicate_of IS NOT NULL"
+        ).fetchall()
+        tree = GarminTree(conn, anna.id)
+    assert {r["id"] for r in dups} == {link[1] for link in links}
+    assert tree.twins == {link[1]: link[0] for link in links}
+    assert sum(a.twin for a in tree.activities) == 2
 
     # commute series: 3 routes (both directions) with >= 3 rides each
     with db.connect() as conn:
@@ -268,4 +277,38 @@ async def test_garmin_data_stays_private(
     organise.set_share(db, anna, "folder", "", "user", bob.id, "rw")  # whole library
     seen = rows(db, bob.id)
     assert seen and all(r["src"] == "library" for r in seen)
-    assert not any(r["dup"] for r in seen)  # bob sees anna's GPX; the FIT is not his to see
+    # bob sees anna's library copies (not hidden as twins); the FIT is not his to see
+    assert not any(r["dup"] for r in seen)
+
+
+async def test_twins_update_incrementally_and_link(
+    db: Database, anna: users.User, services, server: FakeServer
+) -> None:
+    from app.api.items import load_item
+    from app.library import dedup, repo
+    from app.ui.detail import _twin
+
+    garmin, _ = services
+    await connect(garmin, anna)
+    await garmin.sync(anna.id)
+    with db.connect() as conn:
+        lib_id, fit_id = conn.execute(
+            "SELECT id, duplicate_of FROM items WHERE duplicate_of IS NOT NULL LIMIT 1"
+        ).fetchone()
+    # both ends link to each other in the details (the owner only)
+    lib, fit = load_item(anna, lib_id), load_item(anna, fit_id)
+    assert lib and fit
+    assert _twin(anna, lib[0]) == (fit_id, "Auch in Garmin Connect")
+    twin = _twin(anna, fit[0])
+    assert twin and twin[0] == lib_id and twin[1].startswith("In der Bibliothek: ")
+
+    # a newly found link marks both ends changed: clients learn the Garmin side is now a dup
+    with db.transaction() as conn:
+        since = repo.get_revision(conn)
+        conn.execute("UPDATE items SET duplicate_of = NULL WHERE id = ?", (lib_id,))
+        rev = repo.bump_revision(conn, anna.id)
+        assert dedup.link_duplicates(conn, anna.id, rev) == 1
+    with db.connect() as conn:
+        _, _, raw = build_payload(conn, anna.id, since, scope_token([]))
+    changed = {r[0]: dict(zip(FIELDS, r, strict=True)) for r in json.loads(raw)["items"]}
+    assert lib_id in changed and fit_id in changed and changed[fit_id]["dup"]

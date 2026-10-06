@@ -114,6 +114,8 @@ def iter_items(root: etree._Element) -> Iterator[tuple[etree._Element, ParsedIte
                 child_text(el, "name"), child_text(el, "desc"), _activity_type(el), segments
             )
             if track is not None:
+                if name == "rte":
+                    track.planned = True  # a route is a plan, even with times
                 yield el, track
 
 

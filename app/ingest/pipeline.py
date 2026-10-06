@@ -13,7 +13,7 @@ from app.ingest.geometry import encode_polyline, simplify, step_distances
 from app.ingest.gpx import parse_gpx
 from app.ingest.kml import parse_kml, parse_kmz
 from app.ingest.models import ParsedItem, ParsedPoi, ParsedTrack, ParseError
-from app.ingest.stats import compute_stats
+from app.ingest.stats import compute_stats, is_recorded
 from app.ingest.symbols import map_symbol
 from app.ingest.types import map_activity_type
 
@@ -83,6 +83,7 @@ class ItemRecord:
     lon: float | None = None
     lat: float | None = None
     n_points: int = 0
+    recorded: int | None = None  # tracks: 1 recorded activity, 0 planned route
 
 
 def item_record(item: ParsedItem, tolerance_m: float = OVERVIEW_TOLERANCE_M) -> ItemRecord:
@@ -133,6 +134,7 @@ def item_record(item: ParsedItem, tolerance_m: float = OVERVIEW_TOLERANCE_M) -> 
         lat_max=float(np.max(item.lat)),
         geom_overview=encode_polyline(s_lat, s_lon),
         n_points=len(item),
+        recorded=int(is_recorded(item)),
     )
     for key, value in item.overrides.items():
         setattr(record, key, value)

@@ -6,11 +6,17 @@ from dataclasses import asdict, dataclass
 
 from app.ingest.pipeline import ItemRecord
 
+# effective "recorded" of items aliased ``i`` (the user's override wins); 0 = planned route
+RECORDED_SQL = (
+    "COALESCE((SELECT ro.recorded FROM recorded_overrides ro WHERE ro.item_id = i.id), "
+    "i.recorded, 1)"
+)
+
 ITEM_COLUMNS = [
     "kind", "name", "description", "icon", "start_time", "end_time", "duration_s", "moving_s",
     "distance_m", "ascent_m", "descent_m", "ele_min", "ele_max", "hr_avg", "hr_max",
     "speed_avg", "power_avg", "cadence_avg", "calories", "lon_min", "lat_min", "lon_max",
-    "lat_max", "geom_overview", "lon", "lat", "n_points",
+    "lat_max", "geom_overview", "lon", "lat", "n_points", "recorded",
 ]  # fmt: skip
 
 
@@ -144,7 +150,21 @@ def set_folders(conn: sqlite3.Connection, owner_id: int, folders: set[str]) -> b
         "INSERT INTO folders (owner_id, rel_path) VALUES (?, ?)",
         [(owner_id, f) for f in folders - current],
     )
+    fill_folder_dates(conn, owner_id)
     return True
+
+
+def fill_folder_dates(conn: sqlite3.Connection, owner_id: int) -> None:
+    """Creation date of newly seen folders: the oldest file inside, else now."""
+    conn.execute(
+        "UPDATE folders SET created_at = COALESCE("
+        " (SELECT MIN(f.mtime_ns) / 1e9 FROM files f WHERE f.owner_id = folders.owner_id "
+        "  AND f.source = 'library' "
+        "  AND substr(f.rel_path, 1, length(folders.rel_path) + 1) = folders.rel_path || '/'),"
+        " (julianday('now') - 2440587.5) * 86400.0) "
+        "WHERE owner_id = ? AND created_at IS NULL",
+        (owner_id,),
+    )
 
 
 def get_item(conn: sqlite3.Connection, item_id: int) -> sqlite3.Row | None:
@@ -152,9 +172,11 @@ def get_item(conn: sqlite3.Connection, item_id: int) -> sqlite3.Row | None:
     return conn.execute(
         "SELECT i.*, f.rel_path, f.source, f.sha256, f.format, f.status AS file_status, "
         "u.username AS owner_name, t.key AS type_key, t.name AS type_name, "
-        "t.color AS type_color, t.icon AS type_icon, o.type_id AS type_override "
+        "t.color AS type_color, t.icon AS type_icon, o.type_id AS type_override, "
+        "COALESCE(ro.recorded, i.recorded) AS is_recorded, ro.recorded AS recorded_override "
         "FROM items i JOIN files f ON f.id = i.file_id JOIN users u ON u.id = i.owner_id "
         "LEFT JOIN type_overrides o ON o.item_id = i.id "
+        "LEFT JOIN recorded_overrides ro ON ro.item_id = i.id "
         "LEFT JOIN activity_types t ON t.id = COALESCE(o.type_id, i.type_id) "
         "WHERE i.id = ?",
         (item_id,),

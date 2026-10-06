@@ -6,11 +6,17 @@ from nicegui.testing import User
 
 from app import maps
 from app.auth import users
-from app.config import DEFAULT_DEM_URL, ConfigError, get_settings, load_settings
+from app.config import (
+    DEFAULT_DEM_URL,
+    DEFAULT_SATELLITE_URL,
+    ConfigError,
+    get_settings,
+    load_settings,
+)
 from app.db import get_db
 from app.ui.components.map import OverviewMap
 from tests.test_api import logged_in
-from tests.tiles_fake import make_basemap, make_terrain
+from tests.tiles_fake import make_basemap, make_imagery, make_terrain
 
 BBOX = (10.5, 51.8, 10.6, 51.9)
 
@@ -30,6 +36,22 @@ def test_dem_settings() -> None:
     assert load_settings({**env, "PATHIFIER_DEM_ENCODING": "Mapbox"}).dem_encoding == "mapbox"
     with pytest.raises(ConfigError):
         load_settings({**env, "PATHIFIER_DEM_ENCODING": "lerc"})
+
+
+def test_satellite_settings() -> None:
+    env = {"PATHIFIER_SECRET_KEY": "x" * 40}
+    s = load_settings(env)
+    assert s.satellite_url == DEFAULT_SATELLITE_URL and "Esri" in s.satellite_attribution
+    assert load_settings({**env, "PATHIFIER_SATELLITE_URL": ""}).satellite_url is None
+    own = load_settings({**env, "PATHIFIER_SATELLITE_URL": "https://img.example/{z}/{x}/{y}.jpg",
+                         "PATHIFIER_SATELLITE_MAXZOOM": "17"})  # fmt: skip
+    assert own.satellite_attribution == "" and own.satellite_maxzoom == 17
+    cfg = maps.map_config(own, "online")
+    assert cfg["satellite"] == {"kind": "tiles", "tiles": ["https://img.example/{z}/{x}/{y}.jpg"],
+                                "attribution": "", "maxzoom": 17}  # fmt: skip
+    from dataclasses import replace
+
+    assert maps.map_config(replace(own, satellite_url=None), "online")["satellite"] is None
 
 
 def test_map_config_online_by_default() -> None:
@@ -58,6 +80,11 @@ def test_map_config_local(tiles_dir: Path) -> None:
     assert cfg["dem"] == {"kind": "pmtiles", "url": "/tiles/terrain.pmtiles"}
     # online users keep the online map and DEM, even with local files present
     assert maps.map_config(settings, "online")["dem"]["kind"] == "tiles"
+    assert maps.map_config(settings, "local")["satellite"]["kind"] == "tiles"  # online imagery
+    make_imagery(tiles_dir / "satellite.pmtiles", BBOX, maxzoom=2)
+    assert maps.map_config(settings, "local")["satellite"] == {
+        "kind": "pmtiles", "url": "/tiles/satellite.pmtiles",
+    }  # fmt: skip
 
     (tiles_dir / "basemap.style.json").write_text("{}")
     assert maps.map_config(settings, "local")["basemap"] == {

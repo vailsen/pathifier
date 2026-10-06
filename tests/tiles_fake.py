@@ -251,6 +251,21 @@ def terrarium_tile(z: int, x: int, y: int) -> bytes:
     return png_rgb(DEM_SIZE, DEM_SIZE, bytes(px))
 
 
+IMAGERY_SIZE = 128
+
+
+def imagery_tile(z: int, x: int, y: int) -> bytes:
+    """Fake aerial photo: forest green on hills, meadow in valleys, a field pattern."""
+    px = bytearray()
+    for j in range(IMAGERY_SIZE):
+        for i in range(IMAGERY_SIZE):
+            lon, lat = tile_to_lonlat(x + (i + 0.5) / IMAGERY_SIZE, y + (j + 0.5) / IMAGERY_SIZE, z)
+            h = (elevation(lon, lat) - 200) / 900
+            field = 18 if (int(lon * 400) + int(lat * 600)) % 2 else 0
+            px += bytes((int(70 + 60 * (1 - h)) + field, int(95 + 50 * (1 - h)), int(45 + 20 * h)))
+    return png_rgb(IMAGERY_SIZE, IMAGERY_SIZE, bytes(px))
+
+
 # ---------------------------------------------------------------- writing
 
 
@@ -307,6 +322,19 @@ def make_terrain(path: Path, bbox, maxzoom: int = 10, aws: bool = False) -> None
                             "tileSize": DEM_SIZE})  # fmt: skip
 
 
+def make_imagery(path: Path, bbox, maxzoom: int = 10) -> None:
+    tiles = {(z, x, y): imagery_tile(z, x, y)
+             for z in range(maxzoom + 1) for x, y in tiles_in(bbox, z)}  # fmt: skip
+    write_pmtiles(
+        path,
+        tiles,
+        tile_type=TileType.PNG,
+        compression=Compression.NONE,
+        bbox=bbox,
+        metadata={"name": "Pathifier test imagery"},
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
@@ -318,7 +346,8 @@ def main() -> None:
     bbox = tuple(float(v) for v in args.bbox.split(","))
     make_basemap(args.out / "basemap.pmtiles", bbox, args.maxzoom)
     make_terrain(args.out / "terrain.pmtiles", bbox, args.dem_maxzoom, args.aws_dem)
-    for f in ("basemap.pmtiles", "terrain.pmtiles"):
+    make_imagery(args.out / "satellite.pmtiles", bbox, args.dem_maxzoom)
+    for f in ("basemap.pmtiles", "terrain.pmtiles", "satellite.pmtiles"):
         print(f, (args.out / f).stat().st_size // 1024, "KB")
 
 

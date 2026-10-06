@@ -5,6 +5,7 @@ import sqlite3
 
 from app.config import Settings
 from app.integrations.geocode import PROVIDERS
+from app.library.tree import FILE_SORTS, FOLDER_SORTS, TreeSort
 
 
 def _load(conn: sqlite3.Connection, user_id: int) -> dict:
@@ -28,3 +29,17 @@ def geocoder(conn: sqlite3.Connection, user_id: int, settings: Settings) -> str:
         return "off"  # switched off by the admin for everyone
     choice = _load(conn, user_id).get("geocoder")
     return choice if choice in PROVIDERS else settings.geocoder
+
+
+def tree_sort(conn: sqlite3.Connection, user_id: int) -> TreeSort:
+    """How the library trees are sorted (files and folders separately)."""
+    data = _load(conn, user_id).get("tree_sort")
+    data = data if isinstance(data, dict) else {}
+    files, folders = data.get("files"), data.get("folders")
+    return TreeSort(
+        files if files in FILE_SORTS else "name", folders if folders in FOLDER_SORTS else "name"
+    )
+
+
+def set_tree_sort(conn: sqlite3.Connection, user_id: int, sort: TreeSort) -> None:
+    set_pref(conn, user_id, "tree_sort", {"files": sort.files, "folders": sort.folders})
