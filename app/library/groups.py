@@ -108,7 +108,8 @@ def visibility(conn: sqlite3.Connection, user_id: int, item_ids: list[int]) -> l
 def set_member_visibility(
     db: Database, user: User, series_id: int, show: set[int] | None, hide: set[int]
 ) -> None:
-    """Show ``show`` (None: all members) and hide ``hide`` - per viewer, like the eye toggle."""
+    """Show ``show`` (None: all members) and hide ``hide`` - per viewer, like the eye toggle.
+    "Show" removes the tour's own hide setting: a hidden folder keeps hiding its tours."""
     with db.connect() as conn:
         if get_group(conn, user.id, series_id) is None:
             raise Forbidden("Diese Gruppe gibt es nicht (mehr).")
@@ -117,7 +118,7 @@ def set_member_visibility(
             "JOIN files f ON f.id = i.file_id WHERE m.series_id = ?", (series_id,))}  # fmt: skip
     for item_id in set(rows) if show is None else show & set(rows):
         update_hidden(db, user, Target(user.id, "item", str(item_id), rows[item_id]["rel_path"]),
-                      False)  # fmt: skip
+                      None)  # fmt: skip
     for item_id in hide & set(rows):
         update_hidden(db, user, Target(user.id, "item", str(item_id), rows[item_id]["rel_path"]),
                       True)  # fmt: skip
@@ -140,6 +141,17 @@ def list_segments(conn: sqlite3.Connection, user_id: int) -> list[Segment]:
             "SELECT * FROM segments WHERE owner_id = ? ORDER BY name COLLATE NOCASE", (user_id,)
         )
     ]
+
+
+def segments_for_group(conn: sqlite3.Connection, user_id: int, series_id: int) -> list[Segment]:
+    """Saved segments that tours of this group pass (drawn here, or anywhere on their way)."""
+    geoms = [r[0] for r in conn.execute(
+        "SELECT i.geom_overview FROM series_members m JOIN items i ON i.id = m.item_id "
+        "WHERE m.series_id = ?", (series_id,))]  # fmt: skip
+    return [
+        s for s in list_segments(conn, user_id)
+        if s.series_id == series_id or any(near_on_overview(g, s.a, s.b) for g in geoms)
+    ]  # fmt: skip
 
 
 def get_segment(conn: sqlite3.Connection, user_id: int, segment_id: int) -> Segment | None:

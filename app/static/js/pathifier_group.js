@@ -104,6 +104,7 @@ export default {
   unmounted() {
     this.resizeObserver?.disconnect();
     this.markers?.forEach((m) => m.remove());
+    this.ends?.forEach((m) => m.remove());
     this.map?.remove();
   },
 
@@ -179,7 +180,24 @@ export default {
       return this.line(this.focus) || this.line(this.ids[0]);
     },
 
+    // start and finish of the focused tour (the group's route)
+    drawEnds() {
+      this.ends?.forEach((m) => m.remove());
+      this.ends = [];
+      const ref = this.reference();
+      if (!ref || ref.length < 2) return;
+      for (const [pt, icon, cls, tip] of [[ref[0], "flag", "pf-end-start", "Start"],
+                                          [ref[ref.length - 1], "sports_score", "pf-end-finish", "Ziel"]]) {
+        const el = document.createElement("div");
+        el.className = `pf-end-marker ${cls}`;
+        el.title = tip;
+        el.innerHTML = `<i class="material-icons">${icon}</i>`;
+        this.ends.push(new maplibregl.Marker({ element: el, anchor: "bottom-left", offset: [-4, 2] }).setLngLat(pt).addTo(this.map));
+      }
+    },
+
     drawSegment() {
+      this.drawEnds();
       if (!this.map?.getSource("segment")) return;
       this.markers?.forEach((m) => m.remove());
       this.markers = [];

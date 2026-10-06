@@ -495,7 +495,9 @@ class LibraryPanel:
             ui.card().classes("w-full max-w-md p-5 gap-3"),
         ):
             ui.label("Als POI speichern").classes("text-lg font-medium")
-            name = ui.input("Name", value=place.get("name") or "").classes("w-full")
+            name = ui.input("Name", value=place.get("name") or "Neuer Punkt").classes("w-full")
+            if not place.get("name"):  # a point picked on the map: name it right away
+                name.props("autofocus").on("focus", js_handler="(e) => e.target.select()")
             name.mark("place-name")
             folder = ui.select(folders, value=next(iter(folders)), label="Ordner",
                                with_input=True).classes("w-full").mark("place-folder")  # fmt: skip

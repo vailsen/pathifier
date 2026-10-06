@@ -205,7 +205,9 @@ eine Tour öffnet ein kleines Fenster mit **Details** und, falls sie zu einer Gr
 Ziehen: Die Auswahl füllt dann drei Viertel der Breite, links und rechts bleibt ein grauer Rand –
 zieht man einen Griff hinein, zoomt er wieder heraus; das Symbol neben dem Zeitraum zeigt alles.
 Ein gesuchter Ort lässt sich über „Als POI speichern“ in eine neue oder vorhandene GPX-Datei eines
-Ordners übernehmen.
+Ordners übernehmen; jeder andere Punkt per **Rechtsklick** (am Handy: **lange drücken**) →
+„Hier einen POI speichern“. Ein ausgeblendeter Ordner blendet alles darin aus – auch Touren, die
+vorher einzeln eingeblendet waren.
 Detailkarte und Gruppenkarte haben dasselbe Menü. Alles läuft im Browser; die Einstellungen merkt
 sich der Browser.
 
@@ -260,6 +262,8 @@ Aktionsleiste im Baum oder die Seitenleiste („Gruppen & Abschnitte“):
 - **„Abschnitt wählen“**: Anfang (A) und Ende (B) auf der Karte antippen (z. B. Fuß und Gipfel eines
   Anstiegs). Die Tabelle zeigt dann nur diesen Abschnitt: Zeit, Abstand zur Bestzeit, Tempo,
   Anstieg, Puls, Leistung – berechnet aus den vollständigen Dateien;
+- Start- und Zielflagge der Strecke auf der Karte; unter „Gespeicherte Abschnitte“ nur Abschnitte,
+  die Touren dieser Gruppe auch fahren;
 - unter der Karte ein **Diagramm** (Datum gegen Zeit, Tempo, Puls oder Leistung), die Tabelle im
   Abschnitt nach Bestzeit sortiert; jede Tour hat ihre eigene Farbabstufung;
 - in der Seitenleiste: Überfahren hebt die Gruppe auf der Karte hervor; ⋮ zum Zeigen, Umbenennen,

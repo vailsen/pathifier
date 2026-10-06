@@ -767,6 +767,27 @@ export default {
         .addTo(this.map);
     },
 
+    pointPopup(lngLat) {
+      this.popup?.remove();
+      const lat = Math.round(lngLat.lat * 1e6) / 1e6, lon = Math.round(lngLat.lng * 1e6) / 1e6;
+      const box = document.createElement("div");
+      box.className = "pf-item-popup";
+      const where = document.createElement("div");
+      where.className = "pf-popup-coords";
+      where.textContent = `${lat.toFixed(5)}, ${lon.toFixed(5)}`.replace(/\./g, ",").replace(/, (?=\d)/, " · ");
+      const save = document.createElement("button");
+      save.type = "button";
+      save.className = "pf-popup-details pf-save-point";
+      save.textContent = "Hier einen POI speichern";
+      save.addEventListener("click", () => {
+        this.popup?.remove();
+        this.$emit("save-place", { name: "", detail: "", lat, lon, kind: "" });
+      });
+      box.append(where, save);
+      this.popup = new maplibregl.Popup({ closeButton: true, maxWidth: "260px", offset: 6 })
+        .setLngLat(lngLat).setDOMContent(box).addTo(this.map);
+    },
+
     // a group hovered in the sidebar: its tours stand out (client-side, no server round trip)
     highlightGroup(groupId) {
       if (!this.map?.getLayer("tracks-group")) return;
@@ -1235,6 +1256,25 @@ export default {
         if (hit) this.itemPopup(hit.properties.id, e.lngLat);
         else this.popup?.remove();
       });
+      // right click (desktop) or long press (touch) anywhere: keep that spot as a POI
+      this.map.on("contextmenu", (e) => {
+        e.preventDefault();
+        this.pointPopup(e.lngLat);
+      });
+      let pressTimer = null, pressStart = null;
+      const cancelPress = () => { clearTimeout(pressTimer); pressTimer = null; };
+      this.map.on("touchstart", (e) => {
+        cancelPress();
+        if (e.originalEvent.touches.length !== 1) return;
+        pressStart = e.point;
+        const at = e.lngLat;
+        pressTimer = setTimeout(() => { pressTimer = null; this.pointPopup(at); }, 600);
+      });
+      this.map.on("touchmove", (e) => {
+        if (pressStart && Math.hypot(e.point.x - pressStart.x, e.point.y - pressStart.y) > 10) cancelPress();
+      });
+      this.map.on("touchend", cancelPress);
+      this.map.on("movestart", cancelPress);
       this.map.on("dblclick", (e) => {
         const hit = featureAt(e.point);
         if (hit) {
