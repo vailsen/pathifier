@@ -1,0 +1,127 @@
+// Progress over time for a group or a segment: one point per tour, date on the x axis, the
+// chosen metric (time, tempo, heart rate, power) on the y axis. Python passes the few numbers
+// per tour; switching the metric and hovering happen here. Clicking a point selects the tour.
+
+let echartsPromise = null;
+function loadEcharts() {
+  if (window.echarts) return Promise.resolve(window.echarts);
+  echartsPromise ??= new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = "/static/vendor/echarts/echarts.common.min.js";
+    s.onload = () => resolve(window.echarts);
+    s.onerror = reject;
+    document.head.appendChild(s);
+  });
+  return echartsPromise;
+}
+
+const DATE = new Intl.DateTimeFormat("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" });
+
+function clock(s) {
+  if (s == null) return "–";
+  s = Math.round(s);
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  return h ? `${h}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}` : `${m}:${String(sec).padStart(2, "0")}`;
+}
+
+const FORMAT = {
+  time: clock,
+  speed: (v) => (v == null ? "–" : `${v.toFixed(1).replace(".", ",")} km/h`),
+  hr: (v) => (v == null ? "–" : `${Math.round(v)} bpm`),
+  power: (v) => (v == null ? "–" : `${Math.round(v)} W`),
+};
+
+export default {
+  template: `
+  <div class="pf-group-chart">
+    <q-btn-toggle v-model="metric" :options="options" no-caps unelevated dense rounded size="sm"
+                  toggle-color="primary" color="white" text-color="grey-8" class="pf-metric-toggle" />
+    <div ref="chart" class="pf-group-chart-canvas"></div>
+  </div>`,
+
+  props: {
+    // [{id, start, name, color, time, speed, hr, power}] - one entry per tour
+    points: { type: Array, default: () => [] },
+    timeLabel: { type: String, default: "Zeit" },
+    focus: { type: Number, default: null },
+  },
+
+  emits: ["select"],
+
+  data() {
+    return { metric: "time" };
+  },
+
+  computed: {
+    options() {
+      const has = (k) => this.points.some((p) => p[k] != null);
+      return [
+        { label: this.timeLabel, value: "time" },
+        { label: "Tempo", value: "speed" },
+        ...(has("hr") ? [{ label: "Puls", value: "hr" }] : []),
+        ...(has("power") ? [{ label: "Leistung", value: "power" }] : []),
+      ];
+    },
+  },
+
+  watch: {
+    points() { this.render(); },
+    metric() { this.render(); },
+    focus() { this.render(); },
+  },
+
+  async mounted() {
+    const echarts = await loadEcharts();
+    this.chart = echarts.init(this.$refs.chart, null, { renderer: "canvas" });
+    this.chart.on("click", (e) => e.data && this.$emit("select", { id: e.data.id }));
+    this.resizeObserver = new ResizeObserver(() => this.chart?.resize());
+    this.resizeObserver.observe(this.$refs.chart);
+    this.render();
+  },
+
+  unmounted() {
+    this.resizeObserver?.disconnect();
+    this.chart?.dispose();
+  },
+
+  methods: {
+    render() {
+      if (!this.chart) return;
+      const key = this.metric;
+      const fmt = FORMAT[key];
+      const pts = this.points.filter((p) => p.start != null && p[key] != null)
+        .sort((a, b) => a.start - b.start);
+      // best value: fastest time, highest tempo (heart rate and power: no "best")
+      const values = pts.map((p) => p[key]);
+      const best = key === "time" ? Math.min(...values) : key === "speed" ? Math.max(...values) : null;
+      const data = pts.map((p) => ({
+        id: p.id, name: p.name, value: [p.start * 1000, p[key]],
+        symbolSize: p.id === this.focus ? 13 : p[key] === best ? 11 : 8,
+        itemStyle: { color: p.color, borderColor: p.id === this.focus ? "#1f2937" : "#fff",
+                     borderWidth: p.id === this.focus ? 2.5 : 1 },
+      }));
+      this.chart.setOption({
+        animation: false,
+        grid: { left: 64, right: 16, top: 12, bottom: 28 },
+        tooltip: {
+          trigger: "item",
+          formatter: (e) => `${DATE.format(new Date(e.value[0]))}<br>${e.data.name.replace(/[<>&]/g, "")}<br><b>${fmt(e.value[1])}</b>`,
+        },
+        xAxis: { type: "time", axisLabel: { color: "#6E685E", hideOverlap: true } },
+        yAxis: {
+          type: "value", scale: true,
+          axisLabel: { color: "#6E685E", formatter: (v) => fmt(v) },
+          splitLine: { lineStyle: { color: "#EEECE6" } },
+        },
+        series: [{
+          type: "line", data, showSymbol: true, symbol: "circle", connectNulls: true,
+          lineStyle: { color: "#C9C4B8", width: 1.5 },
+          markLine: best == null ? undefined : {
+            silent: true, symbol: "none", label: { formatter: "Bestwert", color: "#2F6B4F", position: "insideStartTop" },
+            lineStyle: { color: "#2F6B4F", type: "dashed" }, data: [{ yAxis: best }],
+          },
+        }],
+      }, true);
+    },
+  },
+};

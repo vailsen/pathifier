@@ -11,9 +11,12 @@ from app.auth.users import User
 from app.config import get_settings
 from app.db import Database
 from app.library import repo
+from app.library.colors import tour_shade
 from app.library.organise import Forbidden, Target, update_hidden
 from app.library.segments import compute_efforts, near_on_overview, reference_length
 from app.library.styles import Resolver, load_styles, load_visibility
+
+GROUP_SPREAD = 1.6  # stronger shades than on the overview map: a group is one type, one route
 
 MEMBER_SQL = (
     "SELECT i.id, i.name, i.start_time, i.distance_m, i.duration_s, i.moving_s, i.speed_avg, "
@@ -82,7 +85,8 @@ def members(conn: sqlite3.Connection, user_id: int, series_id: int) -> list[dict
             "ascent_m": r["ascent_m"], "hr_avg": r["hr_avg"], "power_avg": r["power_avg"],
             "hidden": resolver.hidden(user_id, r["rel_path"], r["file_id"], r["id"]),
             "src": r["source"], "rel_path": r["rel_path"],
-            "color": style.color or r["color"] or "#6B7280",
+            # an own colour per tour (shade of the type colour), unless the user styled it
+            "color": style.color or tour_shade(r["color"] or "#6B7280", r["id"], GROUP_SPREAD),
         })  # fmt: skip
     return out
 
@@ -227,6 +231,7 @@ async def efforts(
         if e:
             out.append({
                 "id": r["id"], "name": r["name"] or "Ohne Titel", "src": r["source"],
-                "color": r["color"] or "#6B7280", "type_name": r["type_name"], **e,
+                "color": tour_shade(r["color"] or "#6B7280", r["id"], GROUP_SPREAD),
+                "type_name": r["type_name"], **e,
             })  # fmt: skip
     return out

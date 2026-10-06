@@ -110,6 +110,10 @@ Sehr große Exporte lieber auf den Server legen, nach `$PATHIFIER_DATA_DIR/users
 - braucht keine Garmin-Verbindung. Wird später verbunden, lädt der Sync nur, was fehlt; Dateien ohne
   erkannte ID benennt er passend um, statt sie erneut zu laden.
 
+Titel und Typ übernimmt der Import aus Garmins Aktivitätsliste; ohne Titel heißt eine Aktivität
+„<Typ> <Datum>“. Wer schon importiert hat und „Ohne Titel“ sieht: den Export einfach noch einmal
+importieren – vorhandene Aktivitäten werden übersprungen, aber ihre Titel nachgetragen.
+
 Der Import-Ordner bleibt unangetastet und kann danach geleert werden. ⚠️ Getestet mit einem
 nachgebauten Export; Garmins genaue Datei- und Ordnernamen konnte ich nicht prüfen.
 
@@ -193,6 +197,15 @@ rechter Maustaste bzw. zwei Fingern), **Kartenebenen** und **Heatmap** (über al
 Touren). Unter Kartenebenen: Hintergrund **Karte** oder **Satellit/Luftbild** (Orts- und
 Straßennamen bleiben darüber), dazu über jedem Hintergrund **Relief** (Schummerung) und
 **Höhenlinien** (im Browser aus dem Höhenmodell berechnet, ab Zoom 10, mit Höhenangaben ab Zoom 12).
+Als dritter Hintergrund steht **Einfarbig** zur Wahl (ruhige Fläche, nur Namen): ideal für den
+Überblick über alle Touren. Touren desselben Typs bekommen leicht abgestufte Helligkeiten ihrer
+Typfarbe („Farbe je Tour leicht abstufen“, abschaltbar) – der Typ bleibt erkennbar. Ein Klick auf
+eine Tour öffnet ein kleines Fenster mit **Details** und, falls sie zu einer Gruppe gehört,
+**Gruppe**; das klappt auch bei eingeschalteter Heatmap. Der **Zeitraum**-Regler zoomt nach dem
+Ziehen: Die Auswahl füllt dann drei Viertel der Breite, links und rechts bleibt ein grauer Rand –
+zieht man einen Griff hinein, zoomt er wieder heraus; das Symbol neben dem Zeitraum zeigt alles.
+Ein gesuchter Ort lässt sich über „Als POI speichern“ in eine neue oder vorhandene GPX-Datei eines
+Ordners übernehmen.
 Detailkarte und Gruppenkarte haben dasselbe Menü. Alles läuft im Browser; die Einstellungen merkt
 sich der Browser.
 
@@ -247,6 +260,10 @@ Aktionsleiste im Baum oder die Seitenleiste („Gruppen & Abschnitte“):
 - **„Abschnitt wählen“**: Anfang (A) und Ende (B) auf der Karte antippen (z. B. Fuß und Gipfel eines
   Anstiegs). Die Tabelle zeigt dann nur diesen Abschnitt: Zeit, Abstand zur Bestzeit, Tempo,
   Anstieg, Puls, Leistung – berechnet aus den vollständigen Dateien;
+- unter der Karte ein **Diagramm** (Datum gegen Zeit, Tempo, Puls oder Leistung), die Tabelle im
+  Abschnitt nach Bestzeit sortiert; jede Tour hat ihre eigene Farbabstufung;
+- in der Seitenleiste: Überfahren hebt die Gruppe auf der Karte hervor; ⋮ zum Zeigen, Umbenennen,
+  Ausblenden;
 - **„Als Favorit speichern“**: Der Abschnitt steht dann in der Seitenleiste und wertet beim Öffnen
   *alle* Touren der Bibliothek aus, die ihn von A nach B fahren – unabhängig von Gruppen.
 

@@ -88,7 +88,13 @@ def _unique(folder: Path, name: str) -> Path:
 
 
 def _is_summary(lower: str) -> bool:
+    """Garmin's activity lists: ``*summarizedActivities*.json`` (other JSON files are read only
+    if they mention activity ids, see ``_maybe_summary``)."""
     return lower.endswith(".json") and "summarizedactivities" in lower.replace("_", "")
+
+
+def _maybe_summary(lower: str) -> bool:
+    return lower.endswith(".json") and ("fitness" in lower or "activit" in lower)
 
 
 def _collect_zip(zf: zipfile.ZipFile, staging: Path, json_out: list[bytes], depth: int) -> None:
@@ -112,8 +118,10 @@ def _collect_zip(zf: zipfile.ZipFile, staging: Path, json_out: list[bytes], dept
                 log.warning("Garmin-Export: defektes ZIP %s übersprungen", info.filename)
             finally:
                 tmp.unlink(missing_ok=True)
-        elif _is_summary(lower) and info.file_size <= MAX_JSON_BYTES:
-            json_out.append(zf.read(info))
+        elif (_is_summary(lower) or _maybe_summary(lower)) and info.file_size <= MAX_JSON_BYTES:
+            data = zf.read(info)
+            if b'"activityId"' in data:
+                json_out.append(data)
 
 
 def collect(sources: list[Path], staging: Path) -> tuple[list[Path], list[ExportActivity]]:
@@ -134,8 +142,10 @@ def collect(sources: list[Path], staging: Path) -> tuple[list[Path], list[Export
             elif lower.endswith(".zip"):
                 with zipfile.ZipFile(path) as zf:
                     _collect_zip(zf, staging, summaries, 1)
-            elif _is_summary(lower):
-                summaries.append(path.read_bytes())
+            elif _is_summary(lower) or _maybe_summary(lower):
+                data = path.read_bytes()
+                if b'"activityId"' in data:
+                    summaries.append(data)
         except (OSError, zipfile.BadZipFile) as e:
             log.warning("Garmin-Export: %s übersprungen (%s)", path.name, e)
 

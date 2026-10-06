@@ -61,6 +61,9 @@ def sanitize_name(name: str) -> str:
     return validate_name(name)
 
 
+GPX_NS = "http://www.topografix.com/GPX/1/1"
+
+
 def unique_path(folder: Path, name: str) -> Path:
     candidate = folder / name
     stem, suffix = Path(name).stem, Path(name).suffix
@@ -284,6 +287,49 @@ def write_gpx_metadata(path: Path, idx: int, name: str | None, description: str 
     _set_child(target, "desc", (description or "").strip() or None)
     data = etree.tostring(tree, xml_declaration=True, encoding="UTF-8")
     _atomic_write(path, data)
+
+
+def add_waypoint(
+    root: Path, folder_rel: str, file_rel: str | None, name: str, lat: float, lon: float,
+    sym: str | None = None, description: str | None = None,
+) -> str:  # fmt: skip
+    """Add a waypoint (POI) to an existing GPX file (``file_rel``) or to a new one named after
+    the POI in ``folder_rel``. Returns the file's path relative to ``root``."""
+    name = (name or "").strip() or "Punkt"
+    if file_rel:
+        path = resolve_rel(root, file_rel)
+        if not path.is_file() or path.suffix.lower() != ".gpx":
+            raise OpsError("Die Zieldatei ist keine GPX-Datei.")
+        try:
+            tree = etree.parse(str(path), _WRITE_PARSER)
+        except etree.XMLSyntaxError as e:
+            raise OpsError("Die GPX-Datei ist nicht lesbar.") from e
+        gpx = tree.getroot()
+        if local(gpx.tag) != "gpx":
+            raise OpsError("Keine GPX-Datei.")
+    else:
+        folder = resolve_rel(root, folder_rel)
+        if not folder.is_dir():
+            raise OpsError("Zielordner existiert nicht.")
+        path = unique_path(folder, sanitize_name(f"{name[:80]}.gpx"))
+        gpx = etree.Element(f"{{{GPX_NS}}}gpx", nsmap={None: GPX_NS})
+        gpx.set("version", "1.1")
+        gpx.set("creator", "Pathifier")
+        tree = etree.ElementTree(gpx)
+    ns = gpx.nsmap.get(None) or GPX_NS
+    wpt = etree.Element(f"{{{ns}}}wpt", lat=f"{lat:.7f}", lon=f"{lon:.7f}")
+    for tag, value in (("name", name), ("desc", description), ("sym", sym)):
+        if value:
+            etree.SubElement(wpt, f"{{{ns}}}{tag}").text = value
+    # GPX order: metadata, wpt*, rte*, trk*, extensions - new points after the last wpt
+    children = list(gpx)
+    last_wpt = max((i for i, c in enumerate(children) if local(c.tag) == "wpt"), default=None)
+    later = ("rte", "trk", "extensions")
+    first_after = next((i for i, c in enumerate(children) if local(c.tag) in later), len(children))
+    gpx.insert(last_wpt + 1 if last_wpt is not None else first_after, wpt)
+    _atomic_write(path, etree.tostring(tree, xml_declaration=True, encoding="UTF-8",
+                                       pretty_print=not file_rel))  # fmt: skip
+    return _rel(root, path)
 
 
 def keep_conflict(root: Path, rel: str) -> str:

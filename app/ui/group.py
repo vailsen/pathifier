@@ -19,7 +19,7 @@ from app.library import groups
 from app.library.organise import Forbidden, update_series
 from app.library.service import get_library_service
 from app.ui import format as fmt
-from app.ui.components.map import GroupMap, user_map_config
+from app.ui.components.map import GroupChart, GroupMap, user_map_config
 
 OnOpen = Callable[[int], Awaitable[None] | None]
 
@@ -194,6 +194,9 @@ class GroupDialog:
                     "select", lambda e: self.set_focus(e.args["id"])
                 )
                 self.segment_bar = ui.row().classes("w-full items-center gap-2")
+                self.chart = GroupChart().classes("w-full").mark("group-chart")
+                self.chart.on("select", lambda e: self.set_focus(e.args["id"]))
+                self._sorted_for: str | None = None
                 self.table = (
                     ui.table(columns=[], rows=[], row_key="id")
                     .props(
@@ -319,6 +322,26 @@ class GroupDialog:
             columns.append({"name": "actions", "label": "", "field": "id", "align": "right"})
         self.table.columns = columns
         self.table.rows = table_rows
+        mode = "segment" if seg_on else "tours"
+        if self._sorted_for != mode:  # default order per mode; the user's own sorting stays
+            self._sorted_for = mode
+            self.table._props["pagination"] = (
+                {"sortBy": "elapsed_s", "descending": False, "rowsPerPage": 0}  # fastest first
+                if seg_on
+                else {"sortBy": "start", "descending": True, "rowsPerPage": 0}  # newest first
+            )
+        self.chart.show(
+            [
+                {"id": r["id"], "start": r["start"], "name": r["name"], "color": r["color"],
+                 "time": r["elapsed_s" if seg_on else "moving_s"],
+                 "speed": r["seg_speed" if seg_on else "speed_kmh"],
+                 "hr": r["seg_hr" if seg_on else "hr_avg"],
+                 "power": r["seg_power" if seg_on else "power_avg"]}
+                for r in table_rows
+            ],
+            "Zeit" if seg_on else "Zeit in Bewegung",
+            s.focus,
+        )  # fmt: skip
         # nulls sort last in both directions
         self.table._props[":sort-method"] = (
             "(rows, by, desc) => [...rows].sort((a, b) => { const x = a[by], y = b[by];"

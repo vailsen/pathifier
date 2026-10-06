@@ -164,3 +164,30 @@ async def test_import_dialog_from_drop_folder(synth: Path, user) -> None:
     garmin_store = get_settings().users_dir / admin.username / "garmin"
     assert sorted(p.stem for p in garmin_store.glob("*.fit")) == sorted(f.stem for f in fits)
     assert (drop / f"admin_{fits[0].stem}.fit").exists()  # the user's drop folder stays as is
+
+
+async def test_titles_arrive_later(
+    db: Database, anna: users.User, services, server: FakeServer, tmp_path: Path
+) -> None:
+    """The reported bug: activities indexed before the export's titles were known stayed
+    "Ohne Titel". Importing the export again fills them in; without titles: type + date."""
+    garmin, _ = services
+    ids = sorted(server.fits)[:4]
+    src = tmp_path / "fits"
+    src.mkdir()
+    for i in ids:
+        (src / f"{i}.fit").write_bytes(server.fits[i])
+    await garmin.import_export(anna.id, [src])  # no summary: no titles yet
+
+    def names() -> set[str]:
+        with db.connect() as conn:
+            return {r[0] for r in conn.execute(
+                "SELECT i.name FROM items i JOIN files f ON f.id = i.file_id "
+                "WHERE f.source = 'garmin'")}  # fmt: skip
+
+    assert all(n and n[-4:].isdigit() and "." in n for n in names())  # e.g. "Rad 03.05.2024"
+    result = await garmin.import_export(
+        anna.id, [export(tmp_path, server, ids, summary=True, wrong=set())]
+    )
+    assert result is not None and result.known == 4 and result.imported == 0
+    assert names() == {f"Pendeln {i}" for i in ids}

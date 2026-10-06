@@ -7,7 +7,7 @@ from app.auth import users
 from app.db import get_db
 from app.library import groups
 from app.library.service import get_library_service
-from app.ui.components.map import GroupMap
+from app.ui.components.map import GroupChart, GroupMap
 from tests.test_copy import root
 from tests.test_groups import ride
 from tests.test_ui import login
@@ -56,6 +56,15 @@ async def test_group_dialog(user: User) -> None:
     by_name = {r["name"]: r for r in table.rows}
     assert by_name["Arbeit 23"]["best"] and by_name["Arbeit 23"]["elapsed_s_txt"].count(":") == 1
     assert by_name["Arbeit 2"]["behind_s"] > 0
+    # fastest first; the chart shows the stretch's times over the dates
+    assert table.props["pagination"]["sortBy"] == "elapsed_s"
+    assert not table.props["pagination"]["descending"]
+    with user:
+        [chart] = list(ElementFilter(kind=GroupChart))
+    times = {p["name"]: p["time"] for p in chart.props["points"]}
+    assert times["Arbeit 23"] < times["Arbeit 2"] and chart.props["timeLabel"] == "Zeit"
+    # every tour has its own shade of the type colour
+    assert len({r["color"] for r in table.rows}) > 1
 
     user.find(marker="segment-save").click()
     user.find(marker="segment-name").type("Kirchberg")
@@ -71,3 +80,23 @@ async def test_group_dialog(user: User) -> None:
     await user.should_see("Kirchberg", retries=30)
     user.find(marker=f"segment-{seg.id}").click()
     await user.should_see("4 Touren in der Bibliothek", retries=50)
+
+
+async def test_rename_group_in_sidebar(user: User) -> None:
+    lib = root("admin") / "Pendeln"
+    lib.mkdir(parents=True)
+    for day, climb in ((2, 60), (9, 50), (16, 45)):
+        (lib / f"Arbeit {day}.gpx").write_text(ride(f"Arbeit {day}", day, climb))
+    service = get_library_service()
+    service._pool = ThreadPoolExecutor(1)  # type: ignore[assignment]
+    await login(user)
+    await user.should_see("Bibliothek", retries=30)
+    await service.scan(users.list_users(get_db())[0].id)
+    await user.should_see("Gruppen & Abschnitte")
+    with get_db().connect() as conn:
+        [(gid,)] = conn.execute("SELECT id FROM series").fetchall()
+    user.find(marker=f"group-menu-{gid}").click()
+    user.find(marker=f"group-rename-{gid}").click()
+    user.find(marker="group-rename-name").clear().type("Arbeitsweg")
+    user.find(marker="group-rename-ok").click()
+    await user.should_see("Arbeitsweg · 3", retries=30)

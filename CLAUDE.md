@@ -113,4 +113,6 @@ uv run python -m tests.synth --out ./data   # synthetische Testdaten (1000/5000/
 - **Dialoge aus Listen öffnen**, die neu gerendert werden (Seitenleiste, Aktionsleiste): Dialog unter `ui.context.client.layout` anlegen, sonst löscht das nächste `clear()` ihn mit.
 - **Gruppen und Abschnitte sind privat** (enthalten Garmin-Daten); Duplikat-Hinweise nur für den Besitzer.
 - **Garmin-Speicher** bleibt app-geschrieben: Sync und Export-Import (`garmin_import.py`) schreiben dorthin, der User nie. Dateiname = Aktivitäts-ID (`<id>.fit`), sonst `import-<start>.fit`; der Sync gleicht über die Startzeit ab.
+- **NiceGUI-Events mit Bindestrich** (`$emit("save-place")`) heißen serverseitig camelCase (`savePlace`): `.on("save-place")` funktioniert, im Test aber `trigger("savePlace")`.
+- **Tour-Farbabstufung** gibt es zweimal: `tourShade` (`pathifier_data.js`) und `tour_shade` (`app/library/colors.py`); `tests/test_colors.py` vergleicht beide.
 - **Screenshot via `canvas.toDataURL()`** braucht `preserveDrawingBuffer: true` auf der Screenshot-Karteninstanz.

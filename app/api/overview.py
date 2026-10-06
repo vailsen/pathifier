@@ -21,10 +21,10 @@ from app.library import repo
 from app.library.access import Share, scope_token, shares_for
 from app.library.styles import Resolver, load_styles, load_visibility
 
-FORMAT_VERSION = 4
+FORMAT_VERSION = 5
 FIELDS = ["id", "kind", "type", "start", "dist", "dur", "moving", "asc", "name", "geom",
           "lon", "lat", "icon", "color", "pattern", "hidden", "owner", "dup", "src",
-          "plan"]  # fmt: skip
+          "plan", "grp"]  # fmt: skip
 
 # only full payloads are cached (a few MB each); deltas are small and cheap to rebuild
 _cache: OrderedDict[tuple[int, int, str], tuple[bytes, bytes]] = OrderedDict()
@@ -73,13 +73,16 @@ def build_payload(
         "(SELECT MAX(s.hidden) FROM series_members m JOIN series s ON s.id = m.series_id "
         " WHERE m.item_id = i.id) AS series_hidden, "
         "i.start_time, i.distance_m, i.duration_s, i.moving_s, i.ascent_m, i.name, "
-        "i.geom_overview, i.lon, i.lat, i.icon, COALESCE(ro.recorded, i.recorded) AS recorded "
+        "i.geom_overview, i.lon, i.lat, i.icon, COALESCE(ro.recorded, i.recorded) AS recorded, "
+        # the viewer's own group of similar tours (groups are private)
+        "(SELECT m.series_id FROM series_members m JOIN series s ON s.id = m.series_id "
+        " WHERE m.item_id = i.id AND s.owner_id = ?) AS grp "
         "FROM items i JOIN files f ON f.id = i.file_id JOIN users u ON u.id = i.owner_id "
         "LEFT JOIN type_overrides o ON o.item_id = i.id "
         "LEFT JOIN recorded_overrides ro ON ro.item_id = i.id "
         "LEFT JOIN activity_types t ON t.id = COALESCE(o.type_id, i.type_id) "
         f"WHERE {where} AND i.updated_rev > ? ORDER BY i.id",
-        (*params, 0 if full else since),
+        (user_id, *params, 0 if full else since),
     ).fetchall()
     deleted: list[int] = []
     if not full:
@@ -123,6 +126,7 @@ def build_payload(
             bool(r["has_twin"]),
             r["source"],
             plan,
+            r["grp"],
         ])  # fmt: skip
     payload = {
         "v": FORMAT_VERSION,
