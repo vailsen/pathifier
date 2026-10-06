@@ -36,6 +36,7 @@ Jede Phase endet mit einem lauffähigen, deploybaren Stand.
 - [x] Erstsync + inkrementeller Sync als Hintergrundjob
 - [x] FIT-Parsing (Streams: Puls, Leistung, Kadenz …), FIT auch in der Library
 - [x] Virtueller Baum: Zeit / Typ / Serien
+- [x] Import von Garmins Datenexport („Export Your Data“) in den Garmin-Speicher, abgestimmt mit dem Sync (⚠ nur mit nachgebautem Export getestet)
 - [x] Dedup GPX↔FIT (die Library-Kopie gewinnt, der Garmin-Zwilling bleibt im Garmin-Baum markiert), „In Library übernehmen“ (als GPX)
 - [x] Serien-Erkennung (auch Hin-/Rückweg), Serien gesammelt ausblendbar
 - [x] „An Garmin-Strecken senden“: vorerst als **FIT-Course-Export** (Download für Gerät/Garmin Connect). Der direkte Upload über die inoffizielle API bleibt ungeprüft.

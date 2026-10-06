@@ -1,6 +1,8 @@
 """Garmin section of the drawer: connection, sync status and the virtual activity tree."""
 
 import asyncio
+import shutil
+import uuid
 from collections.abc import Callable
 
 from nicegui import background_tasks, events, run, ui
@@ -74,6 +76,8 @@ class GarminPanel:
                 self.sync_button = _button(
                     "sync", "Jetzt synchronisieren", self.sync, "garmin-sync"
                 )
+                _button("upload_file", "Garmin-Export importieren", self.import_dialog,
+                        "garmin-import")  # fmt: skip
                 _button("settings", "Garmin-Verbindung", self.connection_dialog, "garmin-settings")
             self.status_label = ui.label().classes("text-xs pf-muted").mark("garmin-status")
             self.progress = ui.linear_progress(value=0, show_value=False, size="4px")
@@ -110,11 +114,13 @@ class GarminPanel:
         self.progress.set_visibility(running and s.total > 0)
         if running and s.total:
             self.progress.value = s.done / s.total
-        if not s.connected:
+        if running and not s.connected:  # e.g. an export import without a connection
+            text = s.message or "Importiere …"
+        elif not s.connected:
             text = s.message or "Nicht verbunden."
         elif running:
             text = s.message or "Synchronisiere …"
-            if s.total:
+            if s.total and not text.startswith("Importiere"):
                 text = f"Lade Aktivitäten {s.done}/{s.total}"
         elif s.state in ("error", "auth_error"):
             text = f"⚠ {s.message}"
@@ -359,6 +365,83 @@ class GarminPanel:
             with ui.row().classes("w-full justify-end gap-2"):
                 ui.button("Abbrechen", on_click=lambda: _dismiss(dialog)).props("flat")
                 ui.button("Übernehmen", on_click=ok).mark("adopt-ok")
+        dialog.open()
+
+    def import_dialog(self) -> None:
+        """Garmin's data export ("Export Your Data") into the Garmin store."""
+        settings = get_settings()
+        drop = self.garmin.import_dir(self.user.username)
+        staging = settings.data_dir / "tmp" / f"garmin-upload-{uuid.uuid4().hex}"
+        uploaded: list[str] = []
+        state = {"started": False}
+        max_bytes = settings.garmin_import_max_mb * 1024 * 1024
+        with (
+            ui.context.client.layout,
+            ui.dialog() as dialog,
+            ui.card().classes("w-full max-w-md p-5 gap-3"),
+        ):
+            ui.label("Garmin-Export importieren").classes("text-lg font-medium")
+            ui.markdown(
+                "Den Export von Garmin (*Konto → Datenverwaltung → Daten exportieren*) "
+                "hier hochladen – die ZIP-Datei so, wie Garmin sie schickt. Übernommen werden "
+                "nur Aktivitäten mit GPS; was schon da ist, wird übersprungen. Danach lädt der "
+                "Sync nur noch, was fehlt."
+            ).classes("text-sm")
+            count = ui.label().classes("text-sm pf-muted").mark("garmin-import-count")
+
+            async def handle(e: events.UploadEventArguments) -> None:
+                if e.file.size() > max_bytes:
+                    ui.notify(f"„{e.file.name}“ ist zu groß.", type="negative")
+                    return
+                name = e.file.name.replace("/", "_").replace("\\", "_")
+                if not name.lower().endswith((".zip", ".fit", ".json")):
+                    ui.notify(f"„{name}“ ist keine ZIP-, FIT- oder JSON-Datei.", type="warning")
+                    return
+                staging.mkdir(parents=True, exist_ok=True)
+                await e.file.save(staging / f"{len(uploaded)}-{name}")
+                uploaded.append(name)
+                count.text = f"{len(uploaded)} Datei(en) bereit"
+                start.enable()
+
+            ui.upload(
+                on_upload=handle, multiple=True, auto_upload=True, max_file_size=max_bytes
+            ).props("accept=.zip,.fit,.json flat bordered").classes("w-full").mark(
+                "garmin-import-upload"
+            )
+            ui.label(
+                f"Sehr große Exporte lieber direkt auf den Server legen: in den Ordner {drop} "
+                "(z. B. per Syncthing oder Netzlaufwerk) und dann „Aus dem Import-Ordner“."
+            ).classes("text-xs pf-muted")
+
+            def run_import(sources: list, cleanup: list) -> None:
+                state["started"] = True
+                self.garmin.request_import(self.user.id, sources, cleanup)
+                ui.notify("Import läuft – der Fortschritt steht unter „Garmin“.", type="info")
+                dialog.close()
+
+            def from_folder() -> None:
+                if not drop.is_dir() or not any(drop.iterdir()):
+                    drop.mkdir(parents=True, exist_ok=True)
+                    ui.notify(f"Der Import-Ordner {drop} ist leer.", type="warning")
+                    return
+                run_import([drop], [staging])
+
+            with ui.row().classes("w-full justify-end gap-2"):
+                ui.button("Abbrechen", on_click=dialog.close).props("flat")
+                ui.button("Aus dem Import-Ordner", on_click=from_folder).props("flat no-caps").mark(
+                    "garmin-import-folder"
+                )
+                start = ui.button(
+                    "Importieren", on_click=lambda: run_import([staging], [staging])
+                ).mark("garmin-import-start")
+                start.disable()
+
+        def closed() -> None:
+            dialog.delete()
+            if not state["started"]:  # uploaded but not imported: nothing stays around
+                shutil.rmtree(staging, ignore_errors=True)
+
+        dialog.on("hide", closed)
         dialog.open()
 
     def connection_dialog(self) -> None:

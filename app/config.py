@@ -42,6 +42,7 @@ class Settings:
     workers: int = 2
     map_style_url: str = DEFAULT_MAP_STYLE
     max_upload_mb: int = 200
+    garmin_import_max_mb: int = 8192
     overview_tolerance_m: float = 10.0
     garmin_sync_interval_s: int = 6 * 3600
     garmin_download_delay_s: float = 1.0
@@ -214,6 +215,7 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         workers=_int(env, "PATHIFIER_WORKERS", min(4, os.cpu_count() or 2), minimum=1),
         map_style_url=env.get("PATHIFIER_MAP_STYLE_URL") or DEFAULT_MAP_STYLE,
         max_upload_mb=_int(env, "PATHIFIER_MAX_UPLOAD_MB", 200, minimum=1),
+        garmin_import_max_mb=_int(env, "PATHIFIER_GARMIN_IMPORT_MAX_MB", 8192, minimum=1),
         overview_tolerance_m=_int(env, "PATHIFIER_OVERVIEW_TOLERANCE_M", 10, minimum=1),
         garmin_sync_interval_s=_int(env, "PATHIFIER_GARMIN_SYNC_INTERVAL", 6 * 3600),
         garmin_download_delay_s=_int(env, "PATHIFIER_GARMIN_DOWNLOAD_DELAY_MS", 1000) / 1000,

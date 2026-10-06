@@ -32,6 +32,7 @@ uv run ruff check . && uv run ruff format .
 | `PATHIFIER_WORKERS` | `min(4, CPUs)` | Prozesse fürs Parsen |
 | `PATHIFIER_MAX_UPLOAD_MB` | `200` | Maximale Größe pro hochgeladener Datei/ZIP |
 | `PATHIFIER_GARMIN_SYNC_INTERVAL` | `21600` | Sekunden zwischen automatischen Garmin-Syncs (`0` = nur manuell) |
+| `PATHIFIER_GARMIN_IMPORT_MAX_MB` | `8192` | Größte Datei beim Hochladen eines Garmin-Exports |
 | `PATHIFIER_GARMIN_DOWNLOAD_DELAY_MS` | `1000` | Pause zwischen zwei Aktivitäts-Downloads (schont Garmins Rate-Limit) |
 | `PATHIFIER_IMMICH_URL` | – | Vorschlag für die Immich-Adresse im Konto (jeder User kann eine eigene angeben) |
 | `PATHIFIER_IMMICH_SYNC_INTERVAL` | `900` | Sekunden zwischen Abgleichen des Foto-Index (`0` = nur manuell) |
@@ -95,6 +96,22 @@ die OAuth-Tokens, verschlüsselt mit einem aus `PATHIFIER_SECRET_KEY` abgeleitet
 sich der Schlüssel, muss neu verbunden werden. Die Aktivitäten landen als FIT unter
 `$PATHIFIER_DATA_DIR/users/<benutzer>/garmin/` und sind privat. `garminconnect` ist inoffiziell und
 kann bei Änderungen durch Garmin jederzeit brechen; der Rest der App läuft dann unverändert weiter.
+
+**Garmin-Export importieren** (Symbol mit Pfeil im Abschnitt „Garmin“): Den Export von Garmin
+(*Konto → Datenverwaltung → Daten exportieren*, kommt per Mail als ZIP) hochladen – so, wie er ist.
+Sehr große Exporte lieber auf den Server legen, nach `$PATHIFIER_DATA_DIR/users/<benutzer>/garmin-import/`
+(Syncthing, Netzlaufwerk …), und „Aus dem Import-Ordner“ wählen. Der Import
+
+- öffnet auch die ZIPs im ZIP, übernimmt nur **Aktivitäten mit GPS** (keine Gesundheits-/Schlafdaten,
+  keine Indoor-Einheiten, keine Courses) und überspringt, was schon da ist;
+- legt sie wie der Sync als `<Aktivitäts-ID>.fit` in den Garmin-Speicher – die ID kommt aus Garmins
+  Aktivitätsliste im Export (`*summarizedActivities*.json`, über die Startzeit zugeordnet) oder aus dem
+  Dateinamen; Titel und Typ übernimmt er ebenfalls;
+- braucht keine Garmin-Verbindung. Wird später verbunden, lädt der Sync nur, was fehlt; Dateien ohne
+  erkannte ID benennt er passend um, statt sie erneut zu laden.
+
+Der Import-Ordner bleibt unangetastet und kann danach geleert werden. ⚠️ Getestet mit einem
+nachgebauten Export; Garmins genaue Datei- und Ordnernamen konnte ich nicht prüfen.
 
 Liegt dieselbe Tour auch in der Bibliothek (Start ±3 min, ähnliche Dauer, gleicher Startpunkt),
 gewinnt die Bibliotheks-Kopie: Nur sie erscheint auf der Karte und zählt in der Statistik. Die
