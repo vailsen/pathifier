@@ -340,6 +340,9 @@ class GroupDialog:
                 row["best"] = bool(e) and row["behind_s"] is not None and row["behind_s"] < 0.5
             row["focus"] = r["id"] == s.focus
             row["_pace"] = self.pace
+            # the km/h value itself: the column below replaces it by its sort value (s/km
+            # with pace), the chart converts on its own
+            row["_kmh"] = row.get("seg_speed") if seg_on else row.get("speed_kmh")
             for c in cols:
                 row[f"{c.name}_txt"] = c.text(row)
                 row[c.name] = c.value(row)
@@ -389,7 +392,7 @@ class GroupDialog:
             [
                 {"id": r["id"], "start": r["start"], "name": r["name"], "color": r["color"],
                  "time": r["elapsed_s" if seg_on else "moving_s"],
-                 "speed": r["seg_speed" if seg_on else "speed_kmh"],
+                 "speed": r["_kmh"],
                  "hr": r["seg_hr" if seg_on else "hr_avg"],
                  "power": r["seg_power" if seg_on else "power_avg"]}
                 for r in table_rows

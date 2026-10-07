@@ -67,6 +67,11 @@ async def test_bar_list_and_pace_toggle(user: User) -> None:
     with user:
         toggle.set_value(True)
     assert table.rows[0]["speed_kmh_txt"].endswith("/km") and chart.props["pace"]
+    # the chart still gets km/h (it converts itself); the table sorts by seconds per km
+    with get_db().connect() as conn:
+        kmh = {r["id"]: r["speed_kmh"] for r in groups.collection(conn, admin_id, ids)}
+    assert all(abs(p["speed"] - kmh[p["id"]]) < 0.01 for p in chart.props["points"])
+    assert all(row["speed_kmh"] > 60 for row in table.rows)  # s/km, e.g. 2:36 = 156
     with get_db().connect() as conn:
         assert "cycling" in prefs.pace_types(conn, admin_id)
 
