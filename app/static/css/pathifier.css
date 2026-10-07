@@ -55,9 +55,13 @@
 
 @media (max-width: 799px) {
   .pf-panel {
-    top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 72%;
+    top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: calc(100% - 56px);
     border-radius: 18px 18px 0 0;
   }
+  /* the sheet may grow up to the search bar; the list keeps room for ~6 rows and the
+     filters scroll along if the screen is too short for both */
+  .pf-panel-body { overflow-y: auto; }
+  .pf-list { flex: 1 0 auto; min-height: 320px; max-height: none; height: 320px; margin-bottom: 0; }
   .pf-panel-toggle { top: auto; left: auto; right: 16px; bottom: calc(28px + env(safe-area-inset-bottom, 0px)); }
   .pf-info { left: 12px; right: 12px; width: auto; bottom: 84px; }
   .pf-map-note { top: 8px; bottom: auto; }

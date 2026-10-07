@@ -80,7 +80,9 @@ body {{
 
 def setup_theme() -> None:
     """Once per process: static files, font, CSS and element defaults."""
-    app.add_static_files("/static", STATIC_DIR)
+    # always revalidate (ETag -> cheap 304): after an update, phones and the installed app
+    # would otherwise mix new map components with an hour-old stylesheet
+    app.add_static_files("/static", STATIC_DIR, max_cache_age=0)
     ui.add_head_html(_CSS, shared=True)
     ui.add_head_html(
         '<link rel="stylesheet" href="/static/vendor/maplibre/maplibre-gl.css">'
