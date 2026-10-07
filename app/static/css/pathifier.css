@@ -58,7 +58,7 @@
     top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 72%;
     border-radius: 18px 18px 0 0;
   }
-  .pf-panel-toggle { top: auto; left: auto; right: 16px; bottom: 28px; }
+  .pf-panel-toggle { top: auto; left: auto; right: 16px; bottom: calc(28px + env(safe-area-inset-bottom, 0px)); }
   .pf-info { left: 12px; right: 12px; width: auto; bottom: 84px; }
   .pf-map-note { top: 8px; bottom: auto; }
   .maplibregl-ctrl-bottom-left { margin-bottom: 4px; }
@@ -255,3 +255,8 @@
 .pf-end-start { background: #2F6B4F; }
 .pf-end-finish { background: #1f2937; }
 .pf-popup-coords { font-size: .75rem; color: var(--pf-muted); font-variant-numeric: tabular-nums; }
+.pf-node-folder { font-weight: 600; font-size: 0.95rem; }
+
+/* group rows in the sidebar: icon and name on one line, long names end in "…" */
+.pf-group-btn .q-btn__content { flex-wrap: nowrap; min-width: 0; }
+.pf-group-btn .q-btn__content > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }

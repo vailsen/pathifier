@@ -87,7 +87,7 @@ class TreeData:
 
 
 def _is_folder(node: dict) -> bool:
-    return node["icon"] in ("folder", "folder_shared")
+    return bool(node.get("folder"))
 
 
 def _sort(nodes: list[dict], sort: TreeSort, metrics: dict[str, _Metrics]) -> None:
@@ -194,9 +194,14 @@ class _Builder:
             if rel == prefix or only_file is not None:
                 return root_children
             if rel not in folder_nodes:
+                # a folder with its own POI symbol shows that symbol (bold label: still a folder)
+                own_style = self.resolver.styles.get(owner_id, {}).get(("folder", rel))
+                icon = glyph(own_style.icon) if own_style and own_style.icon else "folder"
+                color = (own_style.color if own_style and own_style.color and own_style.icon
+                         else FOLDER_COLOR)  # fmt: skip
                 node = {
                     "id": f"{id_prefix}d:{owner_id}:{rel}", "label": PurePosixPath(rel).name,
-                    "icon": "folder", "iconColor": FOLDER_COLOR, "children": [],
+                    "icon": icon, "iconColor": color, "children": [], "folder": True,
                     "hidden": self.resolver.folder_hidden(owner_id, rel),
                     "shared": own and rel in self.shared_folders, "drag": True, "drop": True,
                 }  # fmt: skip
@@ -263,6 +268,9 @@ class _Builder:
                 }  # fmt: skip
             node["shared"] = own and f["id"] in self.shared_files
             node["drag"] = True  # a whole file (items inside multi-item files are not draggable)
+            if f["status"] != "conflict":  # shown without ".gpx" etc. (the icon tells the kind)
+                suffix = label_suffix if only_file is not None else ""
+                node["display"] = PurePosixPath(rel).stem + suffix
             if len(file_items) > 1:  # a whole file that duplicates others
                 node["dupe"] = dupe_note([it["id"] for it in file_items])
             # sorting by date: planned routes have no real date
@@ -316,6 +324,7 @@ def build_tree(conn: sqlite3.Connection, viewer_id: int, sort: TreeSort | None =
         label = (PurePosixPath(s.path).name if s.path else "Bibliothek") + suffix
         root = {
             "id": root_id, "label": label, "icon": "folder_shared", "iconColor": FOLDER_COLOR,
+            "folder": True,
             "children": [], "hidden": b.resolver.folder_hidden(s.owner_id, s.path),
             "drag": bool(s.path), "drop": True,
         }  # fmt: skip

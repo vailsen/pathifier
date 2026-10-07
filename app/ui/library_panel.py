@@ -20,7 +20,7 @@ from app.library.access import Perm, can_write, permission, shares_for, under
 from app.library.organise import Forbidden, Target
 from app.library.paths import PathError, parent_of
 from app.library.service import ScanStatus, get_library_service
-from app.library.styles import PALETTE, Style, get_style
+from app.library.styles import PALETTE, Resolver, Style, get_style, load_styles
 from app.library.tree import (
     FILE_SORTS,
     FOLDER_SORTS,
@@ -57,8 +57,9 @@ _NODE_HEADER = """
   <q-icon :name="props.node.icon" :style="{ color: props.node.iconColor }" size="18px"
           class="q-mr-xs" />
   <span class="ellipsis"
-        :class="{ 'pf-node-plan': props.node.plan, 'pf-node-dupe': props.node.dupe }"
-  >{{ props.node.label }}</span>
+        :class="{ 'pf-node-plan': props.node.plan, 'pf-node-dupe': props.node.dupe,
+                  'pf-node-folder': props.node.folder }"
+  >{{ props.node.display || props.node.label }}</span>
   <q-icon v-if="props.node.dupe" name="warning" size="15px" class="q-ml-xs pf-dupe-icon">
     <q-tooltip>{{ props.node.dupe }}</q-tooltip>
   </q-icon>
@@ -290,6 +291,11 @@ class LibraryPanel:
         tree._props["selected"] = node
         tree.update()
         self._render_actions()
+        # a long tree: scroll the selected node into view
+        ui.run_javascript(
+            f"setTimeout(() => document.querySelector('#c{tree.id} .q-tree__node--selected')"
+            "?.scrollIntoView({block: 'nearest', behavior: 'smooth'}), 200)"
+        )
 
     def toggle_multi(self) -> None:
         on = self.tree._props.get("tick-strategy") == "none"
@@ -341,7 +347,8 @@ class LibraryPanel:
         hidden = all(self.nodes_by_id.get(k, {}).get("hidden") for k, _ in selection)
         with self.actions:
             if single:
-                label = self.nodes_by_id.get(selection[0][0], {}).get("label", "")
+                node = self.nodes_by_id.get(selection[0][0], {})
+                label = node.get("display") or node.get("label", "")
                 ui.label(label).classes("text-xs pf-muted truncate flex-1 min-w-0")
             else:
                 ui.label(f"{len(targets)} ausgewählt").classes("text-xs pf-muted flex-1 min-w-0")
@@ -451,7 +458,7 @@ class LibraryPanel:
                     b = ui.button(f"{r['name']} · {r['n']}", icon="repeat",
                                   on_click=lambda g=gid: self.open_group(g, None))  # fmt: skip
                     b.props("flat dense no-caps align=left").classes(
-                        "flex-1 min-w-0 text-grey-9"
+                        "flex-1 min-w-0 text-grey-9 pf-group-btn"
                     ).mark(f"group-{gid}")
                     if r["hidden"]:
                         b.classes("pf-node-hidden")
@@ -473,8 +480,8 @@ class LibraryPanel:
                         )
                 # hovering highlights the group on the map - in the browser, no server round trip
                 map_js = f"getElement({self.map.id})"
-                row.on("mouseenter", js_handler=f"() => {map_js}.highlightGroup({gid})")
-                row.on("mouseleave", js_handler=f"() => {map_js}.highlightGroup(null)")
+                row.on("mouseenter", js_handler=f"() => {map_js}.hoverGroup({gid})")
+                row.on("mouseleave", js_handler=f"() => {map_js}.hoverGroup(null)")
             if len(rows) > self.GROUPS_SHOWN and not show_all:
                 more = ui.button(
                     f"Alle {len(rows)} Gruppen", on_click=lambda: self._render_groups(True)
@@ -524,6 +531,10 @@ class LibraryPanel:
 
             folder.on_value_change(lambda _: refresh_files())
             refresh_files()
+            symbol = ui.select(
+                {"": "wie der Ordner bzw. automatisch", **{s.key: s.label for s in SYMBOLS}},
+                value="", label="Symbol", with_input=True,
+            ).classes("w-full").mark("place-symbol")  # fmt: skip
             ui.label(place.get("detail") or "").classes("text-xs pf-muted")
 
             async def ok() -> None:
@@ -532,7 +543,16 @@ class LibraryPanel:
                 if owner_id != self.user.id and not can_write(self._perm(owner_id, rel)):
                     ui.notify("Keine Schreibrechte für diesen Ordner.", type="negative")
                     return
-                sym = map_symbol(place.get("kind"), name.value)
+                if symbol.value:
+                    sym = symbol.value
+                else:  # the folder's POI symbol applies by itself; else a guess from the place
+                    with self.db.connect() as conn:
+                        inherited = (
+                            Resolver(load_styles(conn, {owner_id}), {})
+                            .folder_style(owner_id, rel)
+                            .icon
+                        )
+                    sym = None if inherited else map_symbol(place.get("kind"), name.value)
                 try:
                     written = await run.io_bound(
                         ops.add_waypoint, self._root(owner_id), rel, target.value or None,
@@ -730,7 +750,10 @@ class LibraryPanel:
             ui.notify("Umbenannt.", type="positive")
             return True
 
-        self._name_dialog("Umbenennen", PurePosixPath(target.rel_path).name, "Umbenennen", ok)
+        # files: only the name - the extension (.gpx …) stays as it is
+        current = PurePosixPath(target.rel_path)
+        shown = current.name if target.kind == "folder" else current.stem
+        self._name_dialog("Umbenennen", shown, "Umbenennen", ok)
 
     # ------------------------------------------------------------ drag and drop
 

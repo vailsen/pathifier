@@ -13,12 +13,15 @@ import {
 
 const ACCENT = "#2F6B4F";
 const PATTERNS = ["solid", "dash", "dot"];
+const WIDE = window.matchMedia("(min-width: 800px)"); // same breakpoint as the CSS
 const MIN_VIEW_MONTHS = 6; // the zoomed time slider never shows less than half a year
 const DASHES = { dash: [2.2, 1.6], dot: [0.1, 1.9] };
 // POI markers: a Material Icons glyph on a white disc, drawn once per icon name
-async function poiImage(icon, color = ACCENT) {
+// drawn synchronously: MapLibre needs the image in the same tick as "styleimagemissing",
+// otherwise the POI stays without icon (invisible, not clickable) until its tile reloads.
+// Without the icon font yet, only the disc is drawn; the glyph follows via updateImage.
+function poiImage(icon, color = ACCENT) {
   const size = 56, ratio = 2;
-  await document.fonts.load(`${22 * ratio}px "Material Icons"`);
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = size;
   const ctx = canvas.getContext("2d");
@@ -143,7 +146,7 @@ export default {
       <q-btn v-if="hasDem" round dense unelevated :color="prefs.threeD ? 'primary' : 'white'"
              :text-color="prefs.threeD ? 'white' : 'grey-9'" icon="3d_rotation" class="pf-tool-3d"
              @click="toggle('threeD')" aria-label="3D"><q-tooltip>3D-Gelände</q-tooltip></q-btn>
-      ${layerMenu("md", { vary: true })}
+      ${layerMenu("md", { vary: true, poiNames: true })}
       <q-btn round dense unelevated :color="prefs.heat ? 'primary' : 'white'"
              :text-color="prefs.heat ? 'white' : 'grey-9'" icon="local_fire_department" class="pf-tool-heat"
              @click="toggle('heat')" aria-label="Heatmap"><q-tooltip>Heatmap der gefilterten Touren</q-tooltip></q-btn>
@@ -279,7 +282,7 @@ export default {
       hasDem: false,
       offer: { satellite: false, dem: false },
       prefs: { threeD: false, exaggeration: 1.5, heat: false, ...LAYERS_DEFAULT },
-      panelOpen: window.innerWidth >= 800,
+      panelOpen: WIDE.matches,
       total: 0,
       poiCount: 0,
       hiddenCount: 0,
@@ -321,7 +324,7 @@ export default {
   computed: {
     layers() {
       return { base: this.prefs.base, relief: this.prefs.relief, contours: this.prefs.contours,
-               vary: this.prefs.vary !== false };
+               vary: this.prefs.vary !== false, poiNames: !!this.prefs.poiNames };
     },
     providerName() {
       return PROVIDER_NAMES[this.placeProvider] || "";
@@ -399,6 +402,13 @@ export default {
     this.map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
     this.map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-left");
     this.map.on("styleimagemissing", (e) => this.addPoiImage(e.id));
+    // phone browsers may report a desktop width while the page loads: the filter panel follows
+    // the real breakpoint, so on a phone it ends up closed with its button visible
+    this.onWide = (e) => { this.panelOpen = e.matches; };
+    WIDE.addEventListener("change", this.onWide);
+    if (!WIDE.matches) this.panelOpen = false;
+    // the icon font before the first POI images, so they are drawn complete right away
+    await Promise.race([document.fonts.load('44px "Material Icons"', "place"), new Promise((r) => setTimeout(r, 1500))]).catch(() => {});
     this.map.on("moveend", () => this.saveView());
     this.resizeObserver = new ResizeObserver(() => this.map.resize());
     this.resizeObserver.observe(this.$el);
@@ -408,6 +418,7 @@ export default {
     this.addHeatLayers();
     this.bindEvents();
     this.offer = await setupOverlays(this.map, this.mapConfig, "tracks-casing");
+    this.applyPoiNames();
     this.hasDem = this.offer.dem;
     applyLayers(this.map, this.mapConfig, this.layers);
     if (this.hasDem && this.prefs.threeD) setTerrain(this.map, true, this.prefs.exaggeration);
@@ -420,6 +431,7 @@ export default {
   },
 
   unmounted() {
+    WIDE.removeEventListener("change", this.onWide);
     this.resizeObserver?.disconnect();
     this.map?.remove();
   },
@@ -590,6 +602,7 @@ export default {
       this.prefs[key] = value;
       savePrefs(`pf-map-${this.cacheKey}`, this.prefs);
       if (key === "vary") this.rebuild(false);
+      else if (key === "poiNames") this.applyPoiNames();
       else applyLayers(this.map, this.mapConfig, this.layers);
     },
 
@@ -788,6 +801,50 @@ export default {
         .setLngLat(lngLat).setDOMContent(box).addTo(this.map);
     },
 
+    // POI names below the icons. Their own source and layer, created only when switched on:
+    // text needs the basemap's fonts, and a font that fails to load must never take the
+    // tours and POIs of the "items" source down with it.
+    applyPoiNames() {
+      const on = !!this.prefs.poiNames;
+      if (!this.map) return;
+      if (on && !this.map.getLayer("pois-label")) {
+        const font = this.map.getStyle().layers.find((l) => l.type === "symbol" && l.layout?.["text-font"])?.layout["text-font"];
+        if (!this.map.getStyle().glyphs || !font) return;
+        this.map.addLayer({
+          id: "pois-label", type: "symbol", source: "poi-names", minzoom: 11,
+          layout: {
+            "text-field": ["get", "name"], "text-font": font, "text-size": 11,
+            "text-anchor": "top", "text-offset": [0, 0.9], "text-max-width": 9, "text-optional": true,
+          },
+          paint: { "text-color": "#1f2937", "text-halo-color": "rgba(255,255,255,0.9)", "text-halo-width": 1.4 },
+        });
+      }
+      if (this.map.getLayer("pois-label")) this.map.setLayoutProperty("pois-label", "visibility", on ? "visible" : "none");
+      this.updatePoiNames();
+    },
+
+    updatePoiNames() {
+      if (!this.prefs.poiNames || !this.map?.getSource("poi-names")) return;
+      const features = [];
+      for (const it of this.items.values()) {
+        if (it.kind !== "poi" || it.hidden || it.dup || !this.visibleIds.has(it.id) || !it.name) continue;
+        features.push({ type: "Feature", geometry: { type: "Point", coordinates: [it.lon, it.lat] },
+                        properties: { id: it.id, name: it.name } });
+      }
+      this.map.getSource("poi-names").setData({ type: "FeatureCollection", features });
+    },
+
+    // only after resting on a group for a moment: moving the mouse across the list must not
+    // make the map redraw for every group passed on the way
+    hoverGroup(groupId) {
+      clearTimeout(this.hoverTimer);
+      if (groupId == null) {
+        this.highlightGroup(null);
+        return;
+      }
+      this.hoverTimer = setTimeout(() => this.highlightGroup(groupId), 200);
+    },
+
     // a group hovered in the sidebar: its tours stand out (client-side, no server round trip)
     highlightGroup(groupId) {
       if (!this.map?.getLayer("tracks-group")) return;
@@ -914,6 +971,11 @@ export default {
         maxDist = Math.max(maxDist, (it.dist ?? 0) / 1000);
         maxDur = Math.max(maxDur, (it.dur ?? 0) / 3600);
       }
+      // POI images up front: one requested only via "styleimagemissing" is left out of the
+      // first placement at icon zoom (invisible and not clickable until the next zoom step)
+      for (const f of features) {
+        if (f.properties.kind === "poi") this.addPoiImage(`poi-${f.properties.icon}-${f.properties.color}`);
+      }
       this.map.getSource("items").setData({ type: "FeatureCollection", features });
       this.heatSpacing = Math.max(HEAT_MIN_SPACING_M, totalM / HEAT_MAX_POINTS);
 
@@ -1019,6 +1081,7 @@ export default {
       this.filteredList = Object.freeze(list);
       this.filteredCount = list.length;
       this.visibleIds = new Set(list.map((e) => e.id));
+      this.updatePoiNames();
       if (this.months.length) saveLastFilter(this.cacheKey, this.filterState());
       if (this.showPhotos && this.photos) this.updatePhotos();
       this.map.setFilter("heat-lines", trackFilter);
@@ -1176,6 +1239,7 @@ export default {
           "icon-allow-overlap": true, "icon-size": 0.9,
         },
       });
+      this.map.addSource("poi-names", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
     },
 
     addPhotoLayers() {
@@ -1208,8 +1272,14 @@ export default {
       }
       if (!id.startsWith("poi-") || this.map.hasImage(id)) return;
       const [glyph, color] = id.slice(4).split("-");
-      const { image, pixelRatio } = await poiImage(glyph, color);
-      if (!this.map.hasImage(id)) this.map.addImage(id, image, { pixelRatio });
+      const font = '44px "Material Icons"';
+      const ready = document.fonts.check(font);
+      const { image, pixelRatio } = poiImage(ready ? glyph : "", color);
+      this.map.addImage(id, image, { pixelRatio });
+      if (!ready) {
+        await document.fonts.load(font);
+        if (this.map.hasImage(id)) this.map.updateImage(id, poiImage(glyph, color).image);
+      }
     },
 
     bindEvents() {

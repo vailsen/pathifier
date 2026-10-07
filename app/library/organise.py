@@ -140,6 +140,18 @@ def update_recorded(db: Database, user: User, item_id: int, recorded: bool | Non
     _notify(target.owner_id, rev)
 
 
+def file_renamed(db: Database, owner_id: int, old: str, new: str) -> None:
+    """A WebUI rename of a library file whose content changes too (title written into it):
+    the index row follows, so the next scan updates the items in place (ids, notes, styles
+    stay) instead of seeing one file vanish and another appear."""
+    with db.transaction() as conn:
+        conn.execute(
+            "UPDATE files SET rel_path = ? WHERE owner_id = ? AND source = 'library' "
+            "AND rel_path = ?",
+            (new, owner_id, old),
+        )
+
+
 def folder_renamed(db: Database, owner_id: int, old: str, new: str) -> None:
     with db.transaction() as conn:
         relocate_folder_refs(conn, owner_id, old, new)

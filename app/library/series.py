@@ -3,13 +3,14 @@
 Members are the owner's recorded tracks: library tracks and Garmin activities, where a Garmin
 activity with a library twin is represented by its library copy. Planned routes take no part.
 
-Two activities belong to the same series if start and end are close (also swapped: the way
-back from work), the distance is similar and the shapes match (mean distance of 16 points
-resampled along both routes). Series need at least ``MIN_MEMBERS`` activities. On recompute,
-series keep their id, name and hidden flag by member overlap.
+Two activities belong to the same series if start and end are close (same direction: the way
+to work and the way back are two series), the distance is similar and the shapes match (mean
+distance of 16 points resampled along both routes). Series need at least ``MIN_MEMBERS``
+activities. On recompute, series keep their id, name and hidden flag by member overlap.
 """
 
 import math
+import re
 import sqlite3
 from dataclasses import dataclass
 
@@ -59,14 +60,12 @@ def _shape_distance(a: np.ndarray, b: np.ndarray) -> float:
 def _same_route(a: _Route, b: _Route) -> bool:
     if max(a.dist, b.dist) / max(1.0, min(a.dist, b.dist)) > DIST_RATIO:
         return False
-    for other in (b.xy, b.xy[::-1]):  # also the opposite direction
-        if (
-            np.hypot(*(a.xy[0] - other[0])) <= ENDPOINT_M
-            and np.hypot(*(a.xy[-1] - other[-1])) <= ENDPOINT_M
-            and _shape_distance(a.xy, other) <= SHAPE_M
-        ):
-            return True
-    return False
+    # same direction only: the way to work and the way home are two groups
+    return (
+        np.hypot(*(a.xy[0] - b.xy[0])) <= ENDPOINT_M
+        and np.hypot(*(a.xy[-1] - b.xy[-1])) <= ENDPOINT_M
+        and _shape_distance(a.xy, b.xy) <= SHAPE_M
+    )
 
 
 def _cell(lat: float, lon: float) -> tuple[int, int]:
@@ -128,7 +127,27 @@ def _default_name(conn: sqlite3.Connection, members: list[int]) -> str:
         members,
     ).fetchone()
     km = f"{(row['d'] or 0) / 1000:.1f}".replace(".", ",")
-    return f"{row['name'] or 'Strecke'} · {km} km"
+    return f"{row['name'] or 'Strecke'} · {km} km{_direction(conn, members[0])}"
+
+
+COMPASS = ("Norden", "Nordosten", "Osten", "Südosten", "Süden", "Südwesten", "Westen",
+           "Nordwesten")  # fmt: skip
+OLD_DEFAULT = re.compile(r"^.+ · \d+,\d km$")  # names from before groups had a direction
+
+
+def _direction(conn: sqlite3.Connection, item_id: int) -> str:
+    """ " · nach Nordosten" from start to finish, " · Runde" for loops."""
+    row = conn.execute("SELECT geom_overview FROM items WHERE id = ?", (item_id,)).fetchone()
+    points = decode_polyline(row[0]) if row and row[0] else []
+    if len(points) < 2:
+        return ""
+    (lat0, lon0), (lat1, lon1) = points[0], points[-1]
+    dy = math.radians(lat1 - lat0) * 6_371_000
+    dx = math.radians(lon1 - lon0) * math.cos(math.radians(lat0)) * 6_371_000
+    if math.hypot(dx, dy) < ENDPOINT_M:
+        return " · Runde"
+    bearing = math.degrees(math.atan2(dx, dy)) % 360
+    return f" · nach {COMPASS[round(bearing / 45) % 8]}"
 
 
 def detect_series(conn: sqlite3.Connection, owner_id: int, rev: int) -> int:
@@ -160,6 +179,11 @@ def detect_series(conn: sqlite3.Connection, owner_id: int, rev: int) -> int:
             before: set[int] = set()
         else:
             before = old[match]
+            # an untouched name from before directions: name it again (with its direction)
+            name = conn.execute("SELECT name FROM series WHERE id = ?", (match,)).fetchone()[0]
+            if OLD_DEFAULT.match(name or ""):
+                conn.execute("UPDATE series SET name = ? WHERE id = ?",
+                             (_default_name(conn, members), match))  # fmt: skip
         kept.add(match)
         if before != mset:
             conn.execute("DELETE FROM series_members WHERE series_id = ?", (match,))

@@ -99,9 +99,10 @@ class FakeBackend:
 @pytest.fixture(scope="module")
 def synth(tmp_path_factory: pytest.TempPathFactory) -> Path:
     out = tmp_path_factory.mktemp("synth")
-    # 3 commute routes x 4 rides -> series; 2 library GPX exports of activities -> duplicates
+    # 3 commute routes x 6 rides (3 there, 3 back) -> 6 series; 2 library GPX exports of
+    # activities -> duplicates
     generate(
-        Config(out=out, tracks=6, activities=24, pois=0, seed=11, duplicates=0.34,
+        Config(out=out, tracks=6, activities=36, pois=0, seed=11, duplicates=0.34,
                commute_share=0.5, syncthing_noise=False),
         jobs=2,
     )  # fmt: skip
@@ -209,13 +210,14 @@ async def test_full_sync_flow(db: Database, anna: users.User, services, server: 
     assert tree.twins == {link[1]: link[0] for link in links}
     assert sum(a.twin for a in tree.activities) == 2
 
-    # commute series: 3 routes (both directions) with >= 3 rides each
+    # commute series: 3 routes, each direction its own series with 3 rides
     with db.connect() as conn:
         series = conn.execute(
-            "SELECT s.id, count(*) AS n FROM series s JOIN series_members m ON m.series_id = s.id "
-            "GROUP BY s.id"
+            "SELECT s.id, s.name, count(*) AS n FROM series s "
+            "JOIN series_members m ON m.series_id = s.id GROUP BY s.id"
         ).fetchall()
-    assert len(series) == 3 and all(s["n"] >= 3 for s in series)
+    assert len(series) == 6 and all(s["n"] == 3 for s in series)
+    assert all(" · nach " in s["name"] for s in series)  # "Rad · 7,9 km · nach Nordosten"
 
     # hiding a series hides its activities on the map
     with db.connect() as conn:

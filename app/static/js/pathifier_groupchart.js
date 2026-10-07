@@ -16,6 +16,8 @@ function loadEcharts() {
 }
 
 const DATE = new Intl.DateTimeFormat("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" });
+const MONTH_YEAR = new Intl.DateTimeFormat("de-DE", { month: "short", year: "numeric" });
+const DAY_MONTH = new Intl.DateTimeFormat("de-DE", { day: "numeric", month: "short", year: "2-digit" });
 
 function clock(s) {
   if (s == null) return "–";
@@ -94,6 +96,7 @@ export default {
       // best value: fastest time, highest tempo (heart rate and power: no "best")
       const values = pts.map((p) => p[key]);
       const best = key === "time" ? Math.min(...values) : key === "speed" ? Math.max(...values) : null;
+      const span = pts.length ? (pts[pts.length - 1].start - pts[0].start) * 1000 : 0;
       const data = pts.map((p) => ({
         id: p.id, name: p.name, value: [p.start * 1000, p[key]],
         symbolSize: p.id === this.focus ? 13 : p[key] === best ? 11 : 8,
@@ -107,7 +110,14 @@ export default {
           trigger: "item",
           formatter: (e) => `${DATE.format(new Date(e.value[0]))}<br>${e.data.name.replace(/[<>&]/g, "")}<br><b>${fmt(e.value[1])}</b>`,
         },
-        xAxis: { type: "time", axisLabel: { color: "#6E685E", hideOverlap: true } },
+        xAxis: {
+          type: "time",
+          axisLabel: {
+            color: "#6E685E", hideOverlap: true,
+            // always with the year: "Mai 2024", or the day when the tours span a few weeks only
+            formatter: (v) => (span < 75 * 86400e3 ? DAY_MONTH : MONTH_YEAR).format(new Date(v)),
+          },
+        },
         yAxis: {
           type: "value", scale: true,
           axisLabel: { color: "#6E685E", formatter: (v) => fmt(v) },

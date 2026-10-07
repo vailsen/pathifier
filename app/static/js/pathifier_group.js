@@ -69,7 +69,8 @@ export default {
   },
 
   watch: {
-    ids() { this.draw(true); },
+    // the view is fitted once; later changes (segment chosen, tours hidden) keep the user's zoom
+    ids() { this.draw(!this.fitted); },
     colors() { this.draw(false); },
     hiddenIds() { this.draw(false); },
     focus() { this.draw(false); },
@@ -172,7 +173,10 @@ export default {
       // the focused tour on top
       features.sort((a, b) => a.properties.focus - b.properties.focus);
       this.map.getSource("group").setData({ type: "FeatureCollection", features });
-      if (fit && !bounds.isEmpty()) this.map.fitBounds(bounds, { padding: 40, duration: 0, maxZoom: 15 });
+      if (fit && !bounds.isEmpty()) {
+        this.map.fitBounds(bounds, { padding: 40, duration: 0, maxZoom: 15 });
+        this.fitted = true;
+      }
       this.drawSegment();
     },
 
