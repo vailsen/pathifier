@@ -38,6 +38,8 @@ _ERRORS = (ops.OpsError, PathError, OSError, Forbidden, ValueError)
 _PATTERN_LABELS = {"solid": "durchgezogen", "dash": "gestrichelt", "dot": "gepunktet"}
 
 DRAG_TYPE = "text/x-pathifier"
+# NB: Vue templates see no browser globals (document, window, setTimeout): reach them through
+# the event (e.target.ownerDocument), else the handler throws and nothing is emitted
 # icon + label, greyed with an eye-off marker when hidden. Files and folders can be dragged
 # onto folders: drop moves, Ctrl/Alt + drop copies (into another user's library: always a copy)
 _NODE_HEADER = """
@@ -45,15 +47,16 @@ _NODE_HEADER = """
      :draggable="!!props.node.drag"
      @dragstart="(e) => { e.dataTransfer.setData('DRAG_TYPE', props.node.id);
                           e.dataTransfer.effectAllowed = 'copyMove';
-                          document.body.classList.add('pf-dragging'); }"
-     @dragend="() => document.body.classList.remove('pf-dragging')"
+                          const win = e.target.ownerDocument.defaultView;
+                          win.setTimeout(() => win.document.body.classList.add('pf-dragging')); }"
+     @dragend="(e) => e.target.ownerDocument.body.classList.remove('pf-dragging')"
      @dragover="(e) => { if (!props.node.drop) return; e.preventDefault();
                          e.dataTransfer.dropEffect = (e.ctrlKey || e.altKey) ? 'copy' : 'move';
                          e.currentTarget.classList.add('pf-drop-over'); }"
      @dragleave="(e) => e.currentTarget.classList.remove('pf-drop-over')"
      @drop="(e) => { if (!props.node.drop) return; e.preventDefault();
                      e.currentTarget.classList.remove('pf-drop-over');
-                     document.body.classList.remove('pf-dragging');
+                     e.currentTarget.ownerDocument.body.classList.remove('pf-dragging');
                      $parent.$emit('node_drop', { source: e.dataTransfer.getData('DRAG_TYPE'),
                                                   target: props.node.id,
                                                   copy: e.ctrlKey || e.altKey }); }">
@@ -75,12 +78,13 @@ _NODE_HEADER = """
     <q-btn v-for="a in props.node.acts.split('')" :key="a" flat round dense size="xs"
            :class="'pf-node-act pf-node-act-' + a"
            :icon="a === 'h' ? (props.node.hidden ? 'visibility' : 'visibility_off')
-                  : ({ s: 'palette', r: 'edit', d: 'delete' })[a]"
+                  : ({ s: 'palette', r: 'edit', c: 'content_copy', d: 'delete' })[a]"
            :aria-label="a === 'h' ? (props.node.hidden ? 'Einblenden' : 'Ausblenden')
-                        : ({ s: 'Stil', r: 'Umbenennen', d: 'Löschen' })[a]"
+                        : ({ s: 'Stil', r: 'Umbenennen', c: 'Duplizieren', d: 'Löschen' })[a]"
            @click.stop="$parent.$emit('node_action', { id: props.node.id, action: a })">
       <q-tooltip>{{ a === 'h' ? (props.node.hidden ? 'Einblenden' : 'Ausblenden')
-                    : ({ s: 'Stil', r: 'Umbenennen', d: 'Löschen' })[a] }}</q-tooltip>
+                    : ({ s: 'Stil', r: 'Umbenennen', c: 'Duplizieren', d: 'Löschen' })[a] }}
+      </q-tooltip>
     </q-btn>
   </span>
 </div>
@@ -282,6 +286,17 @@ class LibraryPanel:
             self.data = build_tree(conn, self.user.id, self.sort)
             for row in conn.execute("SELECT id, username FROM users"):
                 self.owner_names[row["id"]] = row["username"]
+        item_ids = [t.item_id for t in self.data.targets.values() if t.item_id is not None]
+        with self.db.connect() as conn:
+            self.poi_ids = {
+                r[0]
+                for chunk in range(0, len(item_ids), 500)
+                for r in conn.execute(
+                    "SELECT id FROM items WHERE kind = 'poi' AND id IN "
+                    f"({','.join('?' * len(item_ids[chunk : chunk + 500]))})",
+                    item_ids[chunk : chunk + 500],
+                )
+            }
         self.nodes_by_id = {}
         stack = [*self.data.nodes, *self.data.shared]
         while stack:
@@ -345,9 +360,7 @@ class LibraryPanel:
             *(self.tree._props.get("ticked") or []),
             *(self.shared_tree._props.get("ticked") or []),
         ]
-        self.ticked = [
-            t for t in ticked if t in self.data.targets and self.data.targets[t].kind != "item"
-        ]
+        self.ticked = [t for t in ticked if t in self.data.targets]
         self._render_actions()
 
     def reveal(self, item_id: int | None) -> None:
@@ -449,12 +462,29 @@ class LibraryPanel:
             if single and single.kind != "item" and writable and single.rel_path:
                 _icon_button("edit", "Umbenennen", lambda: self.rename_dialog(single),
                              "action-rename")  # fmt: skip
-            copyable = [t for t in paths if t.rel_path]
+            acts = self._quick_actions(single) if single else ""
+            if "c" in acts:
+                _icon_button("add_location_alt", "POI duplizieren",
+                             lambda: self.duplicate_poi(single), "action-duplicate")  # fmt: skip
+            items = [t for t in targets if t.kind == "item"]
+            if (
+                items
+                and len(items) == len(targets)
+                and all("d" in self._quick_actions(t) for t in items)
+            ):
+                b = _icon_button(
+                    "delete", "Aus der Datei löschen", lambda: self.delete_item_dialog(items),
+                    "action-delete-item",
+                )  # fmt: skip
+                b.props("color=negative").classes(remove="text-grey-8")
+            # files/folders only: a selection with single elements just offers hiding/deleting
+            copyable = [t for t in paths if t.rel_path] if not items else []
             if copyable and len(copyable) == len(paths) and same_owner:
                 _icon_button("content_copy", "Kopieren", lambda: self.copy_dialog(paths),
                              "action-copy")  # fmt: skip
             # the root of a share is not movable/deletable for the recipient
             movable = [t for t in paths if t.rel_path and (t.perm == "owner" or not t.share_root)]
+            movable = movable if not items else []
             if movable and len(movable) == len(paths) and writable and same_owner:
                 _icon_button("drive_file_move", "Verschieben", lambda: self.move_dialog(paths),
                              "action-move")  # fmt: skip
@@ -463,16 +493,20 @@ class LibraryPanel:
                 )
                 b.props("color=negative").classes(remove="text-grey-8")
 
-    @staticmethod
-    def _quick_actions(t: NodeTarget) -> str:
-        """Buttons shown next to a node on hover: h(ide), s(tyle), r(ename), d(elete)."""
-        acts = "h"
-        if can_write(t.perm):
-            acts += "s"
-        if t.kind != "item" and can_write(t.perm) and t.rel_path:
+    def _quick_actions(self, t: NodeTarget) -> str:
+        """Buttons next to a node on hover: h(ide), s(tyle), r(ename), c(opy a POI), d(elete).
+        An item inside a multi-item file can be deleted from a GPX file (rewritten)."""
+        writable = can_write(t.perm)
+        acts = "h" + ("s" if writable else "")
+        if t.kind != "item" and writable and t.rel_path:
             acts += "r"
-            if t.perm == "owner" or not t.share_root:
+        if t.item_id in self.poi_ids:
+            acts += "c"
+        if t.kind == "item":
+            if writable and t.rel_path.lower().endswith(".gpx"):
                 acts += "d"
+        elif writable and t.rel_path and (t.perm == "owner" or not t.share_root):
+            acts += "d"
         return acts
 
     def on_node_action(self, e: events.GenericEventArguments) -> None:
@@ -488,8 +522,79 @@ class LibraryPanel:
             self.style_dialog(target)
         elif action == "r":
             self.rename_dialog(target)
+        elif action == "c":
+            self.duplicate_poi(target)
+        elif action == "d" and target.kind == "item":
+            self.delete_item_dialog([target])
         elif action == "d":
             self.delete_dialog([target])
+
+    def duplicate_poi(self, target: NodeTarget) -> None:
+        """A copy of a POI: same or another file/folder, optionally another spot."""
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT name, lat, lon, icon, description FROM items WHERE id = ?",
+                (target.item_id,),
+            ).fetchone()
+        if row is None or row["lat"] is None:
+            return
+        self.save_place_dialog(
+            {"name": row["name"] or "Punkt", "lat": row["lat"], "lon": row["lon"],
+             "sym": row["icon"], "detail": row["description"] or "",
+             "folder": f"{target.owner_id}:{parent_of(target.rel_path)}"},
+            duplicate=True,
+        )  # fmt: skip
+
+    def delete_item_dialog(self, targets: list[NodeTarget]) -> None:
+        """Delete elements (POIs, tracks) from GPX files with several elements."""
+        with self.db.connect() as conn:
+            sql = "SELECT name, idx_in_file, file_id FROM items WHERE id = ?"
+            found = [(t, conn.execute(sql, (t.item_id,)).fetchone()) for t in targets]
+        rows = [(t, r) for t, r in found if r is not None]
+        if not rows:
+            return
+        with (
+            ui.context.client.layout,
+            ui.dialog() as dialog,
+            ui.card().classes("w-full max-w-sm p-5 gap-4"),
+        ):
+            if len(rows) == 1:
+                t, r = rows[0]
+                ui.label(f"„{r['name'] or 'Ohne Titel'}“ löschen?").classes("text-lg font-medium")
+                where = f"aus „{PurePosixPath(t.rel_path).name}“"
+            else:
+                ui.label(f"{len(rows)} Elemente löschen?").classes("text-lg font-medium")
+                where = "aus ihren Dateien"
+            ui.label(f"Wird {where} entfernt; die übrigen Elemente der Dateien bleiben.").classes(
+                "text-sm pf-muted"
+            )
+
+            async def ok() -> None:
+                if not all(can_write(self._perm(t.owner_id, t.rel_path)) for t, _ in rows):
+                    ui.notify("Keine Schreibrechte (mehr).", type="negative")
+                    return
+                # from the end of each file, so the positions of the rest stay valid
+                for t, r in sorted(rows, key=lambda tr: (tr[1]["file_id"], -tr[1]["idx_in_file"])):
+                    try:
+                        await run.io_bound(ops.remove_gpx_item, self._root(t.owner_id),
+                                           t.rel_path, r["idx_in_file"])  # fmt: skip
+                    except _ERRORS as e:
+                        ui.notify(str(e), type="negative")
+                        break
+                    organise.item_removed(self.db, t.owner_id, r["file_id"], r["idx_in_file"])
+                for owner in {t.owner_id for t, _ in rows}:
+                    await self.service.scan(owner)
+                self.selected = None
+                self.ticked = []
+                dialog.close()
+                ui.notify("Gelöscht.", type="positive")
+                self.map.refresh()
+
+            with ui.row().classes("w-full justify-end gap-2"):
+                ui.button("Abbrechen", on_click=dialog.close).props("flat")
+                ui.button("Löschen", on_click=ok).props("color=negative").mark("item-delete-ok")
+        dialog.on("hide", dialog.delete)
+        dialog.open()
 
     @staticmethod
     def _as_target(t: NodeTarget) -> Target:
@@ -597,20 +702,29 @@ class LibraryPanel:
                     "flat dense no-caps align=left").classes("w-full text-grey-9").mark(
                     f"segment-{seg.id}")  # fmt: skip
 
-    def save_place_dialog(self, place: dict) -> None:
-        """A place from the search as a POI: into a new GPX file or an existing one."""
+    def save_place_dialog(self, place: dict, *, duplicate: bool = False) -> None:
+        """A place from the search (or a copy of a POI) as a POI: into a new GPX file or an
+        existing one. ``place`` may carry ``folder`` ("<owner>:<folder>") and ``sym``."""
         folders = self._writable_folders()
+        start = place.get("folder") if place.get("folder") in folders else next(iter(folders))
         with (
             ui.context.client.layout,
             ui.dialog() as dialog,
             ui.card().classes("w-full max-w-md p-5 gap-3"),
         ):
-            ui.label("Als POI speichern").classes("text-lg font-medium")
+            ui.label("POI duplizieren" if duplicate else "Als POI speichern").classes(
+                "text-lg font-medium"
+            )
             name = ui.input("Name", value=place.get("name") or "Neuer Punkt").classes("w-full")
             if not place.get("name"):  # a point picked on the map: name it right away
                 name.props("autofocus").on("focus", js_handler="(e) => e.target.select()")
             name.mark("place-name")
-            folder = ui.select(folders, value=next(iter(folders)), label="Ordner",
+            coords = None
+            if duplicate:  # the copy may go to another spot, too
+                coords = ui.input("Koordinaten (Breite, Länge)",
+                                  value=f"{place['lat']:.6f}, {place['lon']:.6f}")  # fmt: skip
+                coords.classes("w-full").mark("place-coords")
+            folder = ui.select(folders, value=start, label="Ordner",
                                with_input=True).classes("w-full").mark("place-folder")  # fmt: skip
             target = ui.select({"": "Neue Datei"}, value="", label="Datei").classes("w-full")
             target.mark("place-file")
@@ -635,7 +749,8 @@ class LibraryPanel:
 
             folder.on_value_change(lambda _: refresh_files())
             refresh_files()
-            symbol = _symbol_select("wie der Ordner bzw. automatisch", "", label="Symbol")
+            sym_start = place.get("sym") if place.get("sym") in {s.key for s in SYMBOLS} else ""
+            symbol = _symbol_select("wie der Ordner bzw. automatisch", sym_start, label="Symbol")
             symbol.classes("w-full").mark("place-symbol")
             ui.label(place.get("detail") or "").classes("text-xs pf-muted")
 
@@ -655,10 +770,21 @@ class LibraryPanel:
                             .icon
                         )
                     sym = None if inherited else map_symbol(place.get("kind"), name.value)
+                lat, lon = float(place["lat"]), float(place["lon"])
+                if coords is not None:
+                    try:
+                        parts = str(coords.value).replace(";", ",").split(",")
+                        lat, lon = (float(v) for v in parts)
+                        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+                            raise ValueError
+                    except ValueError:
+                        ui.notify("Koordinaten als „Breite, Länge“ angeben, z. B. 47.5, 11.2.",
+                                  type="warning")  # fmt: skip
+                        return
                 try:
                     written = await run.io_bound(
                         ops.add_waypoint, self._root(owner_id), rel, target.value or None,
-                        name.value or "", float(place["lat"]), float(place["lon"]), sym,
+                        name.value or "", lat, lon, sym,
                         place.get("detail") or None,
                     )  # fmt: skip
                 except _ERRORS as e:
@@ -865,7 +991,8 @@ class LibraryPanel:
         if source is None or source.kind == "item" or not source.rel_path:
             return []
         if source_id in self.ticked:
-            group = [self.data.targets[t] for t in self.ticked if t in self.data.targets]
+            group = [self.data.targets[t] for t in self.ticked
+                     if t in self.data.targets and self.data.targets[t].kind != "item"]  # fmt: skip
             if all(t.owner_id == source.owner_id and t.rel_path for t in group):
                 return group
         return [source]

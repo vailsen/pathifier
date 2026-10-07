@@ -868,8 +868,12 @@ export default {
     updatePoiNames() {
       if (!this.prefs.poiNames || !this.map?.getSource("poi-names")) return;
       const features = [];
+      const spots = new Set(); // one name per spot, like the icons
       for (const it of this.items.values()) {
         if (it.kind !== "poi" || this.isOff(it) || it.dup || !this.visibleIds.has(it.id) || !it.name) continue;
+        const spot = `${it.lon},${it.lat}`;
+        if (spots.has(spot)) continue;
+        spots.add(spot);
         features.push({ type: "Feature", geometry: { type: "Point", coordinates: [it.lon, it.lat] },
                         properties: { id: it.id, name: it.name } });
       }
@@ -960,6 +964,7 @@ export default {
       const months = new Map();
       const presentTypes = new Set();
       let maxDist = 0, maxDur = 0, pois = 0, hidden = 0, planned = 0, tracks = 0;
+      const poiSpots = new Set();
       this.bboxes.clear();
       this.entries.clear();
       this.coords.clear();
@@ -975,12 +980,16 @@ export default {
         this.entries.set(it.id, this.listEntry(it));
         if (it.kind === "poi") {
           pois++;
+          this.bboxes.set(it.id, [it.lon, it.lat, it.lon, it.lat]);
+          // POIs on exactly the same spot (e.g. the same point in two files): drawn once
+          const spot = `${it.lon},${it.lat}`;
+          if (poiSpots.has(spot)) continue;
+          poiSpots.add(spot);
           features.push({
             type: "Feature", id: it.id,
             geometry: { type: "Point", coordinates: [it.lon, it.lat] },
             properties: { id: it.id, kind: "poi", icon: this.glyph(it.icon), color: it.color || ACCENT, search },
           });
-          this.bboxes.set(it.id, [it.lon, it.lat, it.lon, it.lat]);
           continue;
         }
         if (!it.geom) continue;

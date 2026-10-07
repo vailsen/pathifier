@@ -289,6 +289,28 @@ def write_gpx_metadata(path: Path, idx: int, name: str | None, description: str 
     _atomic_write(path, data)
 
 
+def remove_gpx_item(root: Path, rel: str, idx: int) -> None:
+    """Remove item ``idx`` (a waypoint, track or route) from a GPX file with several items."""
+    path = resolve_rel(root, rel)
+    if not path.is_file() or path.suffix.lower() != ".gpx":
+        raise OpsError("Einzelne Elemente lassen sich nur aus GPX-Dateien löschen.")
+    try:
+        tree = etree.parse(str(path), _WRITE_PARSER)
+    except etree.XMLSyntaxError as e:
+        raise OpsError("Die GPX-Datei ist nicht lesbar.") from e
+    gpx = tree.getroot()
+    if local(gpx.tag) != "gpx":
+        raise OpsError("Keine GPX-Datei.")
+    try:
+        target = next((el for i, (el, _) in enumerate(iter_items(gpx)) if i == idx), None)
+    except ParseError as e:
+        raise OpsError(str(e)) from e
+    if target is None:
+        raise OpsError("Das Element ist nicht mehr in der Datei.")
+    gpx.remove(target)
+    _atomic_write(path, etree.tostring(tree, xml_declaration=True, encoding="UTF-8"))
+
+
 def add_waypoint(
     root: Path, folder_rel: str, file_rel: str | None, name: str, lat: float, lon: float,
     sym: str | None = None, description: str | None = None,

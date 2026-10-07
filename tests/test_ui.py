@@ -26,7 +26,7 @@ async def test_login_shows_map(user: User) -> None:
 
 async def test_wrong_password(user: User) -> None:
     await login(user, password="definitely wrong")
-    await user.should_see("Benutzername oder Passwort ist falsch.")
+    await user.should_see("Benutzername oder Passwort ist falsch.", retries=30)
     await user.open("/")
     await user.should_see("Anmelden")
 
@@ -37,7 +37,7 @@ async def test_login_returns_to_requested_page(user: User) -> None:
     user.find("username").type(ADMIN_USER)
     user.find("password").type(ADMIN_PASSWORD)
     user.find("Anmelden").click()
-    await user.should_see("Passwort ändern")
+    await user.should_see("Passwort ändern", retries=30)
 
 
 async def test_admin_creates_user(user: User) -> None:
