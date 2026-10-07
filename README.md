@@ -221,7 +221,11 @@ Pathifier pro Benutzer: Sie gelten auf allen Geräten, bis man sie ändert.
 
 Im Baum erscheinen beim Überfahren mit der Maus neben Ordnern, Dateien und Elementen Knöpfe zum
 Ein-/Ausblenden, für den Stil, zum Umbenennen und Löschen (am Handy: antippen, dann die
-Aktionsleiste). Beim Ziehen erscheint oben die Fläche „Hier ablegen: oberste Ebene der
+Aktionsleiste). Einzelne POIs oder Touren in einer GPX-Datei mit mehreren Elementen lassen sich
+daraus löschen (die Datei wird umgeschrieben; Notizen und Stile der übrigen bleiben), auch mehrere
+auf einmal über die Mehrfachauswahl. POIs lassen sich **duplizieren** – in denselben oder einen
+anderen Ordner bzw. eine andere Datei, auf Wunsch an anderen Koordinaten. POIs an exakt derselben
+Stelle zeichnet die Karte nur einmal. Beim Ziehen erscheint oben die Fläche „Hier ablegen: oberste Ebene der
 Bibliothek“ – so holt man z. B. Unterordner aus einem importierten Ordner heraus. Das Auge neben
 „Bibliothek“ bzw. „Garmin“ blendet den ganzen Bereich auf der Karte aus; die Sichtbarkeit der
 einzelnen Ordner und Touren bleibt dabei erhalten und gilt wieder, sobald der Bereich eingeblendet

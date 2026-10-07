@@ -153,8 +153,41 @@ def file_renamed(db: Database, owner_id: int, old: str, new: str) -> None:
 
 
 def folder_renamed(db: Database, owner_id: int, old: str, new: str) -> None:
+    """Styles, visibility and shares follow a renamed/moved folder. Runs after the scan that
+    indexed the new path, so the items there are touched again (the map gets the styles back)
+    and the trees rebuild (the folder keeps its symbol)."""
     with db.transaction() as conn:
         relocate_folder_refs(conn, owner_id, old, new)
+        rev = repo.bump_revision(conn)
+        touch_target(conn, owner_id, "folder", new, rev)
+    _notify(owner_id, rev)
+
+
+def item_removed(db: Database, owner_id: int, file_id: int, idx: int) -> None:
+    """Before the rescan after removing item ``idx`` from its file: drop its row and move the
+    later items up one position, so their ids (notes, styles, types) stay with them."""
+    with db.transaction() as conn:
+        row = conn.execute(
+            "SELECT id FROM items WHERE file_id = ? AND owner_id = ? AND idx_in_file = ?",
+            (file_id, owner_id, idx),
+        ).fetchone()
+        if row is None:
+            return
+        for table in ("styles", "visibility"):
+            conn.execute(f"DELETE FROM {table} WHERE owner_id = ? AND target_kind = 'item' "
+                         "AND target_ref = ?", (owner_id, str(row[0])))  # fmt: skip
+        rev = repo.bump_revision(conn)
+        conn.execute("DELETE FROM items WHERE id = ?", (row[0],))
+        # clients drop it with the next overview delta
+        conn.execute("UPDATE item_tombstones SET deleted_rev = ? WHERE owner_id = ? "
+                     "AND item_id = ?", (rev, owner_id, row[0]))  # fmt: skip
+        conn.execute("UPDATE items SET updated_rev = ? WHERE file_id = ?", (rev, file_id))
+        for (item_id,) in conn.execute(
+            "SELECT id FROM items WHERE file_id = ? AND idx_in_file > ? ORDER BY idx_in_file",
+            (file_id, idx),
+        ).fetchall():
+            conn.execute("UPDATE items SET idx_in_file = idx_in_file - 1 WHERE id = ?", (item_id,))
+    _notify(owner_id, rev)
 
 
 def folder_deleted(db: Database, owner_id: int, folder: str) -> None:
