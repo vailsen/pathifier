@@ -1,3 +1,4 @@
+import io
 import json
 from datetime import UTC, datetime
 from pathlib import Path
@@ -237,6 +238,18 @@ async def test_tour_photos_layer_and_proxy(
     assert "max-age" in thumb.headers["cache-control"] and KEY not in str(thumb.headers)
     preview = await user.http_client.get(f"/api/immich/preview/{photo.id}")
     assert len(preview.content) > len(thumb.content)
+    # map markers: a tiny square WebP, made once and then served from the server's cache
+    mini = await user.http_client.get(f"/api/immich/mini/{photo.id}")
+    assert mini.status_code == 200 and mini.headers["content-type"] == "image/webp"
+    assert len(mini.content) < len(thumb.content) and "max-age" in mini.headers["cache-control"]
+    from PIL import Image
+
+    from app.api.immich import MINI_PX, mini_path
+
+    with Image.open(io.BytesIO(mini.content)) as img:
+        assert img.size == (MINI_PX, MINI_PX)
+    cached = mini_path(admin_id, photo.id)
+    assert cached.read_bytes() == mini.content
     original = await user.http_client.get(f"/api/immich/original/{photo.id}")
     assert original.status_code == 200
     assert original.headers["content-disposition"] == "attachment; filename*=UTF-8''Gipfel.jpg"
@@ -245,6 +258,7 @@ async def test_tour_photos_layer_and_proxy(
     del fake.assets[during.id]
     assert (await user.http_client.get(f"/api/immich/thumb/{photo.id}")).status_code == 404
     assert (await user.http_client.get("/api/immich/thumb/999999")).status_code == 404
+    assert (await user.http_client.get("/api/immich/mini/999999")).status_code == 404
 
 
 async def test_proxy_only_serves_own_photos(

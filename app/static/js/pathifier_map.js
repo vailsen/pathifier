@@ -40,25 +40,106 @@ function poiImage(icon, color = ACCENT) {
   return { image: ctx.getImageData(0, 0, size, size), pixelRatio: ratio };
 }
 
-// photo clusters: the count on a dark disc (drawn, since the fallback style has no glyphs)
-function countImage(label) {
-  const ratio = 2, size = (label.length > 2 ? 34 : 28) * ratio;
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = size;
-  const ctx = canvas.getContext("2d");
+// ---------------------------------------------------------------- photo markers
+// A photo is a round tiny thumbnail, a cluster a small stack of two of its photos with the
+// count. Thumbnails (/api/immich/mini, ~3 KB, cached by browser and server) load only for
+// markers MapLibre actually places, a few at a time; until then a grey disc with a camera.
+const RATIO = 2;
+const thumbs = new Map(); // photo id -> Promise<ImageBitmap | null>
+const thumbQueue = [];
+let thumbsLoading = 0;
+
+function loadThumb(id) {
+  if (!thumbs.has(id)) {
+    thumbs.set(id, new Promise((resolve) => {
+      thumbQueue.push({ id, resolve });
+      pumpThumbs();
+    }));
+    if (thumbs.size > 800) thumbs.delete(thumbs.keys().next().value);
+  }
+  return thumbs.get(id);
+}
+
+function pumpThumbs() {
+  while (thumbsLoading < 4 && thumbQueue.length) {
+    const { id, resolve } = thumbQueue.shift();
+    thumbsLoading++;
+    fetch(`/api/immich/mini/${id}`, { credentials: "same-origin" })
+      .then((r) => (r.ok ? r.blob() : null))
+      .then((blob) => (blob ? createImageBitmap(blob) : null))
+      .catch(() => null)
+      .then((bitmap) => {
+        thumbsLoading--;
+        resolve(bitmap);
+        pumpThumbs();
+      });
+  }
+}
+
+// one round photo: white ring, soft shadow, the thumbnail (or a camera on grey)
+function drawPhotoDisc(ctx, cx, cy, r, bitmap) {
+  ctx.save();
+  ctx.shadowColor = "rgba(31, 41, 55, 0.35)";
+  ctx.shadowBlur = 3 * RATIO;
+  ctx.shadowOffsetY = RATIO;
   ctx.beginPath();
-  ctx.arc(size / 2, size / 2, size / 2 - 2 * ratio, 0, Math.PI * 2);
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fillStyle = "#ffffff";
+  ctx.fill();
+  ctx.restore();
+  const inner = r - 2.5 * RATIO;
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, inner, 0, Math.PI * 2);
+  ctx.clip();
+  if (bitmap) {
+    ctx.drawImage(bitmap, cx - inner, cy - inner, inner * 2, inner * 2);
+  } else {
+    ctx.fillStyle = "#dcd8cf";
+    ctx.fill();
+    ctx.fillStyle = "#57534e";
+    ctx.font = `${Math.round(inner * 1.1)}px "Material Icons"`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("photo_camera", cx, cy + RATIO);
+  }
+  ctx.restore();
+}
+
+function canvasOf(w, h) {
+  const canvas = document.createElement("canvas");
+  canvas.width = w * RATIO;
+  canvas.height = h * RATIO;
+  return [canvas, canvas.getContext("2d")];
+}
+
+function photoImage(bitmap) {
+  const [canvas, ctx] = canvasOf(44, 44);
+  drawPhotoDisc(ctx, 22 * RATIO, 22 * RATIO, 18 * RATIO, bitmap);
+  return { image: ctx.getImageData(0, 0, canvas.width, canvas.height), pixelRatio: RATIO };
+}
+
+// a cluster: two photos stacked (a third ring behind from 3 photos on) and the count
+function clusterImage(front, back, label, three) {
+  const [canvas, ctx] = canvasOf(64, 56);
+  if (three) drawPhotoDisc(ctx, 18 * RATIO, 18 * RATIO, 14 * RATIO, null);
+  drawPhotoDisc(ctx, 24 * RATIO, 24 * RATIO, 17 * RATIO, back);
+  drawPhotoDisc(ctx, 34 * RATIO, 30 * RATIO, 20 * RATIO, front);
+  ctx.font = `600 ${11 * RATIO}px Inter, system-ui, sans-serif`;
+  const w = Math.max(20 * RATIO, ctx.measureText(label).width + 10 * RATIO), h = 17 * RATIO;
+  const x = canvas.width - w - RATIO, y = canvas.height - h - RATIO;
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, h / 2);
   ctx.fillStyle = "#1f2937";
   ctx.fill();
-  ctx.lineWidth = 2 * ratio;
+  ctx.lineWidth = 1.5 * RATIO;
   ctx.strokeStyle = "#ffffff";
   ctx.stroke();
   ctx.fillStyle = "#ffffff";
-  ctx.font = `600 ${11 * ratio}px Inter, system-ui, sans-serif`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText(label, size / 2, size / 2 + ratio);
-  return { image: ctx.getImageData(0, 0, size, size), pixelRatio: ratio };
+  ctx.fillText(label, x + w / 2, y + h / 2 + RATIO / 2);
+  return { image: ctx.getImageData(0, 0, canvas.width, canvas.height), pixelRatio: RATIO };
 }
 
 // place search result icons by OSM type
@@ -753,7 +834,8 @@ export default {
         features.push({ type: "Feature", geometry: { type: "Point", coordinates: [p.lon, p.lat] },
                         properties: { id, item } });
       }
-      source.setData({ type: "FeatureCollection", features });
+      this.photoData = { type: "FeatureCollection", features };
+      source.setData(this.photoData);
       this.photoCount = features.length;
     },
 
@@ -1297,28 +1379,72 @@ export default {
       this.map.addSource("photos", {
         type: "geojson", data: { type: "FeatureCollection", features: [] },
         cluster: true, clusterRadius: 44, clusterMaxZoom: 15,
+        // two photos of each cluster for its stacked look (deterministic: highest/lowest id)
+        clusterProperties: { a: ["max", ["get", "id"]], b: ["min", ["get", "id"]] },
       });
       this.map.addLayer({
         id: "photos-cluster", type: "symbol", source: "photos", filter: ["has", "point_count"],
         layout: {
           visibility: "none",
-          "icon-image": ["concat", "pcount-",
-            ["case", [">", ["get", "point_count"], 99], "99+", ["to-string", ["get", "point_count"]]]],
+          "icon-image": ["concat", "pcl-", ["to-string", ["get", "a"]], "-", ["to-string", ["get", "b"]], "-",
+            ["case", [">", ["get", "point_count"], 999], "999+", ["to-string", ["get", "point_count"]]]],
           "icon-allow-overlap": true,
         },
       });
       this.map.addLayer({
         id: "photos-point", type: "symbol", source: "photos", filter: ["!", ["has", "point_count"]],
-        layout: { visibility: "none", "icon-image": "poi-photo_camera-#1f2937", "icon-allow-overlap": true, "icon-size": 0.8 },
+        layout: { visibility: "none", "icon-image": ["concat", "pth-", ["to-string", ["get", "id"]]],
+                  "icon-allow-overlap": true },
       });
     },
 
+    // photo markers: a placeholder right away (MapLibre needs it in this tick), the thumbnails
+    // follow; old marker images are dropped so a long session does not pile them up
+    addPhotoImage(id) {
+      if (this.map.hasImage(id)) return;
+      if (id.startsWith("pth-")) {
+        const { image, pixelRatio } = photoImage(null);
+        this.map.addImage(id, image, { pixelRatio });
+        loadThumb(Number(id.slice(4))).then((bitmap) => {
+          if (bitmap && this.map?.hasImage(id)) this.updatePhotoImage(id, photoImage(bitmap).image);
+        });
+      } else {
+        const [a, b, label] = id.slice(4).split("-");
+        const three = label.endsWith("+") || Number(label) > 2;
+        const { image, pixelRatio } = clusterImage(null, null, label, three);
+        this.map.addImage(id, image, { pixelRatio });
+        Promise.all([loadThumb(Number(a)), loadThumb(Number(b))]).then(([front, back]) => {
+          if (this.map?.hasImage(id)) this.updatePhotoImage(id, clusterImage(front, back, label, three).image);
+        });
+      }
+      // MapLibre leaves a symbol whose image only arrived via "styleimagemissing" out of the
+      // current placement: lay the (small) photo source out once more, after a burst of these
+      clearTimeout(this.photoRelayout);
+      this.photoRelayout = setTimeout(() => {
+        if (this.photoData) this.map?.getSource("photos")?.setData(this.photoData);
+      }, 150);
+      this.photoImages ??= [];
+      this.photoImages.push(id);
+      if (this.photoImages.length > 400) {
+        const old = this.photoImages.shift();
+        if (this.map.hasImage(old)) this.map.removeImage(old);
+      }
+    },
+
+    // many thumbnails arrive at once: update the images, redraw once per frame
+    updatePhotoImage(id, image) {
+      this.map.updateImage(id, image);
+      if (!this.photoRepaint) {
+        this.photoRepaint = requestAnimationFrame(() => {
+          this.photoRepaint = null;
+          this.map?.triggerRepaint();
+        });
+      }
+    },
+
     async addPoiImage(id) {
-      if (id.startsWith("pcount-")) {
-        if (!this.map.hasImage(id)) {
-          const { image, pixelRatio } = countImage(id.slice(7));
-          this.map.addImage(id, image, { pixelRatio });
-        }
+      if (id.startsWith("pth-") || id.startsWith("pcl-")) {
+        this.addPhotoImage(id);
         return;
       }
       if (!id.startsWith("poi-") || this.map.hasImage(id)) return;

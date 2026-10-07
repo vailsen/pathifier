@@ -5,7 +5,11 @@ user's own index (local ids), with the requesting user's own key.
 """
 
 import asyncio
+import io
 import json
+import os
+import threading
+from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Request
@@ -15,6 +19,7 @@ from starlette.background import BackgroundTask
 from app.api.common import compress, encoded_response, not_modified, require_user
 from app.api.overview import visible_scope_sql
 from app.auth.secrets import SecretError
+from app.config import get_settings
 from app.db import get_db
 from app.integrations.immich import ImmichError, ImmichNotFound
 from app.integrations.immich_sync import MARGIN_S, get_immich_service
@@ -22,6 +27,7 @@ from app.library import repo
 from app.library.access import scope_token, shares_for
 
 PHOTOS_VERSION = 1
+MINI_PX = 96  # map markers: a tiny square thumbnail (~3 KB instead of Immich's ~250 px)
 IMAGE_CACHE = "private, max-age=604800"  # a week; the local id always means the same asset
 
 
@@ -79,10 +85,33 @@ def _asset(user_id: int, photo_id: int) -> tuple[str, str, str, str | None]:
     return creds[0], creds[1], row[0], row[1]
 
 
+def mini_path(user_id: int, photo_id: int) -> Path:
+    return get_settings().cache_dir / "immich-mini" / str(user_id) / f"{photo_id}.webp"
+
+
+def make_mini(data: bytes) -> bytes:
+    """Centre-cropped square WebP for the round photo markers on the map."""
+    from PIL import Image, ImageOps
+
+    with Image.open(io.BytesIO(data)) as img:
+        img = ImageOps.exif_transpose(img).convert("RGB")
+        img = ImageOps.fit(img, (MINI_PX, MINI_PX), Image.Resampling.LANCZOS)
+        out = io.BytesIO()
+        img.save(out, "WEBP", quality=70, method=4)
+    return out.getvalue()
+
+
 def _http_error(e: ImmichError) -> HTTPException:
     if isinstance(e, ImmichNotFound):
         return HTTPException(status_code=404, detail="Foto in Immich nicht gefunden")
     return HTTPException(status_code=502, detail=str(e))
+
+
+def _write_atomic(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    tmp.write_bytes(data)
+    tmp.replace(path)
 
 
 def register(app: FastAPI) -> None:
@@ -113,6 +142,29 @@ def register(app: FastAPI) -> None:
     @app.get("/api/immich/thumb/{photo_id}", include_in_schema=False)
     async def thumbnail(photo_id: int) -> Response:
         return await _image(photo_id, "thumbnail")
+
+    @app.get("/api/immich/mini/{photo_id}", include_in_schema=False)
+    async def mini(photo_id: int) -> Response:
+        """Map marker thumbnail, made once from Immich's thumbnail and kept on disk."""
+        user = require_user()
+        url, key, asset_id, _ = _asset(user.id, photo_id)  # access check first, always
+        path = mini_path(user.id, photo_id)
+        loop = asyncio.get_running_loop()
+        if not path.is_file():
+            try:
+                data, _ = await get_immich_service().client.image(url, key, asset_id, "thumbnail")
+                mini_data = await loop.run_in_executor(None, make_mini, data)
+            except ImmichError as e:
+                raise _http_error(e) from e
+            except OSError as e:  # not decodable
+                raise HTTPException(status_code=502, detail="Bild nicht lesbar") from e
+            await loop.run_in_executor(None, _write_atomic, path, mini_data)
+        else:
+            mini_data = await loop.run_in_executor(None, path.read_bytes)
+        return Response(
+            content=mini_data, media_type="image/webp",
+            headers={"Cache-Control": IMAGE_CACHE, "X-Content-Type-Options": "nosniff"},
+        )  # fmt: skip
 
     @app.get("/api/immich/preview/{photo_id}", include_in_schema=False)
     async def preview(photo_id: int) -> Response:
