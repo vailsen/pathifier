@@ -114,7 +114,7 @@
 .maplibregl-popup-close-button { font-size: 20px; width: 30px; height: 30px; line-height: 28px; }
 
 /* map display tools: 3D, relief, heatmap (right edge, below the zoom buttons) */
-.pf-map-tools { position: absolute; top: 84px; right: 10px; z-index: 2; display: flex;
+.pf-map-tools { position: absolute; top: 120px; /* below zoom + location */ right: 10px; z-index: 2; display: flex;
   flex-direction: column; gap: 8px; }
 .pf-map-tools .q-btn { box-shadow: 0 1px 4px rgba(0,0,0,.18); }
 .pf-map-tools--detail { top: 76px; }

@@ -167,6 +167,40 @@ async def test_connect_and_sync(db: Database, anna, fake: FakeImmich, service) -
     assert secrets.load(db, anna.id, "immich") is None
 
 
+async def test_link_url_for_the_browser(db: Database, anna, fake: FakeImmich) -> None:
+    """The server talks to the (LAN) url; links in the browser use the public address."""
+    from dataclasses import replace
+
+    from app.config import get_settings
+
+    def make(**env: str | None) -> ImmichService:
+        svc = ImmichService(db, replace(get_settings(), **env), ImmichClient(fake.transport()))
+        svc.request_sync = lambda *_a, **_k: None  # type: ignore[method-assign]
+        return svc
+
+    plain = make(immich_url=None, immich_public_url=None)
+    await plain.connect(anna.id, URL, KEY)
+    assert plain.status(anna.id).link_url == URL
+    # the env pair: public address for users of the suggested server ...
+    pair = make(immich_url=URL + "/", immich_public_url="https://fotos.example.org")
+    assert pair.status(anna.id).link_url == "https://fotos.example.org"
+    assert pair.credentials(anna.id)[0] == URL  # the server keeps the LAN address
+    assert (
+        make(immich_url=None, immich_public_url="https://f.example").status(anna.id).link_url
+        == "https://f.example"
+    )
+    # ... but not for users of another server
+    other = make(immich_url="http://elsewhere:2283", immich_public_url="https://fotos.example.org")
+    assert other.status(anna.id).link_url == URL
+    # the user's own link address wins; empty resets
+    assert other.set_public_url(anna.id, " https://mine.example/ ") == "https://mine.example"
+    assert other.status(anna.id).link_url == "https://mine.example"
+    with pytest.raises(ImmichError):
+        other.set_public_url(anna.id, "mine.example")
+    assert other.set_public_url(anna.id, "") is None
+    assert other.status(anna.id).link_url == URL
+
+
 async def test_other_server_starts_a_fresh_index(db: Database, anna, fake, service) -> None:
     fake.add(ts("2024-06-01T08:05:00"), 47.5, 11.0)
     await service.connect(anna.id, URL, KEY)
@@ -242,6 +276,20 @@ async def test_tour_photos_layer_and_proxy(
         "/api/immich/photos/all", headers={"If-None-Match": all_r.headers["etag"]}
     )
     assert cached.status_code == 304
+
+    # clicking a photo without a tour opens the photo viewer with that day's photos
+    with get_db().connect() as conn:
+        other = conn.execute("SELECT id FROM immich_assets WHERE taken_at = ?",
+                             (ts("2023-05-01T08:30:00"),)).fetchone()[0]  # fmt: skip
+        day, index = immich_sync.photos_of_day(conn, admin_id, other)
+        assert [p.id for p in day] == [other] and index == 0
+        assert immich_sync.photos_of_day(conn, admin_id + 999, other) == ([], 0)  # not theirs
+    await user.open("/")
+    await user.should_see("Bibliothek", retries=30)
+    from app.ui.components.map import OverviewMap
+
+    user.find(kind=OverviewMap).trigger("photo", {"id": other})
+    await user.should_see(marker="viewer-image", retries=10)
 
     # thumbnails and previews come through the proxy, the key never reaches the browser
     photo = next(p for p in photos if p.asset_id == during.id)

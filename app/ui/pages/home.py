@@ -3,13 +3,15 @@ from starlette.requests import Request
 from starlette.responses import RedirectResponse
 
 from app.auth import session
-from app.integrations.immich_sync import get_immich_service
+from app.db import get_db
+from app.integrations.immich_sync import get_immich_service, photos_of_day
 from app.ui.components.map import OverviewMap, user_geocoder, user_map_config
 from app.ui.detail import open_detail
 from app.ui.garmin_panel import GarminPanel
 from app.ui.group import open_group
 from app.ui.layout import frame
 from app.ui.library_panel import LibraryPanel
+from app.ui.photos import open_viewer
 
 
 @ui.page("/", title="Pathifier")
@@ -57,4 +59,14 @@ def home_page(request: Request) -> RedirectResponse | None:
 
         overview.on("group", open_tour_group)
         overview.on("save-place", lambda e: panel.save_place_dialog(e.args))
+
+        def show_photo(e) -> None:
+            """A map photo without a tour: the photo viewer with all photos of that day."""
+            with get_db().connect() as conn:
+                photos, index = photos_of_day(conn, user.id, int(e.args.get("id", 0)))
+            if photos:
+                with ui.context.client.layout:
+                    open_viewer(photos, index, immich.status(user.id).link_url)
+
+        overview.on("photo", show_photo)
     return None

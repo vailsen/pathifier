@@ -18,7 +18,7 @@ def open_viewer(photos: list[Photo], index: int, immich_url: str | None) -> None
             with ui.row().classes("w-full items-center no-wrap gap-2 px-3 py-2"):
                 counter = ui.label().classes("text-sm pf-muted")
                 caption = ui.label().classes("text-sm truncate flex-1").mark("viewer-caption")
-                open_link = ui.link("In Immich öffnen", "#", new_tab=True)
+                open_link = ui.link("In Immich öffnen", "#", new_tab=True).mark("viewer-immich")
                 open_link.classes("text-sm text-primary no-underline")
                 ui.button(icon="download", on_click=lambda: download()).props(
                     "flat round dense"

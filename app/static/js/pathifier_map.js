@@ -85,7 +85,7 @@ export default {
     <div ref="map" class="pf-map-canvas"></div>
 
     <div v-if="loading" class="pf-map-status"><q-spinner size="16px" color="primary" /> Lade Karte…</div>
-    <div v-else-if="!total" class="pf-map-status">Noch keine Tracks – Dateien über die Bibliothek hochladen.</div>
+    <div v-else-if="!hasItems" class="pf-map-status">Noch keine Tracks – Dateien über die Bibliothek hochladen.</div>
     <div v-if="basemapMissing" class="pf-map-note">Kartenhintergrund nicht erreichbar</div>
 
     <div class="pf-search" :class="{ 'pf-search--beside': panelOpen }" @keydown.down.prevent="moveHit(1)"
@@ -171,7 +171,9 @@ export default {
                   :y="30 - c.h" :height="c.h"
                   :class="(c.i >= dateRange.min && c.i <= dateRange.max) ? 'pf-bar-in' : 'pf-bar-out'" />
           </svg>
-          <q-range v-model="dateRange" :min="view.min" :max="view.max" :step="1" dense
+          <!-- keyed by the view: Quasar keeps the handles at their old ratio when only min/max
+               change, so after zooming they no longer matched the bars -->
+          <q-range :key="view.min + '-' + view.max" v-model="dateRange" :min="view.min" :max="view.max" :step="1" dense
                    color="primary" class="pf-range" :class="{ 'pf-range--zoomed': zoomed }" @change="fitView" />
         </div>
 
@@ -263,7 +265,7 @@ export default {
     hiddenSources: { type: Array, default: () => [] }, // "library" / "garmin" switched off
   },
 
-  emits: ["select", "open", "group", "loaded", "save-filter", "save-place", "view-prefs"],
+  emits: ["select", "open", "group", "loaded", "save-filter", "save-place", "view-prefs", "photo"],
 
   data() {
     return {
@@ -274,6 +276,7 @@ export default {
       prefs: { threeD: false, exaggeration: 1.5, heat: false, ...LAYERS_DEFAULT },
       panelOpen: WIDE.matches,
       total: 0,
+      hasItems: false, // anything at all, hidden or not (the empty hint is only for no data)
       poiCount: 0,
       hiddenCount: 0,
       filteredCount: 0,
@@ -368,7 +371,7 @@ export default {
       if (on) this.showPhotos = false;
       this.persistView();
       if (on && !this.allPhotos) this.loadAllPhotos();
-      else this.updatePhotos();
+      else this.rebuild(false); // the time range covers the photos only in this mode
     },
   },
 
@@ -399,11 +402,23 @@ export default {
       center: view?.center ?? [10.5, 47.8],
       zoom: view?.zoom ?? 6,
       attributionControl: { compact: true },
+      locale: {
+        "GeolocateControl.FindMyLocation": "Auf meinen Standort zentrieren",
+        "GeolocateControl.LocationNotAvailable": "Standort nicht verfügbar",
+      },
       dragRotate: false, // only in 3D (setTerrain enables it)
       maxPitch: 75,
     });
     this.map.touchZoomRotate.disableRotation();
     this.map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
+    // "where am I": the device's location service (the browser asks once; needs HTTPS). The
+    // position stays in the browser - nothing goes to the server.
+    if ("geolocation" in navigator) {
+      this.map.addControl(new maplibregl.GeolocateControl({
+        positionOptions: { enableHighAccuracy: true, timeout: 15000 },
+        trackUserLocation: true, showAccuracyCircle: true, fitBoundsOptions: { maxZoom: 15 },
+      }), "top-right");
+    }
     this.map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-left");
     this.map.on("styleimagemissing", (e) => this.addPoiImage(e.id));
     // phone browsers may report a desktop width while the page loads: the filter panel follows
@@ -740,7 +755,7 @@ export default {
         console.warn("Loading all photos failed", e);
         this.allPhotos = this.allPhotos || [];
       }
-      this.updatePhotos();
+      this.rebuild(false); // time range incl. the photos; updates the photo layer, too
     },
 
     async reloadPhotos() {
@@ -803,8 +818,8 @@ export default {
       button.textContent = it ? "Tour öffnen" : "Groß ansehen";
       const open = () => {
         this.popup?.remove();
-        if (it) this.$emit("open", { id: item });
-        else window.open(`/api/immich/preview/${Number(id)}`, "_blank", "noopener");
+        // without a tour: the same photo viewer as in the tour details (Python opens it)
+        this.$emit(it ? "open" : "photo", { id: it ? item : Number(id) });
       };
       img.addEventListener("click", open);
       button.addEventListener("click", open);
@@ -1085,6 +1100,11 @@ export default {
 
       // filter domains; keep the user's current selection where it still fits
       const monthKeys = [...months.keys()];
+      // "Alle Fotos": the time range also spans the photos - the slider stays when every tour
+      // is hidden, and photos from before or after all tours can be chosen
+      if (this.showAllPhotos && this.allPhotos?.length) {
+        monthKeys.push(monthIndex(this.allPhotos[0][3]), monthIndex(this.allPhotos[this.allPhotos.length - 1][3]));
+      }
       const first = monthKeys.length ? Math.min(...monthKeys) : 0;
       const last = monthKeys.length ? Math.max(...monthKeys) : 0;
       const oldMonths = this.months, oldRange = this.dateRange;
@@ -1114,6 +1134,7 @@ export default {
       const newlyPresent = this.presentTypes.map((t) => t.key).filter((k) => !oldPresent.has(k));
       this.activeTypes = [...this.activeTypes.filter((k) => presentTypes.has(k)), ...newlyPresent];
       this.total = features.length;
+      this.hasItems = this.items.size > 0;
       this.hiddenCount = hidden;
       this.poiCount = pois;
       this.planCount = planned;

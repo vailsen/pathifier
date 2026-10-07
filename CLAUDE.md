@@ -130,4 +130,5 @@ uv run python -m tests.synth --out ./data   # synthetische Testdaten (1000/5000/
 - **PWA** (`app/pwa.py`): Manifest/Service Worker an der Wurzel, Head-Tags für alle Seiten (auch Login). Der Service Worker cached bewusst nichts. `reconnect_timeout` ist lang (300 s), der Keep-alive per `_keep_pings_short` kurz – NiceGUI koppelt beide sonst.
 - **Tempo-Einheit** (km/h vs. min/km) pro Aktivitätstyp in `prefs.pace_types`; Tabellen sortieren dann nach Sekunden pro km.
 - **„Alle Fotos“** (`/api/immich/photos/all`, nur der eigene Immich-Index, ETag über die Immich-Revision) und „Fotos“ (nur Touren-Fotos) schließen sich gegenseitig aus und teilen die Quelle `photos`; bei „Alle Fotos“ filtert nur der Zeitraum.
-
+- **Zeitraum-Regler:** `q-range` ist per `:key` an den Ausschnitt (`view`) gebunden – Quasar behält sonst beim Ändern von `min`/`max` die alten Griffpositionen. Mit „Alle Fotos“ umfasst die Monatsachse auch die Fotos; der Leer-Hinweis hängt an `hasItems`, nicht an sichtbaren Touren.
+- **Immich-Adressen:** `immich_state.url` ist nur für den Server (oft LAN), Links im Browser („In Immich öffnen“) immer über `ImmichStatus.link_url` (eigene `public_url` → `PATHIFIER_IMMICH_PUBLIC_URL` → `url`).
