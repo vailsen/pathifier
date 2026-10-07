@@ -121,9 +121,9 @@ export default {
         <div class="pf-card-head">
           <div class="pf-section-title">Kalender</div>
           <q-space />
-          <q-btn flat dense round size="sm" icon="chevron_left" :disable="calYearIndex <= 0" @click="calYearIndex--" aria-label="Jahr zurück" />
+          <q-btn v-if="calYears.length > 1" flat dense round size="sm" icon="chevron_left" :disable="calYearIndex <= 0" @click="calYearIndex--" aria-label="Jahr zurück" />
           <div class="pf-cal-year">{{ calYear }}</div>
-          <q-btn flat dense round size="sm" icon="chevron_right" :disable="calYearIndex >= years.length - 1" @click="calYearIndex++" aria-label="Jahr vor" />
+          <q-btn v-if="calYears.length > 1" flat dense round size="sm" icon="chevron_right" :disable="calYearIndex >= calYears.length - 1" @click="calYearIndex++" aria-label="Jahr vor" />
         </div>
         <div class="pf-cal-scroll" ref="cal">
           <svg :width="cal.width" :height="cal.height" class="pf-cal" role="img" :aria-label="'Aktive Tage ' + calYear">
@@ -314,8 +314,18 @@ export default {
         label: this.series.labels[i], values: r.values, total: r.values.reduce((a, b) => a + b, 0),
       })).reverse();
     },
+    // the years the calendar can show: all of them, or only those of the chosen period (a year
+    // filter would otherwise let it page to years without a single tour)
+    calYears() {
+      if (/^\d{4}$/.test(this.period)) return [Number(this.period)];
+      if (this.period === "12m") {
+        const now = new Date().getFullYear();
+        return [now - 1, now].filter((y) => this.years.includes(y) || y === now);
+      }
+      return this.years;
+    },
     calYear() {
-      return this.years[this.calYearIndex];
+      return this.calYears[Math.min(this.calYearIndex, this.calYears.length - 1)];
     },
     dayMap() {
       const days = new Map();
@@ -426,13 +436,12 @@ export default {
   watch: {
     series() { this.renderChart(); },
     showTable(v) { if (!v) this.$nextTick(() => this.chart?.resize()); },
-    years(ys) { this.calYearIndex = Math.max(0, ys.length - 1); },
+    calYears(ys) { this.calYearIndex = Math.max(0, ys.length - 1); },
     cal() { // narrow screens: show the latest weeks first
       this.$nextTick(() => { if (this.$refs.cal) this.$refs.cal.scrollLeft = this.$refs.cal.scrollWidth; });
     },
     period(p) {
       if (!this.grainTouched) this.grain = p === "all" ? "year" : "month";
-      if (/^\d{4}$/.test(p)) this.calYearIndex = Math.max(0, this.years.indexOf(Number(p)));
     },
     grain() { this.grainTouched = true; },
     tracks() { this.picked = null; },

@@ -139,7 +139,10 @@ API-Schlüssel*, Rechte `user.read`, `asset.read`, `asset.view`, `asset.download
 verschlüsselt gespeichert und verlässt den Server nie: Vorschaubilder laufen über einen Proxy
 (`/api/immich/…`), das Original erst auf Klick. Pathifier merkt sich pro User nur Zeit, Ort und Art
 der Fotos und ordnet sie über den Zeitraum den Touren zu (±10 min). Bei geteilten Touren sieht jeder
-seine **eigenen** Fotos aus dem Zeitraum. Getestet gegen einen Fake-Server (`tests/immich_fake.py`,
+seine **eigenen** Fotos aus dem Zeitraum. Auf der Karte erscheint jedes Foto als runde Mini-Vorschau,
+mehrere nahe beieinander als kleiner Stapel mit der Anzahl. Die Mini-Vorschauen (96 px WebP, ~3 KB)
+erzeugt der Server einmal aus Immichs Vorschaubild und legt sie unter `cache/immich-mini/` ab;
+geladen werden nur die gerade sichtbaren, höchstens vier gleichzeitig. Getestet gegen einen Fake-Server (`tests/immich_fake.py`,
 lokal startbar mit `uv run python -m tests.immich_fake --data ./data`), noch nicht gegen ein echtes Immich.
 
 ## Suche
