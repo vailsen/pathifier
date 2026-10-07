@@ -35,6 +35,7 @@ uv run ruff check . && uv run ruff format .
 | `PATHIFIER_GARMIN_IMPORT_MAX_MB` | `8192` | Größte Datei beim Hochladen eines Garmin-Exports |
 | `PATHIFIER_GARMIN_DOWNLOAD_DELAY_MS` | `1000` | Pause zwischen zwei Aktivitäts-Downloads (schont Garmins Rate-Limit) |
 | `PATHIFIER_IMMICH_URL` | – | Vorschlag für die Immich-Adresse im Konto (jeder User kann eine eigene angeben) |
+| `PATHIFIER_IMMICH_PUBLIC_URL` | – | Adresse, die „In Immich öffnen“ im Browser nutzt (z. B. öffentlich hinter dem Reverse-Proxy), während der Server Immich über `PATHIFIER_IMMICH_URL` erreicht (z. B. schnell im LAN). Gilt für User, deren Konto diese Server-Adresse nutzt; im Konto unter *Immich → Link-Adresse* pro User änderbar |
 | `PATHIFIER_IMMICH_SYNC_INTERVAL` | `900` | Sekunden zwischen Abgleichen des Foto-Index (`0` = nur manuell) |
 | `PATHIFIER_DEM_URL` | AWS Terrain Tiles | Höhenmodell-Kacheln für 3D und Relief (`{z}/{x}/{y}`, lädt der Browser direkt); leer = nur lokal |
 | `PATHIFIER_DEM_ENCODING` | `terrarium` | Kodierung dieser Kacheln (`terrarium` oder `mapbox`) |
@@ -150,8 +151,9 @@ mehrere nahe beieinander als kleiner Stapel mit der Anzahl. Die Mini-Vorschauen 
 erzeugt der Server einmal aus Immichs Vorschaubild und legt sie unter `cache/immich-mini/` ab;
 geladen werden nur die gerade sichtbaren, höchstens vier gleichzeitig. Im Filter gibt es zwei
 Schalter: **Fotos** zeigt die Fotos der gerade sichtbaren Touren, **Alle Fotos** jedes Immich-Foto mit
-Ort – auch ohne Tour; dann filtert nur der Zeitraum. Ein Klick auf ein Foto ohne Tour öffnet die große
-Vorschau. Getestet gegen einen Fake-Server (`tests/immich_fake.py`,
+Ort – auch ohne Tour; dann filtert nur der Zeitraum, und der Zeitraum-Regler reicht über alle Fotos
+(er bleibt auch, wenn alle Touren ausgeblendet sind). Ein Klick auf ein Foto ohne Tour öffnet den Foto-Betrachter
+mit allen Fotos dieses Tages. Getestet gegen einen Fake-Server (`tests/immich_fake.py`,
 lokal startbar mit `uv run python -m tests.immich_fake --data ./data`), noch nicht gegen ein echtes Immich.
 
 ## Suche
@@ -218,7 +220,8 @@ Aktivitätstyp und Benutzer (Laufen und Traillauf starten mit min/km).
 
 ## Karten: Satellit, Höhenlinien, 3D, Heatmap, lokale PMTiles
 
-Rechts auf der Karte: **3D** (Gelände mit Überhöhung 1–3×, Tracks liegen auf dem Gelände; kippen mit
+Rechts auf der Karte: **Mein Standort** (zentriert auf die Position des Geräts; der Browser fragt
+einmal um Erlaubnis, braucht HTTPS, die Position bleibt im Browser), **3D** (Gelände mit Überhöhung 1–3×, Tracks liegen auf dem Gelände; kippen mit
 rechter Maustaste bzw. zwei Fingern), **Kartenebenen** und **Heatmap** (über alle gerade gefilterten
 Touren). Unter Kartenebenen: Hintergrund **Karte** oder **Satellit/Luftbild** (Orts- und
 Straßennamen bleiben darüber), dazu über jedem Hintergrund **Relief** (Schummerung) und

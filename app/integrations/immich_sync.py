@@ -13,6 +13,7 @@ import logging
 import sqlite3
 import time
 from dataclasses import dataclass
+from datetime import datetime
 from functools import lru_cache
 
 from nicegui import Event, background_tasks
@@ -40,7 +41,9 @@ BATCH = 500
 @dataclass
 class ImmichStatus:
     connected: bool
-    url: str | None = None
+    url: str | None = None  # what the server talks to (often a fast LAN address)
+    link_url: str | None = None  # what the browser opens ("In Immich öffnen")
+    public_url: str | None = None  # the user's own link address, if set
     account: str | None = None
     state: str = "idle"  # idle | running | error | auth_error
     message: str | None = None
@@ -67,6 +70,25 @@ def photos_between(conn: sqlite3.Connection, user_id: int, start: float, end: fl
         (user_id, start - MARGIN_S, end + MARGIN_S),
     )
     return [Photo(*r) for r in rows]
+
+
+def photos_of_day(conn: sqlite3.Connection, user_id: int, photo_id: int) -> tuple[list[Photo], int]:
+    """(all of the viewer's photos taken on the same day as ``photo_id``, its index) - for the
+    viewer opened from a map photo without a tour. Empty if it is not the viewer's photo."""
+    row = conn.execute(
+        "SELECT taken_at FROM immich_assets WHERE id = ? AND user_id = ?", (photo_id, user_id)
+    ).fetchone()
+    if row is None:
+        return [], 0
+    day = datetime.fromtimestamp(row[0]).replace(hour=0, minute=0, second=0, microsecond=0)
+    start = day.timestamp()
+    rows = conn.execute(
+        "SELECT id, asset_id, taken_at, lat, lon, kind, name FROM immich_assets "
+        "WHERE user_id = ? AND taken_at >= ? AND taken_at < ? ORDER BY taken_at, id",
+        (user_id, start, start + 86400),
+    ).fetchall()
+    photos = [Photo(*r) for r in rows]
+    return photos, next((i for i, p in enumerate(photos) if p.id == photo_id), 0)
 
 
 def photos_for_item(conn: sqlite3.Connection, user_id: int, item: sqlite3.Row) -> list[Photo]:
@@ -103,10 +125,36 @@ class ImmichService:
         if row is None or not connected:
             return ImmichStatus(connected=False, url=row["url"] if row else None)
         return ImmichStatus(
-            connected=True, url=row["url"], account=row["account"], state=row["state"],
+            connected=True, url=row["url"], link_url=self._link_url(row["url"], row["public_url"]),
+            public_url=row["public_url"], account=row["account"], state=row["state"],
             message=row["message"], last_sync_at=row["last_sync_at"], photos=photos,
             located=located,
         )  # fmt: skip
+
+    def _link_url(self, url: str, public_url: str | None) -> str:
+        """The user's own link address, else PATHIFIER_IMMICH_PUBLIC_URL if the user uses the
+        suggested server (PATHIFIER_IMMICH_URL, or any if that is unset), else the server url."""
+        if public_url:
+            return public_url
+        default, public = self.settings.immich_url, self.settings.immich_public_url
+        if public:
+            try:
+                if default is None or normalize_url(default) == url:
+                    return public
+            except ImmichError:
+                pass
+        return url
+
+    def set_public_url(self, user_id: int, raw: str) -> str | None:
+        """Store the address for browser links; empty resets to the default. ImmichError if
+        malformed."""
+        value = normalize_url(raw) if raw.strip() else None
+        with self.db.connect() as conn:
+            conn.execute(
+                "UPDATE immich_state SET public_url = ? WHERE user_id = ?", (value, user_id)
+            )
+        self.changed.emit(user_id)
+        return value
 
     def is_connected(self, user_id: int) -> bool:
         with self.db.connect() as conn:

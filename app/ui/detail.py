@@ -166,7 +166,7 @@ async def open_detail(
         # the viewer's own photos of that time, also on tours shared with them
         with db.connect() as conn:
             photos = photos_for_item(conn, user.id, item)
-        immich_url = immich.status(user.id).url
+        immich_url = immich.status(user.id).link_url
 
     with (
         ui.dialog().props(':maximized="window.innerWidth < 800"') as dialog,

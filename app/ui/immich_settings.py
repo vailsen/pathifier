@@ -50,6 +50,10 @@ class ImmichCard:
         with ui.column().classes("gap-0"):
             ui.label(f"Verbunden als {s.account}").classes("text-sm font-medium")
             ui.label(s.url).classes("text-xs pf-muted")
+            if s.link_url and s.link_url != s.url:
+                ui.label(f"Links öffnen {s.link_url}").classes("text-xs pf-muted").mark(
+                    "immich-link-url"
+                )
         if s.state == "running":
             with ui.row().classes("items-center gap-2"):
                 ui.spinner(size="sm")
@@ -63,6 +67,9 @@ class ImmichCard:
                 f"zuletzt abgeglichen {last}"
             ).classes("text-sm").mark("immich-status")
         with ui.row().classes("w-full justify-end gap-2"):
+            ui.button("Link-Adresse", on_click=lambda: self._edit_link(s)).props(
+                "flat no-caps"
+            ).mark("immich-link-edit")
             ui.button("Schlüssel ändern", on_click=self._edit).props("flat no-caps")
             ui.button("Trennen", on_click=self._confirm_disconnect).props(
                 "flat no-caps color=negative"
@@ -131,6 +138,42 @@ class ImmichCard:
     async def _sync(self) -> None:
         self.service.request_sync(self.user.id, full=True)  # also drops photos deleted in Immich
         ui.notify("Abgleich gestartet.")
+
+    def _edit_link(self, s) -> None:
+        """Address the browser opens for "In Immich öffnen" - e.g. the public reverse-proxy
+        address, while the server keeps using the (LAN) address above."""
+        with self.dialog_host, ui.dialog() as dialog, ui.card().classes("w-[28rem] max-w-full"):
+            ui.label("Adresse für Links").classes("text-lg font-medium")
+            ui.label(
+                "Unter dieser Adresse öffnet „In Immich öffnen“ ein Foto im Browser, z. B. die "
+                "öffentliche Adresse hinter dem Reverse-Proxy. Pathifier selbst spricht weiter "
+                "mit der Server-Adresse. Leer = Standard."
+            ).classes("text-sm pf-muted")
+            field = (
+                ui.input(
+                    "Adresse für Links",
+                    value=s.public_url or "",
+                    placeholder=s.link_url or "https://fotos.example.org",
+                )
+                .classes("w-full")
+                .props("autocomplete=url")
+                .mark("immich-link-url-input")
+            )
+            error = ui.label().classes("text-sm text-negative")
+            with ui.row().classes("w-full justify-end"):
+                ui.button("Abbrechen", on_click=dialog.close).props("flat no-caps")
+
+                def save() -> None:
+                    try:
+                        self.service.set_public_url(self.user.id, field.value or "")
+                    except ImmichError as e:
+                        error.text = f"⚠ {e}"
+                        return
+                    dialog.close()
+
+                ui.button("Speichern", on_click=save).props("no-caps").mark("immich-link-save")
+        dialog.on("hide", dialog.delete)
+        dialog.open()
 
     def _confirm_disconnect(self) -> None:
         with self.dialog_host, ui.dialog() as dialog, ui.card():

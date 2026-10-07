@@ -48,6 +48,15 @@ async def test_connect_on_account_page(fake_immich: FakeImmich, user: User) -> N
     await wait_idle(users.list_users(get_db())[0].id)
     await user.should_see("2 Fotos und Videos, davon 1 mit Ort", retries=40)
 
+    # links in the browser may use another (public) address than the server
+    user.find("immich-link-edit").click()
+    user.find("immich-link-url-input").type("fotos.example.org")
+    user.find("immich-link-save").click()
+    await user.should_see("Bitte die Adresse mit http:// oder https:// angeben.")
+    user.find("immich-link-url-input").clear().type("https://fotos.example.org/")
+    user.find("immich-link-save").click()
+    await user.should_see("Links öffnen https://fotos.example.org", retries=20)
+
     user.find("immich-disconnect").click()
     user.find("immich-disconnect-ok").click()
     await user.should_see("immich-connect")

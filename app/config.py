@@ -53,6 +53,7 @@ class Settings:
     garmin_sync_interval_s: int = 6 * 3600
     garmin_download_delay_s: float = 1.0
     immich_url: str | None = None
+    immich_public_url: str | None = None
     immich_sync_interval_s: int = 900
     dem_url: str | None = DEFAULT_DEM_URL
     dem_encoding: str = "terrarium"
@@ -227,6 +228,9 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         garmin_sync_interval_s=_int(env, "PATHIFIER_GARMIN_SYNC_INTERVAL", 6 * 3600),
         garmin_download_delay_s=_int(env, "PATHIFIER_GARMIN_DOWNLOAD_DELAY_MS", 1000) / 1000,
         immich_url=(env.get("PATHIFIER_IMMICH_URL") or "").strip() or None,
+        # links in the browser ("In Immich öffnen"), if the server reaches Immich differently
+        immich_public_url=(env.get("PATHIFIER_IMMICH_PUBLIC_URL") or "").strip().rstrip("/")
+        or None,
         immich_sync_interval_s=_int(env, "PATHIFIER_IMMICH_SYNC_INTERVAL", 900),
         # empty string: no online DEM (3D/relief only with a local terrain.pmtiles)
         dem_url=env.get("PATHIFIER_DEM_URL", DEFAULT_DEM_URL).strip() or None,
