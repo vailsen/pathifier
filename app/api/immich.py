@@ -66,6 +66,23 @@ def photo_layer(user_id: int, known_etags: str = "") -> tuple[str, bytes | None]
     return etag, json.dumps({"v": PHOTOS_VERSION, "photos": photos}, separators=(",", ":")).encode()
 
 
+def all_photos_layer(user_id: int, known_etags: str = "") -> tuple[str, bytes | None]:
+    """(etag, payload): every located photo of the viewer's own Immich index, with or without
+    a tour - [id, lon, lat, taken (unix s)]. Changes only with the Immich index."""
+    with get_db().connect() as conn:
+        imm = conn.execute("SELECT rev FROM immich_state WHERE user_id = ?", (user_id,))
+        etag = f'"pa{PHOTOS_VERSION}-{user_id}-{(imm.fetchone() or [0])[0]}"'
+        if etag in known_etags:
+            return etag, None
+        rows = conn.execute(
+            "SELECT id, lon, lat, taken_at FROM immich_assets "
+            "WHERE user_id = ? AND lat IS NOT NULL AND lon IS NOT NULL ORDER BY taken_at",
+            (user_id,),
+        ).fetchall()
+    photos = [[r[0], round(r[1], 5), round(r[2], 5), int(r[3])] for r in rows]
+    return etag, json.dumps({"v": PHOTOS_VERSION, "photos": photos}, separators=(",", ":")).encode()
+
+
 def _asset(user_id: int, photo_id: int) -> tuple[str, str, str, str | None]:
     """(url, key, asset uuid, file name) or HTTP 404."""
     service = get_immich_service()
@@ -115,6 +132,18 @@ def _write_atomic(path: Path, data: bytes) -> None:
 
 
 def register(app: FastAPI) -> None:
+    @app.get("/api/immich/photos/all", include_in_schema=False)
+    async def all_photos(request: Request) -> Response:
+        user = require_user()
+        loop = asyncio.get_running_loop()
+        etag, raw = await loop.run_in_executor(
+            None, all_photos_layer, user.id, request.headers.get("if-none-match", "")
+        )
+        if raw is None or not_modified(request, etag):
+            return Response(status_code=304, headers={"ETag": etag})
+        br, gz = await loop.run_in_executor(None, compress, raw)
+        return encoded_response(request, br=br, gz=gz, etag=etag)
+
     @app.get("/api/immich/photos", include_in_schema=False)
     async def photos(request: Request) -> Response:
         user = require_user()
