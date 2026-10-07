@@ -77,3 +77,22 @@ def set_source_hidden(conn: sqlite3.Connection, user_id: int, source: str, hidde
     result = [s for s in SOURCES if s in current]
     set_pref(conn, user_id, "hidden_sources", result)
     return result
+
+
+DRAWER_WIDTH = (320, 260, 640)  # default, min, max in px
+
+
+def drawer_width(conn: sqlite3.Connection, user_id: int) -> int:
+    """Width of the navigation drawer (dragged by the user, the same on every device)."""
+    value = _load(conn, user_id).get("drawer_width")
+    default, low, high = DRAWER_WIDTH
+    return min(high, max(low, int(value))) if isinstance(value, int | float) else default
+
+
+def set_drawer_width(conn: sqlite3.Connection, user_id: int, width: object) -> int | None:
+    if not isinstance(width, int | float):
+        return None
+    _, low, high = DRAWER_WIDTH
+    clamped = min(high, max(low, int(width)))
+    set_pref(conn, user_id, "drawer_width", clamped)
+    return clamped

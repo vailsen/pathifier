@@ -92,7 +92,8 @@ jeder Benutzer über das Sortier-Symbol; sie wird gespeichert.
 
 ## Garmin
 
-In der Seitenleiste unter „Garmin“ verbinden (E-Mail, Passwort, ggf. MFA-Code). Gespeichert werden nur
+Unter **Konto → Garmin Connect** verbinden (E-Mail, Passwort, ggf. MFA-Code); in der Seitenleiste
+unter „Garmin“ stehen nur die Aktivitäten, solange nicht verbunden mit einem Link dorthin. Gespeichert werden nur
 die OAuth-Tokens, verschlüsselt mit einem aus `PATHIFIER_SECRET_KEY` abgeleiteten Schlüssel – ändert
 sich der Schlüssel, muss neu verbunden werden. Die Aktivitäten landen als FIT unter
 `$PATHIFIER_DATA_DIR/users/<benutzer>/garmin/` und sind privat. `garminconnect` ist inoffiziell und
@@ -117,6 +118,14 @@ importieren – vorhandene Aktivitäten werden übersprungen, aber ihre Titel na
 
 Der Import-Ordner bleibt unangetastet und kann danach geleert werden. ⚠️ Getestet mit einem
 nachgebauten Export; Garmins genaue Datei- und Ordnernamen konnte ich nicht prüfen.
+
+**In Garmin Connect bearbeitet** (z. B. Anfang/Ende gekürzt): Garmins „Original“-FIT bleibt
+dabei unverändert, nur der GPX-Export enthält die Änderung. Der Sync vergleicht deshalb Garmins
+Zusammenfassung (Dauer, Distanz) mit dem Stand beim Laden; hat sie sich geändert – oder ist unsere
+Datei deutlich länger als Garmin angibt –, lädt er die Aktivität als `<ID>.gpx` neu (das FIT bleibt
+als `<ID>.fit.orig` liegen). Die Tour behält dabei Notizen, Gruppe und Sichtbarkeit. Der Sync
+schaut nur die neuesten Aktivitäten an; für ältere gibt es im Garmin-Baum bei der Aktivität den
+Knopf **„Von Garmin neu laden“** (Wolke mit Pfeilen).
 
 Liegt dieselbe Tour auch in der Bibliothek (Start ±3 min, ähnliche Dauer, gleicher Startpunkt),
 gewinnt die Bibliotheks-Kopie: Nur sie erscheint auf der Karte und zählt in der Statistik. Die
@@ -200,7 +209,7 @@ Straßennamen bleiben darüber), dazu über jedem Hintergrund **Relief** (Schumm
 **Höhenlinien** (im Browser aus dem Höhenmodell berechnet, ab Zoom 10, mit Höhenangaben ab Zoom 12).
 Unter **Routen** lassen sich die ausgeschilderten **Wanderwege**, **Radrouten** und
 **MTB-Routen** aus OpenStreetMap (Waymarked Trails, CC BY-SA) über jeden Hintergrund legen; der
-Browser lädt diese Kacheln direkt (`PATHIFIER_ROUTES_URL` mit `{kind}`, leer = aus). Als dritter Hintergrund steht **Einfarbig** zur Wahl (ruhige Fläche, nur Namen): ideal für den
+Browser lädt diese Kacheln direkt (`PATHIFIER_ROUTES_URL` mit `{kind}`, leer = aus). Als dritter Hintergrund steht **Einfarbig** zur Wahl (ruhige Fläche, Gewässer hellblau, nur Namen): ideal für den
 Überblick über alle Touren. Touren desselben Typs bekommen leicht abgestufte Helligkeiten ihrer
 Typfarbe („Farbe je Tour leicht abstufen“, abschaltbar) – der Typ bleibt erkennbar. Ein Klick auf
 eine Tour öffnet ein kleines Fenster mit **Details** und, falls sie zu einer Gruppe gehört,
@@ -219,7 +228,8 @@ Detailkarte und Gruppenkarte haben dasselbe Menü. Alles läuft im Browser. Eben
 die Filter-Schalter (Typen, Aufgezeichnet/Geplant, POIs, Fotos) der Übersichtskarte speichert
 Pathifier pro Benutzer: Sie gelten auf allen Geräten, bis man sie ändert.
 
-Im Baum erscheinen beim Überfahren mit der Maus neben Ordnern, Dateien und Elementen Knöpfe zum
+Die Seitenleiste lässt sich am rechten Rand breiter oder schmaler ziehen (260–640 px); die Breite
+gilt pro Benutzer auf allen Geräten. Im Baum erscheinen beim Überfahren mit der Maus neben Ordnern, Dateien und Elementen Knöpfe zum
 Ein-/Ausblenden, für den Stil, zum Umbenennen und Löschen (am Handy: antippen, dann die
 Aktionsleiste). Einzelne POIs oder Touren in einer GPX-Datei mit mehreren Elementen lassen sich
 daraus löschen (die Datei wird umgeschrieben; Notizen und Stile der übrigen bleiben), auch mehrere

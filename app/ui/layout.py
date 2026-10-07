@@ -6,11 +6,13 @@ On narrow viewports Quasar turns the drawer into an overlay automatically.
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-from nicegui import ui
+from nicegui import events, ui
 
+from app import prefs
 from app.auth import session
 from app.auth.users import User
 from app.config import get_settings
+from app.db import get_db
 from app.ui.theme import apply_colors
 
 
@@ -39,10 +41,60 @@ def _user_menu(user: User) -> None:
                 ui.menu_item("Abmelden", _logout).mark("logout")
 
 
-def _nav_drawer() -> tuple[ui.left_drawer, ui.column]:
-    """Drawer with a slot for the library and Garmin panels."""
-    with ui.left_drawer(value=None).props("bordered width=320").classes("p-3 gap-5") as drawer:
+# Dragging the drawer's right edge: the width follows the pointer in the browser (NiceGUI's
+# element props, so later server updates keep it); only the final width goes to the server.
+_RESIZE_JS = """
+<script>
+document.addEventListener("pointerdown", (e) => {
+  const handle = e.target.closest && e.target.closest(".pf-drawer-handle");
+  if (!handle || typeof mounted_app === "undefined") return;
+  const id = Number(handle.dataset.drawer);
+  const aside = handle.closest(".q-drawer");
+  const [low, high] = JSON.parse(handle.dataset.limits);
+  const left = aside.getBoundingClientRect().left;
+  let width = null;
+  e.preventDefault();
+  handle.setPointerCapture(e.pointerId);
+  document.body.classList.add("pf-resizing");
+  const move = (ev) => {
+    width = Math.round(Math.min(high, Math.max(low, ev.clientX - left)));
+    mounted_app.elements[id].props.width = width;
+  };
+  const up = () => {
+    handle.removeEventListener("pointermove", move);
+    handle.removeEventListener("pointerup", up);
+    handle.removeEventListener("pointercancel", up);
+    document.body.classList.remove("pf-resizing");
+    if (width) emitEvent("pf-drawer-width", width);
+  };
+  handle.addEventListener("pointermove", move);
+  handle.addEventListener("pointerup", up);
+  handle.addEventListener("pointercancel", up);
+});
+</script>
+"""
+
+
+def _nav_drawer(user: User) -> tuple[ui.left_drawer, ui.column]:
+    """Drawer with a slot for the library and Garmin panels; its width can be dragged."""
+    with get_db().connect() as conn:
+        width = prefs.drawer_width(conn, user.id)
+    with ui.left_drawer(value=None).props("bordered").classes("p-3 gap-5") as drawer:
+        drawer._props["width"] = width  # a number, as Quasar expects
         slot = ui.column().classes("w-full gap-2")
+        _, low, high = prefs.DRAWER_WIDTH
+        ui.element("div").classes("pf-drawer-handle").props(
+            f'data-drawer="{drawer.id}" data-limits="[{low},{high}]" title="Breite ziehen"'
+        ).mark("drawer-handle")
+    ui.add_body_html(_RESIZE_JS)
+
+    def save(e: events.GenericEventArguments) -> None:
+        with get_db().transaction() as conn:
+            stored = prefs.set_drawer_width(conn, user.id, e.args)
+        if stored is not None:
+            drawer._props["width"] = stored  # no update: the browser has it already
+
+    ui.on("pf-drawer-width", save)
     return drawer, slot
 
 
@@ -51,7 +103,7 @@ def frame(user: User, *, title: str | None = None, nav: bool = False) -> Iterato
     """Standard page chrome. ``nav=True`` adds the collapsible navigation drawer and yields
     the slot at its top (for the library tree)."""
     apply_colors()
-    drawer, slot = _nav_drawer() if nav else (None, None)
+    drawer, slot = _nav_drawer(user) if nav else (None, None)
     with ui.header().classes("pf-header items-center gap-1 px-2 py-1"):
         if drawer is not None:
             ui.button(icon="menu", on_click=drawer.toggle).props("flat round").classes(

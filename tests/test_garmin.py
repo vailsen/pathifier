@@ -33,13 +33,17 @@ class FakeServer:
         self.fits = fits
         self.starts = starts
         self.failing: set[int] = set()
+        self.durations: dict[int, float] = {}  # Garmin's summary (changes on edits)
+        self.gpx: dict[int, bytes] = {}  # the activity as Garmin exports it now
+        self.gpx_downloads: list[int] = []
         self.downloads: list[int] = []
         self.pages: list[int] = []
         self.token_version = 0
 
     def activities(self) -> list[Activity]:  # newest first, like Garmin Connect
         ids = sorted(self.fits, key=lambda i: self.starts[i], reverse=True)
-        return [Activity(i, f"Aktivität {i}", "road_biking", self.starts[i]) for i in ids]
+        return [Activity(i, f"Aktivität {i}", "road_biking", self.starts[i],
+                         self.durations.get(i)) for i in ids]  # fmt: skip
 
 
 class FakeClient:
@@ -55,6 +59,12 @@ class FakeClient:
         if activity_id in self.server.failing:
             raise GarminError("Kein FIT verfügbar")
         return self.server.fits[activity_id]
+
+    def download_gpx(self, activity_id: int) -> bytes:
+        self.server.gpx_downloads.append(activity_id)
+        if activity_id not in self.server.gpx:
+            raise GarminError("Kein GPX")
+        return self.server.gpx[activity_id]
 
     def dump_tokens(self) -> str:
         self.server.token_version += 1
@@ -314,3 +324,72 @@ async def test_twins_update_incrementally_and_link(
         _, _, raw = build_payload(conn, anna.id, since, scope_token([]))
     changed = {r[0]: dict(zip(FIELDS, r, strict=True)) for r in json.loads(raw)["items"]}
     assert lib_id in changed and fit_id in changed and changed[fit_id]["dup"]
+
+
+def _short_gpx(start: float, lat: float, lon: float) -> bytes:
+    from datetime import UTC, datetime
+
+    pts = "".join(
+        f'<trkpt lat="{lat + k * 0.001:.6f}" lon="{lon:.6f}"><time>'
+        f"{datetime.fromtimestamp(start + k * 30, UTC).strftime('%Y-%m-%dT%H:%M:%SZ')}"
+        "</time></trkpt>"
+        for k in range(5)
+    )
+    return (
+        '<?xml version="1.0"?><gpx version="1.1" creator="Garmin Connect" '
+        f'xmlns="http://www.topografix.com/GPX/1/1"><trk><name>x</name><trkseg>{pts}'
+        "</trkseg></trk></gpx>"
+    ).encode()
+
+
+async def test_activity_edited_in_garmin_is_fetched_again(
+    db: Database, anna: users.User, services, server: FakeServer
+) -> None:
+    garmin, _ = services
+    await connect(garmin, anna)
+    await garmin.sync(anna.id)
+    folder = get_settings().users_dir / "anna" / "garmin"
+    aid = sorted(server.fits)[0]
+    with db.connect() as conn:
+        item_id, duration, lat, lon = conn.execute(
+            "SELECT i.id, i.duration_s, i.lat_min, i.lon_min FROM items i JOIN files f "
+            "ON f.id = i.file_id WHERE f.garmin_activity_id = ? AND f.owner_id = ?",
+            (aid, anna.id),
+        ).fetchone()
+    assert duration > 1200
+    organise.update_note(db, anna, item_id, "bleibt")
+
+    # trimmed in Garmin Connect: Garmin now says 2 minutes; the original FIT never changes
+    server.durations[aid] = 120.0
+    server.gpx[aid] = _short_gpx(server.starts[aid], lat, lon)
+    await garmin.sync(anna.id)
+    status = garmin.status(anna.id)
+    assert status.state == "idle"
+    assert "1 in Garmin bearbeitete aktualisiert" in (status.message or "")
+    assert (folder / f"{aid}.gpx").exists() and (folder / f"{aid}.fit.orig").exists()
+    assert not (folder / f"{aid}.fit").exists()
+    with db.connect() as conn:
+        row = conn.execute(
+            "SELECT i.id, i.duration_s, f.rel_path FROM items i JOIN files f ON f.id = i.file_id "
+            "WHERE f.garmin_activity_id = ? AND f.owner_id = ?",
+            (aid, anna.id),
+        ).fetchone()
+    # same item (notes, groups stay), now with the trimmed data
+    assert row[0] == item_id and row[1] == 120 and row[2] == f"{aid}.gpx"
+    assert organise.get_note(db, item_id) == "bleibt"
+    assert next(r for r in rows(db, anna.id) if r["id"] == item_id)["name"] == f"Aktivität {aid}"
+
+    # unchanged in Garmin: not fetched again; edited again: fetched again
+    await garmin.sync(anna.id)
+    assert server.gpx_downloads == [aid]
+    server.durations[aid] = 60.0
+    await garmin.sync(anna.id)
+    assert server.gpx_downloads == [aid, aid]
+
+    # the button: fetch one activity again on request
+    assert await garmin.refetch_activity(anna.id, aid) == ""
+    assert server.gpx_downloads == [aid, aid, aid]
+    # no GPX from Garmin (e.g. no GPS): a clear message, the stored file stays
+    other = sorted(server.fits)[1]
+    assert "Kein GPX" in await garmin.refetch_activity(anna.id, other)
+    assert (folder / f"{other}.fit").exists()

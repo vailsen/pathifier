@@ -35,11 +35,19 @@ class Activity:
     name: str | None
     type_key: str | None
     start_time: float | None
+    # Garmin's summary: changes when the activity is edited (e.g. trimmed) in Garmin Connect
+    duration_s: float | None = None
+    distance_m: float | None = None
 
 
 class GarminClient(Protocol):
     def list_activities(self, start: int, limit: int) -> list[Activity]: ...
     def download_original(self, activity_id: int) -> bytes: ...
+    def download_gpx(self, activity_id: int) -> bytes:
+        """The activity as Garmin shows it now. Unlike the original FIT, this includes edits
+        made in Garmin Connect (trimmed start/end)."""
+        ...
+
     def dump_tokens(self) -> str: ...
 
 
@@ -89,8 +97,13 @@ def activity_from_json(raw: dict[str, Any]) -> Activity | None:
         return None
     type_key = (raw.get("activityType") or {}).get("typeKey")
     return Activity(
-        activity_id, raw.get("activityName"), type_key, _parse_start(raw.get("startTimeGMT"))
-    )
+        activity_id, raw.get("activityName"), type_key, _parse_start(raw.get("startTimeGMT")),
+        _number(raw.get("elapsedDuration") or raw.get("duration")), _number(raw.get("distance")),
+    )  # fmt: skip
+
+
+def _number(value: Any) -> float | None:
+    return float(value) if isinstance(value, int | float) and value >= 0 else None
 
 
 # ------------------------------------------------------------------ real backend
@@ -132,6 +145,16 @@ class _ConnectClient:
         try:
             return self.garmin.download_activity(
                 str(activity_id), dl_fmt=Garmin.ActivityDownloadFormat.ORIGINAL
+            )
+        except Exception as e:
+            raise _translate(e) from e
+
+    def download_gpx(self, activity_id: int) -> bytes:
+        from garminconnect import Garmin
+
+        try:
+            return self.garmin.download_activity(
+                str(activity_id), dl_fmt=Garmin.ActivityDownloadFormat.GPX
             )
         except Exception as e:
             raise _translate(e) from e

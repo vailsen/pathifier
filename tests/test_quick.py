@@ -113,3 +113,23 @@ async def test_groups_collapse_again(user: User) -> None:
     await user.should_see("Bibliothek", retries=30)
     LibraryPanel.GROUPS_SHOWN  # noqa: B018 (with no groups there is no toggle)
     await user.should_not_see(marker="groups-more")
+
+
+async def test_drawer_width_is_kept_per_user(user: User) -> None:
+    await login(user)
+    await user.should_see("Bibliothek", retries=30)
+    admin = users.list_users(get_db())[0]
+    with user:
+        [drawer] = list(ElementFilter(kind=ui.left_drawer))
+    assert drawer._props["width"] == 320
+    # the browser reports the dragged width once at the end (pf-drawer-width); out of range
+    # is clamped, anything else ignored
+    with get_db().transaction() as conn:
+        assert prefs.set_drawer_width(conn, admin.id, 9999) == 640
+        assert prefs.set_drawer_width(conn, admin.id, "x") is None
+        prefs.set_drawer_width(conn, admin.id, 455.6)
+    await user.open("/")
+    await user.should_see("Bibliothek", retries=30)
+    with user:
+        [drawer] = list(ElementFilter(kind=ui.left_drawer))
+    assert drawer._props["width"] == 455

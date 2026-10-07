@@ -47,6 +47,7 @@ log = logging.getLogger(__name__)
 
 LOGIN_TTL_S = 600
 INDEX_EVERY = 25  # downloads between progressive index runs
+REFETCH_PER_SYNC = 20  # edited activities fetched again per sync (the rest next time)
 IMPORT_BATCH = 25  # export files analysed per worker call
 
 
@@ -61,6 +62,33 @@ class GarminStatus:
     done: int = 0
     total: int = 0
     activities: int = 0
+
+
+def _stored(folder: Path, activity_id: int) -> Path | None:
+    """The stored file of an activity: the original FIT, or GPX after an edit in Garmin."""
+    for suffix in (".fit", ".gpx"):
+        if (path := folder / f"{activity_id}{suffix}").exists():
+            return path
+    return None
+
+
+def _changed(now: float | None, before: float | None, abs_tol: float, rel_tol: float) -> bool:
+    if now is None or before is None:
+        return False
+    return abs(now - before) > max(abs_tol, rel_tol * before)
+
+
+def _check_gpx(data: bytes) -> None:
+    """Garmin's GPX must hold a track with points, else the stored file stays as it is."""
+    from app.ingest.gpx import parse_gpx
+    from app.ingest.models import ParsedTrack
+
+    try:
+        items = parse_gpx(data)
+    except Exception as e:  # any parser failure: keep what we have
+        raise GarminError("Garmin hat keine lesbare GPX-Datei geliefert.") from e
+    if not any(isinstance(i, ParsedTrack) and len(i.lat) >= 2 for i in items):
+        raise GarminError("Garmin liefert für diese Aktivität keine Strecke.")
 
 
 def garmin_dir(settings: Settings, username: str) -> Path:
@@ -219,7 +247,7 @@ class GarminService:
         folder = garmin_dir(self.settings, user.username)
         folder.mkdir(parents=True, exist_ok=True)
         todo = sorted(
-            (a for a in listed if a.id not in known and not (folder / f"{a.id}.fit").exists()),
+            (a for a in listed if a.id not in known and _stored(folder, a.id) is None),
             key=lambda a: a.start_time or 0,
         )
         # activities that came in with the data export: rename, do not download again
@@ -236,7 +264,7 @@ class GarminService:
                 raw = await run.io_bound(client.download_original, activity.id)
                 data = extract_fit(raw)
                 await run.io_bound(_atomic_write, folder / f"{activity.id}.fit", data)
-                self._mark(user_id, activity.id, downloaded=True, error=None)
+                self._mark(user_id, activity.id, downloaded=True, error=None, fetched=activity)
             except (GarminAuthError, GarminRateLimited):
                 raise
             except GarminError as e:
@@ -248,13 +276,30 @@ class GarminService:
             await asyncio.sleep(self.settings.garmin_download_delay_s)
         # files that exist but were never marked (e.g. after an interrupted sync)
         for a in listed:
-            if a.id not in known and (folder / f"{a.id}.fit").exists():
+            if a.id not in known and _stored(folder, a.id) is not None:
                 self._mark(user_id, a.id, downloaded=True, error=None)
+
+        # 2b. activities edited in Garmin Connect since we fetched them (e.g. trimmed)
+        edited = await run.io_bound(self._edited, user_id, listed)
+        updated = 0
+        for activity in edited[:REFETCH_PER_SYNC]:
+            self._set_state(user_id, message=f"Aktualisiere „{activity.name or activity.id}“ …")
+            try:
+                await self._refetch(user_id, client, folder, activity)
+                updated += 1
+            except (GarminAuthError, GarminRateLimited):
+                raise
+            except GarminError as e:
+                log.info("Garmin activity %s not refetched: %s", activity.id, e)
+                self._set_fetched(user_id, activity)  # do not try again until it changes again
+            await asyncio.sleep(self.settings.garmin_download_delay_s)
 
         # 3. refreshed tokens back into storage, index, done
         secrets.store(self.db, user_id, "garmin", await run.io_bound(client.dump_tokens))
         await self.library.scan(user_id)
         message = f"{len(todo) - errors} neue Aktivitäten" if todo else "Alles aktuell"
+        if updated:
+            message += f", {updated} in Garmin bearbeitete aktualisiert"
         if errors:
             message += f", {errors} nicht ladbar (z. B. ohne GPS-Datei)"
         self._set_state(
@@ -404,20 +449,143 @@ class GarminService:
     def _save_metadata(self, user_id: int, activities: list[Activity]) -> None:
         with self.db.connect() as conn:
             conn.executemany(
-                "INSERT INTO garmin_activities (user_id, activity_id, name, type_key, start_time) "
-                "VALUES (?, ?, ?, ?, ?) ON CONFLICT (user_id, activity_id) DO UPDATE SET "
+                "INSERT INTO garmin_activities (user_id, activity_id, name, type_key, start_time, "
+                "duration_s, distance_m) VALUES (?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT (user_id, activity_id) DO UPDATE SET "
                 "name = excluded.name, type_key = excluded.type_key, "
-                "start_time = excluded.start_time",
-                [(user_id, a.id, a.name, a.type_key, a.start_time) for a in activities],
-            )
+                "start_time = excluded.start_time, duration_s = excluded.duration_s, "
+                "distance_m = excluded.distance_m",
+                [(user_id, a.id, a.name, a.type_key, a.start_time, a.duration_s, a.distance_m)
+                 for a in activities],
+            )  # fmt: skip
 
-    def _mark(self, user_id: int, activity_id: int, *, downloaded: bool, error: str | None) -> None:
+    def _mark(
+        self, user_id: int, activity_id: int, *, downloaded: bool, error: str | None,
+        fetched: Activity | None = None,
+    ) -> None:  # fmt: skip
         with self.db.connect() as conn:
             conn.execute(
                 "UPDATE garmin_activities SET downloaded = ?, error = ? "
                 "WHERE user_id = ? AND activity_id = ?",
                 (int(downloaded), error, user_id, activity_id),
             )
+        if fetched is not None:
+            self._set_fetched(user_id, fetched)
+
+    def _set_fetched(self, user_id: int, activity: Activity) -> None:
+        """Remember Garmin's summary as of our download: a later change means an edit."""
+        with self.db.connect() as conn:
+            conn.execute(
+                "UPDATE garmin_activities SET fetched_duration_s = ?, fetched_distance_m = ? "
+                "WHERE user_id = ? AND activity_id = ?",
+                (activity.duration_s, activity.distance_m, user_id, activity.id),
+            )
+
+    # ------------------------------------------------------------ edited activities
+
+    def _edited(self, user_id: int, listed: list[Activity]) -> list[Activity]:
+        """Listed activities that were edited in Garmin Connect after we fetched them.
+
+        With a remembered summary: Garmin's elapsed time or distance changed. Without one
+        (fetched before this was tracked, or from the data export): our file runs clearly
+        longer than Garmin says - trimming only ever shortens. Unchanged ones get their
+        summary remembered as the baseline."""
+        with self.db.connect() as conn:
+            state = {
+                r["activity_id"]: r
+                for r in conn.execute(
+                    "SELECT activity_id, fetched_duration_s, fetched_distance_m "
+                    "FROM garmin_activities WHERE user_id = ? AND downloaded = 1",
+                    (user_id,),
+                )
+            }
+            local = {
+                r[0]: r[1]
+                for r in conn.execute(
+                    "SELECT f.garmin_activity_id, MAX(i.duration_s) FROM files f "
+                    "JOIN items i ON i.file_id = f.id WHERE f.owner_id = ? "
+                    "AND f.source = 'garmin' AND f.garmin_activity_id IS NOT NULL "
+                    "GROUP BY f.garmin_activity_id",
+                    (user_id,),
+                )
+            }
+        edited: list[Activity] = []
+        baseline: list[Activity] = []
+        for a in listed:
+            row = state.get(a.id)
+            if row is None or (a.duration_s is None and a.distance_m is None):
+                continue
+            if row["fetched_duration_s"] is not None or row["fetched_distance_m"] is not None:
+                if _changed(a.duration_s, row["fetched_duration_s"], 30, 0.02) or _changed(
+                    a.distance_m, row["fetched_distance_m"], 50, 0.02
+                ):
+                    edited.append(a)
+            elif (
+                a.duration_s is not None
+                and (ours := local.get(a.id)) is not None
+                and ours - a.duration_s > max(600.0, 0.1 * a.duration_s)
+            ):
+                edited.append(a)
+            else:
+                baseline.append(a)
+        for a in baseline:
+            self._set_fetched(user_id, a)
+        return edited
+
+    async def _refetch(
+        self, user_id: int, client: GarminClient, folder: Path, activity: Activity
+    ) -> None:
+        """Replace the stored activity with Garmin's current version (GPX, incl. edits). The
+        index row is renamed along, so the item keeps its id (notes, styles, groups)."""
+        raw = await run.io_bound(client.download_gpx, activity.id)
+        await run.io_bound(_check_gpx, raw)
+        async with self.library.exclusive(user_id):
+            await run.io_bound(self._swap, user_id, folder, activity.id, raw)
+        self._set_fetched(user_id, activity)
+
+    def _swap(self, user_id: int, folder: Path, activity_id: int, gpx: bytes) -> None:
+        old = _stored(folder, activity_id)
+        _atomic_write(folder / f"{activity_id}.gpx", gpx)
+        with self.db.transaction() as conn:
+            if old is not None and old.suffix == ".fit":
+                conn.execute(
+                    "UPDATE OR IGNORE files SET rel_path = ?, format = 'gpx', sha256 = NULL, "
+                    "status = 'pending' WHERE owner_id = ? AND source = 'garmin' AND rel_path = ?",
+                    (f"{activity_id}.gpx", user_id, old.name),
+                )
+            else:
+                conn.execute(
+                    "UPDATE files SET sha256 = NULL, status = 'pending' WHERE owner_id = ? "
+                    "AND source = 'garmin' AND rel_path = ?",
+                    (user_id, f"{activity_id}.gpx"),
+                )
+        if old is not None and old.suffix == ".fit":
+            old.replace(old.with_name(old.name + ".orig"))  # the original stays, unindexed
+
+    async def refetch_activity(self, user_id: int, activity_id: int) -> str:
+        """Fetch one activity again as Garmin shows it now (button in the Garmin panel)."""
+        if self.status(user_id).state == "running":
+            return "Der Garmin-Sync läuft gerade – bitte danach erneut versuchen."
+        user = get_user(self.db, user_id)
+        tokens = secrets.load(self.db, user_id, "garmin")
+        if user is None or tokens is None:
+            return "Nicht mit Garmin verbunden."
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT name, type_key, start_time, duration_s, distance_m "
+                "FROM garmin_activities WHERE user_id = ? AND activity_id = ?",
+                (user_id, activity_id),
+            ).fetchone()
+        activity = Activity(activity_id, *(tuple(row) if row else (None, None, None, None, None)))
+        try:
+            client: GarminClient = await run.io_bound(self.backend.from_tokens, tokens)
+            await self._refetch(user_id, client, garmin_dir(self.settings, user.username),
+                                activity)  # fmt: skip
+            secrets.store(self.db, user_id, "garmin", await run.io_bound(client.dump_tokens))
+        except GarminError as e:
+            return str(e)
+        await self.library.scan(user_id)
+        return ""
 
     # ------------------------------------------------------------ lifecycle
 
