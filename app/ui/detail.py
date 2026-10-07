@@ -6,6 +6,7 @@ from pathlib import PurePosixPath
 
 from nicegui import background_tasks, run, ui
 
+from app import prefs
 from app.api.items import item_file_path, load_item, thumbnail_path
 from app.auth.users import User
 from app.db import get_db
@@ -29,7 +30,7 @@ def _stat(label: str, value: str) -> None:
         ui.label(label).classes("pf-stat-label")
 
 
-def _stats(item, planned: bool) -> None:
+def _stats(item, planned: bool, pace: bool = False) -> None:
     with ui.row().classes("gap-x-8 gap-y-4"):
         _stat("Distanz", fmt.km(item["distance_m"]))
         if planned:  # times of a planned route are the planner's guess, not a performance
@@ -42,7 +43,8 @@ def _stats(item, planned: bool) -> None:
         _stat("Aufstieg", fmt.meters(item["ascent_m"]))
         _stat("Abstieg", fmt.meters(item["descent_m"]))
         _stat("Höhe min/max", f"{fmt.meters(item['ele_min'])} / {fmt.meters(item['ele_max'])}")
-        _stat("Ø Tempo", fmt.speed(item["speed_avg"]))
+        kmh = item["speed_avg"] * 3.6 if item["speed_avg"] else None
+        _stat("Ø Tempo", fmt.tempo(kmh, pace))
         if item["hr_avg"] is not None:
             _stat("Ø / max Puls", f"{round(item['hr_avg'])} / {fmt.number(item['hr_max'], 'bpm')}")
         if item["cadence_avg"] is not None:
@@ -297,16 +299,45 @@ async def open_detail(
                 if e.args.get("id") in index:
                     view_photo(index[e.args["id"]])
 
-            DetailView(
-                item_id=item_id,
-                map_config=user_map_config(user.id),
-                color=color,
-                needs_thumbnail=is_track and not thumb_exists,
-                photos=located,
-            ).classes("w-full").on("thumbnail", show_gallery).on("photo", on_photo)
+            with get_db().connect() as conn:
+                pace = (item["type_key"] or "other") in prefs.pace_types(conn, user.id)
+            view = (
+                DetailView(
+                    item_id=item_id,
+                    map_config=user_map_config(user.id),
+                    color=color,
+                    needs_thumbnail=is_track and not thumb_exists,
+                    photos=located,
+                )
+                .classes("w-full")
+                .on("thumbnail", show_gallery)
+                .on("photo", on_photo)
+            )
+            view._props["pace"] = pace
 
             if is_track:
-                _stats(item, planned)
+                stats_box = ui.row().classes("w-full items-start no-wrap gap-2")
+
+                def render_stats(as_pace: bool) -> None:
+                    stats_box.clear()
+                    with stats_box:
+                        with ui.element("div").classes("flex-1"):
+                            _stats(item, planned, as_pace)
+                        if not planned:
+                            # km/h or min/km, remembered for this activity type
+                            ui.toggle({False: "km/h", True: "min/km"}, value=as_pace,
+                                      on_change=lambda e: set_pace(bool(e.value))).props(
+                                "dense no-caps unelevated size=sm toggle-color=primary"
+                            ).mark("detail-pace")  # fmt: skip
+
+                def set_pace(as_pace: bool) -> None:
+                    with get_db().transaction() as conn:
+                        prefs.set_pace(conn, user.id, item["type_key"], as_pace)
+                    view._props["pace"] = as_pace
+                    view.update()
+                    render_stats(as_pace)
+
+                render_stats(pace)
                 ui.button(
                     "Als Garmin-Strecke (FIT)",
                     icon="route",

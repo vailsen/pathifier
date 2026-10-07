@@ -10,6 +10,7 @@ import {
   tourShade,
   saveLastFilter, typeInfo,
 } from "/static/js/pathifier_data.js";
+import { ensurePhotoImage } from "/static/js/pathifier_photos.js";
 
 const ACCENT = "#2F6B4F";
 const PATTERNS = ["solid", "dash", "dot"];
@@ -38,108 +39,6 @@ function poiImage(icon, color = ACCENT) {
   ctx.textBaseline = "middle";
   ctx.fillText(icon, size / 2, size / 2 + 1);
   return { image: ctx.getImageData(0, 0, size, size), pixelRatio: ratio };
-}
-
-// ---------------------------------------------------------------- photo markers
-// A photo is a round tiny thumbnail, a cluster a small stack of two of its photos with the
-// count. Thumbnails (/api/immich/mini, ~3 KB, cached by browser and server) load only for
-// markers MapLibre actually places, a few at a time; until then a grey disc with a camera.
-const RATIO = 2;
-const thumbs = new Map(); // photo id -> Promise<ImageBitmap | null>
-const thumbQueue = [];
-let thumbsLoading = 0;
-
-function loadThumb(id) {
-  if (!thumbs.has(id)) {
-    thumbs.set(id, new Promise((resolve) => {
-      thumbQueue.push({ id, resolve });
-      pumpThumbs();
-    }));
-    if (thumbs.size > 800) thumbs.delete(thumbs.keys().next().value);
-  }
-  return thumbs.get(id);
-}
-
-function pumpThumbs() {
-  while (thumbsLoading < 4 && thumbQueue.length) {
-    const { id, resolve } = thumbQueue.shift();
-    thumbsLoading++;
-    fetch(`/api/immich/mini/${id}`, { credentials: "same-origin" })
-      .then((r) => (r.ok ? r.blob() : null))
-      .then((blob) => (blob ? createImageBitmap(blob) : null))
-      .catch(() => null)
-      .then((bitmap) => {
-        thumbsLoading--;
-        resolve(bitmap);
-        pumpThumbs();
-      });
-  }
-}
-
-// one round photo: white ring, soft shadow, the thumbnail (or a camera on grey)
-function drawPhotoDisc(ctx, cx, cy, r, bitmap) {
-  ctx.save();
-  ctx.shadowColor = "rgba(31, 41, 55, 0.35)";
-  ctx.shadowBlur = 3 * RATIO;
-  ctx.shadowOffsetY = RATIO;
-  ctx.beginPath();
-  ctx.arc(cx, cy, r, 0, Math.PI * 2);
-  ctx.fillStyle = "#ffffff";
-  ctx.fill();
-  ctx.restore();
-  const inner = r - 2.5 * RATIO;
-  ctx.save();
-  ctx.beginPath();
-  ctx.arc(cx, cy, inner, 0, Math.PI * 2);
-  ctx.clip();
-  if (bitmap) {
-    ctx.drawImage(bitmap, cx - inner, cy - inner, inner * 2, inner * 2);
-  } else {
-    ctx.fillStyle = "#dcd8cf";
-    ctx.fill();
-    ctx.fillStyle = "#57534e";
-    ctx.font = `${Math.round(inner * 1.1)}px "Material Icons"`;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText("photo_camera", cx, cy + RATIO);
-  }
-  ctx.restore();
-}
-
-function canvasOf(w, h) {
-  const canvas = document.createElement("canvas");
-  canvas.width = w * RATIO;
-  canvas.height = h * RATIO;
-  return [canvas, canvas.getContext("2d")];
-}
-
-function photoImage(bitmap) {
-  const [canvas, ctx] = canvasOf(44, 44);
-  drawPhotoDisc(ctx, 22 * RATIO, 22 * RATIO, 18 * RATIO, bitmap);
-  return { image: ctx.getImageData(0, 0, canvas.width, canvas.height), pixelRatio: RATIO };
-}
-
-// a cluster: two photos stacked (a third ring behind from 3 photos on) and the count
-function clusterImage(front, back, label, three) {
-  const [canvas, ctx] = canvasOf(64, 56);
-  if (three) drawPhotoDisc(ctx, 18 * RATIO, 18 * RATIO, 14 * RATIO, null);
-  drawPhotoDisc(ctx, 24 * RATIO, 24 * RATIO, 17 * RATIO, back);
-  drawPhotoDisc(ctx, 34 * RATIO, 30 * RATIO, 20 * RATIO, front);
-  ctx.font = `600 ${11 * RATIO}px Inter, system-ui, sans-serif`;
-  const w = Math.max(20 * RATIO, ctx.measureText(label).width + 10 * RATIO), h = 17 * RATIO;
-  const x = canvas.width - w - RATIO, y = canvas.height - h - RATIO;
-  ctx.beginPath();
-  ctx.roundRect(x, y, w, h, h / 2);
-  ctx.fillStyle = "#1f2937";
-  ctx.fill();
-  ctx.lineWidth = 1.5 * RATIO;
-  ctx.strokeStyle = "#ffffff";
-  ctx.stroke();
-  ctx.fillStyle = "#ffffff";
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillText(label, x + w / 2, y + h / 2 + RATIO / 2);
-  return { image: ctx.getImageData(0, 0, canvas.width, canvas.height), pixelRatio: RATIO };
 }
 
 // place search result icons by OSM type
@@ -995,6 +894,29 @@ export default {
       setTimeout(() => this.highlightGroup(null), 2500);
     },
 
+    // a folder or group selected in the sidebar: fit the map to where most of it is - the
+    // middle 90 % of its items (by their centres), so one far-away tour does not zoom out
+    fitItems(ids) {
+      const boxes = ids.map((id) => this.bboxes.get(id)).filter(Boolean);
+      if (!boxes.length) return;
+      const centres = boxes.map((b) => [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]);
+      const range = (k) => {
+        const v = centres.map((c) => c[k]).sort((a, b) => a - b);
+        const cut = boxes.length >= 10 ? Math.floor(v.length * 0.05) : 0;
+        return [v[cut], v[v.length - 1 - cut]];
+      };
+      const [lo0, hi0] = range(0), [lo1, hi1] = range(1);
+      let minX = 180, minY = 90, maxX = -180, maxY = -90;
+      boxes.forEach((b, i) => {
+        const [cx, cy] = centres[i];
+        if (cx < lo0 || cx > hi0 || cy < lo1 || cy > hi1) return;
+        minX = Math.min(minX, b[0]); minY = Math.min(minY, b[1]);
+        maxX = Math.max(maxX, b[2]); maxY = Math.max(maxY, b[3]);
+      });
+      if (minX > maxX) return;
+      this.map.fitBounds([[minX, minY], [maxX, maxY]], { padding: this.fitPadding(), maxZoom: 15 });
+    },
+
     glyph(symbol) {
       return (symbol && this.symbols[symbol]) || "place";
     },
@@ -1398,25 +1320,10 @@ export default {
       });
     },
 
-    // photo markers: a placeholder right away (MapLibre needs it in this tick), the thumbnails
-    // follow; old marker images are dropped so a long session does not pile them up
+    // photo markers: a placeholder right away, the thumbnail follows (pathifier_photos.js); old
+    // marker images are dropped so a long session does not pile them up
     addPhotoImage(id) {
-      if (this.map.hasImage(id)) return;
-      if (id.startsWith("pth-")) {
-        const { image, pixelRatio } = photoImage(null);
-        this.map.addImage(id, image, { pixelRatio });
-        loadThumb(Number(id.slice(4))).then((bitmap) => {
-          if (bitmap && this.map?.hasImage(id)) this.updatePhotoImage(id, photoImage(bitmap).image);
-        });
-      } else {
-        const [a, b, label] = id.slice(4).split("-");
-        const three = label.endsWith("+") || Number(label) > 2;
-        const { image, pixelRatio } = clusterImage(null, null, label, three);
-        this.map.addImage(id, image, { pixelRatio });
-        Promise.all([loadThumb(Number(a)), loadThumb(Number(b))]).then(([front, back]) => {
-          if (this.map?.hasImage(id)) this.updatePhotoImage(id, clusterImage(front, back, label, three).image);
-        });
-      }
+      if (!ensurePhotoImage(this.map, id, (image) => this.updatePhotoImage(image.id, image.data))) return;
       // MapLibre leaves a symbol whose image only arrived via "styleimagemissing" out of the
       // current placement: lay the (small) photo source out once more, after a burst of these
       clearTimeout(this.photoRelayout);

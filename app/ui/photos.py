@@ -78,6 +78,7 @@ def open_viewer(photos: list[Photo], index: int, immich_url: str | None) -> None
     dialog.open()
 
 
+_HOVER = "document.dispatchEvent(new CustomEvent('pf-photo-hover', {{ detail: {} }}))"
 _WHEEL = (
     "(e) => { const el = e.currentTarget;"
     " if (el.scrollWidth <= el.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;"
@@ -113,7 +114,11 @@ def photo_strip(photos: list[Photo], immich_url: str | None) -> Callable[[int], 
         row.clear()
         with row:
             for i, p in enumerate(photos[:limit] if limit else photos):
-                with ui.element("div").classes("pf-photo").on("click", lambda _, i=i: view(i)):
+                tile = ui.element("div").classes("pf-photo").on("click", lambda _, i=i: view(i))
+                # hover: the detail map makes this photo's marker pop out (in the browser only)
+                tile.on("mouseenter", js_handler=f"() => {_HOVER.format(p.id)}")
+                tile.on("mouseleave", js_handler=f"() => {_HOVER.format('null')}")
+                with tile:
                     # q-img loads lazily and stays an empty tile if Immich is unreachable
                     ui.image(f"/api/immich/thumb/{p.id}").props(
                         "fit=cover no-spinner no-transition"

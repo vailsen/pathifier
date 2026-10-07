@@ -282,3 +282,4 @@ body.pf-dragging .pf-root-dropzone { display: flex; }
 .pf-drawer-handle:hover, body.pf-resizing .pf-drawer-handle { background: rgba(47, 107, 79, .25); }
 body.pf-resizing { cursor: col-resize; user-select: none; }
 @media (max-width: 799px) { .pf-drawer-handle { display: none; } }
+.pf-tip--above { transform: translateY(-100%); }

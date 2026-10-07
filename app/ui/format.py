@@ -28,6 +28,18 @@ def speed(ms: float | None) -> str:
     return "–" if ms is None else f"{_num(ms * 3.6, 1)} km/h"
 
 
+def pace(kmh: float | None) -> str:
+    """Tempo as runners read it: 5:23 /km (minutes per kilometre)."""
+    if not kmh or kmh < 1:
+        return "–"
+    seconds = round(3600 / kmh)
+    return f"{seconds // 60}:{seconds % 60:02d} /km"
+
+
+def tempo(kmh: float | None, as_pace: bool) -> str:
+    return pace(kmh) if as_pace else ("–" if kmh is None else f"{_num(kmh, 1)} km/h")
+
+
 def number(value: float | None, unit: str) -> str:
     return "–" if value is None else f"{_num(value)} {unit}"
 

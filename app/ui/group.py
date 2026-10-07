@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 
 from nicegui import run, ui
 
+from app import prefs
 from app.auth.users import User
 from app.db import get_db
 from app.library import groups
@@ -40,8 +41,8 @@ TOUR_COLS = [
     _Col(
         "speed_kmh",
         "Ø Tempo",
-        lambda r: fmt.number(r["speed_kmh"], "km/h"),
-        lambda r: r["speed_kmh"],
+        lambda r: fmt.tempo(r["speed_kmh"], r["_pace"]),
+        lambda r: _tempo_value(r["speed_kmh"], r["_pace"]),
     ),
     _Col("ascent_m", "Aufstieg", lambda r: fmt.meters(r["ascent_m"]), lambda r: r["ascent_m"]),
     _Col("hr_avg", "Ø Puls", lambda r: fmt.number(r["hr_avg"], "bpm"), lambda r: r["hr_avg"]),
@@ -63,8 +64,8 @@ SEGMENT_COLS = [
     _Col(
         "seg_speed",
         "Ø Tempo",
-        lambda r: fmt.number(r.get("seg_speed"), "km/h"),
-        lambda r: r.get("seg_speed"),
+        lambda r: fmt.tempo(r.get("seg_speed"), r["_pace"]),
+        lambda r: _tempo_value(r.get("seg_speed"), r["_pace"]),
     ),
     _Col(
         "seg_ascent",
@@ -90,6 +91,12 @@ _NAME_CELL = """
   <q-icon v-if="props.row.src === 'garmin'" name="watch" size="14px" class="q-ml-xs pf-muted" />
   <q-badge v-if="props.row.best" color="primary" class="q-ml-xs">Bestzeit</q-badge>
 </q-td>"""
+_OPEN_CELL = """
+<q-td :props="props" auto-width>
+  <q-btn flat round dense size="sm" icon="open_in_full"
+         @click.stop="() => $parent.$emit('open', props.row.id)">
+    <q-tooltip>Details</q-tooltip></q-btn>
+</q-td>"""
 _ACTIONS_CELL = """
 <q-td :props="props" auto-width>
   <q-btn flat round dense size="sm" :icon="props.row.hidden ? 'visibility_off' : 'visibility'"
@@ -102,6 +109,13 @@ _ACTIONS_CELL = """
          @click.stop="() => $parent.$emit('open', props.row.id)">
     <q-tooltip>Details</q-tooltip></q-btn>
 </q-td>"""
+
+
+def _tempo_value(kmh: float | None, pace: bool) -> float | None:
+    """Sort value: km/h, or seconds per km for pace (so ascending is faster either way up)."""
+    if not kmh:
+        return None
+    return round(3600 / kmh, 1) if pace else kmh
 
 
 def _behind(seconds: float | None) -> str:
@@ -128,16 +142,22 @@ class GroupDialog:
         *,
         series_id: int | None = None,
         segment: groups.Segment | None = None,
+        items: list[int] | None = None,
+        title: str = "",
         focus: int | None = None,
         on_open: OnOpen,
         on_changed: Callable[[], None],
     ) -> None:
         self.user = user
+        # a plain list of tours (e.g. one bar of the statistics): no segments, no group actions
+        self.item_ids = items
+        self.list_title = title
         self.db = get_db()
         self.series_id = series_id
         self.on_open = on_open
         self.on_changed = on_changed
         self.state = _State(focus=focus)
+        self.pace = False
         if segment is not None:
             self.state.segment = {"a": list(segment.a), "b": list(segment.b)}
             self.state.ref_m = segment.distance_m
@@ -159,9 +179,13 @@ class GroupDialog:
             ui.card().classes("w-full max-w-6xl p-0 gap-0"),
         ):
             with ui.row().classes("w-full items-center no-wrap gap-2 px-4 pt-3 pb-2"):
-                ui.icon("repeat" if group else "flag", size="sm").classes("text-primary")
-                title = group.name if group else (self.saved.name if self.saved else "")
+                icon = "repeat" if group else "bar_chart" if self.item_ids is not None else "flag"
+                ui.icon(icon, size="sm").classes("text-primary")
+                saved = self.saved.name if self.saved else self.list_title
+                title = group.name if group else saved
                 self.title = ui.input(value=title).props("borderless dense")
+                if self.item_ids is not None:
+                    self.title.props("readonly")
                 self.title.props(remove="outlined")
                 self.title.props("input-class='text-xl font-semibold'").classes("flex-1")
                 self.title.on("blur", self.rename).on("keydown.enter", self.rename)
@@ -178,7 +202,7 @@ class GroupDialog:
                     )
                     self.hide_btn.tooltip("Ganze Gruppe auf der Karte aus-/einblenden")
                     self.group_hidden = group.hidden
-                else:
+                elif self.saved:
                     ui.button(icon="delete", on_click=self.delete_segment).props(
                         "flat round"
                     ).classes("text-grey-8").tooltip("Abschnitt löschen").mark("segment-delete")
@@ -186,7 +210,15 @@ class GroupDialog:
                     "text-grey-8"
                 )
             with ui.column().classes("w-full gap-3 px-4 pb-5"):
-                self.summary = ui.label().classes("text-sm pf-muted -mt-2").mark("group-summary")
+                with ui.row().classes("w-full items-center no-wrap gap-2 -mt-2"):
+                    self.summary = (
+                        ui.label().classes("text-sm pf-muted flex-1").mark("group-summary")
+                    )
+                    # tempo as km/h or min/km, remembered per activity type (running: min/km)
+                    self.pace_toggle = ui.toggle(
+                        {False: "km/h", True: "min/km"}, value=False, on_change=self.set_pace
+                    ).props("dense no-caps unelevated size=sm toggle-color=primary")
+                    self.pace_toggle.mark("pace-toggle")
                 self.map = GroupMap(
                     map_config=user_map_config(self.user.id), cache_key=f"u{self.user.id}"
                 )
@@ -219,9 +251,28 @@ class GroupDialog:
         self.dialog.open()
         await self.load()
 
+    def _main_type(self) -> str | None:
+        counts: dict[str, int] = {}
+        for r in self.state.rows:
+            counts[r.get("type_key") or "other"] = counts.get(r.get("type_key") or "other", 0) + 1
+        return max(counts, key=lambda k: counts[k]) if counts else None
+
+    def set_pace(self, e) -> None:
+        if bool(e.value) == self.pace:
+            return
+        self.pace = bool(e.value)
+        with self.db.transaction() as conn:
+            prefs.set_pace(conn, self.user.id, self._main_type(), self.pace)
+        self.render()
+
     async def load(self) -> None:
         s = self.state
-        if self.series_id:
+        if self.item_ids is not None:
+            with self.db.connect() as conn:
+                s.rows = groups.collection(conn, self.user.id, self.item_ids)
+            if s.focus not in {r["id"] for r in s.rows}:
+                s.focus = s.rows[0]["id"] if s.rows else None
+        elif self.series_id:
             with self.db.connect() as conn:
                 s.rows = groups.members(conn, self.user.id, self.series_id)
             if s.focus not in {r["id"] for r in s.rows}:
@@ -230,6 +281,9 @@ class GroupDialog:
                 await self.compute(among=[r["id"] for r in s.rows])
         elif s.segment:
             await self.compute(among=None)  # saved segment: the whole library
+        with self.db.connect() as conn:
+            self.pace = self._main_type() in prefs.pace_types(conn, self.user.id)
+        self.pace_toggle.set_value(self.pace)
         self.render()
 
     async def compute(self, among: list[int] | None) -> None:
@@ -285,6 +339,7 @@ class GroupDialog:
                 row["seg_power"] = e["power_avg"] if e else None
                 row["best"] = bool(e) and row["behind_s"] is not None and row["behind_s"] < 0.5
             row["focus"] = r["id"] == s.focus
+            row["_pace"] = self.pace
             for c in cols:
                 row[f"{c.name}_txt"] = c.text(row)
                 row[c.name] = c.value(row)
@@ -318,7 +373,7 @@ class GroupDialog:
                     "sortable": True,
                 }
             )
-        if self.series_id:
+        if self.series_id or self.item_ids is not None:
             columns.append({"name": "actions", "label": "", "field": "id", "align": "right"})
         self.table.columns = columns
         self.table.rows = table_rows
@@ -341,6 +396,8 @@ class GroupDialog:
             ],
             "Zeit" if seg_on else "Zeit in Bewegung",
             s.focus,
+            self.pace,
+            self.item_ids is None,  # a plain list: different routes, no "best"
         )  # fmt: skip
         # nulls sort last in both directions
         self.table._props[":sort-method"] = (
@@ -359,6 +416,8 @@ class GroupDialog:
             )
         if self.series_id:
             self.table.add_slot("body-cell-actions", _ACTIONS_CELL)
+        elif self.item_ids is not None:
+            self.table.add_slot("body-cell-actions", _OPEN_CELL)
         self.table.update()
 
         ids = [r["id"] for r in rows]
@@ -380,6 +439,9 @@ class GroupDialog:
                 if self.series_id
                 else f"Abschnitt {fmt.km(s.ref_m)} · {done} Touren {where}"
             )
+        elif self.item_ids is not None:
+            km = sum(r["distance_m"] or 0 for r in rows)
+            self.summary.text = f"{n} {'Tour' if n == 1 else 'Touren'} · {fmt.km(km)}"
         else:
             self.summary.text = f"{n} ähnliche Touren · gleiche Strecke, gleiche Richtung"
         self.render_segment_bar()
@@ -559,6 +621,8 @@ class GroupDialog:
         self.on_changed()
 
     def rename(self) -> None:
+        if self.item_ids is not None:
+            return
         name = (self.title.value or "").strip()
         try:
             if self.series_id:
@@ -596,6 +660,16 @@ async def open_group(
 ) -> None:
     await GroupDialog(
         user, series_id=series_id, focus=focus, on_open=on_open, on_changed=on_changed
+    ).open()
+
+
+async def open_list(
+    user: User, item_ids: list[int], title: str, *, on_open: OnOpen,
+    on_changed: Callable[[], None],
+) -> None:  # fmt: skip
+    """Tours side by side without segments - e.g. one bar of the statistics chart."""
+    await GroupDialog(
+        user, items=item_ids, title=title, on_open=on_open, on_changed=on_changed
     ).open()
 
 

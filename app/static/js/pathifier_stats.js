@@ -133,7 +133,7 @@ export default {
                   :fill="c.fill" :class="{ 'pf-cal-hit': c.n }"
                   @mouseenter="hoverDay(c, $event)" @mouseleave="hover = null" @click="pickDay(c)" />
           </svg>
-          <div v-if="hover" class="pf-tip" :style="{ left: hover.x + 'px', top: hover.y + 'px' }">
+          <div v-if="hover" class="pf-tip" :class="{ 'pf-tip--above': hover.above }" :style="{ left: hover.x + 'px', top: hover.y + 'px' }">
             <b>{{ hover.title }}</b><br>{{ hover.text }}
           </div>
         </div>
@@ -187,7 +187,7 @@ export default {
     smartFolders: { type: Array, default: () => [] },
   },
 
-  emits: ["open"],
+  emits: ["open", "bar"],
 
   data() {
     return {
@@ -302,9 +302,14 @@ export default {
       }
       const index = new Map(this.chartTypes.map((t, i) => [t.key, i]));
       const rows = [];
-      for (let k = lo; k <= hi; k++) rows.push({ key: k, values: new Array(this.chartTypes.length).fill(0) });
+      for (let k = lo; k <= hi; k++) {
+        rows.push({ key: k, values: new Array(this.chartTypes.length).fill(0),
+                    ids: this.chartTypes.map(() => []) });
+      }
       dated.forEach((it, i) => {
-        rows[keys[i] - lo].values[index.get(typeInfo(this.types, it.type).key)] += m.get(it);
+        const ti = index.get(typeInfo(this.types, it.type).key);
+        rows[keys[i] - lo].values[ti] += m.get(it);
+        rows[keys[i] - lo].ids[ti].push(it.id); // a click on the bar lists these tours
       });
       const label = (k) => (this.byMonth ? `${MONTHS[k % 12]} ${String(Math.floor(k / 12)).slice(2)}` : String(k));
       return { labels: rows.map((r) => label(r.key)), rows };
@@ -537,8 +542,11 @@ export default {
       const box = ev.target.closest(".pf-cal-scroll").getBoundingClientRect();
       const r = ev.target.getBoundingClientRect();
       const x = Math.min(r.left - box.left + ev.target.closest(".pf-cal-scroll").scrollLeft, box.width - 180);
+      // lower rows: the tip goes above the day, else the scroll box would clip it at the bottom
+      const above = r.top - box.top > box.height / 2;
       this.hover = {
-        x: Math.max(0, x), y: r.bottom - box.top + 6, title: DAY_FORMAT.format(c.date),
+        x: Math.max(0, x), y: above ? r.top - box.top - 6 : r.bottom - box.top + 6, above,
+        title: DAY_FORMAT.format(c.date),
         text: c.n ? `${c.n} ${c.n === 1 ? "Tour" : "Touren"} · ${NUM1.format(c.km)} km` : "keine Tour",
       };
     },
@@ -563,7 +571,15 @@ export default {
       if (this.loading || !this.$refs.chart || !this.tracks.length) return;
       const echarts = await loadEcharts();
       if (!this.$refs.chart) return;
-      if (!this.chart) this.chart = echarts.init(this.$refs.chart, null, { renderer: "canvas" });
+      if (!this.chart) {
+        this.chart = echarts.init(this.$refs.chart, null, { renderer: "canvas" });
+        // a bar segment (one type in one year/month): its tours in a list with a map
+        this.chart.on("click", (p) => {
+          const row = this.series.rows[p.dataIndex];
+          const ids = row?.ids[p.seriesIndex] || [];
+          if (ids.length) this.$emit("bar", { ids, title: `${p.seriesName} · ${this.series.labels[p.dataIndex]}` });
+        });
+      }
       const { labels, rows } = this.series;
       const m = METRICS.find((x) => x.value === this.metric);
       // rounded top only on the topmost non-empty segment of each column
@@ -591,7 +607,7 @@ export default {
             `<span style="color:${MUTED}">Summe: ${NUM1.format(totals[p.dataIndex])}${unit}</span>`,
         },
         series: this.chartTypes.map((t, si) => ({
-          name: t.name, type: "bar", stack: "total", barMaxWidth: 36, barCategoryGap: "28%",
+          name: t.name, type: "bar", stack: "total", barMaxWidth: 36, barCategoryGap: "28%", cursor: "pointer",
           itemStyle: { color: t.color, borderColor: SURFACE, borderWidth: 1 },
           emphasis: { focus: "none", itemStyle: { borderColor: INK, borderWidth: 1 } },
           data: rows.map((r, i) => ({

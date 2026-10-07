@@ -29,6 +29,7 @@ function clock(s) {
 const FORMAT = {
   time: clock,
   speed: (v) => (v == null ? "–" : `${v.toFixed(1).replace(".", ",")} km/h`),
+  pace: (v) => (v == null ? "–" : `${clock(v)} /km`), // seconds per km
   hr: (v) => (v == null ? "–" : `${Math.round(v)} bpm`),
   power: (v) => (v == null ? "–" : `${Math.round(v)} W`),
 };
@@ -46,6 +47,8 @@ export default {
     points: { type: Array, default: () => [] },
     timeLabel: { type: String, default: "Zeit" },
     focus: { type: Number, default: null },
+    pace: { type: Boolean, default: false }, // tempo as min/km (runners) instead of km/h
+    compare: { type: Boolean, default: true }, // same route: mark the best value
   },
 
   emits: ["select"],
@@ -70,6 +73,7 @@ export default {
     points() { this.render(); },
     metric() { this.render(); },
     focus() { this.render(); },
+    pace() { this.render(); },
   },
 
   async mounted() {
@@ -90,16 +94,19 @@ export default {
     render() {
       if (!this.chart) return;
       const key = this.metric;
-      const fmt = FORMAT[key];
-      const pts = this.points.filter((p) => p.start != null && p[key] != null)
+      const pace = key === "speed" && this.pace;
+      const fmt = FORMAT[pace ? "pace" : key];
+      const val = (p) => (pace ? (p.speed > 1 ? 3600 / p.speed : null) : p[key]);
+      const pts = this.points.filter((p) => p.start != null && val(p) != null)
         .sort((a, b) => a.start - b.start);
-      // best value: fastest time, highest tempo (heart rate and power: no "best")
-      const values = pts.map((p) => p[key]);
-      const best = key === "time" ? Math.min(...values) : key === "speed" ? Math.max(...values) : null;
+      // best value: fastest time, highest tempo / lowest pace (heart rate, power: no "best")
+      const values = pts.map(val);
+      const lowest = key === "time" || pace;
+      const best = !this.compare ? null : lowest ? Math.min(...values) : key === "speed" ? Math.max(...values) : null;
       const span = pts.length ? (pts[pts.length - 1].start - pts[0].start) * 1000 : 0;
       const data = pts.map((p) => ({
-        id: p.id, name: p.name, value: [p.start * 1000, p[key]],
-        symbolSize: p.id === this.focus ? 13 : p[key] === best ? 11 : 8,
+        id: p.id, name: p.name, value: [p.start * 1000, val(p)],
+        symbolSize: p.id === this.focus ? 13 : val(p) === best ? 11 : 8,
         itemStyle: { color: p.color, borderColor: p.id === this.focus ? "#1f2937" : "#fff",
                      borderWidth: p.id === this.focus ? 2.5 : 1 },
       }));
@@ -119,7 +126,7 @@ export default {
           },
         },
         yAxis: {
-          type: "value", scale: true,
+          type: "value", scale: true, inverse: pace, // faster up, also as pace
           axisLabel: { color: "#6E685E", formatter: (v) => fmt(v) },
           splitLine: { lineStyle: { color: "#EEECE6" } },
         },
