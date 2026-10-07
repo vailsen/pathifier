@@ -55,6 +55,11 @@ class OverviewMap(ui.element, component=JS_DIR / "pathifier_map.js"):
     def fly_to(self, item_id: int) -> None:
         self.run_method("select", item_id)
 
+    def fit_items(self, item_ids: list[int]) -> None:
+        """Fit the map to these items (only ids go over the websocket; geometry is local)."""
+        if item_ids:
+            self.run_method("fitItems", item_ids)
+
     def refresh(self) -> None:
         self.run_method("refresh")
 
@@ -121,8 +126,12 @@ class GroupChart(ui.element, component=JS_DIR / "pathifier_groupchart.js"):
         super().__init__()
         self._props["points"] = []
 
-    def show(self, points: list[dict], time_label: str, focus: int | None) -> None:
-        self._props.update(points=points, timeLabel=time_label, focus=focus)
+    def show(
+        self, points: list[dict], time_label: str, focus: int | None, pace: bool = False,
+        compare: bool = True,
+    ) -> None:  # fmt: skip
+        self._props.update(points=points, timeLabel=time_label, focus=focus, pace=pace,
+                           compare=compare)  # fmt: skip
         self.update()
 
 

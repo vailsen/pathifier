@@ -354,6 +354,9 @@ class LibraryPanel:
         target = self.data.targets.get(e.value or "")
         if target and target.item_id is not None:
             self.map.fly_to(target.item_id)
+        elif target is not None:  # a folder or a file with several items: show all of it
+            node = e.value
+            self.map.fit_items([i for i, anc in self.data.ancestors.items() if node in anc])
 
     def on_tick(self, _: events.ValueChangeEventArguments) -> None:
         ticked = [
@@ -840,6 +843,7 @@ class LibraryPanel:
         self.map.refresh()
 
     async def open_group(self, series_id: int, focus: int | None) -> None:
+        self.map.run_method("fitGroup", series_id)  # the map behind shows where it is
         await open_group(self.user, series_id, focus=focus, on_open=self.on_open,
                          on_changed=self._group_changed)  # fmt: skip
 

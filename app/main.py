@@ -3,8 +3,9 @@
 import logging
 import sys
 
-from nicegui import app, ui
+from nicegui import app, core, ui
 
+from app import pwa
 from app.api import export, geocode, health, immich, items, overview, tiles
 from app.auth import routes as auth_routes
 from app.auth.bootstrap import bootstrap_admin
@@ -25,9 +26,17 @@ from app.ui.pages import (  # noqa: F401  (registers pages)
     login,
     stats,
 )
-from app.ui.theme import setup_theme
+from app.ui.theme import STATIC_DIR, setup_theme
 
 log = logging.getLogger("pathifier")
+
+
+def _keep_pings_short() -> None:
+    """NiceGUI derives ping_interval = 0.8 x reconnect_timeout. A long reconnect window must
+    not mean a 4-minute keep-alive: Nginx Proxy Manager cuts sockets idle for 60 s. Runs at
+    startup because NiceGUI sets its derived values just before the startup handlers."""
+    core.sio.eio.ping_interval = 25
+    core.sio.eio.ping_timeout = 20
 
 
 def startup(settings: Settings) -> None:
@@ -71,22 +80,25 @@ def main() -> None:
     tiles.register(app)
     geocode.register(app)
     auth_routes.register(app)
+    pwa.register(app)
     app.add_middleware(ForwardAuthMiddleware)
+    app.on_startup(_keep_pings_short)
     app.on_startup(lambda: startup(settings))
     app.on_shutdown(shutdown)
     ui.run(
         host=settings.host,
         port=settings.port,
         title="Pathifier",
-        favicon="🧭",
+        favicon=str(STATIC_DIR / "pwa" / "favicon.png"),
         language="de",
         storage_secret=settings.derive_secret("nicegui-storage"),
         reload=False,
         show=False,
         show_welcome_message=False,
-        # default 3 s: a phone switching apps briefly would come back to a reloaded page
-        # (and lose its client-side filters); slow 3D rendering can stall that long too
-        reconnect_timeout=20,
+        # a phone switching apps (or the installed app in the background) would otherwise
+        # come back to a reloaded page and lose its client-side filters; the keep-alive is
+        # pinned short separately (_keep_pings_short), else proxies cut idle sockets
+        reconnect_timeout=300,
     )
 
 

@@ -247,6 +247,12 @@ class GarminPanel:
         if item_id is not None and self.data is not None:
             # a twin is drawn as its library copy
             self.map.fly_to(self.data.twins.get(item_id, item_id))
+        elif self.selected and self.data is not None:  # a year, month, type or series
+            node = self.selected
+            self.map.fit_items([
+                self.data.twins.get(i, i) for i in self.data.by_id
+                if node in self.data.ancestors(i, self.mode)
+            ])  # fmt: skip
         self._render_actions()
 
     def reveal(self, item_id: int | None) -> bool:

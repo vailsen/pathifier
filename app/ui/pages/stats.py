@@ -7,6 +7,7 @@ from app.db import get_db
 from app.library import organise
 from app.ui.components.stats import StatsView
 from app.ui.detail import open_detail
+from app.ui.group import open_list
 from app.ui.layout import frame
 
 
@@ -28,4 +29,15 @@ def stats_page(request: Request) -> RedirectResponse | None:
             await open_detail(user, e.args["id"], on_saved=view.refresh)
 
         view.on("open", open_item)
+
+        async def open_bar(e) -> None:
+            # one bar of the chart: its tours in a list with a map (no segments, they differ)
+            async def open_one(item_id: int) -> None:
+                await open_detail(user, item_id, on_saved=view.refresh)
+
+            await open_list(user, [int(i) for i in e.args.get("ids", [])][:2000],
+                            str(e.args.get("title", "")), on_open=open_one,
+                            on_changed=view.refresh)  # fmt: skip
+
+        view.on("bar", open_bar)
     return None

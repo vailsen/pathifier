@@ -96,3 +96,19 @@ def set_drawer_width(conn: sqlite3.Connection, user_id: int, width: object) -> i
     clamped = min(high, max(low, int(width)))
     set_pref(conn, user_id, "drawer_width", clamped)
     return clamped
+
+
+PACE_DEFAULT = ("running", "trail_running")  # these show tempo as min/km unless changed
+
+
+def pace_types(conn: sqlite3.Connection, user_id: int) -> set[str]:
+    """Activity types whose tempo the user reads as pace (min/km) instead of km/h."""
+    data = _load(conn, user_id).get("pace_types")
+    return {t for t in data if isinstance(t, str)} if isinstance(data, list) else set(PACE_DEFAULT)
+
+
+def set_pace(conn: sqlite3.Connection, user_id: int, type_key: str | None, pace: bool) -> None:
+    current = pace_types(conn, user_id)
+    key = type_key or "other"
+    current = current | {key} if pace else current - {key}
+    set_pref(conn, user_id, "pace_types", sorted(current))

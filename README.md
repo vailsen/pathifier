@@ -72,6 +72,12 @@ docker compose up --build
 ```
 
 Healthcheck: `GET /healthz`. Im Nginx Proxy Manager Websocket-Support aktivieren.
+
+**Als App installieren (PWA):** Pathifier bringt Manifest, Icons und Service Worker mit
+(`/manifest.json`, `/sw.js`). Im Chrome/Edge-Menü „App installieren“, auf dem iPhone in Safari
+„Zum Home-Bildschirm“. Voraussetzung ist HTTPS (über den Proxy). Der Service Worker speichert nichts
+zwischen – Karte und Daten kommen immer frisch vom Server. Eine App im Hintergrund behält ihre
+Ansicht bis zu 5 Minuten (Websocket-Keep-alive alle 25 s, passend zum Proxy-Timeout).
 Der Container läuft als UID/GID 1000 (Build-Args `UID`/`GID` oder `user:` in `compose.yaml`
 an den Besitzer von `./data` anpassen, wichtig bei NFS).
 
@@ -201,7 +207,11 @@ km/hm/Touren/Stunden pro Jahr oder Monat nach Typ (auch als Tabelle), ein Kalend
 und Rekorde (längste Tour, meiste Höhenmeter, schnellste Tour, aktivster Monat, längste Serie).
 Gefiltert wird mit derselben Logik wie auf der Karte; „Kartenfilter“ übernimmt den zuletzt auf der
 Karte eingestellten Filter, Smart Folders lassen sich direkt anwenden. Berechnet wird im Browser aus
-den ohnehin geladenen Kartendaten – die Seite kostet kaum Server-Upload.
+den ohnehin geladenen Kartendaten – die Seite kostet kaum Server-Upload. Ein Klick auf einen Balken
+(ein Typ in einem Jahr/Monat) öffnet dessen Touren als Liste mit Karte und Verlaufsdiagramm.
+
+**Tempo** zeigen Gruppen-, Listen- und Detaildialog wahlweise in km/h oder min/km; die Wahl gilt pro
+Aktivitätstyp und Benutzer (Laufen und Traillauf starten mit min/km).
 
 ## Karten: Satellit, Höhenlinien, 3D, Heatmap, lokale PMTiles
 

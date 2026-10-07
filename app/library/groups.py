@@ -11,6 +11,7 @@ from app.auth.users import User
 from app.config import get_settings
 from app.db import Database
 from app.library import repo
+from app.library.access import shares_for
 from app.library.colors import tour_shade
 from app.library.organise import Forbidden, Target, update_hidden
 from app.library.segments import compute_efforts, near_on_overview, reference_length
@@ -19,9 +20,10 @@ from app.library.styles import Resolver, load_styles, load_visibility
 GROUP_SPREAD = 1.6  # stronger shades than on the overview map: a group is one type, one route
 
 MEMBER_SQL = (
-    "SELECT i.id, i.name, i.start_time, i.distance_m, i.duration_s, i.moving_s, i.speed_avg, "
-    "i.ascent_m, i.hr_avg, i.power_avg, i.file_id, i.idx_in_file, i.geom_overview, "
-    "f.rel_path, f.source, u.username AS owner_name, t.color, t.name AS type_name "
+    "SELECT i.id, i.owner_id, i.name, i.start_time, i.distance_m, i.duration_s, i.moving_s, "
+    "i.speed_avg, i.ascent_m, i.hr_avg, i.power_avg, i.file_id, i.idx_in_file, i.geom_overview, "
+    "f.rel_path, f.source, u.username AS owner_name, t.color, t.name AS type_name, "
+    "t.key AS type_key "
     "FROM items i JOIN files f ON f.id = i.file_id JOIN users u ON u.id = i.owner_id "
     "LEFT JOIN type_overrides o ON o.item_id = i.id "
     "LEFT JOIN activity_types t ON t.id = COALESCE(o.type_id, i.type_id) "
@@ -84,11 +86,46 @@ def members(conn: sqlite3.Connection, user_id: int, series_id: int) -> list[dict
             "speed_kmh": r["speed_avg"] * 3.6 if r["speed_avg"] else None,
             "ascent_m": r["ascent_m"], "hr_avg": r["hr_avg"], "power_avg": r["power_avg"],
             "hidden": resolver.hidden(user_id, r["rel_path"], r["file_id"], r["id"]),
-            "src": r["source"], "rel_path": r["rel_path"],
+            "src": r["source"], "rel_path": r["rel_path"], "type_key": r["type_key"],
             # an own colour per tour (shade of the type colour), unless the user styled it
             "color": style.color or tour_shade(r["color"] or "#6B7280", r["id"], GROUP_SPREAD),
         })  # fmt: skip
     return out
+
+
+def collection(conn: sqlite3.Connection, user_id: int, item_ids: list[int]) -> list[dict]:
+    """Any set of tours the viewer may see (e.g. one bar of the statistics chart), shaped like
+    group members, newest first. Ids the viewer cannot see are dropped."""
+    from app.api.overview import visible_scope_sql  # the overview's own access rule
+
+    if not item_ids:
+        return []
+    scope, params = visible_scope_sql(user_id, shares_for(conn, user_id))
+    rows: list[sqlite3.Row] = []
+    for chunk in range(0, len(item_ids), 500):
+        ids = item_ids[chunk : chunk + 500]
+        rows += conn.execute(
+            MEMBER_SQL + f"WHERE i.kind = 'track' AND {scope} "
+            f"AND i.id IN ({','.join('?' for _ in ids)})",
+            (*params, *ids),
+        ).fetchall()
+    rows.sort(key=lambda r: r["start_time"] or 0, reverse=True)
+    owners = {r["owner_id"] for r in rows}
+    resolver = Resolver(load_styles(conn, owners), load_visibility(conn, user_id))
+    return [
+        {
+            "id": r["id"], "name": r["name"] or "Ohne Titel", "start": r["start_time"],
+            "distance_m": r["distance_m"], "duration_s": r["duration_s"],
+            "moving_s": r["moving_s"],
+            "speed_kmh": r["speed_avg"] * 3.6 if r["speed_avg"] else None,
+            "ascent_m": r["ascent_m"], "hr_avg": r["hr_avg"], "power_avg": r["power_avg"],
+            "hidden": resolver.hidden(r["owner_id"], r["rel_path"], r["file_id"], r["id"]),
+            "src": r["source"], "rel_path": r["rel_path"], "type_key": r["type_key"],
+            "color": resolver.style(r["owner_id"], r["rel_path"], r["file_id"], r["id"]).color
+            or tour_shade(r["color"] or "#6B7280", r["id"], GROUP_SPREAD),
+        }
+        for r in rows
+    ]  # fmt: skip
 
 
 def visibility(conn: sqlite3.Connection, user_id: int, item_ids: list[int]) -> list[dict]:

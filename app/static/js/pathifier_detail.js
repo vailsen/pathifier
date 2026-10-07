@@ -4,6 +4,7 @@ import * as maplibregl from "/static/vendor/maplibre/maplibre-gl.mjs";
 import {
   LAYERS_DEFAULT, applyLayers, layerMenu, loadStyle, setTerrain, setupOverlays,
 } from "/static/js/pathifier_style.js";
+import { ensurePhotoImage } from "/static/js/pathifier_photos.js";
 
 const METRICS = [
   { key: "ele", label: "Höhe", unit: "m", color: "#6E685E", area: true },
@@ -13,6 +14,13 @@ const METRICS = [
   { key: "power", label: "Leistung", unit: "W", color: "#C77700" },
 ];
 const THUMB_W = 480, THUMB_H = 320;
+
+// minutes per km as 5:23 (/km)
+function fmtPace(min, unit = true) {
+  if (min == null) return "–";
+  const s = Math.round(min * 60);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}${unit ? " /km" : ""}`;
+}
 
 let echartsPromise = null;
 function loadEcharts() {
@@ -75,6 +83,7 @@ export default {
     color: { type: String, default: "#2F6B4F" },
     needsThumbnail: Boolean,
     photos: { type: Array, default: () => [] }, // [{id, lon, lat}] of the viewer's Immich photos
+    pace: { type: Boolean, default: false }, // tempo as min/km (runners) instead of km/h
   },
 
   emits: ["thumbnail", "photo"],
@@ -86,6 +95,7 @@ export default {
 
   watch: {
     metric() { this.renderChart(); },
+    pace() { this.renderChart(); },
   },
 
   async mounted() {
@@ -143,6 +153,7 @@ export default {
   },
 
   unmounted() {
+    if (this.onStripHover) document.removeEventListener("pf-photo-hover", this.onStripHover);
     this.resizeObserver?.disconnect();
     this.chart?.dispose();
     this.map?.remove();
@@ -207,20 +218,41 @@ export default {
       applyLayers(this.map, this.mapConfig, this.layers);
     },
 
+    // the viewer's photos as round mini thumbnails; one hovered in the strip pops out
     drawPhotos() {
       if (!this.photos.length || this.map.getSource("photos")) return;
-      this.map.addSource("photos", { type: "geojson", data: { type: "FeatureCollection", features: this.photos.map((p) => ({
-        type: "Feature", geometry: { type: "Point", coordinates: [p.lon, p.lat] }, properties: { id: p.id } })) } });
-      this.map.addLayer({ id: "photos", type: "circle", source: "photos",
-        paint: { "circle-radius": 7, "circle-color": "#ffffff", "circle-stroke-color": "#1f2937", "circle-stroke-width": 2 } });
-      this.map.addLayer({ id: "photos-dot", type: "circle", source: "photos",
-        paint: { "circle-radius": 2.5, "circle-color": "#1f2937" } });
+      this.photoData = { type: "FeatureCollection", features: this.photos.map((p) => ({
+        type: "Feature", geometry: { type: "Point", coordinates: [p.lon, p.lat] }, properties: { id: p.id } })) };
+      this.map.addSource("photos", { type: "geojson", data: this.photoData });
+      const icon = ["concat", "pth-", ["to-string", ["get", "id"]]];
+      this.map.addLayer({ id: "photos", type: "symbol", source: "photos",
+        layout: { "icon-image": icon, "icon-allow-overlap": true, "icon-size": 0.85 } });
+      this.map.addLayer({ id: "photos-hover", type: "symbol", source: "photos", filter: ["==", ["get", "id"], -1],
+        layout: { "icon-image": icon, "icon-allow-overlap": true, "icon-size": 1.45 } });
+      this.map.on("styleimagemissing", (e) => {
+        const added = ensurePhotoImage(this.map, e.id, ({ id, data }) => {
+          this.map.updateImage(id, data);
+          this.map.triggerRepaint();
+        });
+        if (!added) return;
+        // MapLibre skips symbols whose image came this way: lay the photos out once more
+        clearTimeout(this.photoRelayout);
+        this.photoRelayout = setTimeout(() => this.map?.getSource("photos")?.setData(this.photoData), 150);
+      });
       this.map.on("mouseenter", "photos", () => (this.map.getCanvas().style.cursor = "pointer"));
       this.map.on("mouseleave", "photos", () => (this.map.getCanvas().style.cursor = ""));
       this.map.on("click", "photos", (e) => {
         const f = e.features?.[0];
         if (f) this.$emit("photo", { id: f.properties.id });
       });
+      // hovering a photo in the strip (pathifier photo strip, plain DOM event)
+      this.onStripHover = (e) => this.highlightPhoto(e.detail);
+      document.addEventListener("pf-photo-hover", this.onStripHover);
+    },
+
+    highlightPhoto(id) {
+      if (!this.map?.getLayer("photos-hover")) return;
+      this.map.setFilter("photos-hover", ["==", ["get", "id"], id == null ? -1 : Number(id)]);
     },
 
     nearestIndex(lngLat, point) {
@@ -262,7 +294,10 @@ export default {
       if (!this.chart) return;
       const m = METRICS.find((mm) => mm.key === this.metric);
       this.x = this.xValues();
-      const values = this.streams[m.key];
+      // pace: minutes per km; below 2 km/h (standing) it would shoot to infinity - left out
+      const pace = m.key === "speed" && this.pace;
+      const toPace = (v) => (v != null && v >= 2 ? 60 / v : null);
+      const values = pace ? this.streams.speed.map(toPace) : this.streams[m.key];
       const data = this.x.map((x, i) => [x, values[i]]);
       this.chart.setOption({
         animation: false,
@@ -275,13 +310,16 @@ export default {
             const lines = [`<b>${this.x[i].toFixed(2)} km</b>`];
             if (s.time[i] != null) lines.push(fmtDuration(s.time[i]));
             for (const mm of METRICS) {
-              if (s[mm.key]?.[i] != null) lines.push(`${mm.label}: ${Math.round(s[mm.key][i])} ${mm.unit}`);
+              if (s[mm.key]?.[i] == null) continue;
+              if (mm.key === "speed" && this.pace) lines.push(`${mm.label}: ${fmtPace(toPace(s.speed[i]))}`);
+              else lines.push(`${mm.label}: ${Math.round(s[mm.key][i])} ${mm.unit}`);
             }
             return lines.join("<br>");
           },
         },
         xAxis: { type: "value", min: 0, max: this.x[this.x.length - 1], axisLabel: { formatter: (v) => `${Number(v.toFixed(1)).toLocaleString("de-DE")} km` } },
-        yAxis: { type: "value", scale: true, name: m.unit, nameGap: 6, nameTextStyle: { align: "right" },
+        yAxis: { type: "value", scale: true, name: pace ? "min/km" : m.unit, nameGap: 6, nameTextStyle: { align: "right" },
+                 inverse: pace, axisLabel: pace ? { formatter: (v) => fmtPace(v, false) } : {},
                  splitLine: { lineStyle: { color: "#ECE7DE" } } },
         dataZoom: [
           { type: "inside", xAxisIndex: 0, filterMode: "none" },
