@@ -1,8 +1,10 @@
 """Keeps the index in sync with the disk: watcher (inotify) + mandatory polling rescan (NFS)."""
 
 import asyncio
+import contextlib
 import logging
 import multiprocessing
+from collections.abc import AsyncIterator
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from functools import lru_cache
@@ -66,6 +68,12 @@ class LibraryService:
 
     def root_for(self, username: str) -> Path:
         return library_root(self.settings, username)
+
+    @contextlib.asynccontextmanager
+    async def exclusive(self, owner_id: int) -> AsyncIterator[None]:
+        """No scan of this owner runs meanwhile (for swapping files and their index rows)."""
+        async with self._locks.setdefault(owner_id, asyncio.Lock()):
+            yield
 
     async def scan(self, owner_id: int) -> ScanResult | None:
         """Scan one user's library. Concurrent requests coalesce into one follow-up scan;

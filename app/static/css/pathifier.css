@@ -275,3 +275,10 @@
   border: 1px dashed var(--pf-accent); border-radius: 8px; color: var(--pf-accent); font-size: .8rem; }
 body.pf-dragging .pf-root-dropzone { display: flex; }
 .pf-section-off { opacity: .45; }
+
+/* drag handle on the navigation drawer's right edge (desktop) */
+.pf-drawer-handle { position: absolute; top: 0; right: 0; width: 8px; height: 100%;
+  cursor: col-resize; z-index: 10; touch-action: none; }
+.pf-drawer-handle:hover, body.pf-resizing .pf-drawer-handle { background: rgba(47, 107, 79, .25); }
+body.pf-resizing { cursor: col-resize; user-select: none; }
+@media (max-width: 799px) { .pf-drawer-handle { display: none; } }

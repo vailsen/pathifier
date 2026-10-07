@@ -128,8 +128,9 @@ export async function addDem(map, dem) {
 export const LAYERS_DEFAULT = {
   base: "map", relief: false, contours: false, vary: true, hiking: false, cycling: false, mtb: false,
 };
-const OVERLAY_IDS = ["plain", "satellite", "relief", "contour-lines", "contour-labels"];
+const OVERLAY_IDS = ["plain", "plain-water", "satellite", "relief", "contour-lines", "contour-labels"];
 const PLAIN_COLOR = "#F2F0EA";
+const PLAIN_WATER = "#DCE6EA"; // calm light blue: water stays recognisable behind the tours
 const CONTOUR_THRESHOLDS = { 10: [200, 1000], 11: [100, 500], 12: [50, 250], 13: [20, 100], 15: [10, 50] };
 
 // the first basemap label layer (everything we add goes below it), else our first own layer
@@ -254,6 +255,14 @@ export async function setupOverlays(map, config, ownFirstLayer) {
   if (!map.getLayer("plain")) {
     map.addLayer({ id: "plain", type: "background", layout: { visibility: "none" },
       paint: { "background-color": PLAIN_COLOR } }, before);
+    // seas and lakes stay visible (else coasts vanish and the sea looks like land); both
+    // basemap schemas (OpenMapTiles, Protomaps) call that layer "water"
+    const water = map.getStyle().layers.find((l) => l["source-layer"] === "water" && l.source);
+    if (water) {
+      map.addLayer({ id: "plain-water", type: "fill", source: water.source, "source-layer": "water",
+        layout: { visibility: "none" }, paint: { "fill-color": PLAIN_WATER, "fill-antialias": false } },
+      before);
+    }
   }
   addSatellite(map, config?.satellite, before);
   const dem = await addDem(map, config?.dem).catch((e) => {
@@ -271,6 +280,7 @@ export async function applyLayers(map, config, layers) {
   const satellite = layers.base === "satellite" && !!map.getLayer("satellite");
   const contours = layers.contours;
   show("plain", layers.base === "plain");
+  show("plain-water", layers.base === "plain");
   show("satellite", satellite);
   for (const kind of Object.keys(ROUTE_KINDS)) show(`routes-${kind}`, !!layers[kind]);
   show("relief", layers.relief);

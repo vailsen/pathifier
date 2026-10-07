@@ -290,6 +290,10 @@ class GarminPanel:
                             lambda: self.adopt_dialog(item_id), "garmin-adopt")  # fmt: skip
                 _button("route", "Als Garmin-Strecke (FIT) herunterladen",
                         lambda: ui.download.from_url(f"/api/export/course/{item_id}"))  # fmt: skip
+                if self.garmin.status(self.user.id).connected:
+                    _button("cloud_sync", "Von Garmin neu laden (mit Änderungen aus Garmin "
+                            "Connect, z. B. gekürzt)", lambda: self._refetch(a.file_id),
+                            "garmin-refetch")  # fmt: skip
             elif series_id is not None and series_id in self.data.series:
                 s = self.data.series[series_id]
                 ui.label(s.name).classes("text-xs pf-muted truncate flex-1 min-w-0")
@@ -305,6 +309,24 @@ class GarminPanel:
                         "series-open")  # fmt: skip
 
     # ------------------------------------------------------------ actions
+
+    async def _refetch(self, file_id: int) -> None:
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT garmin_activity_id FROM files WHERE id = ? AND owner_id = ? "
+                "AND source = 'garmin'",
+                (file_id, self.user.id),
+            ).fetchone()
+        if row is None or row[0] is None:
+            ui.notify("Keine Garmin-Aktivität (z. B. aus dem Export ohne ID).", type="warning")
+            return
+        ui.notify("Lade die Aktivität neu von Garmin …")
+        error = await self.garmin.refetch_activity(self.user.id, row[0])
+        if error:
+            ui.notify(error, type="negative")
+        else:
+            ui.notify("Aktualisiert – so, wie sie jetzt in Garmin Connect ist.", type="positive")
+            self.map.refresh()
 
     def _hide_item(self, item_id: int, hidden: bool) -> None:
         target = Target(self.user.id, "item", str(item_id), "")  # own data: path irrelevant
