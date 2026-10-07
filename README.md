@@ -148,7 +148,10 @@ der Fotos und ordnet sie über den Zeitraum den Touren zu (±10 min). Bei geteil
 seine **eigenen** Fotos aus dem Zeitraum. Auf der Karte erscheint jedes Foto als runde Mini-Vorschau,
 mehrere nahe beieinander als kleiner Stapel mit der Anzahl. Die Mini-Vorschauen (96 px WebP, ~3 KB)
 erzeugt der Server einmal aus Immichs Vorschaubild und legt sie unter `cache/immich-mini/` ab;
-geladen werden nur die gerade sichtbaren, höchstens vier gleichzeitig. Getestet gegen einen Fake-Server (`tests/immich_fake.py`,
+geladen werden nur die gerade sichtbaren, höchstens vier gleichzeitig. Im Filter gibt es zwei
+Schalter: **Fotos** zeigt die Fotos der gerade sichtbaren Touren, **Alle Fotos** jedes Immich-Foto mit
+Ort – auch ohne Tour; dann filtert nur der Zeitraum. Ein Klick auf ein Foto ohne Tour öffnet die große
+Vorschau. Getestet gegen einen Fake-Server (`tests/immich_fake.py`,
 lokal startbar mit `uv run python -m tests.immich_fake --data ./data`), noch nicht gegen ein echtes Immich.
 
 ## Suche

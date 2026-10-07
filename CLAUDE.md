@@ -129,3 +129,5 @@ uv run python -m tests.synth --out ./data   # synthetische Testdaten (1000/5000/
 - **Foto-Marker** zeichnet `app/static/js/pathifier_photos.js` (`ensurePhotoImage`) für Übersicht und Detailkarte; das Hover im Foto-Streifen geht als DOM-Event `pf-photo-hover` an die Detailkarte (kein Server-Roundtrip).
 - **PWA** (`app/pwa.py`): Manifest/Service Worker an der Wurzel, Head-Tags für alle Seiten (auch Login). Der Service Worker cached bewusst nichts. `reconnect_timeout` ist lang (300 s), der Keep-alive per `_keep_pings_short` kurz – NiceGUI koppelt beide sonst.
 - **Tempo-Einheit** (km/h vs. min/km) pro Aktivitätstyp in `prefs.pace_types`; Tabellen sortieren dann nach Sekunden pro km.
+- **„Alle Fotos“** (`/api/immich/photos/all`, nur der eigene Immich-Index, ETag über die Immich-Revision) und „Fotos“ (nur Touren-Fotos) schließen sich gegenseitig aus und teilen die Quelle `photos`; bei „Alle Fotos“ filtert nur der Zeitraum.
+

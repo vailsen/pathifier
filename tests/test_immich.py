@@ -231,6 +231,18 @@ async def test_tour_photos_layer_and_proxy(
     )
     assert again.status_code == 304
 
+    # "Alle Fotos": every located photo, with or without a tour (4 of 5 have a position)
+    all_r = await user.http_client.get("/api/immich/photos/all")
+    assert all_r.status_code == 200
+    rows = all_r.json()["photos"]
+    assert len(rows) == 4 and all(len(row) == 4 for row in rows)
+    assert [row[3] for row in rows] == sorted(row[3] for row in rows)  # by time taken
+    assert int(ts("2023-05-01T08:30:00")) in {row[3] for row in rows}  # no tour that day
+    cached = await user.http_client.get(
+        "/api/immich/photos/all", headers={"If-None-Match": all_r.headers["etag"]}
+    )
+    assert cached.status_code == 304
+
     # thumbnails and previews come through the proxy, the key never reaches the browser
     photo = next(p for p in photos if p.asset_id == during.id)
     thumb = await user.http_client.get(f"/api/immich/thumb/{photo.id}")

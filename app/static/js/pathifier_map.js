@@ -15,6 +15,8 @@ import { ensurePhotoImage } from "/static/js/pathifier_photos.js";
 const ACCENT = "#2F6B4F";
 const PATTERNS = ["solid", "dash", "dot"];
 const WIDE = window.matchMedia("(min-width: 800px)"); // same breakpoint as the CSS
+const PHOTO_DATE = new Intl.DateTimeFormat("de-DE", { day: "2-digit", month: "long", year: "numeric",
+                                                      hour: "2-digit", minute: "2-digit" });
 const MIN_VIEW_MONTHS = 6; // the zoomed time slider never shows less than half a year
 const DASHES = { dash: [2.2, 1.6], dot: [0.1, 1.9] };
 // POI markers: a Material Icons glyph on a white disc, drawn once per icon name
@@ -206,6 +208,12 @@ export default {
               <q-icon name="photo_camera" size="16px" class="q-mr-xs" />Fotos<span v-if="showPhotos && photoCount != null">&nbsp;· {{ photoCount }}</span>
               <q-tooltip>Immich-Fotos der sichtbaren Touren</q-tooltip>
             </q-chip>
+            <q-chip v-if="photosUrl" clickable dense size="md" :outline="!showAllPhotos"
+                    :style="showAllPhotos ? { background: '#1f2937', color: '#fff' } : { color: '#1f2937' }"
+                    @click="showAllPhotos = !showAllPhotos" class="pf-allphotos-chip">
+              <q-icon name="photo_library" size="16px" class="q-mr-xs" />Alle Fotos<span v-if="showAllPhotos && photoCount != null">&nbsp;· {{ photoCount }}</span>
+              <q-tooltip>Alle Immich-Fotos mit Ort – auch ohne Tour. Es filtert nur der Zeitraum.</q-tooltip>
+            </q-chip>
           </div>
         </div>
 
@@ -291,6 +299,7 @@ export default {
       selectedId: null,
       selected: null,
       showPhotos: false,
+      showAllPhotos: false, // every located Immich photo, not only those of tours
       query: "",
       searchOpen: false,
       searching: false,
@@ -345,6 +354,7 @@ export default {
     durRange() { this.scheduleFilter(); },
     hiddenSources() { if (this.store) this.rebuild(false); },
     showPhotos(on) {
+      if (on) this.showAllPhotos = false; // one photo mode at a time
       this.persistView();
       try {
         localStorage.setItem(`pf-photos-${this.cacheKey}`, on ? "1" : "0");
@@ -352,6 +362,12 @@ export default {
         /* per-viewer convenience only */
       }
       if (on && !this.photos) this.loadPhotos();
+      else this.updatePhotos();
+    },
+    showAllPhotos(on) {
+      if (on) this.showPhotos = false;
+      this.persistView();
+      if (on && !this.allPhotos) this.loadAllPhotos();
       else this.updatePhotos();
     },
   },
@@ -364,6 +380,7 @@ export default {
     this.symbols = {};
     this.entries = new Map(); // id -> list entry, built once per data change
     this.photos = null; // Map photo id -> {lon, lat, items: [item ids]}, loaded on demand
+    this.allPhotos = null; // [[id, lon, lat, taken], ...]: every located photo ("Alle Fotos")
     this.visibleIds = new Set();
     this.coords = new Map(); // track id -> [[lon, lat], ...] (the features' own arrays)
     this.heatSamples = new Map(); // track id -> [[lon, lat], ...] every heatSpacing metres
@@ -418,6 +435,7 @@ export default {
       this.showRecorded = chips.rec !== false;
       this.showPlanned = chips.plan !== false;
       if (this.photosUrl && chips.photos) this.showPhotos = true;
+      else if (this.photosUrl && chips.allPhotos) this.showAllPhotos = true;
     } else {
       try {
         if (this.photosUrl && localStorage.getItem(`pf-photos-${this.cacheKey}`) === "1") this.showPhotos = true;
@@ -599,6 +617,7 @@ export default {
           chips: {
             hiddenTypes: this.presentTypes.map((t) => t.key).filter((k) => !active.has(k)),
             pois: this.showPois, rec: this.showRecorded, plan: this.showPlanned, photos: this.showPhotos,
+            allPhotos: this.showAllPhotos,
           },
         });
       }, 1000);
@@ -710,15 +729,32 @@ export default {
       this.updatePhotos();
     },
 
-    async reloadPhotos() {
-      if (this.photos) await this.loadPhotos();
+    // "Alle Fotos": every located photo of the viewer's Immich index, [id, lon, lat, taken]
+    async loadAllPhotos() {
+      if (!this.photosUrl) return;
+      try {
+        const res = await fetch(`${this.photosUrl}/all`, { credentials: "same-origin", cache: "no-cache" });
+        if (!res.ok) throw new Error(res.statusText);
+        this.allPhotos = (await res.json()).photos;
+      } catch (e) {
+        console.warn("Loading all photos failed", e);
+        this.allPhotos = this.allPhotos || [];
+      }
+      this.updatePhotos();
     },
 
-    // a photo is shown if one of its tours passes the current filter (same logic as the list)
+    async reloadPhotos() {
+      if (this.photos) await this.loadPhotos();
+      if (this.allPhotos) await this.loadAllPhotos();
+    },
+
+    // tour photos: shown if one of its tours passes the current filter (same logic as the list);
+    // all photos: only the time range filters (they need no tour)
     updatePhotos() {
       const source = this.map?.getSource("photos");
       if (!source) return;
-      const on = this.showPhotos && this.photos;
+      const all = this.showAllPhotos && this.allPhotos;
+      const on = all || (this.showPhotos && this.photos);
       for (const id of ["photos-cluster", "photos-point"]) {
         this.map.setLayoutProperty(id, "visibility", on ? "visible" : "none");
       }
@@ -727,11 +763,20 @@ export default {
         return;
       }
       const features = [];
-      for (const [id, p] of this.photos) {
-        const item = p.items.find((i) => this.visibleIds.has(i));
-        if (item === undefined) continue;
-        features.push({ type: "Feature", geometry: { type: "Point", coordinates: [p.lon, p.lat] },
-                        properties: { id, item } });
+      if (all) {
+        const { from, to } = this.currentFilter();
+        for (const [id, lon, lat, taken] of this.allPhotos) {
+          if (from != null && (taken < from || taken >= to)) continue;
+          features.push({ type: "Feature", geometry: { type: "Point", coordinates: [lon, lat] },
+                          properties: { id, taken } });
+        }
+      } else {
+        for (const [id, p] of this.photos) {
+          const item = p.items.find((i) => this.visibleIds.has(i));
+          if (item === undefined) continue;
+          features.push({ type: "Feature", geometry: { type: "Point", coordinates: [p.lon, p.lat] },
+                          properties: { id, item } });
+        }
       }
       this.photoData = { type: "FeatureCollection", features };
       source.setData(this.photoData);
@@ -740,8 +785,10 @@ export default {
 
     photoPopup(feature) {
       this.popup?.remove();
-      const { id, item } = feature.properties;
-      const it = this.items.get(item);
+      const { id, taken } = feature.properties;
+      // "Alle Fotos" has no tour per photo: take one it belongs to, if the tour photos are known
+      const item = feature.properties.item ?? this.photos?.get(id)?.items.find((i) => this.visibleIds.has(i));
+      const it = item != null ? this.items.get(item) : null;
       const box = document.createElement("div");
       box.className = "pf-photo-popup";
       const img = document.createElement("img");
@@ -749,13 +796,15 @@ export default {
       img.alt = "";
       const title = document.createElement("div");
       title.className = "pf-photo-popup-title";
-      title.textContent = it ? it.name || "Ohne Titel" : "";
+      // a photo without a tour ("Alle Fotos"): its date, and the large preview on click
+      title.textContent = it ? it.name || "Ohne Titel" : taken ? PHOTO_DATE.format(new Date(taken * 1000)) : "";
       const button = document.createElement("button");
       button.type = "button";
-      button.textContent = "Tour öffnen";
+      button.textContent = it ? "Tour öffnen" : "Groß ansehen";
       const open = () => {
         this.popup?.remove();
-        this.$emit("open", { id: item });
+        if (it) this.$emit("open", { id: item });
+        else window.open(`/api/immich/preview/${Number(id)}`, "_blank", "noopener");
       };
       img.addEventListener("click", open);
       button.addEventListener("click", open);
@@ -764,7 +813,7 @@ export default {
         .setLngLat(feature.geometry.coordinates)
         .setDOMContent(box)
         .addTo(this.map);
-      this.selectItem(item);
+      if (it) this.selectItem(item);
     },
 
     // small popup at the click: open the details, or the tour's group of similar tours
@@ -1138,7 +1187,7 @@ export default {
       this.visibleIds = new Set(list.map((e) => e.id));
       this.updatePoiNames();
       if (this.months.length) saveLastFilter(this.cacheKey, this.filterState());
-      if (this.showPhotos && this.photos) this.updatePhotos();
+      if ((this.showPhotos && this.photos) || (this.showAllPhotos && this.allPhotos)) this.updatePhotos();
       this.map.setFilter("heat-lines", trackFilter);
       if (this.prefs.heat) this.applyHeat();
     },
@@ -1375,7 +1424,7 @@ export default {
         return hits.find((h) => h.properties.kind === "poi") || hits[0];
       };
       const photoAt = (point) => {
-        if (!this.showPhotos) return null;
+        if (!this.showPhotos && !this.showAllPhotos) return null;
         const r = 10;
         const hits = this.map.queryRenderedFeatures([[point.x - r, point.y - r], [point.x + r, point.y + r]],
                                                     { layers: ["photos-cluster", "photos-point"] });
