@@ -132,18 +132,8 @@ class ImmichService:
         )  # fmt: skip
 
     def _link_url(self, url: str, public_url: str | None) -> str:
-        """The user's own link address, else PATHIFIER_IMMICH_PUBLIC_URL if the user uses the
-        suggested server (PATHIFIER_IMMICH_URL, or any if that is unset), else the server url."""
-        if public_url:
-            return public_url
-        default, public = self.settings.immich_url, self.settings.immich_public_url
-        if public:
-            try:
-                if default is None or normalize_url(default) == url:
-                    return public
-            except ImmichError:
-                pass
-        return url
+        """The user's own link address, else PATHIFIER_IMMICH_PUBLIC_URL, else the server url."""
+        return public_url or self.settings.immich_public_url or url
 
     def set_public_url(self, user_id: int, raw: str) -> str | None:
         """Store the address for browser links; empty resets to the default. ImmichError if
