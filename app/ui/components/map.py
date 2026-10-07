@@ -17,13 +17,40 @@ class OverviewMap(ui.element, component=JS_DIR / "pathifier_map.js"):
     """
 
     def __init__(
-        self, *, map_config: dict, cache_key: str, photos_url: str = "", geocoder: str = "photon"
-    ) -> None:
+        self, *, map_config: dict, cache_key: str, photos_url: str = "", geocoder: str = "photon",
+        user_id: int | None = None,
+    ) -> None:  # fmt: skip
         super().__init__()
+        self.user_id = user_id
+        if user_id is not None:
+            # display settings and switched-off sections live on the server (all devices)
+            with get_db().connect() as conn:
+                self._props["viewPrefs"] = prefs.map_view(conn, user_id)
+                self._props["hiddenSources"] = prefs.hidden_sources(conn, user_id)
+            self.on("view-prefs", self._save_view)
         self._props["geocoder"] = geocoder  # photon | nominatim | off
         self._props["mapConfig"] = map_config
         self._props["cacheKey"] = cache_key
         self._props["photosUrl"] = photos_url  # empty: no Immich, no photo layer toggle
+
+    def _save_view(self, e) -> None:
+        if self.user_id is None:
+            return
+        with get_db().transaction() as conn:
+            prefs.set_map_view(conn, self.user_id, e.args)
+
+    def source_hidden(self, source: str) -> bool:
+        return source in (self._props.get("hiddenSources") or [])
+
+    def set_source_hidden(self, source: str, hidden: bool) -> None:
+        """Switch a whole section (library / Garmin) off or on, for this user everywhere."""
+        if self.user_id is None:
+            return
+        with get_db().transaction() as conn:
+            self._props["hiddenSources"] = prefs.set_source_hidden(
+                conn, self.user_id, source, hidden
+            )
+        self.update()
 
     def fly_to(self, item_id: int) -> None:
         self.run_method("select", item_id)

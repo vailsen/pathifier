@@ -27,6 +27,7 @@ def home_page(request: Request) -> RedirectResponse | None:
             cache_key=f"u{user.id}",
             photos_url="/api/immich/photos" if immich.is_connected(user.id) else "",
             geocoder=user_geocoder(user.id),
+            user_id=user.id,
         ).classes("absolute inset-0")
 
         def on_immich(user_id: int) -> None:

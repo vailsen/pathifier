@@ -39,6 +39,7 @@ uv run ruff check . && uv run ruff format .
 | `PATHIFIER_DEM_URL` | AWS Terrain Tiles | Höhenmodell-Kacheln für 3D und Relief (`{z}/{x}/{y}`, lädt der Browser direkt); leer = nur lokal |
 | `PATHIFIER_DEM_ENCODING` | `terrarium` | Kodierung dieser Kacheln (`terrarium` oder `mapbox`) |
 | `PATHIFIER_DEM_MAXZOOM` | `15` | Höchste Zoomstufe dieser Kacheln |
+| `PATHIFIER_ROUTES_URL` | Waymarked Trails | Routen-Overlay (`{kind}` = hiking/cycling/mtb, `{z}/{x}/{y}`, lädt der Browser direkt); leer = keine Routen |
 | `PATHIFIER_SATELLITE_URL` | Esri World Imagery | Luftbild-Kacheln (`{z}/{x}/{y}` bzw. `{z}/{y}/{x}`, lädt der Browser direkt); leer = kein Satellitenbild (außer lokal) |
 | `PATHIFIER_SATELLITE_ATTRIBUTION` | Esri-Quellenangabe | Quellenangabe der Luftbilder (bei eigener URL leer) |
 | `PATHIFIER_SATELLITE_MAXZOOM` | `19` | Höchste Zoomstufe der Luftbilder |
@@ -197,11 +198,9 @@ rechter Maustaste bzw. zwei Fingern), **Kartenebenen** und **Heatmap** (über al
 Touren). Unter Kartenebenen: Hintergrund **Karte** oder **Satellit/Luftbild** (Orts- und
 Straßennamen bleiben darüber), dazu über jedem Hintergrund **Relief** (Schummerung) und
 **Höhenlinien** (im Browser aus dem Höhenmodell berechnet, ab Zoom 10, mit Höhenangaben ab Zoom 12).
-**Outdoor** (angelehnt an das Elevate-Theme von OpenAndroMaps) zeigt dieselbe Karte mit Wald,
-Wanderwegen (rot gestrichelt), Fahrwegen (braun), Radwegen (blau), Gipfeln mit Höhe sowie Relief
-und Höhenlinien. Elevate selbst (Mapsforge-`.map` + Render-Theme) kann der Browser nicht zeichnen;
-Outdoor nutzt die Vektorkacheln der eingestellten Karte (OpenMapTiles-Schema online,
-Protomaps lokal). Als weiterer Hintergrund steht **Einfarbig** zur Wahl (ruhige Fläche, nur Namen): ideal für den
+Unter **Routen** lassen sich die ausgeschilderten **Wanderwege**, **Radrouten** und
+**MTB-Routen** aus OpenStreetMap (Waymarked Trails, CC BY-SA) über jeden Hintergrund legen; der
+Browser lädt diese Kacheln direkt (`PATHIFIER_ROUTES_URL` mit `{kind}`, leer = aus). Als dritter Hintergrund steht **Einfarbig** zur Wahl (ruhige Fläche, nur Namen): ideal für den
 Überblick über alle Touren. Touren desselben Typs bekommen leicht abgestufte Helligkeiten ihrer
 Typfarbe („Farbe je Tour leicht abstufen“, abschaltbar) – der Typ bleibt erkennbar. Ein Klick auf
 eine Tour öffnet ein kleines Fenster mit **Details** und, falls sie zu einer Gruppe gehört,
@@ -216,8 +215,17 @@ anklicken (der Baum springt zum POI), ihre Namen über „Namen unter den POIs�
 POI umbenennt, benennt auch seine Datei um; im Baum stehen Dateien ohne Endung (die Endung bleibt
 beim Umbenennen erhalten). Ein ausgeblendeter Ordner blendet alles darin aus – auch Touren, die
 vorher einzeln eingeblendet waren.
-Detailkarte und Gruppenkarte haben dasselbe Menü. Alles läuft im Browser; die Einstellungen merkt
-sich der Browser.
+Detailkarte und Gruppenkarte haben dasselbe Menü. Alles läuft im Browser. Ebenen, Heatmap, 3D und
+die Filter-Schalter (Typen, Aufgezeichnet/Geplant, POIs, Fotos) der Übersichtskarte speichert
+Pathifier pro Benutzer: Sie gelten auf allen Geräten, bis man sie ändert.
+
+Im Baum erscheinen beim Überfahren mit der Maus neben Ordnern, Dateien und Elementen Knöpfe zum
+Ein-/Ausblenden, für den Stil, zum Umbenennen und Löschen (am Handy: antippen, dann die
+Aktionsleiste). Beim Ziehen erscheint oben die Fläche „Hier ablegen: oberste Ebene der
+Bibliothek“ – so holt man z. B. Unterordner aus einem importierten Ordner heraus. Das Auge neben
+„Bibliothek“ bzw. „Garmin“ blendet den ganzen Bereich auf der Karte aus; die Sichtbarkeit der
+einzelnen Ordner und Touren bleibt dabei erhalten und gilt wieder, sobald der Bereich eingeblendet
+wird.
 
 Luftbilder kommen standardmäßig von **Esri World Imagery** (ohne Schlüssel, Quellenangabe Pflicht;
 es gelten Esris Nutzungsbedingungen). Alternativen über `PATHIFIER_SATELLITE_URL`, z. B. EOX

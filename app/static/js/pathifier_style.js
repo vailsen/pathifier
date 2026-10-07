@@ -125,8 +125,10 @@ export async function addDem(map, dem) {
 // and labels | basemap labels | our tracks, POIs, photos. Satellite therefore shows with the
 // basemap's place and road names on top (hybrid), and relief/contours work over both bases.
 
-export const LAYERS_DEFAULT = { base: "map", relief: false, contours: false, vary: true };
-const OVERLAY_IDS = ["plain", "satellite", "relief", "contour-lines", "contour-labels", "outdoor-peaks"];
+export const LAYERS_DEFAULT = {
+  base: "map", relief: false, contours: false, vary: true, hiking: false, cycling: false, mtb: false,
+};
+const OVERLAY_IDS = ["plain", "satellite", "relief", "contour-lines", "contour-labels"];
 const PLAIN_COLOR = "#F2F0EA";
 const CONTOUR_THRESHOLDS = { 10: [200, 1000], 11: [100, 500], 12: [50, 250], 13: [20, 100], 15: [10, 50] };
 
@@ -160,73 +162,26 @@ function addRelief(map, before) {
   }, before);
 }
 
-// ------------------------------------------------------------------ outdoor
-// "Outdoor", in the spirit of OpenAndroMaps' Elevate theme: the vector basemap plus forest tint,
-// trails (paths red, tracks brown, cycleways blue, dashed), peaks with elevation, relief and
-// contour lines. Built from the basemap's own source: OpenMapTiles schema (online styles such
-// as OpenFreeMap) or Protomaps (local PMTiles). One layer per dash pattern (dasharray is not
-// reliably data-driven).
-const OUTDOOR = {
-  omt: {
-    wood: ["landcover", ["==", ["get", "class"], "wood"]],
-    track: ["transportation", ["==", ["get", "class"], "track"]],
-    path: ["transportation", ["all", ["==", ["get", "class"], "path"], ["!=", ["get", "subclass"], "cycleway"]]],
-    cycle: ["transportation", ["==", ["get", "subclass"], "cycleway"]],
-    peaks: ["mountain_peak", ["has", "name"]], ele: "ele",
-  },
-  protomaps: {
-    wood: ["landuse", ["in", ["get", "kind"], ["literal", ["forest", "wood"]]]],
-    track: ["roads", ["==", ["get", "kind_detail"], "track"]],
-    path: ["roads", ["all", ["==", ["get", "kind"], "path"], ["!=", ["get", "kind_detail"], "cycleway"]]],
-    cycle: ["roads", ["==", ["get", "kind_detail"], "cycleway"]],
-    peaks: ["pois", ["==", ["get", "kind"], "peak"]], ele: "elevation",
-  },
-};
-const OUTDOOR_LINES = [
-  ["track", "#8a5a2b", [2, 1.2]], ["path", "#c0392b", [1.6, 1]], ["cycle", "#1f6fb2", [2, 1]],
-];
-export const OUTDOOR_IDS = ["outdoor-wood", ...OUTDOOR_LINES.flatMap(([k]) => [`outdoor-${k}-casing`, `outdoor-${k}`]), "outdoor-peaks"];
+// ------------------------------------------------------------------ routes
+// Signposted hiking / cycling / MTB routes (OSM route relations) as transparent raster overlays,
+// e.g. Waymarked Trails. The browser loads them directly; nothing is fetched by the server.
+export const ROUTE_KINDS = { hiking: "Wanderwege", cycling: "Radrouten", mtb: "MTB-Routen" };
 
-function outdoorSchema(map) {
-  for (const l of map.getStyle().layers) {
-    if (l["source-layer"] === "transportation") return { source: l.source, s: OUTDOOR.omt };
-    if (l["source-layer"] === "roads") return { source: l.source, s: OUTDOOR.protomaps };
+function addRoutes(map, routes, before) {
+  if (!routes?.tiles) return [];
+  const kinds = [];
+  for (const kind of Object.keys(ROUTE_KINDS)) {
+    if (!(routes.kinds || []).includes(kind)) continue;
+    const id = `routes-${kind}`;
+    if (!map.getSource(id)) {
+      map.addSource(id, { type: "raster", tiles: [routes.tiles.replace("{kind}", kind)], tileSize: 256,
+        maxzoom: routes.maxzoom || 17, attribution: routes.attribution || "" });
+      map.addLayer({ id, type: "raster", source: id, layout: { visibility: "none" },
+        paint: { "raster-opacity": 0.85, "raster-fade-duration": 150 } }, before);
+    }
+    kinds.push(kind);
   }
-  return null;
-}
-
-function addOutdoor(map, before) {
-  if (map.getLayer("outdoor-wood")) return true;
-  const schema = outdoorSchema(map);
-  if (!schema) return false;
-  const { source, s } = schema;
-  const hidden = { visibility: "none" };
-  // forest under the roads: before the basemap's first line layer
-  const firstLine = map.getStyle().layers.find((l) => l.type === "line" && l.source === source)?.id;
-  map.addLayer({ id: "outdoor-wood", type: "fill", source, "source-layer": s.wood[0], filter: s.wood[1],
-    layout: hidden, paint: { "fill-color": "#9cc98a", "fill-opacity": 0.35 } }, firstLine || before);
-  const width = (base) => ["interpolate", ["linear"], ["zoom"], 11, base * 0.6, 14, base * 1.4, 17, base * 2.6];
-  for (const [key, color, dash] of OUTDOOR_LINES) {
-    const [layer, filter] = s[key];
-    map.addLayer({ id: `outdoor-${key}-casing`, type: "line", source, "source-layer": layer, filter, minzoom: 11,
-      layout: { ...hidden, "line-cap": "round", "line-join": "round" },
-      paint: { "line-color": "#ffffff", "line-opacity": 0.8, "line-width": width(2.6) } }, before);
-    map.addLayer({ id: `outdoor-${key}`, type: "line", source, "source-layer": layer, filter, minzoom: 11,
-      layout: { ...hidden, "line-join": "round" },
-      paint: { "line-color": color, "line-width": width(1.4), "line-dasharray": dash } }, before);
-  }
-  const font = map.getStyle().layers.find((l) => l.type === "symbol" && l.layout?.["text-font"])?.layout["text-font"];
-  if (map.getStyle().glyphs && font) {
-    const ele = ["to-number", ["get", s.ele], 0];
-    map.addLayer({ id: "outdoor-peaks", type: "symbol", source, "source-layer": s.peaks[0], filter: s.peaks[1],
-      minzoom: 10,
-      layout: { ...hidden, "text-font": font, "text-size": 11, "text-anchor": "top", "text-offset": [0, -0.4],
-        "text-field": ["case", [">", ele, 0],
-          ["concat", "▲\n", ["get", "name"], "\n", ["number-format", ele, { "max-fraction-digits": 0 }], " m"],
-          ["concat", "▲\n", ["get", "name"]]] },
-      paint: { "text-color": "#5b3a1e", "text-halo-color": "rgba(255,255,255,0.9)", "text-halo-width": 1.4 } }, before);
-  }
-  return true;
+  return kinds;
 }
 
 let contourModule = null;
@@ -306,20 +261,19 @@ export async function setupOverlays(map, config, ownFirstLayer) {
     return false;
   });
   if (dem) addRelief(map, before);
-  const outdoor = addOutdoor(map, before);
-  return { satellite: !!map.getLayer("satellite"), dem, outdoor };
+  const routes = addRoutes(map, config?.routes, before);
+  return { satellite: !!map.getLayer("satellite"), dem, routes };
 }
 
 // layers: {base: "map" | "satellite", relief: bool, contours: bool}
 export async function applyLayers(map, config, layers) {
   const show = (id, on) => map.getLayer(id) && map.setLayoutProperty(id, "visibility", on ? "visible" : "none");
   const satellite = layers.base === "satellite" && !!map.getLayer("satellite");
-  const outdoor = layers.base === "outdoor"; // brings its own relief and contours
-  const contours = layers.contours || outdoor;
+  const contours = layers.contours;
   show("plain", layers.base === "plain");
   show("satellite", satellite);
-  for (const id of OUTDOOR_IDS) show(id, outdoor);
-  show("relief", layers.relief || outdoor);
+  for (const kind of Object.keys(ROUTE_KINDS)) show(`routes-${kind}`, !!layers[kind]);
+  show("relief", layers.relief);
   if (contours && !map.getSource("contours") && map.getSource("dem")) {
     try {
       await addContours(map, config?.dem, overlayAnchor(map)); // above the relief, below labels
@@ -357,12 +311,15 @@ export const layerMenu = (size, { vary = false, poiNames = false } = {}) => `
         <div class="pf-filter-label">Hintergrund</div>
         <q-radio dense size="sm" val="map" label="Karte" :model-value="layers.base" @update:model-value="setLayer('base', $event)" class="pf-layer-map" />
         <q-radio dense size="sm" val="plain" label="Einfarbig (Touren im Vordergrund)" :model-value="layers.base" @update:model-value="setLayer('base', $event)" class="pf-layer-plain" />
-        <q-radio v-if="offer.outdoor" dense size="sm" val="outdoor" label="Outdoor (Wege, Gipfel, Höhen)" :model-value="layers.base" @update:model-value="setLayer('base', $event)" class="pf-layer-outdoor" />
         <q-radio v-if="offer.satellite" dense size="sm" val="satellite" label="Satellit / Luftbild" :model-value="layers.base" @update:model-value="setLayer('base', $event)" class="pf-layer-satellite" />
         <template v-if="offer.dem">
           <div class="pf-filter-label q-mt-sm">Höhen</div>
           <q-toggle dense size="sm" label="Relief (Schummerung)" :model-value="layers.relief" @update:model-value="setLayer('relief', $event)" class="pf-layer-relief" />
           <q-toggle dense size="sm" label="Höhenlinien" :model-value="layers.contours" @update:model-value="setLayer('contours', $event)" class="pf-layer-contours" />
+        </template>
+        <template v-if="offer.routes && offer.routes.length">
+          <div class="pf-filter-label q-mt-sm">Routen</div>${Object.entries(ROUTE_KINDS).map(([k, label]) => `
+          <q-toggle v-if="offer.routes.includes('${k}')" dense size="sm" label="${label}" :model-value="!!layers.${k}" @update:model-value="setLayer('${k}', $event)" class="pf-layer-${k}" />`).join("")}
         </template>${vary ? `
         <div class="pf-filter-label q-mt-sm">Touren</div>
         <q-toggle dense size="sm" label="Farbe je Tour leicht abstufen" :model-value="layers.vary" @update:model-value="setLayer('vary', $event)" class="pf-layer-vary" />` : ""}${poiNames ? `

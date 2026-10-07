@@ -21,7 +21,7 @@ import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 
-from app.config import Settings
+from app.config import DEFAULT_ROUTES_ATTRIBUTION, DEFAULT_ROUTES_URL, Settings
 
 SOURCES = {"online": "Online-Karte", "local": "Lokale Karte (PMTiles)"}
 PROTOMAPS_ASSETS = "https://protomaps.github.io/basemaps-assets"
@@ -108,8 +108,18 @@ def map_config(settings: Settings, source: str) -> dict:
         }
     else:
         satellite = None
+    routes = None
+    if settings.routes_url:
+        default = settings.routes_url == DEFAULT_ROUTES_URL
+        routes = {
+            "tiles": settings.routes_url,
+            "kinds": ["hiking", "cycling", "mtb"] if "{kind}" in settings.routes_url
+            else ["hiking"],
+            "attribution": DEFAULT_ROUTES_ATTRIBUTION if default else "",
+        }  # fmt: skip
     return {
         "source": "local" if local else "online",
+        "routes": routes,
         "basemap": basemap,
         "dem": dem,
         "satellite": satellite,

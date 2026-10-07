@@ -271,9 +271,11 @@ export default {
     cacheKey: String,
     photosUrl: { type: String, default: "" }, // set if the user has Immich connected
     geocoder: { type: String, default: "photon" }, // photon | nominatim | off (place search)
+    viewPrefs: { type: Object, default: null }, // the user's display settings (all devices)
+    hiddenSources: { type: Array, default: () => [] }, // "library" / "garmin" switched off
   },
 
-  emits: ["select", "open", "group", "loaded", "save-filter", "save-place"],
+  emits: ["select", "open", "group", "loaded", "save-filter", "save-place", "view-prefs"],
 
   data() {
     return {
@@ -324,7 +326,8 @@ export default {
   computed: {
     layers() {
       return { base: this.prefs.base, relief: this.prefs.relief, contours: this.prefs.contours,
-               vary: this.prefs.vary !== false, poiNames: !!this.prefs.poiNames };
+               vary: this.prefs.vary !== false, poiNames: !!this.prefs.poiNames,
+               hiking: !!this.prefs.hiking, cycling: !!this.prefs.cycling, mtb: !!this.prefs.mtb };
     },
     providerName() {
       return PROVIDER_NAMES[this.placeProvider] || "";
@@ -353,14 +356,16 @@ export default {
 
   watch: {
     text() { this.scheduleFilter(); },
-    activeTypes() { this.scheduleFilter(); },
-    showPois() { this.scheduleFilter(); },
-    showRecorded() { this.scheduleFilter(); },
-    showPlanned() { this.scheduleFilter(); },
+    activeTypes() { this.scheduleFilter(); this.persistView(); },
+    showPois() { this.scheduleFilter(); this.persistView(); },
+    showRecorded() { this.scheduleFilter(); this.persistView(); },
+    showPlanned() { this.scheduleFilter(); this.persistView(); },
     dateRange() { this.scheduleFilter(); },
     distRange() { this.scheduleFilter(); },
     durRange() { this.scheduleFilter(); },
+    hiddenSources() { if (this.store) this.rebuild(false); },
     showPhotos(on) {
+      this.persistView();
       try {
         localStorage.setItem(`pf-photos-${this.cacheKey}`, on ? "1" : "0");
       } catch (e) {
@@ -386,6 +391,8 @@ export default {
     // data (IndexedDB + delta request) loads while the map and its style initialize
     const dataPromise = this.store.fetch();
     this.prefs = loadPrefs(`pf-map-${this.cacheKey}`, this.prefs);
+    // the user's settings from the server win over this browser's (same on every device)
+    if (this.viewPrefs?.map) this.prefs = { ...this.prefs, ...this.viewPrefs.map };
     const { style, ok } = await loadStyle(this.mapConfig);
     this.basemapMissing = !ok;
     const view = this.savedView();
@@ -423,11 +430,22 @@ export default {
     applyLayers(this.map, this.mapConfig, this.layers);
     if (this.hasDem && this.prefs.threeD) setTerrain(this.map, true, this.prefs.exaggeration);
     await this.load(!view, dataPromise);
-    try {
-      if (this.photosUrl && localStorage.getItem(`pf-photos-${this.cacheKey}`) === "1") this.showPhotos = true;
-    } catch (e) {
-      /* storage blocked: the layer just starts hidden */
+    const chips = this.viewPrefs?.chips;
+    if (chips) {
+      const off = new Set(chips.hiddenTypes || []);
+      this.activeTypes = this.presentTypes.map((t) => t.key).filter((k) => !off.has(k));
+      this.showPois = chips.pois !== false;
+      this.showRecorded = chips.rec !== false;
+      this.showPlanned = chips.plan !== false;
+      if (this.photosUrl && chips.photos) this.showPhotos = true;
+    } else {
+      try {
+        if (this.photosUrl && localStorage.getItem(`pf-photos-${this.cacheKey}`) === "1") this.showPhotos = true;
+      } catch (e) {
+        /* storage blocked: the layer just starts hidden */
+      }
     }
+    this.$nextTick(() => (this.viewReady = true));
   },
 
   unmounted() {
@@ -467,7 +485,7 @@ export default {
       const hits = [];
       if (q.length >= 2) {
         for (const it of this.items.values()) {
-          if (it.hidden || it.dup || !(it.name || "").toLowerCase().includes(q)) continue;
+          if (this.isOff(it) || it.dup || !(it.name || "").toLowerCase().includes(q)) continue;
           hits.push(this.entries.get(it.id) || this.listEntry(it));
         }
         hits.sort((a, b) => (b.start ?? -Infinity) - (a.start ?? -Infinity));
@@ -590,9 +608,31 @@ export default {
 
     // ------------------------------------------------------------ display modes
 
+    // display settings go to the server (debounced), so every device of the user shows the same
+    persistView() {
+      if (!this.viewReady) return;
+      clearTimeout(this.viewTimer);
+      this.viewTimer = setTimeout(() => {
+        const active = new Set(this.activeTypes);
+        this.$emit("view-prefs", {
+          map: { ...this.prefs },
+          chips: {
+            hiddenTypes: this.presentTypes.map((t) => t.key).filter((k) => !active.has(k)),
+            pois: this.showPois, rec: this.showRecorded, plan: this.showPlanned, photos: this.showPhotos,
+          },
+        });
+      }, 1000);
+    },
+
+    // items of a switched-off section (whole library / Garmin) count as hidden
+    isOff(it) {
+      return it.hidden || this.hiddenSources.includes(it.src);
+    },
+
     toggle(key) {
       this.prefs[key] = !this.prefs[key];
       savePrefs(`pf-map-${this.cacheKey}`, this.prefs);
+      this.persistView();
       if (key === "threeD") setTerrain(this.map, this.prefs.threeD, this.prefs.exaggeration);
       else if (key === "heat") this.applyHeat();
     },
@@ -601,6 +641,7 @@ export default {
     setLayer(key, value) {
       this.prefs[key] = value;
       savePrefs(`pf-map-${this.cacheKey}`, this.prefs);
+      this.persistView();
       if (key === "vary") this.rebuild(false);
       else if (key === "poiNames") this.applyPoiNames();
       else applyLayers(this.map, this.mapConfig, this.layers);
@@ -608,6 +649,7 @@ export default {
 
     applyExaggeration() {
       savePrefs(`pf-map-${this.cacheKey}`, this.prefs);
+      this.persistView();
       if (this.prefs.threeD) this.map.setTerrain({ source: "dem", exaggeration: this.prefs.exaggeration });
     },
 
@@ -827,7 +869,7 @@ export default {
       if (!this.prefs.poiNames || !this.map?.getSource("poi-names")) return;
       const features = [];
       for (const it of this.items.values()) {
-        if (it.kind !== "poi" || it.hidden || it.dup || !this.visibleIds.has(it.id) || !it.name) continue;
+        if (it.kind !== "poi" || this.isOff(it) || it.dup || !this.visibleIds.has(it.id) || !it.name) continue;
         features.push({ type: "Feature", geometry: { type: "Point", coordinates: [it.lon, it.lat] },
                         properties: { id: it.id, name: it.name } });
       }
@@ -925,7 +967,7 @@ export default {
       let totalM = 0;
       for (const it of this.items.values()) {
         if (it.dup) continue; // Garmin activity with a library twin: the library copy is shown
-        if (it.hidden) {
+        if (this.isOff(it)) {
           hidden++;
           continue; // hidden stays in the tree (greyed), but not on the map or in the list
         }
@@ -1075,7 +1117,7 @@ export default {
       // same predicate for the list (the map evaluates its expression on the GPU side)
       const list = [];
       for (const it of this.items.values()) {
-        if (!it.hidden && !it.dup && this.matches(it, f)) list.push(this.entries.get(it.id));
+        if (!this.isOff(it) && !it.dup && this.matches(it, f)) list.push(this.entries.get(it.id));
       }
       list.sort((a, b) => (b.start ?? -Infinity) - (a.start ?? -Infinity));
       this.filteredList = Object.freeze(list);

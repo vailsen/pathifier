@@ -43,3 +43,37 @@ def tree_sort(conn: sqlite3.Connection, user_id: int) -> TreeSort:
 
 def set_tree_sort(conn: sqlite3.Connection, user_id: int, sort: TreeSort) -> None:
     set_pref(conn, user_id, "tree_sort", {"files": sort.files, "folders": sort.folders})
+
+
+SOURCES = ("library", "garmin")
+_VIEW_LIMIT = 4000  # bytes: display choices only, never data
+
+
+def map_view(conn: sqlite3.Connection, user_id: int) -> dict | None:
+    """The overview map's display settings (layers, filter chips), the same on every device."""
+    data = _load(conn, user_id).get("map_view")
+    return data if isinstance(data, dict) else None
+
+
+def set_map_view(conn: sqlite3.Connection, user_id: int, view: object) -> None:
+    if not isinstance(view, dict) or len(json.dumps(view)) > _VIEW_LIMIT:
+        return
+    clean = {k: view[k] for k in ("map", "chips") if isinstance(view.get(k), dict)}
+    set_pref(conn, user_id, "map_view", clean)
+
+
+def hidden_sources(conn: sqlite3.Connection, user_id: int) -> list[str]:
+    """Sections switched off as a whole ("library", "garmin"). The visibility of the items
+    inside stays as it is and comes back when the section is switched on again."""
+    data = _load(conn, user_id).get("hidden_sources")
+    return [s for s in SOURCES if isinstance(data, list) and s in data]
+
+
+def set_source_hidden(conn: sqlite3.Connection, user_id: int, source: str, hidden: bool) -> list:
+    if source not in SOURCES:
+        raise ValueError(source)
+    current = set(hidden_sources(conn, user_id))
+    current = current | {source} if hidden else current - {source}
+    result = [s for s in SOURCES if s in current]
+    set_pref(conn, user_id, "hidden_sources", result)
+    return result
