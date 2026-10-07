@@ -73,6 +73,13 @@ class GarminPanel:
                 ui.icon("watch", size="xs").classes("pf-muted")
                 ui.label("Garmin").classes("pf-section-title ml-2")
                 ui.space()
+                with (
+                    ui.button(on_click=self.toggle_section)
+                    .props("flat round dense size=sm")
+                    .classes("text-grey-8 pf-drawer-garvis")
+                    .mark("garmin-visibility") as self.section_toggle
+                ):
+                    self.section_tip = ui.tooltip("")
                 self.sync_button = _button(
                     "sync", "Jetzt synchronisieren", self.sync, "garmin-sync"
                 )
@@ -99,12 +106,26 @@ class GarminPanel:
             self.tree.mark("garmin-tree")
             self.empty = ui.label().classes("text-xs pf-muted")
 
+        self._render_section_toggle()
         self.garmin.changed.subscribe(self._on_status)
         self.library.changed.subscribe(self._on_library)
         self._render_status()
         self.reload()
 
     # ------------------------------------------------------------ state
+
+    def toggle_section(self) -> None:
+        """All Garmin activities off/on on the map; each keeps its own visibility."""
+        self.map.set_source_hidden("garmin", not self.map.source_hidden("garmin"))
+        self._render_section_toggle()
+
+    def _render_section_toggle(self) -> None:
+        off = self.map.source_hidden("garmin")
+        self.section_toggle.props(f"icon={'visibility_off' if off else 'visibility'}")
+        self.section_tip.text = (
+            "Garmin wieder einblenden" if off else "Alle Garmin-Touren ausblenden"
+        )
+        self.tree.classes(**{"add" if off else "remove": "pf-section-off"})
 
     def _render_status(self) -> None:
         s = self.garmin.status(self.user.id)
@@ -235,7 +256,8 @@ class GarminPanel:
         path = self.data.ancestors(item_id, self.mode)
         if not path:
             return True  # e.g. not part of any series in series mode
-        expanded = set(self.tree._props.get("expanded") or []) | set(path)
+        # only the clicked activity's path stays open (clicking several would open them all)
+        expanded = set(path)
         self.tree._props["expanded"] = sorted(expanded)
         self._fill(self.tree._props["nodes"], expanded)
         self.selected = f"gi:{item_id}"

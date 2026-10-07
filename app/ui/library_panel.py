@@ -44,13 +44,16 @@ _NODE_HEADER = """
 <div class="row items-center no-wrap pf-node" :class="{ 'pf-node-hidden': props.node.hidden }"
      :draggable="!!props.node.drag"
      @dragstart="(e) => { e.dataTransfer.setData('DRAG_TYPE', props.node.id);
-                          e.dataTransfer.effectAllowed = 'copyMove'; }"
+                          e.dataTransfer.effectAllowed = 'copyMove';
+                          document.body.classList.add('pf-dragging'); }"
+     @dragend="() => document.body.classList.remove('pf-dragging')"
      @dragover="(e) => { if (!props.node.drop) return; e.preventDefault();
                          e.dataTransfer.dropEffect = (e.ctrlKey || e.altKey) ? 'copy' : 'move';
                          e.currentTarget.classList.add('pf-drop-over'); }"
      @dragleave="(e) => e.currentTarget.classList.remove('pf-drop-over')"
      @drop="(e) => { if (!props.node.drop) return; e.preventDefault();
                      e.currentTarget.classList.remove('pf-drop-over');
+                     document.body.classList.remove('pf-dragging');
                      $parent.$emit('node_drop', { source: e.dataTransfer.getData('DRAG_TYPE'),
                                                   target: props.node.id,
                                                   copy: e.ctrlKey || e.altKey }); }">
@@ -68,12 +71,45 @@ _NODE_HEADER = """
   </q-icon>
   <q-icon v-if="props.node.shared" name="group" size="14px" class="q-ml-xs pf-muted" />
   <q-icon v-if="props.node.hidden" name="visibility_off" size="14px" class="q-ml-xs pf-muted" />
+  <span v-if="props.node.acts" class="pf-node-actions" @click.stop @mousedown.stop>
+    <q-btn v-for="a in props.node.acts.split('')" :key="a" flat round dense size="xs"
+           :class="'pf-node-act pf-node-act-' + a"
+           :icon="a === 'h' ? (props.node.hidden ? 'visibility' : 'visibility_off')
+                  : ({ s: 'palette', r: 'edit', d: 'delete' })[a]"
+           :aria-label="a === 'h' ? (props.node.hidden ? 'Einblenden' : 'Ausblenden')
+                        : ({ s: 'Stil', r: 'Umbenennen', d: 'Löschen' })[a]"
+           @click.stop="$parent.$emit('node_action', { id: props.node.id, action: a })">
+      <q-tooltip>{{ a === 'h' ? (props.node.hidden ? 'Einblenden' : 'Ausblenden')
+                    : ({ s: 'Stil', r: 'Umbenennen', d: 'Löschen' })[a] }}</q-tooltip>
+    </q-btn>
+  </span>
 </div>
 """.replace("DRAG_TYPE", DRAG_TYPE)
+
+
+def _symbol_select(none_label: str, value: str, **kwargs: object) -> ui.select:
+    """Garmin symbol picker that shows each symbol's map glyph in front of its name."""
+    # option values are indices (NiceGUI): 0 is "none", then the symbols in order
+    glyphs = ",".join(f"'{g}'" for g in ["auto_awesome", *(s.glyph for s in SYMBOLS)])
+    select = ui.select(
+        {"": none_label, **{s.key: s.label for s in SYMBOLS}}, value=value, with_input=True,
+        **kwargs,
+    )  # fmt: skip
+    select.add_slot("option", f"""
+      <q-item v-bind="props.itemProps">
+        <q-item-section avatar class="pf-symbol-avatar">
+          <q-icon :name="[{glyphs}][props.opt.value]" />
+        </q-item-section>
+        <q-item-section><q-item-label>{{{{ props.opt.label }}}}</q-item-label></q-item-section>
+      </q-item>""")  # fmt: skip
+    return select
+
+
 _ROOT_DRAGOVER = "(e) => { e.preventDefault(); e.currentTarget.classList.add('pf-drop-over'); }"
 _ROOT_DRAGLEAVE = "(e) => e.currentTarget.classList.remove('pf-drop-over')"
 _ROOT_DROP = (
     "(e) => { e.preventDefault(); e.currentTarget.classList.remove('pf-drop-over'); "
+    "document.body.classList.remove('pf-dragging'); "
     "emit({ source: e.dataTransfer.getData('DRAG_TYPE'), copy: e.ctrlKey || e.altKey }); }"
 ).replace("DRAG_TYPE", DRAG_TYPE)
 
@@ -123,6 +159,13 @@ class LibraryPanel:
         self.dialog_host = ui.element("div")
         with ui.column().classes("w-full gap-2 no-wrap"):
             with _section("folder", "Bibliothek") as root_row:
+                with (
+                    ui.button(on_click=self.toggle_section)
+                    .props("flat round dense size=sm")
+                    .classes("text-grey-8 pf-drawer-libvis")
+                    .mark("library-visibility") as self.section_toggle
+                ):
+                    self.section_tip = ui.tooltip("")
                 _icon_button(
                     "create_new_folder", "Neuer Ordner", self.new_folder_dialog, "new-folder"
                 )
@@ -148,6 +191,11 @@ class LibraryPanel:
                 "Noch keine Dateien. Über ⤒ hochladen oder per Syncthing ablegen."
             )
             self.empty.classes("text-sm pf-muted")
+            # while dragging: a clear target for the top level (e.g. out of an imported folder)
+            self.root_zone = ui.element("div").classes("pf-root-dropzone").mark("root-dropzone")
+            with self.root_zone:
+                ui.icon("vertical_align_top", size="xs")
+                ui.label("Hier ablegen: oberste Ebene der Bibliothek")
             self.tree = self._make_tree("library-tree")
 
             self.shared_box = ui.column().classes("w-full gap-1 mt-3")
@@ -168,12 +216,31 @@ class LibraryPanel:
         root_row.on("dragover", js_handler=_ROOT_DRAGOVER)
         root_row.on("dragleave", js_handler=_ROOT_DRAGLEAVE)
         root_row.on("drop", self.on_root_drop, js_handler=_ROOT_DROP)
+        self.root_zone.on("dragover", js_handler=_ROOT_DRAGOVER)
+        self.root_zone.on("dragleave", js_handler=_ROOT_DRAGLEAVE)
+        self.root_zone.on("drop", self.on_root_drop, js_handler=_ROOT_DROP)
         for tree in (self.tree, self.shared_tree):
             tree.on("node_drop", self.on_drop)
+            tree.on("node_action", self.on_node_action)
+        self._render_section_toggle()
         self.service.changed.subscribe(self._on_changed)
         self.service.progress.subscribe(self._on_progress)
         self.map.on("save-filter", lambda e: self.save_smart_dialog(e.args.get("filter") or {}))
         self.reload()
+
+    def toggle_section(self) -> None:
+        """The whole library off/on on the map; each item keeps its own visibility."""
+        self.map.set_source_hidden("library", not self.map.source_hidden("library"))
+        self._render_section_toggle()
+
+    def _render_section_toggle(self) -> None:
+        off = self.map.source_hidden("library")
+        self.section_toggle.props(f"icon={'visibility_off' if off else 'visibility'}")
+        self.section_tip.text = (
+            "Bibliothek wieder einblenden" if off else "Ganze Bibliothek ausblenden"
+        )
+        for tree in (self.tree, self.shared_tree):
+            tree.classes(**{"add" if off else "remove": "pf-section-off"})
 
     def _make_tree(self, mark: str) -> ui.tree:
         tree = ui.tree([], node_key="id", label_key="label", on_select=self.on_select)
@@ -220,6 +287,9 @@ class LibraryPanel:
         while stack:
             n = stack.pop()
             self.nodes_by_id[n["id"]] = n
+            target = self.data.targets.get(n["id"])
+            if target is not None:
+                n["acts"] = self._quick_actions(target)
             stack.extend(n.get("children", []))
         for tree, nodes in ((self.tree, self.data.nodes), (self.shared_tree, self.data.shared)):
             tree._props["nodes"] = nodes
@@ -394,6 +464,34 @@ class LibraryPanel:
                 b.props("color=negative").classes(remove="text-grey-8")
 
     @staticmethod
+    def _quick_actions(t: NodeTarget) -> str:
+        """Buttons shown next to a node on hover: h(ide), s(tyle), r(ename), d(elete)."""
+        acts = "h"
+        if can_write(t.perm):
+            acts += "s"
+        if t.kind != "item" and can_write(t.perm) and t.rel_path:
+            acts += "r"
+            if t.perm == "owner" or not t.share_root:
+                acts += "d"
+        return acts
+
+    def on_node_action(self, e: events.GenericEventArguments) -> None:
+        args = e.args if isinstance(e.args, dict) else {}
+        key = str(args.get("id", ""))
+        target = self.data.targets.get(key)
+        action = args.get("action")
+        if target is None or action not in self._quick_actions(target):
+            return
+        if action == "h":
+            self.set_hidden([target], not self.nodes_by_id.get(key, {}).get("hidden"))
+        elif action == "s":
+            self.style_dialog(target)
+        elif action == "r":
+            self.rename_dialog(target)
+        elif action == "d":
+            self.delete_dialog([target])
+
+    @staticmethod
     def _as_target(t: NodeTarget) -> Target:
         if t.kind == "folder":
             return Target(t.owner_id, "folder", t.rel_path, t.rel_path)
@@ -436,7 +534,12 @@ class LibraryPanel:
 
     GROUPS_SHOWN = 5
 
-    def _render_groups(self, show_all: bool = False) -> None:
+    groups_expanded = False  # "Alle … Gruppen" stays open across reloads until collapsed
+
+    def _render_groups(self, show_all: bool | None = None) -> None:
+        if show_all is not None:
+            self.groups_expanded = show_all
+        show_all = self.groups_expanded
         self.groups_box.clear()
         with self.db.connect() as conn:
             rows = conn.execute(
@@ -482,11 +585,12 @@ class LibraryPanel:
                 map_js = f"getElement({self.map.id})"
                 row.on("mouseenter", js_handler=f"() => {map_js}.hoverGroup({gid})")
                 row.on("mouseleave", js_handler=f"() => {map_js}.hoverGroup(null)")
-            if len(rows) > self.GROUPS_SHOWN and not show_all:
+            if len(rows) > self.GROUPS_SHOWN:
                 more = ui.button(
-                    f"Alle {len(rows)} Gruppen", on_click=lambda: self._render_groups(True)
+                    "Weniger anzeigen" if show_all else f"Alle {len(rows)} Gruppen",
+                    on_click=lambda: self._render_groups(not show_all),
                 )
-                more.props("flat dense no-caps size=sm").classes("text-primary")
+                more.props("flat dense no-caps size=sm").classes("text-primary").mark("groups-more")
             for seg in segments:
                 ui.button(f"{seg.name} · {fmt_km(seg.distance_m)}", icon="flag",
                           on_click=lambda sid=seg.id: self.open_segment(sid)).props(
@@ -531,10 +635,8 @@ class LibraryPanel:
 
             folder.on_value_change(lambda _: refresh_files())
             refresh_files()
-            symbol = ui.select(
-                {"": "wie der Ordner bzw. automatisch", **{s.key: s.label for s in SYMBOLS}},
-                value="", label="Symbol", with_input=True,
-            ).classes("w-full").mark("place-symbol")  # fmt: skip
+            symbol = _symbol_select("wie der Ordner bzw. automatisch", "", label="Symbol")
+            symbol.classes("w-full").mark("place-symbol")
             ui.label(place.get("detail") or "").classes("text-xs pf-muted")
 
             async def ok() -> None:
@@ -1022,8 +1124,7 @@ class LibraryPanel:
             pattern.props("no-caps dense unelevated toggle-color=primary").mark("style-pattern")
 
             ui.label("Symbol für POIs (Garmin)").classes("text-sm font-medium")
-            icons = ui.select({"": "erben / aus Datei", **{s.key: s.label for s in SYMBOLS}},
-                              value=current.icon or "", with_input=True)  # fmt: skip
+            icons = _symbol_select("erben / aus Datei", current.icon or "")
             icons.classes("w-full").mark("style-icon")
 
             async def save() -> None:

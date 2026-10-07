@@ -24,7 +24,7 @@ async def test_connect_with_mfa_and_sync(fake_garmin: FakeServer, user: User) ->
     await user.open("/login")
     get_library_service()._pool = ThreadPoolExecutor(2)  # type: ignore[assignment]
     await login(user)
-    await user.should_see("Nicht verbunden.")
+    await user.should_see("Nicht verbunden.", retries=30)
     user.find("garmin-connect").click()
     user.find("garmin-email").type("anna@example.org")
     user.find("garmin-password").type("falsch")

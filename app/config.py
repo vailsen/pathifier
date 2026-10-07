@@ -20,6 +20,12 @@ DEFAULT_SATELLITE_URL = (
     "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
 )
 DEFAULT_SATELLITE_ATTRIBUTION = "Esri, Maxar, Earthstar Geographics, GIS User Community"
+# Waymarked Trails: signposted hiking/cycling/MTB routes from OSM as transparent overlay tiles,
+# loaded by the browser ({kind} = hiking | cycling | mtb). CC BY-SA, attribution required.
+DEFAULT_ROUTES_URL = "https://tile.waymarkedtrails.org/{kind}/{z}/{x}/{y}.png"
+DEFAULT_ROUTES_ATTRIBUTION = (
+    '<a href="https://waymarkedtrails.org" target="_blank">Waymarked Trails</a> (CC BY-SA)'
+)
 AUTH_MODES = ("local", "header", "oidc")
 GEOCODERS = ("photon", "nominatim", "off")
 OIDC_TOKEN_AUTH = ("client_secret_basic", "client_secret_post")
@@ -54,6 +60,7 @@ class Settings:
     satellite_url: str | None = DEFAULT_SATELLITE_URL
     satellite_attribution: str = DEFAULT_SATELLITE_ATTRIBUTION
     satellite_maxzoom: int = 19
+    routes_url: str | None = DEFAULT_ROUTES_URL
     # login: local accounts, Authelia forward-auth headers or OpenID Connect
     auth_mode: str = "local"
     auth_local_login: bool = True
@@ -230,6 +237,8 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         satellite_attribution=env.get("PATHIFIER_SATELLITE_ATTRIBUTION")
         or (DEFAULT_SATELLITE_ATTRIBUTION if "PATHIFIER_SATELLITE_URL" not in env else ""),
         satellite_maxzoom=_int(env, "PATHIFIER_SATELLITE_MAXZOOM", 19, minimum=1),
+        # empty string: no route overlays (hiking/cycling/MTB)
+        routes_url=env.get("PATHIFIER_ROUTES_URL", DEFAULT_ROUTES_URL).strip() or None,
         backup_interval_s=_int(env, "PATHIFIER_BACKUP_INTERVAL", 24 * 3600),
         backup_keep=_int(env, "PATHIFIER_BACKUP_KEEP", 7, minimum=1),
         backup_dir_override=Path(env["PATHIFIER_BACKUP_DIR"]).resolve()

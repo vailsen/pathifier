@@ -260,3 +260,18 @@
 /* group rows in the sidebar: icon and name on one line, long names end in "…" */
 .pf-group-btn .q-btn__content { flex-wrap: nowrap; min-width: 0; }
 .pf-group-btn .q-btn__content > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.pf-symbol-avatar { min-width: 36px !important; color: var(--q-primary); }
+
+/* quick actions next to a tree node: on hover (mouse); touch uses the action bar */
+.pf-node { position: relative; min-width: 0; flex: 1; }
+.pf-node-actions { display: none; margin-left: auto; padding-left: 4px; gap: 0; flex: none;
+  background: var(--pf-surface); border-radius: 8px; }
+.pf-node-actions .q-btn { color: #57534e; }
+.pf-node-actions .pf-node-act-d { color: var(--q-negative); }
+@media (hover: hover) {
+  .q-tree__node-header:hover .pf-node-actions { display: inline-flex; }
+}
+.pf-root-dropzone { display: none; align-items: center; gap: 6px; padding: 6px 10px;
+  border: 1px dashed var(--pf-accent); border-radius: 8px; color: var(--pf-accent); font-size: .8rem; }
+body.pf-dragging .pf-root-dropzone { display: flex; }
+.pf-section-off { opacity: .45; }

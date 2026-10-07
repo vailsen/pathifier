@@ -118,4 +118,6 @@ uv run python -m tests.synth --out ./data   # synthetische Testdaten (1000/5000/
 - **Screenshot via `canvas.toDataURL()`** braucht `preserveDrawingBuffer: true` auf der Screenshot-Karteninstanz.
 - **POI-Bilder** (`poi-<glyph>-<farbe>`) vor `setData` in `rebuild()` anlegen: Bilder, die erst über `styleimagemissing` kommen, fehlen bei der ersten Platzierung (POI unsichtbar und nicht klickbar). POI-Namen liegen in einer eigenen Quelle `poi-names` (fehlende Glyphen sollen `items` nicht stören).
 - **Abgeleitete Daten** (Gruppen, Abschnitte) haben eine Version (`DERIVED_VERSION` in `postprocess.py`, `app_meta`); erhöhen erzwingt eine einmalige Neuberechnung beim nächsten Scan.
-- **Outdoor-Hintergrund** entsteht aus der Vektorquelle der Basiskarte (`OUTDOOR` in `pathifier_style.js`, OpenMapTiles- bzw. Protomaps-Schema); neue Schemata dort ergänzen.
+- **Routen-Overlays** (Waymarked Trails) sind Raster-Kacheln, die der Browser direkt lädt (`ROUTE_KINDS` in `pathifier_style.js`, `routes` in `maps.map_config`). Nie über den Server spiegeln oder vorab herunterladen (Nutzungsbedingungen wie bei OSM-Tiles).
+- **Anzeige-Einstellungen der Übersichtskarte** (Ebenen, Filter-Schalter) und ausgeblendete Bereiche (`hidden_sources`: library/garmin) liegen pro User in `users.settings_json` (`app/prefs.py`), nicht im `localStorage`. Bereichs-Ausblenden wirkt nur im Browser (`isOff`) und lässt die Item-Sichtbarkeit unangetastet.
+- **Schnellaktionen im Baum:** Node-Feld `acts` (h/s/r/d) aus `_quick_actions`; der Handler prüft die Rechte erneut.

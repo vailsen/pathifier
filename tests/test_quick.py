@@ -1,0 +1,115 @@
+"""Quick actions in the tree, top-level drop zone, section switches, synced map settings."""
+
+from concurrent.futures import ThreadPoolExecutor
+
+from nicegui import ElementFilter, ui
+from nicegui.testing import User
+
+from app import maps, prefs
+from app.auth import users
+from app.config import get_settings
+from app.db import get_db
+from app.library.service import get_library_service
+from app.ui.components.map import OverviewMap
+from tests.test_copy import root
+from tests.test_dnd import _root_drop, node_id
+from tests.test_phase2 import library
+from tests.test_ui import login
+
+
+def _tree(user: User) -> ui.tree:
+    with user:
+        [own] = list(ElementFilter(kind=ui.tree, marker="library-tree"))
+    return own
+
+
+def _node(nodes: list[dict], label: str) -> dict:
+    stack = list(nodes)
+    while stack:
+        n = stack.pop()
+        if n["label"] == label:
+            return n
+        stack.extend(n.get("children", []))
+    raise AssertionError(label)
+
+
+def _map(user: User) -> OverviewMap:
+    with user:
+        [overview] = list(ElementFilter(kind=OverviewMap))
+    return overview
+
+
+async def test_quick_actions_and_top_level_drop(user: User) -> None:
+    library("admin")
+    service = get_library_service()
+    service._pool = ThreadPoolExecutor(1)  # type: ignore[assignment]
+    await login(user)
+    admin = users.list_users(get_db())[0]
+    await service.scan(admin.id)
+    await user.should_see("Touren", retries=30)
+
+    nodes = _tree(user)._props["nodes"]
+    assert _node(nodes, "Touren")["acts"] == "hsrd"
+    # hide via the button next to the node
+    tree = user.find(marker="library-tree")
+    tree.trigger("node_action", {"id": _node(nodes, "Privat")["id"], "action": "h"})
+    await user.should_see("Ausgeblendet.", retries=10)
+    # rename via the button next to the node opens the dialog with the name
+    tree.trigger("node_action", {"id": _node(nodes, "Privat")["id"], "action": "r"})
+    await user.should_see("Umbenennen", retries=10)
+
+    # a subfolder onto the top-level drop zone: out of its parent
+    alpen = node_id(_tree(user)._props["nodes"], "Alpen")
+    with user:
+        [zone] = list(ElementFilter(marker="root-dropzone"))
+    await _root_drop(user, zone, alpen)  # type: ignore[arg-type]
+    await user.should_see("Verschoben.", retries=30)
+    assert (root("admin") / "Alpen").is_dir()
+
+
+async def test_sections_and_view_prefs(user: User) -> None:
+    await login(user)
+    await user.should_see("Bibliothek", retries=30)
+    admin = users.list_users(get_db())[0]
+    overview = _map(user)
+    assert overview._props["hiddenSources"] == []
+
+    user.find(marker="library-visibility").click()
+    assert overview._props["hiddenSources"] == ["library"]
+    user.find(marker="garmin-visibility").click()
+    user.find(marker="library-visibility").click()
+    with get_db().connect() as conn:
+        assert prefs.hidden_sources(conn, admin.id) == ["garmin"]
+
+    # display settings from the browser are kept for the user (all devices)
+    view = {"map": {"base": "satellite", "relief": True}, "chips": {"hiddenTypes": ["run"]}}
+    user.find(kind=OverviewMap).trigger("viewPrefs", view)  # hyphen -> camelCase
+    with get_db().connect() as conn:
+        assert prefs.map_view(conn, admin.id) == view
+        prefs.set_map_view(conn, admin.id, {"map": {"x": "y" * 5000}})  # too big: ignored
+        assert prefs.map_view(conn, admin.id) == view
+
+    # a new page (another device) gets them as props
+    await user.open("/")
+    await user.should_see("Bibliothek", retries=30)
+    overview = _map(user)
+    assert overview._props["viewPrefs"] == view
+    assert overview._props["hiddenSources"] == ["garmin"]
+
+
+def test_route_overlays_config() -> None:
+    cfg = maps.map_config(get_settings(), "online")
+    assert cfg["routes"]["kinds"] == ["hiking", "cycling", "mtb"]
+    assert "{kind}" in cfg["routes"]["tiles"] and "Waymarked" in cfg["routes"]["attribution"]
+    from dataclasses import replace
+
+    assert maps.map_config(replace(get_settings(), routes_url=None), "online")["routes"] is None
+
+
+async def test_groups_collapse_again(user: User) -> None:
+    from app.ui.library_panel import LibraryPanel
+
+    await login(user)
+    await user.should_see("Bibliothek", retries=30)
+    LibraryPanel.GROUPS_SHOWN  # noqa: B018 (with no groups there is no toggle)
+    await user.should_not_see(marker="groups-more")
