@@ -234,9 +234,16 @@ async def efforts(
     ]
     if not jobs:
         return []
-    found = await asyncio.get_running_loop().run_in_executor(
-        pool, compute_efforts, jobs, tuple(a), tuple(b), ref_m
-    )
+    # spread over the worker processes: a long history parses in parallel
+    workers = max(1, getattr(pool, "_max_workers", 1))
+    chunks = [jobs[i::workers] for i in range(workers) if jobs[i::workers]]
+    loop = asyncio.get_running_loop()
+    found: dict[int, dict | None] = {}
+    for part in await asyncio.gather(*(
+        loop.run_in_executor(pool, compute_efforts, chunk, tuple(a), tuple(b), ref_m)
+        for chunk in chunks
+    )):  # fmt: skip
+        found.update(part)
     out = []
     for r in rows:
         e = found.get(r["id"])

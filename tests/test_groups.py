@@ -122,3 +122,21 @@ async def test_segment_efforts_show_progress(db: Database, commutes: users.User)
         groups.delete_segment(db, commutes, s_id)
     with db.connect() as conn:
         assert groups.list_segments(conn, commutes.id) == []
+
+
+def test_sparse_recording_matches_between_points() -> None:
+    """Smart recording stores a point only every ~150 m: A and B lie between points."""
+    from app.ingest.models import track_from_points
+    from app.library.segments import best_effort
+
+    t0 = 1_717_228_800.0
+    pts = [(48 + i * 0.00135, 11.5, 400.0 + i, t0 + i * 30.0, 140.0, float("nan"),
+            float("nan")) for i in range(40)]  # fmt: skip
+    track = track_from_points("x", None, None, [pts])
+    assert track is not None
+    a = (48 + 10.5 * 0.00135, 11.5)  # half way between two recorded points
+    b = (48 + 30.5 * 0.00135, 11.5)
+    effort = best_effort(track, a, b, 3000)
+    assert effort is not None and abs(effort.elapsed_s - 600) < 1  # 20 steps of 30 s
+    assert abs(effort.distance_m - 20 * 150) < 5
+    assert best_effort(track, b, a, 3000) is None  # the other direction is no effort

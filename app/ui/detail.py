@@ -2,6 +2,7 @@
 
 import time
 from collections.abc import Awaitable, Callable
+from pathlib import PurePosixPath
 
 from nicegui import background_tasks, run, ui
 
@@ -14,6 +15,7 @@ from app.library import groups, ops, organise
 from app.library.access import can_write
 from app.library.duplicates import find_duplicates
 from app.library.organise import Forbidden
+from app.library.paths import PathError
 from app.library.service import get_library_service
 from app.ui import format as fmt
 from app.ui.components.map import DetailView, user_map_config
@@ -100,6 +102,29 @@ def _notes(user: User, item_id: int, writable: bool) -> None:
         render()
 
     render()
+
+
+async def _rename_with_title(item, new_title: str) -> str | None:
+    """A file with just this one item, named like its old title (e.g. a POI saved from the map),
+    follows the new title. Returns the new file name, or None if nothing was renamed."""
+    old_title = (item["name"] or "").strip()
+    new_title = (new_title or "").strip()
+    rel = PurePosixPath(item["rel_path"])
+    if not new_title or new_title == old_title or rel.stem != old_title:
+        return None
+    with get_db().connect() as conn:
+        count = conn.execute(
+            "SELECT count(*) FROM items WHERE file_id = ?", (item["file_id"],)
+        ).fetchone()[0]
+    if count != 1:
+        return None
+    root = get_library_service().root_for(item["owner_name"])
+    try:
+        new_rel = await run.io_bound(ops.rename, root, str(rel), new_title)
+    except (ops.OpsError, PathError, OSError, ValueError):
+        return None  # the title is saved anyway; the file keeps its name
+    organise.file_renamed(get_db(), item["owner_id"], str(rel), new_rel)
+    return PurePosixPath(new_rel).stem
 
 
 def _twin(user: User, item) -> tuple[int, str] | None:
@@ -347,8 +372,14 @@ async def open_detail(
                 except (ops.OpsError, OSError) as e:
                     ui.notify(f"Speichern fehlgeschlagen: {e}", type="negative")
                     return
+                renamed = await _rename_with_title(item, title.value)
                 await get_library_service().scan(item["owner_id"])
-                ui.notify("Gespeichert – auch in der GPX-Datei.", type="positive")
+                ui.notify(
+                    f"Gespeichert – auch in der GPX-Datei, jetzt „{renamed}“."
+                    if renamed
+                    else "Gespeichert – auch in der GPX-Datei.",
+                    type="positive",
+                )
                 dialog.close()
                 result = on_saved()
                 if result is not None:

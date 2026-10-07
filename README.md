@@ -197,7 +197,11 @@ rechter Maustaste bzw. zwei Fingern), **Kartenebenen** und **Heatmap** (über al
 Touren). Unter Kartenebenen: Hintergrund **Karte** oder **Satellit/Luftbild** (Orts- und
 Straßennamen bleiben darüber), dazu über jedem Hintergrund **Relief** (Schummerung) und
 **Höhenlinien** (im Browser aus dem Höhenmodell berechnet, ab Zoom 10, mit Höhenangaben ab Zoom 12).
-Als dritter Hintergrund steht **Einfarbig** zur Wahl (ruhige Fläche, nur Namen): ideal für den
+**Outdoor** (angelehnt an das Elevate-Theme von OpenAndroMaps) zeigt dieselbe Karte mit Wald,
+Wanderwegen (rot gestrichelt), Fahrwegen (braun), Radwegen (blau), Gipfeln mit Höhe sowie Relief
+und Höhenlinien. Elevate selbst (Mapsforge-`.map` + Render-Theme) kann der Browser nicht zeichnen;
+Outdoor nutzt die Vektorkacheln der eingestellten Karte (OpenMapTiles-Schema online,
+Protomaps lokal). Als weiterer Hintergrund steht **Einfarbig** zur Wahl (ruhige Fläche, nur Namen): ideal für den
 Überblick über alle Touren. Touren desselben Typs bekommen leicht abgestufte Helligkeiten ihrer
 Typfarbe („Farbe je Tour leicht abstufen“, abschaltbar) – der Typ bleibt erkennbar. Ein Klick auf
 eine Tour öffnet ein kleines Fenster mit **Details** und, falls sie zu einer Gruppe gehört,
@@ -206,7 +210,11 @@ Ziehen: Die Auswahl füllt dann drei Viertel der Breite, links und rechts bleibt
 zieht man einen Griff hinein, zoomt er wieder heraus; das Symbol neben dem Zeitraum zeigt alles.
 Ein gesuchter Ort lässt sich über „Als POI speichern“ in eine neue oder vorhandene GPX-Datei eines
 Ordners übernehmen; jeder andere Punkt per **Rechtsklick** (am Handy: **lange drücken**) →
-„Hier einen POI speichern“. Ein ausgeblendeter Ordner blendet alles darin aus – auch Touren, die
+„Hier einen POI speichern“. Ohne gewähltes Symbol übernimmt der POI das Symbol des Ordners
+(Ordnerstil); der Ordner zeigt dieses Symbol dann auch im Baum. POIs auf der Karte lassen sich
+anklicken (der Baum springt zum POI), ihre Namen über „Namen unter den POIs“ einblenden. Wer einen
+POI umbenennt, benennt auch seine Datei um; im Baum stehen Dateien ohne Endung (die Endung bleibt
+beim Umbenennen erhalten). Ein ausgeblendeter Ordner blendet alles darin aus – auch Touren, die
 vorher einzeln eingeblendet waren.
 Detailkarte und Gruppenkarte haben dasselbe Menü. Alles läuft im Browser; die Einstellungen merkt
 sich der Browser.
@@ -251,7 +259,8 @@ Garmin-Zwilling einer Bibliotheksdatei ist kein Duplikat (siehe Garmin).
 
 ## Gruppen ähnlicher Touren und Abschnitte
 
-Sehr ähnliche aufgezeichnete Touren (gleiche Strecke, auch in Gegenrichtung, mindestens drei – z. B.
+Sehr ähnliche aufgezeichnete Touren (gleiche Strecke in gleicher Richtung – Hin- und Rückweg sind
+zwei Gruppen –, mindestens drei – z. B.
 der Arbeitsweg) werden automatisch **gruppiert**, aus Bibliothek und Garmin zusammen. Jede Tour
 bleibt einzeln sichtbar. Die Gruppe öffnet sich über den Detaildialog („Gruppe …“), die
 Aktionsleiste im Baum oder die Seitenleiste („Gruppen & Abschnitte“):

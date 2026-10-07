@@ -381,7 +381,7 @@ class GroupDialog:
                 else f"Abschnitt {fmt.km(s.ref_m)} · {done} Touren {where}"
             )
         else:
-            self.summary.text = f"{n} ähnliche Touren · gleiche Strecke, auch in Gegenrichtung"
+            self.summary.text = f"{n} ähnliche Touren · gleiche Strecke, gleiche Richtung"
         self.render_segment_bar()
 
     def render_segment_bar(self) -> None:

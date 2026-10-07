@@ -6,6 +6,8 @@ several passes (laps) the fastest counts. Runs in a worker process: it parses fi
 """
 
 import math
+import os
+from collections import OrderedDict
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -16,7 +18,7 @@ from app.ingest.models import ParsedTrack
 from app.ingest.pipeline import parse_path
 from app.ingest.stats import ascent_descent
 
-NEAR_M = 40.0  # a track passes A or B if it comes this close
+NEAR_M = 50.0  # a track passes A or B if its line comes this close (GPS noise, road width)
 CANDIDATE_M = 120.0  # prefilter on the simplified overview geometry (10 m tolerance + slack)
 MAX_DETOUR = 1.6  # an effort may be at most this much longer than A→B along the reference
 
@@ -86,41 +88,69 @@ def _max_step(lat: np.ndarray, lon: np.ndarray) -> float:
     return float(steps.max() / 2) if len(steps) else 0.0
 
 
+def _segment_distance(
+    lat: np.ndarray, lon: np.ndarray, p: tuple[float, float], starts: list[int]
+) -> tuple[np.ndarray, np.ndarray]:
+    """Distance from ``p`` to each line segment between consecutive points, and where on the
+    segment (0..1) the closest point lies. Sparse recordings (smart recording, one point every
+    100 m) pass close to A and B between their points, not at them."""
+    x, y = _xy(lat, lon, p[0], p[1])
+    dx, dy = np.diff(x), np.diff(y)
+    len2 = dx * dx + dy * dy
+    with np.errstate(divide="ignore", invalid="ignore"):
+        t = np.clip(np.where(len2 > 0, -(x[:-1] * dx + y[:-1] * dy) / len2, 0.0), 0.0, 1.0)
+    d = np.hypot(x[:-1] + t * dx, y[:-1] + t * dy)
+    for s in starts[1:]:  # the gap between recording segments (timer stopped) is no path
+        if 0 < s <= len(d):
+            d[s - 1] = np.inf
+    return d, t
+
+
 def best_effort(
     track: ParsedTrack, a: tuple[float, float], b: tuple[float, float], ref_m: float
 ) -> Effort | None:
-    if np.isnan(track.time).all():
+    if len(track) < 2 or np.isnan(track.time).all():
         return None
-    da, db = _dist_to(track.lat, track.lon, a), _dist_to(track.lat, track.lon, b)
+    da, ta = _segment_distance(track.lat, track.lon, a, track.segment_starts)
+    db, tb = _segment_distance(track.lat, track.lon, b, track.segment_starts)
     pa, pb = _passes(da, NEAR_M), _passes(db, NEAR_M)
     if not pa or not pb:
         return None
-    cum = np.concatenate([[0.0], np.cumsum(step_distances(track.lat, track.lon,
-                                                         track.segment_starts))])  # fmt: skip
-    found: list[tuple[int, int]] = []
+    steps = step_distances(track.lat, track.lon, track.segment_starts)
+    cum = np.concatenate([[0.0], np.cumsum(steps)])
+    time = track.time
+
+    def at(i: int, t: float) -> tuple[float, float]:
+        """(distance along the track, time) at fraction t of segment i."""
+        t0, t1 = time[i], time[i + 1]
+        when = t0 + t * (t1 - t0) if not (np.isnan(t0) or np.isnan(t1)) else np.nan
+        return cum[i] + t * steps[i], when
+
+    found: list[tuple[int, int, float, float, float]] = []  # ia, ib, dist, t_a, elapsed
     for ia in pa:
-        ib = next((j for j in pb if j > ia), None)
-        if ib is None:
-            continue
-        length = cum[ib] - cum[ia]
-        if ref_m and length > ref_m * MAX_DETOUR + 2 * NEAR_M:
-            continue  # took a long way round (or passed A, went elsewhere, came back to B)
-        if np.isnan(track.time[ia]) or np.isnan(track.time[ib]) or track.time[ib] <= track.time[ia]:
-            continue
-        found.append((ia, ib))
+        dist_a, time_a = at(ia, ta[ia])
+        for ib in pb:
+            dist_b, time_b = at(ib, tb[ib])
+            if dist_b <= dist_a:
+                continue  # B before A: the other direction (or an earlier lap)
+            length = dist_b - dist_a
+            if ref_m and length > ref_m * MAX_DETOUR + 2 * NEAR_M:
+                break  # took a long way round (or passed A, went elsewhere, came back to B)
+            if np.isnan(time_a) or np.isnan(time_b) or time_b <= time_a:
+                break
+            found.append((ia, ib, length, float(time_a), float(time_b - time_a)))
+            break
     if not found:
         return None
-    ia, ib = min(found, key=lambda p: track.time[p[1]] - track.time[p[0]])
-    elapsed = float(track.time[ib] - track.time[ia])
-    dist = float(cum[ib] - cum[ia])
-    up, down = ascent_descent(track.ele[ia : ib + 1])
-    hr = track.hr[ia : ib + 1]
-    power = track.power[ia : ib + 1]
+    ia, ib, dist, start, elapsed = min(found, key=lambda f: f[4])
+    inner = slice(ia + 1, ib + 1)  # the recorded points between A and B
+    up, down = ascent_descent(track.ele[inner]) if ib > ia else (0.0, 0.0)
+    hr, power = track.hr[inner], track.power[inner]
     hr_ok, pw_ok = hr[~np.isnan(hr) & (hr > 0)], power[~np.isnan(power)]
     return Effort(
-        start=float(track.time[ia]),
+        start=start,
         elapsed_s=elapsed,
-        distance_m=dist,
+        distance_m=float(dist),
         ascent_m=float(up),
         descent_m=float(down),
         speed_kmh=dist / elapsed * 3.6 if elapsed > 0 else None,
@@ -130,15 +160,34 @@ def best_effort(
     )
 
 
+# parsed files per worker process: clicking A and B again (or another segment) on the same
+# group does not parse everything again. Keyed by path + size + mtime, so edits are seen.
+_PARSED: OrderedDict[tuple[str, int, int], list] = OrderedDict()
+PARSED_CACHE = 120
+
+
+def _parsed(path: str) -> list:
+    st = os.stat(path)
+    key = (path, st.st_size, st.st_mtime_ns)
+    hit = _PARSED.get(key)
+    if hit is not None:
+        _PARSED.move_to_end(key)
+        return hit
+    items = parse_path(Path(path))
+    _PARSED[key] = items
+    while len(_PARSED) > PARSED_CACHE:
+        _PARSED.popitem(last=False)
+    return items
+
+
 def compute_efforts(
     jobs: list[tuple[int, str, int]], a: tuple[float, float], b: tuple[float, float], ref_m: float
 ) -> dict[int, dict | None]:
     """(item id, file path, index in file) -> effort as dict, or None. Worker-process entry."""
-    parsed: dict[str, list] = {}
     out: dict[int, dict | None] = {}
     for item_id, path, idx in jobs:
         try:
-            items = parsed.setdefault(path, parse_path(Path(path)))
+            items = _parsed(path)
         except Exception:  # unreadable now: no effort, the others still count
             out[item_id] = None
             continue

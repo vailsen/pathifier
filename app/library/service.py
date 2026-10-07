@@ -18,7 +18,7 @@ from app.jobs import Job, jobs
 from app.library import repo
 from app.library.garmin_index import garmin_enricher
 from app.library.paths import is_ignored, library_root
-from app.library.postprocess import postprocess
+from app.library.postprocess import derived_stale, postprocess
 from app.library.scanner import ScanResult, scan_library
 
 log = logging.getLogger(__name__)
@@ -126,7 +126,9 @@ class LibraryService:
                     enrich=enrich,
                 )
             derived = 0
-            if result.touched or garmin.touched:
+            with self.db.connect() as conn:
+                stale = derived_stale(conn, owner_id)  # computed by an older version
+            if result.touched or garmin.touched or stale:
                 derived = await asyncio.get_running_loop().run_in_executor(
                     self.pool, postprocess, str(self.db.path), owner_id, True
                 )

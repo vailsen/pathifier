@@ -68,3 +68,67 @@ async def test_save_point_from_map(user: User) -> None:
     await user.should_see("Gespeichert in „Brotzeitplatz.gpx“", retries=30)
     [poi] = parse_gpx(root("admin") / "Brotzeitplatz.gpx")
     assert isinstance(poi, ParsedPoi) and (poi.lat, poi.lon) == (47.5, 11.2)
+
+
+async def test_renaming_a_poi_renames_its_file(user: User) -> None:
+    library("admin")
+    ops.add_waypoint(root("admin"), "", None, "Malsch", 49.0, 8.3, "Summit")
+    service = get_library_service()
+    service._pool = ThreadPoolExecutor(1)  # type: ignore[assignment]
+    await login(user)
+    await user.should_see("Bibliothek", retries=30)
+    admin = users.list_users(get_db())[0]
+    await service.scan(admin.id)
+    with get_db().connect() as conn:
+        poi = conn.execute("SELECT id FROM items WHERE name = 'Malsch'").fetchone()[0]
+        conn.execute("INSERT INTO notes (item_id, markdown, updated_by) VALUES (?, 'Notiz', ?)",
+                     (poi, admin.id))  # fmt: skip
+    user.find(kind=OverviewMap).trigger("open", {"id": poi})
+    await user.should_see("detail-title", retries=30)
+    user.find(marker="detail-title").clear().type("Malsch Kirche")
+    user.find(marker="detail-save").click()
+    await user.should_see("jetzt „Malsch Kirche“", retries=30)
+    assert (root("admin") / "Malsch Kirche.gpx").exists()
+    assert not (root("admin") / "Malsch.gpx").exists()
+    with get_db().connect() as conn:  # same item: the note stays with it
+        assert conn.execute("SELECT name FROM items WHERE id = ?", (poi,)).fetchone()[0] == (
+            "Malsch Kirche"
+        )
+        assert conn.execute("SELECT markdown FROM notes WHERE item_id = ?", (poi,)).fetchone()
+
+
+async def test_folder_symbol_shows_on_folder_and_is_inherited(user: User) -> None:
+    from app.ingest.symbols import glyph
+    from app.library import organise
+    from app.library.organise import Target
+    from app.library.styles import Style
+    from app.library.tree import build_tree
+
+    lib = library("admin")
+    (lib / "Gipfel").mkdir()
+    service = get_library_service()
+    service._pool = ThreadPoolExecutor(1)  # type: ignore[assignment]
+    await login(user)
+    await user.should_see("Bibliothek", retries=30)
+    admin = users.list_users(get_db())[0]
+    await service.scan(admin.id)
+    organise.update_style(get_db(), admin, Target(admin.id, "folder", "Gipfel", "Gipfel"),
+                          Style(icon="Summit"))  # fmt: skip
+    with get_db().connect() as conn:
+        [node] = [n for n in build_tree(conn, admin.id).nodes if n["label"] == "Gipfel"]
+    assert node["icon"] == glyph("Summit") and node["folder"]
+
+    # a point saved into it inherits the folder's symbol: no own <sym> in the file
+    user.find(kind=OverviewMap).trigger(
+        "savePlace", {"name": "Hochkopf", "detail": "", "lat": 47.6, "lon": 11.3, "kind": ""}
+    )
+    await user.should_see("Als POI speichern")
+    with user:
+        from nicegui import ElementFilter, ui
+
+        [folder_select] = list(ElementFilter(kind=ui.select, marker="place-folder"))
+        folder_select.value = f"{admin.id}:Gipfel"
+    user.find(marker="place-save").click()
+    await user.should_see("Gespeichert in „Gipfel/Hochkopf.gpx“", retries=30)
+    [poi] = parse_gpx(lib / "Gipfel" / "Hochkopf.gpx")
+    assert isinstance(poi, ParsedPoi) and poi.raw_icon is None

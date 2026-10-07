@@ -116,3 +116,6 @@ uv run python -m tests.synth --out ./data   # synthetische Testdaten (1000/5000/
 - **NiceGUI-Events mit Bindestrich** (`$emit("save-place")`) heißen serverseitig camelCase (`savePlace`): `.on("save-place")` funktioniert, im Test aber `trigger("savePlace")`.
 - **Tour-Farbabstufung** gibt es zweimal: `tourShade` (`pathifier_data.js`) und `tour_shade` (`app/library/colors.py`); `tests/test_colors.py` vergleicht beide.
 - **Screenshot via `canvas.toDataURL()`** braucht `preserveDrawingBuffer: true` auf der Screenshot-Karteninstanz.
+- **POI-Bilder** (`poi-<glyph>-<farbe>`) vor `setData` in `rebuild()` anlegen: Bilder, die erst über `styleimagemissing` kommen, fehlen bei der ersten Platzierung (POI unsichtbar und nicht klickbar). POI-Namen liegen in einer eigenen Quelle `poi-names` (fehlende Glyphen sollen `items` nicht stören).
+- **Abgeleitete Daten** (Gruppen, Abschnitte) haben eine Version (`DERIVED_VERSION` in `postprocess.py`, `app_meta`); erhöhen erzwingt eine einmalige Neuberechnung beim nächsten Scan.
+- **Outdoor-Hintergrund** entsteht aus der Vektorquelle der Basiskarte (`OUTDOOR` in `pathifier_style.js`, OpenMapTiles- bzw. Protomaps-Schema); neue Schemata dort ergänzen.
