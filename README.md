@@ -92,7 +92,8 @@ jeder Benutzer über das Sortier-Symbol; sie wird gespeichert.
 
 ## Garmin
 
-In der Seitenleiste unter „Garmin“ verbinden (E-Mail, Passwort, ggf. MFA-Code). Gespeichert werden nur
+Unter **Konto → Garmin Connect** verbinden (E-Mail, Passwort, ggf. MFA-Code); in der Seitenleiste
+unter „Garmin“ stehen nur die Aktivitäten, solange nicht verbunden mit einem Link dorthin. Gespeichert werden nur
 die OAuth-Tokens, verschlüsselt mit einem aus `PATHIFIER_SECRET_KEY` abgeleiteten Schlüssel – ändert
 sich der Schlüssel, muss neu verbunden werden. Die Aktivitäten landen als FIT unter
 `$PATHIFIER_DATA_DIR/users/<benutzer>/garmin/` und sind privat. `garminconnect` ist inoffiziell und

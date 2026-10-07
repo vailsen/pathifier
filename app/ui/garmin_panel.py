@@ -12,7 +12,6 @@ from app.config import get_settings
 from app.db import get_db
 from app.ingest.export import load_track, to_gpx
 from app.ingest.models import ParseError
-from app.integrations.garmin import GarminError
 from app.integrations.garmin_sync import GarminService, garmin_dir, get_garmin_service
 from app.library import ops, organise
 from app.library.garmin_tree import MODES, PLACEHOLDER, GarminTree
@@ -85,12 +84,13 @@ class GarminPanel:
                 )
                 _button("upload_file", "Garmin-Export importieren", self.import_dialog,
                         "garmin-import")  # fmt: skip
-                _button("settings", "Garmin-Verbindung", self.connection_dialog, "garmin-settings")
             self.status_label = ui.label().classes("text-xs pf-muted").mark("garmin-status")
             self.progress = ui.linear_progress(value=0, show_value=False, size="4px")
             self.connect_button = (
                 ui.button(
-                    "Mit Garmin Connect verbinden", icon="link", on_click=self.connection_dialog
+                    "Mit Garmin Connect verbinden",
+                    icon="link",
+                    on_click=lambda: ui.navigate.to("/account"),
                 )
                 .props("flat dense no-caps")
                 .classes("self-start")
@@ -486,111 +486,4 @@ class GarminPanel:
                 shutil.rmtree(staging, ignore_errors=True)
 
         dialog.on("hide", closed)
-        dialog.open()
-
-    def connection_dialog(self) -> None:
-        status = self.garmin.status(self.user.id)
-        with (
-            self.dialog_host,
-            ui.dialog() as dialog,
-            ui.card().classes("w-full max-w-sm p-5 gap-3"),
-        ):
-            ui.label("Garmin Connect").classes("text-lg font-medium")
-            body = ui.column().classes("w-full gap-3")
-
-            def connected_view() -> None:
-                body.clear()
-                with body:
-                    s = self.garmin.status(self.user.id)
-                    ui.label(f"Verbunden als {s.account or 'unbekannt'}.").classes("text-sm")
-                    ui.label(
-                        "Gespeichert sind nur die Zugangs-Tokens (verschlüsselt), nie das "
-                        "Passwort. Trennen löscht die Tokens; bereits geladene Aktivitäten bleiben."
-                    ).classes("text-xs pf-muted")
-                    with ui.row().classes("w-full justify-end gap-2"):
-                        ui.button("Trennen", on_click=disconnect).props("flat color=negative").mark(
-                            "garmin-disconnect"
-                        )
-                        ui.button("Schließen", on_click=lambda: _dismiss(dialog))
-
-            def disconnect() -> None:
-                self.garmin.disconnect(self.user.id)
-                ui.notify("Garmin-Verbindung getrennt.")
-                _dismiss(dialog)
-
-            def login_view() -> None:
-                body.clear()
-                with body:
-                    ui.label(
-                        "Anmeldung mit deinem Garmin-Konto. Das Passwort wird nur für diese "
-                        "Anmeldung verwendet und nicht gespeichert."
-                    ).classes("text-xs pf-muted")
-                    email = ui.input("E-Mail").props("autocomplete=username").classes("w-full")
-                    email.mark("garmin-email")
-                    password = ui.input("Passwort", password=True).props(
-                        "autocomplete=current-password"
-                    )
-                    password.classes("w-full").mark("garmin-password")
-                    error = ui.label().classes("text-sm text-negative")
-
-                    async def submit() -> None:
-                        error.text = ""
-                        button.props("loading")
-                        try:
-                            needs_mfa = await self.garmin.start_login(
-                                self.user.id, email.value or "", password.value or ""
-                            )
-                        except GarminError as e:
-                            error.text = str(e)
-                            return
-                        finally:
-                            button.props(remove="loading")
-                            password.value = ""
-                        if needs_mfa:
-                            mfa_view()
-                        else:
-                            ui.notify(
-                                "Mit Garmin verbunden – Synchronisation läuft.", type="positive"
-                            )
-                            _dismiss(dialog)
-
-                    password.on("keydown.enter", submit)
-                    with ui.row().classes("w-full justify-end gap-2"):
-                        ui.button("Abbrechen", on_click=lambda: _dismiss(dialog)).props("flat")
-                        button = ui.button("Anmelden", on_click=submit).mark("garmin-login")
-
-            def mfa_view() -> None:
-                body.clear()
-                with body:
-                    ui.label(
-                        "Garmin hat einen Bestätigungscode geschickt (E-Mail oder App)."
-                    ).classes("text-sm")
-                    code = ui.input("Code").props(
-                        "autofocus inputmode=numeric autocomplete=one-time-code"
-                    )
-                    code.classes("w-full").mark("garmin-mfa")
-                    error = ui.label().classes("text-sm text-negative")
-
-                    async def submit() -> None:
-                        error.text = ""
-                        button.props("loading")
-                        try:
-                            await self.garmin.finish_mfa(self.user.id, code.value or "")
-                        except GarminError as e:
-                            error.text = str(e)
-                            return
-                        finally:
-                            button.props(remove="loading")
-                        ui.notify("Mit Garmin verbunden – Synchronisation läuft.", type="positive")
-                        _dismiss(dialog)
-
-                    code.on("keydown.enter", submit)
-                    with ui.row().classes("w-full justify-end gap-2"):
-                        ui.button("Abbrechen", on_click=lambda: _dismiss(dialog)).props("flat")
-                        button = ui.button("Bestätigen", on_click=submit).mark("garmin-mfa-ok")
-
-            if status.connected:
-                connected_view()
-            else:
-                login_view()
         dialog.open()

@@ -25,7 +25,10 @@ async def test_connect_with_mfa_and_sync(fake_garmin: FakeServer, user: User) ->
     get_library_service()._pool = ThreadPoolExecutor(2)  # type: ignore[assignment]
     await login(user)
     await user.should_see("Nicht verbunden.", retries=30)
+    # the connection is a setting: the panel's link leads to the account page
     user.find("garmin-connect").click()
+    await user.should_see("Garmin Connect", retries=30)
+    await user.should_see(marker="garmin-email")
     user.find("garmin-email").type("anna@example.org")
     user.find("garmin-password").type("falsch")
     user.find("garmin-login").click()
@@ -47,6 +50,8 @@ async def test_connect_with_mfa_and_sync(fake_garmin: FakeServer, user: User) ->
         await asyncio.sleep(0.05)
     status = service.status(admin.id)
     assert status.state == "idle" and status.activities == len(fake_garmin.fits)
+    await user.should_see(marker="garmin-disconnect", retries=30)  # the card shows the account
+    await user.open("/")
     await user.should_see(f"{len(fake_garmin.fits)} Aktivitäten", retries=40)
     with user:
         [tree] = list(ElementFilter(kind=ui.tree, marker="garmin-tree", only_visible=False))
