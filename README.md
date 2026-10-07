@@ -35,7 +35,7 @@ uv run ruff check . && uv run ruff format .
 | `PATHIFIER_GARMIN_IMPORT_MAX_MB` | `8192` | Größte Datei beim Hochladen eines Garmin-Exports |
 | `PATHIFIER_GARMIN_DOWNLOAD_DELAY_MS` | `1000` | Pause zwischen zwei Aktivitäts-Downloads (schont Garmins Rate-Limit) |
 | `PATHIFIER_IMMICH_URL` | – | Vorschlag für die Immich-Adresse im Konto (jeder User kann eine eigene angeben) |
-| `PATHIFIER_IMMICH_PUBLIC_URL` | – | Adresse, die „In Immich öffnen“ im Browser nutzt (z. B. öffentlich hinter dem Reverse-Proxy), während der Server Immich über `PATHIFIER_IMMICH_URL` erreicht (z. B. schnell im LAN). Gilt für User, deren Konto diese Server-Adresse nutzt; im Konto unter *Immich → Link-Adresse* pro User änderbar |
+| `PATHIFIER_IMMICH_PUBLIC_URL` | – | Adresse, die „In Immich öffnen“ im Browser nutzt (z. B. öffentlich hinter dem Reverse-Proxy), während der Server Immich weiter über die Adresse im Konto erreicht (z. B. schnell im LAN). Im Konto unter *Immich → Link-Adresse* pro User überschreibbar. Nach Änderungen an `.env`: `docker compose up -d` (ein `restart` liest die `.env` nicht neu) |
 | `PATHIFIER_IMMICH_SYNC_INTERVAL` | `900` | Sekunden zwischen Abgleichen des Foto-Index (`0` = nur manuell) |
 | `PATHIFIER_DEM_URL` | AWS Terrain Tiles | Höhenmodell-Kacheln für 3D und Relief (`{z}/{x}/{y}`, lädt der Browser direkt); leer = nur lokal |
 | `PATHIFIER_DEM_ENCODING` | `terrarium` | Kodierung dieser Kacheln (`terrarium` oder `mapbox`) |

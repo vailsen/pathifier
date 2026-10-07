@@ -181,24 +181,17 @@ async def test_link_url_for_the_browser(db: Database, anna, fake: FakeImmich) ->
     plain = make(immich_url=None, immich_public_url=None)
     await plain.connect(anna.id, URL, KEY)
     assert plain.status(anna.id).link_url == URL
-    # the env pair: public address for users of the suggested server ...
-    pair = make(immich_url=URL + "/", immich_public_url="https://fotos.example.org")
-    assert pair.status(anna.id).link_url == "https://fotos.example.org"
-    assert pair.credentials(anna.id)[0] == URL  # the server keeps the LAN address
-    assert (
-        make(immich_url=None, immich_public_url="https://f.example").status(anna.id).link_url
-        == "https://f.example"
-    )
-    # ... but not for users of another server
+    # PATHIFIER_IMMICH_PUBLIC_URL for links; the server keeps the LAN address
     other = make(immich_url="http://elsewhere:2283", immich_public_url="https://fotos.example.org")
-    assert other.status(anna.id).link_url == URL
+    assert other.status(anna.id).link_url == "https://fotos.example.org"
+    assert other.credentials(anna.id)[0] == URL
     # the user's own link address wins; empty resets
     assert other.set_public_url(anna.id, " https://mine.example/ ") == "https://mine.example"
     assert other.status(anna.id).link_url == "https://mine.example"
     with pytest.raises(ImmichError):
         other.set_public_url(anna.id, "mine.example")
     assert other.set_public_url(anna.id, "") is None
-    assert other.status(anna.id).link_url == URL
+    assert other.status(anna.id).link_url == "https://fotos.example.org"
 
 
 async def test_other_server_starts_a_fresh_index(db: Database, anna, fake, service) -> None:
