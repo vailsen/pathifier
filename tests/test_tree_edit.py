@@ -74,7 +74,7 @@ def _items(admin_id: int) -> dict[str, int]:
 async def test_delete_and_duplicate_pois(user: User) -> None:
     lib = library("admin")
     (lib / "Privat" / "Orte.gpx").write_text(MULTI, encoding="utf-8")
-    _, admin, service = await _setup(user)
+    _, admin, _ = await _setup(user)
     before = _items(admin.id)
     assert list(before) == ["Eins", "Zwei", "Drei"]
     organise.update_note(get_db(), admin, before["Drei"], "Notiz bleibt")
