@@ -152,7 +152,7 @@ erzeugt der Server einmal aus Immichs Vorschaubild und legt sie unter `cache/imm
 geladen werden nur die gerade sichtbaren, höchstens vier gleichzeitig. Im Filter gibt es zwei
 Schalter: **Fotos** zeigt die Fotos der gerade sichtbaren Touren, **Alle Fotos** jedes Immich-Foto mit
 Ort – auch ohne Tour; dann filtert nur der Zeitraum, und der Zeitraum-Regler reicht über alle Fotos
-(er bleibt auch, wenn alle Touren ausgeblendet sind). Ein Klick auf ein Foto ohne Tour öffnet den Foto-Betrachter
+(er bleibt auch, wenn alle Touren ausgeblendet sind) und zeigt die Fotodichte pro Monat als bernsteinfarbene Balken hinter den grünen Touren. Ein Klick auf ein Foto ohne Tour öffnet den Foto-Betrachter
 mit allen Fotos dieses Tages. Getestet gegen einen Fake-Server (`tests/immich_fake.py`,
 lokal startbar mit `uv run python -m tests.immich_fake --data ./data`), noch nicht gegen ein echtes Immich.
 
@@ -232,7 +232,7 @@ Browser lädt diese Kacheln direkt (`PATHIFIER_ROUTES_URL` mit `{kind}`, leer = 
 Überblick über alle Touren. Touren desselben Typs bekommen leicht abgestufte Helligkeiten ihrer
 Typfarbe („Farbe je Tour leicht abstufen“, abschaltbar) – der Typ bleibt erkennbar. Ein Klick auf
 eine Tour öffnet ein kleines Fenster mit **Details** und, falls sie zu einer Gruppe gehört,
-**Gruppe**; das klappt auch bei eingeschalteter Heatmap. Der **Zeitraum**-Regler zoomt nach dem
+**Gruppe**; das klappt auch bei eingeschalteter Heatmap. Auf dem Handy lässt sich das Filter-Panel nach unten wegwischen (ohne dass die Seite neu lädt). Der **Zeitraum**-Regler zoomt nach dem
 Ziehen: Die Auswahl füllt dann drei Viertel der Breite, links und rechts bleibt ein grauer Rand –
 zieht man einen Griff hinein, zoomt er wieder heraus; das Symbol neben dem Zeitraum zeigt alles.
 Ein gesuchter Ort lässt sich über „Als POI speichern“ in eine neue oder vorhandene GPX-Datei eines

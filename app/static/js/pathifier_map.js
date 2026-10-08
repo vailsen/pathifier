@@ -142,7 +142,8 @@ export default {
     <q-btn v-if="!panelOpen" class="pf-panel-toggle" color="primary" rounded icon="tune"
            :label="'Filter · ' + filteredCount" no-caps @click="panelOpen = true" />
 
-    <div class="pf-panel" :class="{ 'pf-panel--open': panelOpen }">
+    <div ref="panel" class="pf-panel" :class="{ 'pf-panel--open': panelOpen }">
+      <div class="pf-panel-grip" aria-hidden="true"></div>
       <div class="pf-panel-head">
         <div>
           <div class="pf-section-title">Filter</div>
@@ -167,10 +168,19 @@ export default {
           <!-- after a drag the selection fills 3/4 of the slider: finer steps inside, the grey
                margins left and right lead back out (drag a handle into them) -->
           <svg class="pf-histogram" :viewBox="'0 0 ' + (view.max - view.min + 1) + ' 30'" preserveAspectRatio="none">
-            <rect v-for="c in visibleBars" :key="c.i" :x="c.i - view.min + 0.1" :width="0.8"
-                  :y="30 - c.h" :height="c.h"
+            <!-- "Alle Fotos": photo density per month behind the tours (own scale, own colour) -->
+            <template v-if="photoBars">
+              <rect v-for="c in visibleBars" :key="'p' + c.i" :x="c.i - view.min + 0.1" :width="0.8"
+                    :y="30 - c.p" :height="c.p"
+                    :class="(c.i >= dateRange.min && c.i <= dateRange.max) ? 'pf-bar-photo-in' : 'pf-bar-photo-out'" />
+            </template>
+            <rect v-for="c in visibleBars" :key="c.i" :x="c.i - view.min + (photoBars ? 0.28 : 0.1)"
+                  :width="photoBars ? 0.44 : 0.8" :y="30 - c.h" :height="c.h"
                   :class="(c.i >= dateRange.min && c.i <= dateRange.max) ? 'pf-bar-in' : 'pf-bar-out'" />
           </svg>
+          <div v-if="photoBars" class="pf-histogram-legend">
+            <span><i class="pf-bar-in"></i>Touren</span><span><i class="pf-bar-photo-in"></i>Fotos</span>
+          </div>
           <!-- keyed by the view: Quasar keeps the handles at their old ratio when only min/max
                change, so after zooming they no longer matched the bars -->
           <q-range :key="view.min + '-' + view.max" v-model="dateRange" :min="view.min" :max="view.max" :step="1" dense
@@ -291,7 +301,8 @@ export default {
       trackCount: 0,
       text: "",
       months: [],
-      histogram: [],
+      histogram: [], // per month {h: tours, p: photos (only with "Alle Fotos")}
+      photoBars: false,
       dateRange: { min: 0, max: 0 },
       view: { min: 0, max: 0 }, // the part of the time axis the slider shows (zoom)
       distMax: 100,
@@ -426,6 +437,7 @@ export default {
     this.onWide = (e) => { this.panelOpen = e.matches; };
     WIDE.addEventListener("change", this.onWide);
     if (!WIDE.matches) this.panelOpen = false;
+    this.bindSheetSwipe();
     // the icon font before the first POI images, so they are drawn complete right away
     await Promise.race([document.fonts.load('44px "Material Icons"', "place"), new Promise((r) => setTimeout(r, 1500))]).catch(() => {});
     this.map.on("moveend", () => this.saveView());
@@ -468,6 +480,54 @@ export default {
   },
 
   methods: {
+    // phone: the filter sheet follows a downward swipe and closes past a threshold. The swipe
+    // starts anywhere in the sheet as long as nothing inside is scrolled (then it scrolls);
+    // horizontal drags (sliders, chips) are left alone. preventDefault also keeps the browser's
+    // pull-to-refresh from reloading the page.
+    bindSheetSwipe() {
+      const panel = this.$refs.panel;
+      let start = null; // {x, y, t, drag: null | true | false}
+      const scrolled = (el) => {
+        for (let n = el; n && n !== panel; n = n.parentElement) if (n.scrollTop > 0) return true;
+        return false;
+      };
+      const reset = (animate) => {
+        panel.style.transition = animate ? "transform .2s ease" : "";
+        panel.style.transform = "";
+      };
+      panel.addEventListener("touchstart", (e) => {
+        if (WIDE.matches || e.touches.length !== 1) return (start = null);
+        const t = e.touches[0];
+        start = { x: t.clientX, y: t.clientY, t: e.timeStamp, drag: scrolled(e.target) || e.target.closest(".q-slider") ? false : null, dy: 0 };
+      }, { passive: true });
+      panel.addEventListener("touchmove", (e) => {
+        if (!start || start.drag === false) return;
+        const t = e.touches[0];
+        const dx = t.clientX - start.x, dy = t.clientY - start.y;
+        if (start.drag === null) {
+          if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+          start.drag = dy > 0 && Math.abs(dy) > Math.abs(dx);
+          if (!start.drag) return;
+        }
+        e.preventDefault();
+        start.dy = Math.max(0, dy);
+        panel.style.transition = "none";
+        panel.style.transform = `translateY(${start.dy}px)`;
+      }, { passive: false });
+      const end = (e) => {
+        if (!start?.drag) return (start = null);
+        const speed = start.dy / Math.max(1, e.timeStamp - start.t); // px per ms
+        const close = start.dy > Math.min(120, panel.offsetHeight / 4) || (speed > 0.6 && start.dy > 30);
+        start = null;
+        if (!close) return reset(true);
+        panel.style.transition = "transform .18s ease";
+        panel.style.transform = `translateY(${panel.offsetHeight}px)`;
+        setTimeout(() => { this.panelOpen = false; reset(false); }, 180);
+      };
+      panel.addEventListener("touchend", end);
+      panel.addEventListener("touchcancel", () => { if (start?.drag) reset(true); start = null; });
+    },
+
     // ------------------------------------------------------------ data
 
     async load(fitAll = false, pending = null) {
@@ -1111,7 +1171,20 @@ export default {
       const wasFullDate = !oldMonths.length || (oldRange.min === 0 && oldRange.max === oldMonths.length - 1);
       this.months = monthKeys.length ? Array.from({ length: last - first + 1 }, (_, i) => first + i) : [];
       const maxCount = Math.max(1, ...months.values());
-      this.histogram = this.months.map((m) => ({ h: months.has(m) ? 2 + (28 * months.get(m)) / maxCount : 0 }));
+      const photoMonths = new Map();
+      if (this.showAllPhotos && this.allPhotos?.length) {
+        for (const p of this.allPhotos) {
+          const m = monthIndex(p[3]);
+          photoMonths.set(m, (photoMonths.get(m) || 0) + 1);
+        }
+      }
+      // square root: a few holiday months with thousands of photos would flatten the rest
+      const maxPhotos = Math.sqrt(Math.max(1, ...photoMonths.values()));
+      this.photoBars = photoMonths.size > 0;
+      this.histogram = this.months.map((m) => ({
+        h: months.has(m) ? 2 + (28 * months.get(m)) / maxCount : 0,
+        p: photoMonths.has(m) ? 2 + (28 * Math.sqrt(photoMonths.get(m))) / maxPhotos : 0,
+      }));
       if (wasFullDate) this.dateRange = { min: 0, max: Math.max(0, this.months.length - 1) };
       else {
         const lo = Math.max(0, this.months.indexOf(oldMonths[oldRange.min]));
