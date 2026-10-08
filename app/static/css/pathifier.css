@@ -33,6 +33,14 @@
 .pf-histogram { width: 100%; height: 34px; display: block; margin-top: 4px; }
 .pf-bar-in { fill: var(--pf-accent); }
 .pf-bar-out { fill: #D9D4CA; }
+.pf-bar-photo-in { fill: #E3A857; }   /* warm amber: photos behind the green tours */
+.pf-bar-photo-out { fill: #EFE4D2; }
+.pf-histogram-legend { display: flex; gap: 12px; justify-content: flex-end; font-size: .72rem; color: var(--pf-muted); }
+.pf-histogram-legend span { display: inline-flex; align-items: center; gap: 4px; }
+.pf-histogram-legend i { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
+.pf-histogram-legend i.pf-bar-in { background: var(--pf-accent); }
+.pf-histogram-legend i.pf-bar-photo-in { background: #E3A857; }
+.pf-panel-grip { display: none; }
 .pf-list {
   flex: 1 1 auto; min-height: 140px; max-height: 38vh;
   border-top: 1px solid var(--pf-border); margin: 0 -16px -12px;
@@ -60,7 +68,11 @@
   }
   /* the sheet may grow up to the search bar; the list keeps room for ~6 rows and the
      filters scroll along if the screen is too short for both */
-  .pf-panel-body { overflow-y: auto; }
+  .pf-panel-body { overflow-y: auto; overscroll-behavior: contain; }
+  /* swipe down to close (see bindSheetSwipe); the grip shows that it can be dragged */
+  .pf-panel { overscroll-behavior: contain; }
+  .pf-panel-grip { display: block; width: 40px; height: 4px; border-radius: 2px; background: #D9D4CA;
+    margin: 8px auto -4px; flex: none; }
   .pf-list { flex: 1 0 auto; min-height: 320px; max-height: none; height: 320px; margin-bottom: 0; }
   .pf-panel-toggle { top: auto; left: auto; right: 16px; bottom: calc(28px + env(safe-area-inset-bottom, 0px)); }
   .pf-info { left: 12px; right: 12px; width: auto; bottom: 84px; }
@@ -287,3 +299,6 @@ body.pf-dragging .pf-root-dropzone { display: flex; }
 body.pf-resizing { cursor: col-resize; user-select: none; }
 @media (max-width: 799px) { .pf-drawer-handle { display: none; } }
 .pf-tip--above { transform: translateY(-100%); }
+
+/* the map page never reloads by pulling down (it fights the filter sheet and the map) */
+html:has(.pf-map-root), body:has(.pf-map-root) { overscroll-behavior-y: none; }
