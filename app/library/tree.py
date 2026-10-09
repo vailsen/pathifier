@@ -24,7 +24,7 @@ from app.library.access import (
 )
 from app.library.duplicates import Duplicate, find_duplicates
 from app.library.paths import parent_of
-from app.library.styles import Resolver, load_styles, load_visibility
+from app.library.styles import Resolver, load_links, load_styles, load_visibility
 
 FOLDER_COLOR = "#D59B2A"
 POI_COLOR = "#2F6B4F"
@@ -50,7 +50,7 @@ _STATUS_NODES = {
 
 @dataclass(frozen=True)
 class NodeTarget:
-    kind: str  # 'folder' | 'file' | 'item' (an item inside a multi-item file)
+    kind: str  # 'folder' | 'file' | 'item' (in a multi-item file) | 'link' (Garmin, linked)
     owner_id: int
     rel_path: str  # folder path, or the path of the (item's) file
     item_id: int | None
@@ -121,7 +121,11 @@ class _Builder:
         self.incoming = shares_for(conn, viewer_id)
         self.outgoing = outgoing_shares(conn, viewer_id)
         owners = {viewer_id, *(s.owner_id for s in self.incoming)}
-        self.resolver = Resolver(load_styles(conn, owners), load_visibility(conn, viewer_id))
+        self.resolver = Resolver(
+            load_styles(conn, owners),
+            load_visibility(conn, viewer_id),
+            load_links(conn, {viewer_id}),
+        )
         self.shared_folders = {s.path for s in self.outgoing if s.kind == "folder"}
         self.shared_files = {s.file_id for s in self.outgoing if s.kind == "file"}
         self.data = TreeData(nodes=[])
@@ -217,6 +221,9 @@ class _Builder:
             for rel in sorted(f for f in folders if under(prefix, f) and f != prefix):
                 folder(rel)
 
+        if own and only_file is None:
+            self.add_links(owner_id, prefix, folder, folders)
+
         dupes = self.dupes(owner_id)
 
         def dupe_note(item_ids: list[int]) -> str | None:
@@ -305,6 +312,37 @@ class _Builder:
                 if it["id"] not in self.data.item_nodes:
                     self.data.item_nodes[it["id"]] = node_id
                     self.data.ancestors[it["id"]] = ancestors
+
+    def add_links(self, owner_id: int, prefix: str, folder, folders: dict) -> None:
+        """Garmin activities linked into the owner's folders (own tree only: Garmin data is
+        private, a share never shows them). Node id ``l:<item id>:<folder>``."""
+        rows = self.conn.execute(
+            "SELECT l.folder, i.id, i.file_id, i.name, i.start_time, i.distance_m, i.ascent_m, "
+            "f.rel_path, t.icon AS type_icon, t.color FROM garmin_links l "
+            "JOIN items i ON i.id = l.item_id JOIN files f ON f.id = i.file_id "
+            "LEFT JOIN type_overrides o ON o.item_id = i.id "
+            "LEFT JOIN activity_types t ON t.id = COALESCE(o.type_id, i.type_id) "
+            "WHERE l.owner_id = ? AND f.status = 'ok'",
+            (owner_id,),
+        ).fetchall()
+        for r in rows:
+            rel = r["folder"]
+            if rel and rel not in folders:
+                continue  # the folder is gone (deleted outside the app)
+            node_id = f"l:{r['id']}:{rel}"
+            style = self.resolver.style(owner_id, r["rel_path"], r["file_id"], r["id"])
+            node = {
+                "id": node_id, "label": r["name"] or "Aktivität",
+                "icon": r["type_icon"] or "route",
+                "iconColor": style.color or r["color"] or "#6B7280",
+                "hidden": self.resolver.hidden(owner_id, r["rel_path"], r["file_id"], r["id"]),
+                "link": True, "drag": True,
+            }  # fmt: skip
+            folder(rel).append(node)
+            self.metrics[node_id] = _Metrics(r["start_time"], r["distance_m"], r["ascent_m"])
+            self.data.targets[node_id] = NodeTarget(
+                "link", owner_id, rel, r["id"], r["file_id"], self.perm(owner_id, rel)
+            )
 
 
 def build_tree(conn: sqlite3.Connection, viewer_id: int, sort: TreeSort | None = None) -> TreeData:

@@ -21,18 +21,29 @@ from app.library.service import get_library_service
 from app.ui.components.map import OverviewMap
 from app.ui.export_dialog import download_dialog
 from app.ui.group import open_group
+from app.ui.library_panel import DRAG_TYPE
 
+# activities (not their twins) can be dragged onto library folders: that links them there
 _HEADER = """
-<div class="row items-center no-wrap pf-node" :class="{ 'pf-node-hidden': props.node.hidden }">
+<div class="row items-center no-wrap pf-node" :class="{ 'pf-node-hidden': props.node.hidden }"
+     :draggable="props.node.id.startsWith('gi:') && !props.node.twin"
+     @dragstart="(e) => { e.dataTransfer.setData('DRAG_TYPE', props.node.id);
+                          e.dataTransfer.effectAllowed = 'link';
+                          const win = e.target.ownerDocument.defaultView;
+                          win.setTimeout(() => win.document.body.classList.add('pf-dragging')); }"
+     @dragend="(e) => e.target.ownerDocument.body.classList.remove('pf-dragging')">
   <q-icon :name="props.node.icon" :style="{ color: props.node.iconColor }" size="18px"
           class="q-mr-xs" />
   <span class="ellipsis">{{ props.node.label }}</span>
   <q-icon v-if="props.node.twin" name="library_books" size="14px" class="q-ml-xs pf-muted">
     <q-tooltip>in der Bibliothek – dort gezeigt und gezählt</q-tooltip>
   </q-icon>
+  <q-icon v-if="props.node.linked" name="link" size="14px" class="q-ml-xs pf-muted">
+    <q-tooltip>verknüpft in: {{ props.node.linked }}</q-tooltip>
+  </q-icon>
   <q-icon v-if="props.node.hidden" name="visibility_off" size="14px" class="q-ml-xs pf-muted" />
 </div>
-"""
+""".replace("DRAG_TYPE", DRAG_TYPE)
 
 
 def _button(icon: str, tip: str, on_click: Callable, mark: str | None = None) -> ui.button:
@@ -76,6 +87,7 @@ class GarminPanel:
         self.data: GarminTree | None = None
         self.loaded_groups: set[str] = set()
         self.only_hidden = False
+        self.ticked: list[int] = []
 
         self.dialog_host = ui.element("div")
         with ui.column().classes("w-full gap-1 mt-3"):
@@ -122,13 +134,19 @@ class GarminPanel:
                 .classes("self-start")
                 .mark("garmin-connect")
             )
-            self.mode_toggle = ui.toggle(MODES, value=self.mode, on_change=self._change_mode)
-            self.mode_toggle.props("dense no-caps unelevated toggle-color=primary size=sm")
+            with ui.row().classes("w-full items-center no-wrap gap-1") as self.mode_row:
+                self.mode_toggle = ui.toggle(MODES, value=self.mode, on_change=self._change_mode)
+                self.mode_toggle.props("dense no-caps unelevated toggle-color=primary size=sm")
+                ui.space()
+                self.multi = _button("checklist", "Mehrfachauswahl (z. B. zum Verknüpfen)",
+                                     self.toggle_multi, "garmin-multi")  # fmt: skip
             self.actions = ui.row().classes("w-full items-center gap-0 no-wrap")
             self.tree = ui.tree([], node_key="id", label_key="label", on_select=self._on_select)
             self.tree.classes("w-full text-sm").props("dense no-transition selected-color=primary")
             self.tree.add_slot("default-header", _HEADER)
             self.tree.on_expand(self._on_expand)
+            self.tree.on_tick(self._on_tick)
+            self.tree._props["tick-strategy"] = "none"
             self.tree.mark("garmin-tree")
             self.empty = ui.label().classes("text-xs pf-muted")
 
@@ -245,7 +263,7 @@ class GarminPanel:
         self.tree.update()
         has = bool(self.data.activities)
         self.tree.set_visibility(bool(nodes))
-        self.mode_toggle.set_visibility(has)
+        self.mode_row.set_visibility(has)
         if not has:
             self.empty.text = ""
         elif self.mode == "series" and not nodes:
@@ -338,13 +356,88 @@ class GarminPanel:
         self._render_actions()
         return True
 
+    # ------------------------------------------------------------ multi-select + links
+
+    def toggle_multi(self) -> None:
+        on = self.tree._props.get("tick-strategy") == "none"
+        self.tree._props["tick-strategy"] = "leaf" if on else "none"
+        if not on:
+            self.tree._props["ticked"] = []
+            self.ticked = []
+        self.tree.update()
+        self.multi.props(f"color={'primary' if on else 'grey-8'}")
+        self._render_actions()
+
+    def _on_tick(self, e: events.ValueChangeEventArguments) -> None:
+        self.ticked = [int(k[3:]) for k in (e.value or []) if str(k).startswith("gi:")]
+        self._render_actions()
+
+    def link_dialog(self, item_ids: list[int]) -> None:
+        """Show activities in a library folder: linked, not copied (no duplicates)."""
+        if self.data is not None:
+            item_ids = [i for i in item_ids if i in self.data.by_id and not self.data.by_id[i].twin]
+        if not item_ids:
+            ui.notify("Diese Aktivitäten liegen schon als Kopie in der Bibliothek.")
+            return
+        with self.db.connect() as conn:
+            folders = {"": "Meine Bibliothek"} | {
+                r[0]: f"Meine Bibliothek / {r[0]}"
+                for r in conn.execute(
+                    "SELECT rel_path FROM folders WHERE owner_id = ? ORDER BY rel_path",
+                    (self.user.id,),
+                )
+            }
+        with (
+            self.dialog_host,
+            ui.dialog() as dialog,
+            ui.card().classes("w-full max-w-md p-5 gap-3"),
+        ):
+            n = len(item_ids)
+            ui.label("In Ordner verknüpfen").classes("text-lg font-medium")
+            ui.label(
+                f"{'Die Aktivität erscheint' if n == 1 else f'Die {n} Aktivitäten erscheinen'} "
+                "zusätzlich im gewählten Ordner – als Verknüpfung, nicht als Kopie. Ein- und "
+                "Ausblenden wirkt an beiden Stellen; nur du siehst sie dort (auch in geteilten "
+                "Ordnern)."
+            ).classes("text-sm pf-muted -mt-2")
+            target = ui.select(folders, value="", with_input=True, label="Ordner")
+            target.classes("w-full").mark("garmin-link-target")
+
+            def ok() -> None:
+                try:
+                    linked, skipped = organise.link_garmin(
+                        self.db, self.user, item_ids, target.value or ""
+                    )
+                except Forbidden as e:
+                    ui.notify(str(e), type="negative")
+                    return
+                note = f" ({skipped} schon dort)" if skipped else ""
+                ui.notify(f"{linked} verknüpft{note}.", type="positive")
+                _dismiss(dialog)
+
+            with ui.row().classes("w-full justify-end gap-2"):
+                ui.button("Abbrechen", on_click=lambda: _dismiss(dialog)).props("flat")
+                ui.button("Verknüpfen", icon="link", on_click=ok).mark("garmin-link-ok")
+        dialog.open()
+
     def _render_actions(self) -> None:
         self.actions.clear()
         item_id, series_id = self._selected_item(), self._selected_series()
-        self.actions.set_visibility(item_id is not None or series_id is not None)
+        self.actions.set_visibility(
+            item_id is not None or series_id is not None or bool(self.ticked)
+        )
         if self.data is None:
             return
         with self.actions:
+            if self.ticked:
+                ticked = list(self.ticked)
+                ui.label(f"{len(ticked)} ausgewählt").classes("text-xs pf-muted flex-1 min-w-0")
+                _button("link", "In einen Ordner der Bibliothek verknüpfen",
+                        lambda: self.link_dialog(ticked), "garmin-link")  # fmt: skip
+                _button("visibility_off", "Ausblenden",
+                        lambda: [self._hide_item(i, True) for i in ticked],
+                        "garmin-hide-ticked")  # fmt: skip
+                return
             if item_id is not None and item_id in self.data.by_id:
                 a = self.data.by_id[item_id]
                 ui.label(a.name).classes("text-xs pf-muted truncate flex-1 min-w-0")
@@ -358,7 +451,9 @@ class GarminPanel:
                     _button("library_books", "Ist in der Bibliothek – dort öffnen",
                             lambda: self.on_open(twin), "garmin-twin")  # fmt: skip
                 else:
-                    _button("drive_file_move", "In Library übernehmen (als GPX)",
+                    _button("link", "In einen Ordner der Bibliothek verknüpfen (keine Kopie)",
+                            lambda: self.link_dialog([item_id]), "garmin-link")  # fmt: skip
+                    _button("drive_file_move", "In Library übernehmen (als GPX-Kopie)",
                             lambda: self.adopt_dialog(item_id), "garmin-adopt")  # fmt: skip
                 _button("download", "Herunterladen (GPX oder Garmin-Strecke)",
                         lambda: download_dialog(item_id), "garmin-download")  # fmt: skip

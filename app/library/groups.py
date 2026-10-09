@@ -15,7 +15,7 @@ from app.library.access import shares_for
 from app.library.colors import tour_shade
 from app.library.organise import Forbidden, Target, update_hidden
 from app.library.segments import compute_efforts, near_on_overview, reference_length
-from app.library.styles import Resolver, load_styles, load_visibility
+from app.library.styles import Resolver, load_links, load_styles, load_visibility
 
 GROUP_SPREAD = 1.6  # stronger shades than on the overview map: a group is one type, one route
 
@@ -97,7 +97,9 @@ def members(conn: sqlite3.Connection, user_id: int, series_id: int) -> list[dict
         "WHERE m.series_id = ? AND s.owner_id = ? ORDER BY i.start_time DESC",
         (series_id, user_id),
     ).fetchall()
-    resolver = Resolver(load_styles(conn, {user_id}), load_visibility(conn, user_id))
+    resolver = Resolver(
+        load_styles(conn, {user_id}), load_visibility(conn, user_id), load_links(conn, {user_id})
+    )
     out = []
     for r in rows:
         style = resolver.style(user_id, r["rel_path"], r["file_id"], r["id"])
@@ -133,7 +135,9 @@ def collection(conn: sqlite3.Connection, user_id: int, item_ids: list[int]) -> l
         ).fetchall()
     rows.sort(key=lambda r: r["start_time"] or 0, reverse=True)
     owners = {r["owner_id"] for r in rows}
-    resolver = Resolver(load_styles(conn, owners), load_visibility(conn, user_id))
+    resolver = Resolver(
+        load_styles(conn, owners), load_visibility(conn, user_id), load_links(conn, {user_id})
+    )
     return [
         {
             "id": r["id"], "name": r["name"] or "Ohne Titel", "start": r["start_time"],
@@ -154,7 +158,9 @@ def visibility(conn: sqlite3.Connection, user_id: int, item_ids: list[int]) -> l
     """[{id, hidden}] for the viewer's own items (as the eye toggle sees them)."""
     if not item_ids:
         return []
-    resolver = Resolver(load_styles(conn, {user_id}), load_visibility(conn, user_id))
+    resolver = Resolver(
+        load_styles(conn, {user_id}), load_visibility(conn, user_id), load_links(conn, {user_id})
+    )
     rows = conn.execute(
         "SELECT i.id, i.file_id, f.rel_path FROM items i JOIN files f ON f.id = i.file_id "
         f"WHERE i.owner_id = ? AND i.id IN ({','.join('?' for _ in item_ids)})",

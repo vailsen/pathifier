@@ -30,6 +30,7 @@ from app.library.tree import (
     build_tree,
 )
 from app.ui.components.map import OverviewMap
+from app.ui.export_dialog import download_dialog
 from app.ui.format import km as fmt_km
 from app.ui.group import open_group, open_segment
 
@@ -73,17 +74,23 @@ _NODE_HEADER = """
     <q-tooltip>Geplante Route (keine Aufzeichnung)</q-tooltip>
   </q-icon>
   <q-icon v-if="props.node.shared" name="group" size="14px" class="q-ml-xs pf-muted" />
+  <q-icon v-if="props.node.link" name="watch" size="14px" class="q-ml-xs pf-muted">
+    <q-tooltip>Garmin-Aktivität, hier verknüpft (keine Kopie)</q-tooltip>
+  </q-icon>
   <q-icon v-if="props.node.hidden" name="visibility_off" size="14px" class="q-ml-xs pf-muted" />
   <span v-if="props.node.acts" class="pf-node-actions" @click.stop @mousedown.stop>
     <q-btn v-for="a in props.node.acts.split('')" :key="a" flat round dense size="xs"
            :class="'pf-node-act pf-node-act-' + a"
            :icon="a === 'h' ? (props.node.hidden ? 'visibility' : 'visibility_off')
-                  : ({ s: 'palette', r: 'edit', c: 'content_copy', d: 'delete' })[a]"
+                  : ({ s: 'palette', r: 'edit', c: 'content_copy', d: 'delete',
+                       u: 'link_off' })[a]"
            :aria-label="a === 'h' ? (props.node.hidden ? 'Einblenden' : 'Ausblenden')
-                        : ({ s: 'Stil', r: 'Umbenennen', c: 'Duplizieren', d: 'Löschen' })[a]"
+                        : ({ s: 'Stil', r: 'Umbenennen', c: 'Duplizieren', d: 'Löschen',
+                             u: 'Verknüpfung entfernen' })[a]"
            @click.stop="$parent.$emit('node_action', { id: props.node.id, action: a })">
       <q-tooltip>{{ a === 'h' ? (props.node.hidden ? 'Einblenden' : 'Ausblenden')
-                    : ({ s: 'Stil', r: 'Umbenennen', c: 'Duplizieren', d: 'Löschen' })[a] }}
+                    : ({ s: 'Stil', r: 'Umbenennen', c: 'Duplizieren', d: 'Löschen',
+                         u: 'Verknüpfung entfernen' })[a] }}
       </q-tooltip>
     </q-btn>
   </span>
@@ -356,7 +363,11 @@ class LibraryPanel:
             self.map.fly_to(target.item_id)
         elif target is not None:  # a folder or a file with several items: show all of it
             node = e.value
-            self.map.fit_items([i for i, anc in self.data.ancestors.items() if node in anc])
+            ids = [i for i, anc in self.data.ancestors.items() if node in anc]
+            if target.kind == "folder" and target.owner_id == self.user.id:
+                ids += [t.item_id for t in self.data.targets.values()
+                        if t.kind == "link" and under(target.rel_path, t.rel_path)]  # fmt: skip
+            self.map.fit_items(ids)
 
     def on_tick(self, _: events.ValueChangeEventArguments) -> None:
         ticked = [
@@ -404,7 +415,9 @@ class LibraryPanel:
         target = self.data.targets.get(self.selected or "")
         if target is None or not can_write(target.perm):
             return self.user.id, ""
-        folder = target.rel_path if target.kind == "folder" else parent_of(target.rel_path)
+        folder = (
+            target.rel_path if target.kind in ("folder", "link") else parent_of(target.rel_path)
+        )
         return target.owner_id, folder
 
     def _root(self, owner_id: int) -> Path:
@@ -429,7 +442,8 @@ class LibraryPanel:
         single = targets[0] if len(targets) == 1 else None
         writable = all(can_write(t.perm) for t in targets)
         same_owner = len({t.owner_id for t in targets}) == 1
-        paths = [t for t in targets if t.kind != "item"]
+        links = [t for t in targets if t.kind == "link"]
+        paths = [t for t in targets if t.kind not in ("item", "link")]
         hidden = all(self.nodes_by_id.get(k, {}).get("hidden") for k, _ in selection)
         with self.actions:
             if single:
@@ -456,13 +470,20 @@ class LibraryPanel:
             )
             if single and writable:
                 _icon_button("palette", "Stil", lambda: self.style_dialog(single), "action-style")
-            if single and single.kind != "item":
+            if single and single.kind == "link":
+                _icon_button("download", "Herunterladen (GPX oder Garmin-Strecke)",
+                             lambda: download_dialog(single.item_id or 0),
+                             "action-download")  # fmt: skip
+            elif single and single.kind != "item":
                 _icon_button("download", "Herunterladen", lambda: self.download(single),
                              "action-download")  # fmt: skip
+            if links and len(links) == len(targets):
+                _icon_button("link_off", "Verknüpfung entfernen (die Aktivität bleibt bei Garmin)",
+                             lambda: self.unlink(links), "action-unlink")  # fmt: skip
             if single and single.kind in ("folder", "file") and single.perm == "owner":
                 _icon_button("share", "Freigeben", lambda: self.share_dialog(single),
                              "action-share")  # fmt: skip
-            if single and single.kind != "item" and writable and single.rel_path:
+            if single and single.kind not in ("item", "link") and writable and single.rel_path:
                 _icon_button("edit", "Umbenennen", lambda: self.rename_dialog(single),
                              "action-rename")  # fmt: skip
             acts = self._quick_actions(single) if single else ""
@@ -481,13 +502,13 @@ class LibraryPanel:
                 )  # fmt: skip
                 b.props("color=negative").classes(remove="text-grey-8")
             # files/folders only: a selection with single elements just offers hiding/deleting
-            copyable = [t for t in paths if t.rel_path] if not items else []
+            copyable = [t for t in paths if t.rel_path] if not items and not links else []
             if copyable and len(copyable) == len(paths) and same_owner:
                 _icon_button("content_copy", "Kopieren", lambda: self.copy_dialog(paths),
                              "action-copy")  # fmt: skip
             # the root of a share is not movable/deletable for the recipient
             movable = [t for t in paths if t.rel_path and (t.perm == "owner" or not t.share_root)]
-            movable = movable if not items else []
+            movable = movable if not items and not links else []
             if movable and len(movable) == len(paths) and writable and same_owner:
                 _icon_button("drive_file_move", "Verschieben", lambda: self.move_dialog(paths),
                              "action-move")  # fmt: skip
@@ -500,6 +521,8 @@ class LibraryPanel:
         """Buttons next to a node on hover: h(ide), s(tyle), r(ename), c(opy a POI), d(elete).
         An item inside a multi-item file can be deleted from a GPX file (rewritten)."""
         writable = can_write(t.perm)
+        if t.kind == "link":  # a linked Garmin activity: never renamed or deleted from here
+            return "hsu"
         acts = "h" + ("s" if writable else "")
         if t.kind != "item" and writable and t.rel_path:
             acts += "r"
@@ -527,6 +550,8 @@ class LibraryPanel:
             self.rename_dialog(target)
         elif action == "c":
             self.duplicate_poi(target)
+        elif action == "u":
+            self.unlink([target])
         elif action == "d" and target.kind == "item":
             self.delete_item_dialog([target])
         elif action == "d":
@@ -599,8 +624,18 @@ class LibraryPanel:
         dialog.on("hide", dialog.delete)
         dialog.open()
 
+    def unlink(self, targets: list[NodeTarget]) -> None:
+        for t in targets:
+            if t.kind == "link" and t.item_id is not None:
+                organise.unlink_garmin(self.db, self.user, t.item_id, t.rel_path)
+        self.selected = None
+        self.ticked = []
+        ui.notify("Verknüpfung entfernt – die Aktivität bleibt im Garmin-Bereich.")
+
     @staticmethod
     def _as_target(t: NodeTarget) -> Target:
+        if t.kind == "link":  # the activity itself (own Garmin data: the path is irrelevant)
+            return Target(t.owner_id, "item", str(t.item_id), "")
         if t.kind == "folder":
             return Target(t.owner_id, "folder", t.rel_path, t.rel_path)
         if t.kind == "item":
@@ -1064,7 +1099,7 @@ class LibraryPanel:
     def _dragged(self, source_id: str) -> list[NodeTarget]:
         """The dragged node, or all ticked nodes if it is one of them (multi-select)."""
         source = self.data.targets.get(source_id)
-        if source is None or source.kind == "item" or not source.rel_path:
+        if source is None or source.kind in ("item", "link") or not source.rel_path:
             return []
         if source_id in self.ticked:
             group = [self.data.targets[t] for t in self.ticked
@@ -1086,6 +1121,9 @@ class LibraryPanel:
         await self._drop(str(args.get("source", "")), self.user.id, "", bool(args.get("copy")))
 
     async def _drop(self, source_id: str, dst_owner: int, dst_folder: str, copy: bool) -> None:
+        if source_id.startswith(("l:", "gi:")):  # a Garmin activity: link it (no copy)
+            await self._drop_garmin(source_id, dst_owner, dst_folder, copy)
+            return
         sources = self._dragged(source_id)
         if not sources:
             return
@@ -1108,6 +1146,34 @@ class LibraryPanel:
             )
             return
         await self.move_to(sources, dst_folder)
+
+    async def _drop_garmin(self, source_id: str, dst_owner: int, dst_folder: str,
+                           copy: bool) -> None:  # fmt: skip
+        if dst_owner != self.user.id:
+            ui.notify("Garmin-Aktivitäten sind privat – nur in die eigene Bibliothek.",
+                      type="warning")  # fmt: skip
+            return
+        try:
+            if source_id.startswith("l:"):
+                link = self.data.targets.get(source_id)
+                if link is None or link.item_id is None:
+                    return
+                if copy:  # Ctrl/Alt: one more link, the old one stays
+                    organise.link_garmin(self.db, self.user, [link.item_id], dst_folder)
+                else:
+                    organise.move_garmin_link(self.db, self.user, link.item_id, link.rel_path,
+                                              dst_folder)  # fmt: skip
+            else:
+                linked, _ = organise.link_garmin(
+                    self.db, self.user, [int(source_id[3:])], dst_folder
+                )
+                if not linked:
+                    ui.notify("Schon verknüpft – oder die Aktivität liegt bereits als Kopie in "
+                              "der Bibliothek.", type="warning")  # fmt: skip
+                    return
+                ui.notify("Verknüpft.", type="positive")
+        except Forbidden as e:
+            ui.notify(str(e), type="negative")
 
     def _writable_folders(self) -> dict[str, str]:
         """Copy targets: the own library and folders others share with write access.

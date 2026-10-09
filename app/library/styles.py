@@ -75,10 +75,14 @@ class Resolver:
     """Effective style/visibility with per-folder memoization (thousands of items per call)."""
 
     def __init__(
-        self, styles: dict[int, dict[Key, Style]], visibility: dict[tuple[int, str, str], bool]
+        self,
+        styles: dict[int, dict[Key, Style]],
+        visibility: dict[tuple[int, str, str], bool],
+        links: dict[int, list[str]] | None = None,
     ):
         self.styles = styles
         self.visibility = visibility
+        self.links = links or {}  # Garmin item id -> library folders it is linked into
         self._folder_style: dict[tuple[int, str], Style] = {}
         self._folder_hidden: dict[tuple[int, str], bool] = {}
 
@@ -119,6 +123,10 @@ class Resolver:
         explicit = self.visibility.get((owner, "file", str(file_id)))
         if explicit is not None:
             return explicit
+        if item_id is not None and any(
+            self.folder_hidden(owner, f) for f in self.links.get(item_id, ())
+        ):
+            return True  # linked into a hidden library folder
         return self.folder_hidden(owner, parent_of(rel_path))
 
 
@@ -205,6 +213,17 @@ def touch_target(conn: sqlite3.Connection, owner_id: int, kind: str, ref: str, r
         )
 
 
+def load_links(conn: sqlite3.Connection, owner_ids: set[int]) -> dict[int, list[str]]:
+    """Garmin item id -> library folders it is linked into (see ``garmin_links``)."""
+    out: dict[int, list[str]] = {}
+    for oid in owner_ids:
+        for item_id, folder in conn.execute(
+            "SELECT item_id, folder FROM garmin_links WHERE owner_id = ?", (oid,)
+        ):
+            out.setdefault(item_id, []).append(folder)
+    return out
+
+
 def relocate_folder_refs(conn: sqlite3.Connection, owner_id: int, old: str, new: str) -> None:
     """After a WebUI rename/move of a folder: styles, visibility, shares and its index row
     (creation date) follow it."""
@@ -216,6 +235,11 @@ def relocate_folder_refs(conn: sqlite3.Connection, owner_id: int, old: str, new:
             "OR substr(target_ref, 1, length(?) + 1) = ? || '/')",
             (new, old, owner_id, old, old, old),
         )
+    conn.execute(
+        "UPDATE OR IGNORE garmin_links SET folder = ? || substr(folder, length(?) + 1) "
+        "WHERE owner_id = ? AND (folder = ? OR substr(folder, 1, length(?) + 1) = ? || '/')",
+        (new, old, owner_id, old, old, old),
+    )
     # the folder rows move along (with their creation date); the next scan finds them in place
     conn.execute(
         "UPDATE OR IGNORE folders SET rel_path = ? || substr(rel_path, length(?) + 1) "
@@ -227,6 +251,11 @@ def relocate_folder_refs(conn: sqlite3.Connection, owner_id: int, old: str, new:
 def drop_folder_refs(conn: sqlite3.Connection, owner_id: int, folder: str) -> None:
     """After deleting a folder: a new folder with the same name starts clean."""
     assert folder, "the library root cannot be deleted"
+    conn.execute(
+        "DELETE FROM garmin_links WHERE owner_id = ? AND "
+        "(folder = ? OR substr(folder, 1, length(?) + 1) = ? || '/')",
+        (owner_id, folder, folder, folder),
+    )
     for table in ("styles", "visibility", "shares"):
         conn.execute(
             f"DELETE FROM {table} WHERE owner_id = ? AND target_kind = 'folder' AND "

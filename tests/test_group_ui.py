@@ -52,6 +52,19 @@ async def test_group_dialog(user: User) -> None:
     assert gmap.props["hiddenIds"] == [] and len(chart.props["points"]) == 4
     await user.should_not_see(marker="group-show-all")
 
+    # race: tick two tours, the map gets ids, colours and names (streams come over HTTP)
+    picked = table.rows[:2]
+    user.find(marker="group-table").trigger(
+        "selection", {"added": True, "rows": picked, "keys": [r["id"] for r in picked]}
+    )
+    await user.should_see("Rennen (2)")
+    calls: list = []
+    gmap.run_method = lambda name, *args: calls.append((name, args))  # type: ignore[method-assign]
+    user.find(marker="group-race").click()
+    assert calls[0][0] == "startRace"
+    assert [e["id"] for e in calls[0][1][0]] == [r["id"] for r in picked]
+    assert all(e["color"] and "Arbeit" in e["name"] for e in calls[0][1][0])
+
     # the time range narrows table, chart and map (rides on May 2, 9, 16, 23)
     days = sorted(int(r["start"] // 86400) for r in table.rows)
     user.find(marker="group-dates").trigger("change", {"min": days[2], "max": days[3]})

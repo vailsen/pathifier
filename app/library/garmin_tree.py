@@ -8,7 +8,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from app.library.styles import Resolver, load_styles, load_visibility
+from app.library.styles import Resolver, load_links, load_styles, load_visibility
 
 MODES = {"time": "Zeit", "type": "Typ", "series": "Serien"}
 MONTHS = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September",
@@ -50,7 +50,11 @@ class Series:
 class GarminTree:
     def __init__(self, conn: sqlite3.Connection, owner_id: int) -> None:
         self.owner_id = owner_id
-        resolver = Resolver(load_styles(conn, {owner_id}), load_visibility(conn, owner_id))
+        resolver = Resolver(
+            load_styles(conn, {owner_id}),
+            load_visibility(conn, owner_id),
+            load_links(conn, {owner_id}),
+        )
         rows = conn.execute(
             "SELECT i.id, i.file_id, f.rel_path, i.name, i.start_time, t.key, t.name AS tname, "
             "t.icon, t.color, (SELECT m.series_id FROM merged_members m WHERE m.item_id = i.id "
@@ -88,6 +92,7 @@ class GarminTree:
             for r in rows
         ]
         self.by_id = {a.item_id: a for a in self.activities}
+        self.links: dict[int, list[str]] = load_links(conn, {owner_id})  # library folders
         # groups may also hold library tours: here only those with Garmin activities, counted
         # by their Garmin activities
         garmin_counts: dict[int, int] = {}
@@ -208,7 +213,8 @@ class GarminTree:
                 if a.start
                 else ""
             )
+            linked = ", ".join(f or "Bibliothek" for f in sorted(self.links.get(a.item_id, [])))
             nodes.append({"id": f"gi:{a.item_id}", "label": day + a.name, "icon": a.icon,
                           "iconColor": a.color, "hidden": self.is_hidden(a),
-                          "twin": a.twin})  # fmt: skip
+                          "twin": a.twin, "linked": linked})  # fmt: skip
         return nodes

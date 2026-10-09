@@ -19,7 +19,7 @@ from app.db import get_db
 from app.ingest.symbols import SYMBOLS
 from app.library import repo
 from app.library.access import Share, scope_token, shares_for
-from app.library.styles import Resolver, load_styles, load_visibility
+from app.library.styles import Resolver, load_links, load_styles, load_visibility
 
 FORMAT_VERSION = 5
 FIELDS = ["id", "kind", "type", "start", "dist", "dur", "moving", "asc", "name", "geom",
@@ -97,7 +97,9 @@ def build_payload(
             )
         ]
     resolver = Resolver(
-        load_styles(conn, {r["owner_id"] for r in rows}), load_visibility(conn, user_id)
+        load_styles(conn, {r["owner_id"] for r in rows}),
+        load_visibility(conn, user_id),
+        load_links(conn, {user_id}),  # Garmin links are private: only the viewer's own
     )
     types = [
         dict(r)

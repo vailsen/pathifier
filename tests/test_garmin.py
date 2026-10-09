@@ -393,3 +393,79 @@ async def test_activity_edited_in_garmin_is_fetched_again(
     other = sorted(server.fits)[1]
     assert "Kein GPX" in await garmin.refetch_activity(anna.id, other)
     assert (folder / f"{other}.fit").exists()
+
+
+async def test_garmin_links_in_library_folders(
+    db: Database, anna: users.User, services, server: FakeServer
+) -> None:
+    from app.library.organise import Target, update_hidden
+    from app.library.tree import build_tree
+
+    garmin, _ = services
+    await connect(garmin, anna)
+    await garmin.sync(anna.id)
+    with db.connect() as conn:
+        folder = conn.execute(
+            "SELECT rel_path FROM folders WHERE owner_id = ? ORDER BY rel_path LIMIT 1",
+            (anna.id,),
+        ).fetchone()[0]
+        twin, solo = (
+            conn.execute(
+                "SELECT i.id FROM items i JOIN files f ON f.id = i.file_id WHERE "
+                f"f.source = 'garmin' AND {'' if has else 'NOT'} EXISTS "
+                "(SELECT 1 FROM items d WHERE d.duplicate_of = i.id) ORDER BY i.id LIMIT 1"
+            ).fetchone()[0]
+            for has in (True, False)
+        )
+    # a twin is in the library already: not linked; the other is, once
+    assert organise.link_garmin(db, anna, [solo, twin], folder) == (1, 1)
+    assert organise.link_garmin(db, anna, [solo], folder) == (0, 1)
+    node = f"l:{solo}:{folder}"
+
+    def own_tree() -> dict:
+        with db.connect() as conn:
+            data = build_tree(conn, anna.id)
+        found = {}
+        stack = list(data.nodes)
+        while stack:
+            n = stack.pop()
+            found[n["id"]] = n
+            stack += n.get("children", [])
+        return found
+
+    assert own_tree()[node]["link"] and not own_tree()[node]["hidden"]
+
+    # hidden in the library (its folder) -> hidden on the map and in the Garmin section
+    update_hidden(db, anna, Target(anna.id, "folder", folder, folder), True)
+    assert next(r for r in rows(db, anna.id) if r["id"] == solo)["hidden"]
+    with db.connect() as conn:
+        tree = GarminTree(conn, anna.id)
+    assert tree.is_hidden(tree.by_id[solo])
+    update_hidden(db, anna, Target(anna.id, "folder", folder, folder), None)
+    # hidden in the Garmin section (the activity itself) -> the link node too
+    update_hidden(db, anna, Target(anna.id, "item", str(solo), ""), True)
+    assert own_tree()[node]["hidden"]
+    update_hidden(db, anna, Target(anna.id, "item", str(solo), ""), None)
+
+    # private: someone the whole library is shared with never sees the link
+    bob = users.create_user(db, "bob", PW)
+    organise.set_share(db, anna, "folder", "", "user", bob.id, "rw")
+    with db.connect() as conn:
+        shared = build_tree(conn, bob.id)
+    stack = list(shared.shared)
+    while stack:
+        n = stack.pop()
+        assert not n["id"].startswith(("l:", "s|l:"))
+        stack += n.get("children", [])
+    assert all(r["src"] == "library" for r in rows(db, bob.id))
+
+    # the link follows a renamed folder and goes with a deleted one
+    organise.folder_renamed(db, anna.id, folder, folder + "-neu")
+    with db.connect() as conn:
+        assert [r[0] for r in conn.execute("SELECT folder FROM garmin_links")] == [folder + "-neu"]
+    organise.folder_deleted(db, anna.id, folder + "-neu")
+    with db.connect() as conn:
+        assert conn.execute("SELECT count(*) FROM garmin_links").fetchone()[0] == 0
+    organise.link_garmin(db, anna, [solo], "")
+    organise.unlink_garmin(db, anna, solo, "")
+    assert not any(k.startswith("l:") for k in own_tree())

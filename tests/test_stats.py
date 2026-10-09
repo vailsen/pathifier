@@ -37,6 +37,16 @@ def test_shared_filter_predicate() -> None:
     assert result.stdout.strip() == "ok"
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_replay_timeline() -> None:
+    """Simulation (detail) and race (group): the replay clock in pathifier_sim.js."""
+    result = subprocess.run(
+        ["node", str(ROOT / "js" / "sim_test.mjs")], capture_output=True, text=True, timeout=60
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ok"
+
+
 async def test_stats_page(user: User, library: Path) -> None:  # noqa: F811
     await logged_in(user)
     await scan()
