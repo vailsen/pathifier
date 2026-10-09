@@ -438,12 +438,19 @@ async def test_garmin_links_in_library_folders(
 
     assert re.match(r"\d\d\.\d\d\. ", own_tree()[node]["label"])  # with its day (as in Garmin)
 
-    # hidden in the library (its folder) -> hidden on the map and in the Garmin section
+    # its library folder hidden: greyed there, but still on the map and in the Garmin section
+    # (visible in one place is enough); the map knows it is linked (section switches)
     update_hidden(db, anna, Target(anna.id, "folder", folder, folder), True)
-    assert next(r for r in rows(db, anna.id) if r["id"] == solo)["hidden"]
+    row = next(r for r in rows(db, anna.id) if r["id"] == solo)
+    assert not row["hidden"] and row["linked"]
+    assert own_tree()[node]["hidden"]
     with db.connect() as conn:
         tree = GarminTree(conn, anna.id)
-    assert tree.is_hidden(tree.by_id[solo])
+    assert not tree.is_hidden(tree.by_id[solo])
+    # hidden on both sides (its Garmin place too): off the map
+    update_hidden(db, anna, Target(anna.id, "folder", "", ""), True)
+    assert next(r for r in rows(db, anna.id) if r["id"] == solo)["hidden"]
+    update_hidden(db, anna, Target(anna.id, "folder", "", ""), None)
     update_hidden(db, anna, Target(anna.id, "folder", folder, folder), None)
     # hidden in the Garmin section (the activity itself) -> the link node too
     update_hidden(db, anna, Target(anna.id, "item", str(solo), ""), True)

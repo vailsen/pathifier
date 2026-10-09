@@ -150,8 +150,9 @@ GPX-Datei verschieben (Notizen, Stil, Typ bleiben); die übrigen löscht „Aus 
 keine Kopie, kein Duplikat. Im Garmin-Bereich per Mehrfachauswahl (☑) oder für eine Aktivität über
 die Aktionsleiste, oder per Drag & Drop auf einen Ordner. Im Ordner erscheint die Aktivität mit
 Uhr-Symbol und Datum; dort lässt sie sich ein-/ausblenden, gestalten, herunterladen, in einen anderen Ordner
-ziehen (Strg/⌥: zusätzlich verknüpfen) oder die Verknüpfung entfernen. Ausblenden wirkt an beiden
-Stellen, ein ausgeblendeter Bibliotheksordner blendet seine verknüpften Aktivitäten mit aus.
+ziehen (Strg/⌥: zusätzlich verknüpfen) oder die Verknüpfung entfernen. Ausblenden der Aktivität selbst wirkt an beiden
+Stellen; sonst gilt: Auf der Karte bleibt sie, solange sie an *einer* Stelle sichtbar ist – erst wenn
+Garmin-Bereich *und* Bibliothek (bzw. ihr Ordner dort) ausgeblendet sind, verschwindet sie.
 Verknüpfungen sieht nur ihr Besitzer – auch in freigegebenen Ordnern (Garmin-Daten bleiben privat).
 Umbenennen/Verschieben eines Ordners nimmt die Verknüpfungen mit, Löschen entfernt sie.
 

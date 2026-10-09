@@ -123,11 +123,13 @@ class Resolver:
         explicit = self.visibility.get((owner, "file", str(file_id)))
         if explicit is not None:
             return explicit
-        if item_id is not None and any(
-            self.folder_hidden(owner, f) for f in self.links.get(item_id, ())
-        ):
-            return True  # linked into a hidden library folder
-        return self.folder_hidden(owner, parent_of(rel_path))
+        own_folder = self.folder_hidden(owner, parent_of(rel_path))
+        linked = self.links.get(item_id, ()) if item_id is not None else ()
+        if linked:
+            # a Garmin activity linked into library folders: hidden only if hidden on every
+            # side (its Garmin place and all the library folders it is linked into)
+            return own_folder and all(self.folder_hidden(owner, f) for f in linked)
+        return own_folder
 
 
 def set_style(conn: sqlite3.Connection, owner_id: int, kind: str, ref: str, style: Style) -> None:
