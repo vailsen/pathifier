@@ -423,7 +423,60 @@ def update_series(
             conn.execute("UPDATE series SET hidden = ? WHERE id = ?", (int(hidden), series_id))
             conn.execute(
                 "UPDATE items SET updated_rev = ? WHERE id IN "
-                "(SELECT item_id FROM series_members WHERE series_id = ?)",
+                "(SELECT item_id FROM merged_members WHERE series_id = ?)",
                 (rev, series_id),
             )
+    _notify(user.id, rev)
+
+
+def _own_group(conn: sqlite3.Connection, user: User, series_id: int) -> sqlite3.Row:
+    row = conn.execute(
+        "SELECT id, owner_id, merged_into FROM series WHERE id = ?", (series_id,)
+    ).fetchone()
+    if row is None or row["owner_id"] != user.id:
+        raise Forbidden("Gruppe nicht gefunden.")
+    return row
+
+
+def merge_series(db: Database, user: User, series_id: int, into_id: int) -> None:
+    """Merge group ``series_id`` (with any parts merged into it) into ``into_id``. Each part
+    stays a group of its own underneath, so new tours of a part land in the merged group and
+    the merge can be undone."""
+    with db.transaction() as conn:
+        src, dst = _own_group(conn, user, series_id), _own_group(conn, user, into_id)
+        into = dst["merged_into"] or dst["id"]  # a part: merge into its group
+        if (src["merged_into"] or src["id"]) == into:
+            raise ValueError("Die Gruppen sind schon zusammengeführt.")
+        rev = repo.bump_revision(conn)
+        conn.execute(
+            "UPDATE series SET merged_into = ? WHERE id = ? OR merged_into = ?",
+            (into, src["id"], src["id"]),
+        )
+        conn.execute("UPDATE series SET hidden = 0 WHERE merged_into = ?", (into,))
+        conn.execute(
+            "UPDATE items SET updated_rev = ? WHERE id IN "
+            "(SELECT item_id FROM merged_members WHERE series_id = ?)",
+            (rev, into),
+        )
+    _notify(user.id, rev)
+
+
+def unmerge_series(db: Database, user: User, series_id: int) -> None:
+    """Split a merged group into its parts again (each with its own name)."""
+    with db.transaction() as conn:
+        row = _own_group(conn, user, series_id)
+        root = row["merged_into"] or row["id"]
+        rev = repo.bump_revision(conn)
+        conn.execute(
+            "UPDATE items SET updated_rev = ? WHERE id IN "
+            "(SELECT item_id FROM merged_members WHERE series_id = ?)",
+            (rev, root),
+        )
+        conn.execute("UPDATE series SET merged_into = NULL WHERE merged_into = ?", (root,))
+        # a merged group whose own tours left it (clustering) only held the parts
+        conn.execute(
+            "DELETE FROM series WHERE id = ? AND NOT EXISTS "
+            "(SELECT 1 FROM series_members WHERE series_id = ?)",
+            (root, root),
+        )
     _notify(user.id, rev)

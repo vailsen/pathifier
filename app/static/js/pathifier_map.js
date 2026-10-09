@@ -238,6 +238,11 @@ export default {
           <q-range v-model="durRange" :min="0" :max="durMax" :step="0.5" dense color="primary" class="pf-range" />
         </div>
 
+        <div class="pf-filter-block">
+          <div class="pf-filter-label">Aufstieg <span>{{ ascRange.min }}–{{ ascRange.max }} hm</span></div>
+          <q-range v-model="ascRange" :min="0" :max="ascMax" :step="ascStep" dense color="primary" class="pf-range" />
+        </div>
+
         <q-virtual-scroll class="pf-list" :items="filteredList" :virtual-scroll-item-size="52" separator v-slot="{ item }">
           <q-item :key="item.id" clickable dense :active="item.id === selectedId" active-class="pf-list-active"
                   @click="selectItem(item.id, true)" @dblclick="$emit('open', { id: item.id })">
@@ -310,6 +315,9 @@ export default {
       distRange: { min: 0, max: 100 },
       durMax: 10,
       durRange: { min: 0, max: 10 },
+      ascMax: 1000,
+      ascStep: 50,
+      ascRange: { min: 0, max: 1000 },
       selectedId: null,
       selected: null,
       showPhotos: false,
@@ -352,7 +360,8 @@ export default {
         !this.showPois || !this.showRecorded || !this.showPlanned ||
         this.dateRange.min > 0 || this.dateRange.max < this.months.length - 1 ||
         this.distRange.min > 0 || this.distRange.max < this.distMax ||
-        this.durRange.min > 0 || this.durRange.max < this.durMax
+        this.durRange.min > 0 || this.durRange.max < this.durMax ||
+        this.ascRange.min > 0 || this.ascRange.max < this.ascMax
       );
     },
   },
@@ -366,6 +375,7 @@ export default {
     dateRange() { this.scheduleFilter(); },
     distRange() { this.scheduleFilter(); },
     durRange() { this.scheduleFilter(); },
+    ascRange() { this.scheduleFilter(); },
     hiddenSources() { if (this.store) this.rebuild(false); },
     showPhotos(on) {
       if (on) this.showAllPhotos = false; // one photo mode at a time
@@ -1050,7 +1060,8 @@ export default {
       const f = this.currentFilter();
       return {
         text: f.text || "", types: f.types, from: f.from, to: f.to,
-        distMin: f.distMin, distMax: f.distMax, durMin: f.durMin, durMax: f.durMax, pois: this.showPois,
+        distMin: f.distMin, distMax: f.distMax, durMin: f.durMin, durMax: f.durMax,
+        ascMin: f.ascMin, ascMax: f.ascMax, pois: this.showPois,
         rec: f.rec,
       };
     },
@@ -1079,6 +1090,7 @@ export default {
       this.fitView();
       this.distRange = { min: f.distMin ?? 0, max: Math.min(f.distMax ?? this.distMax, this.distMax) };
       this.durRange = { min: f.durMin ?? 0, max: Math.min(f.durMax ?? this.durMax, this.durMax) };
+      this.ascRange = { min: f.ascMin ?? 0, max: Math.min(f.ascMax ?? this.ascMax, this.ascMax) };
       this.panelOpen = true;
       this.scheduleFilter();
     },
@@ -1091,7 +1103,7 @@ export default {
       const features = [];
       const months = new Map();
       const presentTypes = new Set();
-      let maxDist = 0, maxDur = 0, pois = 0, hidden = 0, planned = 0, tracks = 0;
+      let maxDist = 0, maxDur = 0, maxAsc = 0, pois = 0, hidden = 0, planned = 0, tracks = 0;
       const poiSpots = new Set();
       this.bboxes.clear();
       this.entries.clear();
@@ -1140,7 +1152,7 @@ export default {
           properties: {
             id: it.id, kind: "track", type: t.key, pattern: it.pattern || "solid",
             color: it.color || (this.prefs.vary !== false ? tourShade(t.color, it.id) : t.color),
-            plan: !!it.plan, start: it.start ?? -1, dist: (it.dist ?? 0) / 1000, dur: (it.dur ?? -3600) / 3600, search,
+            plan: !!it.plan, start: it.start ?? -1, dist: (it.dist ?? 0) / 1000, dur: (it.dur ?? -3600) / 3600, asc: it.asc ?? -1, search,
           },
         });
         if (it.start != null) {
@@ -1149,6 +1161,7 @@ export default {
         }
         maxDist = Math.max(maxDist, (it.dist ?? 0) / 1000);
         maxDur = Math.max(maxDur, (it.dur ?? 0) / 3600);
+        maxAsc = Math.max(maxAsc, it.asc ?? 0);
       }
       // POI images up front: one requested only via "styleimagemissing" is left out of the
       // first placement at icon zoom (invisible and not clickable until the next zoom step)
@@ -1200,6 +1213,10 @@ export default {
       const newDurMax = Math.max(1, Math.ceil(maxDur));
       if (this.durRange.max === this.durMax) this.durRange = { min: this.durRange.min, max: newDurMax };
       this.durMax = newDurMax;
+      const newAscMax = niceMax(maxAsc);
+      if (this.ascRange.max === this.ascMax) this.ascRange = { min: this.ascRange.min, max: newAscMax };
+      this.ascMax = newAscMax;
+      this.ascStep = newAscMax > 2000 ? 100 : newAscMax > 500 ? 50 : 10;
 
       const oldPresent = new Set(this.presentTypes.map((t) => t.key));
       // chart order: the same fixed order as in the dashboard legend (colour follows the type)
@@ -1241,6 +1258,8 @@ export default {
         distMax: this.distRange.max < this.distMax ? this.distRange.max : null,
         durMin: this.durRange.min > 0 ? this.durRange.min : null,
         durMax: this.durRange.max < this.durMax ? this.durRange.max : null,
+        ascMin: this.ascRange.min > 0 ? this.ascRange.min : null,
+        ascMax: this.ascRange.max < this.ascMax ? this.ascRange.max : null,
         // recorded activities / planned routes: null = both
         rec: this.showRecorded && this.showPlanned ? null
           : this.showRecorded ? "recorded" : this.showPlanned ? "planned" : "none",
@@ -1259,6 +1278,10 @@ export default {
       if (f.durMin != null || f.durMax != null) track.push([">=", ["get", "dur"], 0]);
       if (f.durMin != null) track.push([">=", ["get", "dur"], f.durMin]);
       if (f.durMax != null) track.push(["<=", ["get", "dur"], f.durMax]);
+      // without an ascent (no elevation data) a tour does not pass an ascent filter
+      if (f.ascMin != null || f.ascMax != null) track.push([">=", ["get", "asc"], 0]);
+      if (f.ascMin != null) track.push([">=", ["get", "asc"], f.ascMin]);
+      if (f.ascMax != null) track.push(["<=", ["get", "asc"], f.ascMax]);
       if (f.rec != null) track.push(["==", ["get", "plan"], f.rec === "planned" ? true : f.rec === "recorded" ? false : null]);
       const poi = ["all", ["==", ["get", "kind"], "poi"], this.showPois];
       if (f.text) poi.push(["in", f.text, ["get", "search"]]);
@@ -1314,6 +1337,7 @@ export default {
       this.fitView();
       this.distRange = { min: 0, max: this.distMax };
       this.durRange = { min: 0, max: this.durMax };
+      this.ascRange = { min: 0, max: this.ascMax };
     },
 
     // Zoom the time axis so the selection takes ~3/4 of the slider (1/8 grey margin each side).

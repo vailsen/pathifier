@@ -208,6 +208,10 @@ export function matchesFilter(it, f, typeKey) {
   if ((f.durMin != null || f.durMax != null) && h < 0) return false;
   if (f.durMin != null && h < f.durMin) return false;
   if (f.durMax != null && h > f.durMax) return false;
+  const asc = it.asc ?? -1; // no elevation data: out as soon as the ascent is filtered
+  if ((f.ascMin != null || f.ascMax != null) && asc < 0) return false;
+  if (f.ascMin != null && asc < f.ascMin) return false;
+  if (f.ascMax != null && asc > f.ascMax) return false;
   return true;
 }
 

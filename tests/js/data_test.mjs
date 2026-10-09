@@ -20,6 +20,12 @@ assert.ok(!matchesFilter(undated, { ...all, ...june }, "cycling")); // no date: 
 assert.ok(matchesFilter(hike, { ...all, distMin: 10, distMax: 13 }, "hiking"));
 assert.ok(!matchesFilter(hike, { ...all, distMin: 13 }, "hiking"));
 assert.ok(!matchesFilter(undated, { ...all, durMax: 5 }, "cycling")); // no duration: out of a duration range
+// ascent (hm): tours without elevation data drop out once the ascent is filtered
+assert.ok(matchesFilter({ ...hike, asc: 800 }, { ...all, ascMin: 500, ascMax: 1000 }, "hiking"));
+assert.ok(!matchesFilter({ ...hike, asc: 300 }, { ...all, ascMin: 500 }, "hiking"));
+assert.ok(!matchesFilter({ ...hike, asc: 1300 }, { ...all, ascMax: 1000 }, "hiking"));
+assert.ok(!matchesFilter(hike, { ...all, ascMax: 1000 }, "hiking"));
+assert.ok(matchesFilter(hike, all, "hiking"));
 assert.ok(!matchesFilter({ ...hike, geom: null }, all, "hiking")); // tracks without geometry never match
 // recorded activities vs planned routes
 const plan = { ...undated, plan: true };

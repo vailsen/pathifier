@@ -118,6 +118,10 @@ def _tempo_value(kmh: float | None, pace: bool) -> float | None:
     return round(3600 / kmh, 1) if pace else kmh
 
 
+def _day(ts: float) -> int:
+    return int(ts // 86400)
+
+
 def _behind(seconds: float | None) -> str:
     if seconds is None:
         return "–"
@@ -133,6 +137,7 @@ class _State:
     picking: str | None = None
     focus: int | None = None
     saved_id: int | None = None
+    days: tuple[int, int] | None = None  # date range (days since 1970), None: all
 
 
 class GroupDialog:
@@ -172,6 +177,8 @@ class GroupDialog:
         if self.series_id and group is None:
             ui.notify("Diese Gruppe gibt es nicht mehr.", type="warning")
             return
+        if group:
+            self.series_id = group.id  # a merged part opens the group it was merged into
         # at the page root: the button that opened it may sit in a list that gets rebuilt
         with (
             ui.context.client.layout,
@@ -226,6 +233,15 @@ class GroupDialog:
                     "select", lambda e: self.set_focus(e.args["id"])
                 )
                 self.segment_bar = ui.row().classes("w-full items-center gap-2")
+                # time range for the chart, table and map: applied when the handle is let go
+                with ui.row().classes("w-full items-center no-wrap gap-3") as self.date_row:
+                    ui.label("Zeitraum").classes("text-sm font-medium")
+                    self.date_slider = ui.range(min=0, max=1, step=1, value={"min": 0, "max": 1})
+                    self.date_slider.props("dense").classes("flex-1 pf-range")
+                    self.date_slider.on("change", self.set_dates).mark("group-dates")
+                    self.date_label = ui.label().classes("text-sm pf-muted whitespace-nowrap")
+                self.date_row.set_visibility(False)
+                self._date_bounds: tuple[int, int] | None = None
                 self.chart = GroupChart().classes("w-full").mark("group-chart")
                 self.chart.on("select", lambda e: self.set_focus(e.args["id"]))
                 self._sorted_for: str | None = None
@@ -244,9 +260,15 @@ class GroupDialog:
                 self.table.on("open", lambda e: self.open_item(e.args))
                 if group:
                     with ui.row().classes("w-full justify-end gap-2"):
-                        ui.button("Alle zeigen", icon="visibility", on_click=self.show_all).props(
-                            "flat no-caps"
-                        ).mark("group-show-all")
+                        # only when tours of the group are hidden (eye in the table)
+                        self.show_all_btn = (
+                            ui.button(
+                                "Alle Touren einblenden", icon="visibility", on_click=self.show_all
+                            )
+                            .props("flat no-caps")
+                            .mark("group-show-all")
+                        )
+                        self.show_all_btn.set_visibility(False)
         self.dialog.on("hide", self.dialog.delete)
         self.dialog.open()
         await self.load()
@@ -324,6 +346,10 @@ class GroupDialog:
         cols = SEGMENT_COLS if seg_on else TOUR_COLS
         # with a segment: only the tours that ride it from A to B (not the way back)
         rows = [r for r in s.rows if r["id"] in s.efforts] if seg_on else s.rows
+        self._update_dates(rows)
+        if s.days is not None:
+            lo, hi = s.days
+            rows = [r for r in rows if r.get("start") and lo <= _day(r["start"]) <= hi]
         best = min((e["elapsed_s"] for e in s.efforts.values()), default=None) if seg_on else None
         table_rows = []
         for r in rows:
@@ -396,6 +422,7 @@ class GroupDialog:
                  "hr": r["seg_hr" if seg_on else "hr_avg"],
                  "power": r["seg_power" if seg_on else "power_avg"]}
                 for r in table_rows
+                if not r["hidden"]  # hidden in the table: no point in the chart either
             ],
             "Zeit" if seg_on else "Zeit in Bewegung",
             s.focus,
@@ -448,6 +475,32 @@ class GroupDialog:
         else:
             self.summary.text = f"{n} ähnliche Touren · gleiche Strecke, gleiche Richtung"
         self.render_segment_bar()
+
+    def _update_dates(self, rows: list[dict]) -> None:
+        """Slider bounds from the tours' days; a new set of tours starts with the whole range."""
+        days = [_day(r["start"]) for r in rows if r.get("start")]
+        bounds = (min(days), max(days)) if days else None
+        if bounds != self._date_bounds:
+            self._date_bounds = bounds
+            self.state.days = None
+            if bounds:
+                self.date_slider.min, self.date_slider.max = bounds
+                self.date_slider.set_value({"min": bounds[0], "max": bounds[1]})
+                self.date_slider.update()
+        self.date_row.set_visibility(bool(bounds) and bounds[1] - bounds[0] >= 7)
+        if bounds:
+            lo, hi = self.state.days or bounds
+            self.date_label.text = f"{fmt.date(lo * 86400)} – {fmt.date(hi * 86400)}"
+        if hasattr(self, "show_all_btn"):
+            self.show_all_btn.set_visibility(any(r["hidden"] for r in self.state.rows))
+
+    def set_dates(self, e) -> None:
+        value = e.args if isinstance(e.args, dict) else self.date_slider.value
+        if not self._date_bounds or not value:
+            return
+        lo, hi = int(value["min"]), int(value["max"])
+        self.state.days = None if (lo, hi) == self._date_bounds else (lo, hi)
+        self.render()
 
     def render_segment_bar(self) -> None:
         s = self.state

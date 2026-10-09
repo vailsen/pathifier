@@ -20,6 +20,7 @@ from app.library.paths import PathError
 from app.library.service import get_library_service
 from app.ui import format as fmt
 from app.ui.components.map import DetailView, user_map_config
+from app.ui.export_dialog import download_dialog
 from app.ui.group import open_group
 from app.ui.photos import photo_strip
 
@@ -339,12 +340,9 @@ async def open_detail(
 
                 render_stats(pace)
                 ui.button(
-                    "Als Garmin-Strecke (FIT)",
-                    icon="route",
-                    on_click=lambda: ui.download.from_url(f"/api/export/course/{item_id}"),
+                    "Herunterladen", icon="download", on_click=lambda: download_dialog(item_id)
                 ).props("flat dense no-caps").classes("self-start -mt-2").tooltip(
-                    "FIT-Course für Garmin-Geräte (Ordner NewFiles) "
-                    "oder den Import in Garmin Connect"
+                    "Als GPX oder als Garmin-Strecke (FIT)"
                 ).mark("detail-course")
                 if writable:
                     options = {"": "aus der Datei", **{t.key: t.name for t in ACTIVITY_TYPES}}

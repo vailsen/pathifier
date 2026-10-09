@@ -36,6 +36,7 @@ class Group:
     name: str
     hidden: bool
     count: int
+    parts: int = 0  # groups merged into this one by hand (0: not merged)
 
 
 @dataclass(frozen=True)
@@ -48,30 +49,51 @@ class Segment:
     series_id: int | None
 
 
+# a shown group (merged parts resolved): name, hidden flag, tour count and number of parts
+GROUP_SQL = (
+    "SELECT s.id, s.name, s.hidden, "
+    "(SELECT count(*) FROM merged_members x WHERE x.series_id = s.id) AS n, "
+    "(SELECT count(*) FROM series p WHERE p.merged_into = s.id) AS parts FROM series s "
+)
+
+
+def _group(row: sqlite3.Row | None) -> Group | None:
+    if row is None:
+        return None
+    return Group(row["id"], row["name"], bool(row["hidden"]), row["n"], row["parts"])
+
+
 def group_of(conn: sqlite3.Connection, user_id: int, item_id: int) -> Group | None:
-    row = conn.execute(
-        "SELECT s.id, s.name, s.hidden, (SELECT count(*) FROM series_members x "
-        " WHERE x.series_id = s.id) AS n FROM series_members m JOIN series s ON s.id = m.series_id "
+    return _group(conn.execute(
+        GROUP_SQL + "JOIN merged_members m ON m.series_id = s.id "
         "WHERE m.item_id = ? AND s.owner_id = ?",
         (item_id, user_id),
-    ).fetchone()
-    return Group(row["id"], row["name"], bool(row["hidden"]), row["n"]) if row else None
+    ).fetchone())  # fmt: skip
 
 
 def get_group(conn: sqlite3.Connection, user_id: int, series_id: int) -> Group | None:
-    row = conn.execute(
-        "SELECT s.id, s.name, s.hidden, (SELECT count(*) FROM series_members x "
-        " WHERE x.series_id = s.id) AS n FROM series s WHERE s.id = ? AND s.owner_id = ?",
+    """The shown group; the id of a merged part leads to the group it was merged into."""
+    return _group(conn.execute(
+        GROUP_SQL + "WHERE s.id = (SELECT COALESCE(merged_into, id) FROM series WHERE id = ?) "
+        "AND s.owner_id = ?",
         (series_id, user_id),
-    ).fetchone()
-    return Group(row["id"], row["name"], bool(row["hidden"]), row["n"]) if row else None
+    ).fetchone())  # fmt: skip
+
+
+def list_groups(conn: sqlite3.Connection, user_id: int) -> list[Group]:
+    """The user's shown groups (merged parts inside their group), biggest first."""
+    rows = conn.execute(
+        GROUP_SQL + "WHERE s.owner_id = ? AND s.merged_into IS NULL", (user_id,)
+    ).fetchall()
+    found = [g for g in map(_group, rows) if g and g.count]
+    return sorted(found, key=lambda g: (-g.count, g.name.casefold()))
 
 
 def members(conn: sqlite3.Connection, user_id: int, series_id: int) -> list[dict]:
     """The group's tours with their whole-track metrics and visibility, newest first."""
     rows = conn.execute(
         MEMBER_SQL
-        + "JOIN series_members m ON m.item_id = i.id JOIN series s ON s.id = m.series_id "
+        + "JOIN merged_members m ON m.item_id = i.id JOIN series s ON s.id = m.series_id "
         "WHERE m.series_id = ? AND s.owner_id = ? ORDER BY i.start_time DESC",
         (series_id, user_id),
     ).fetchall()
@@ -151,7 +173,7 @@ def set_member_visibility(
         if get_group(conn, user.id, series_id) is None:
             raise Forbidden("Diese Gruppe gibt es nicht (mehr).")
         rows = {r["id"]: r for r in conn.execute(
-            "SELECT i.id, f.rel_path FROM series_members m JOIN items i ON i.id = m.item_id "
+            "SELECT i.id, f.rel_path FROM merged_members m JOIN items i ON i.id = m.item_id "
             "JOIN files f ON f.id = i.file_id WHERE m.series_id = ?", (series_id,))}  # fmt: skip
     for item_id in set(rows) if show is None else show & set(rows):
         update_hidden(db, user, Target(user.id, "item", str(item_id), rows[item_id]["rel_path"]),
@@ -183,7 +205,7 @@ def list_segments(conn: sqlite3.Connection, user_id: int) -> list[Segment]:
 def segments_for_group(conn: sqlite3.Connection, user_id: int, series_id: int) -> list[Segment]:
     """Saved segments that tours of this group pass (drawn here, or anywhere on their way)."""
     geoms = [r[0] for r in conn.execute(
-        "SELECT i.geom_overview FROM series_members m JOIN items i ON i.id = m.item_id "
+        "SELECT i.geom_overview FROM merged_members m JOIN items i ON i.id = m.item_id "
         "WHERE m.series_id = ?", (series_id,))]  # fmt: skip
     return [
         s for s in list_segments(conn, user_id)
