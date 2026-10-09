@@ -6,6 +6,7 @@ from app.auth.users import User
 from app.config import get_settings
 from app.integrations.immich import ImmichError
 from app.integrations.immich_sync import get_immich_service
+from app.ui import format as fmt
 
 PERMISSIONS = "user.read, asset.read, asset.view, asset.download"
 
@@ -61,7 +62,7 @@ class ImmichCard:
         elif s.state in ("error", "auth_error"):
             ui.label(f"⚠ {s.message}").classes("text-sm text-negative").mark("immich-status")
         else:
-            last = (s.last_sync_at or "–").replace("T", " ").replace("Z", " UTC")
+            last = fmt.stamp(s.last_sync_at, "–")
             ui.label(
                 f"{_count(s.photos)} Fotos und Videos, davon {_count(s.located)} mit Ort · "
                 f"zuletzt abgeglichen {last}"

@@ -10,9 +10,10 @@ the prefix ``s|`` (the same object may appear in both trees).
 
 import sqlite3
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import PurePosixPath
 
+from app.config import local_tz
 from app.ingest.symbols import glyph
 from app.library.access import (
     Perm,
@@ -343,7 +344,7 @@ class _Builder:
             node_id = f"{id_prefix}l:{r['id']}:{rel}"
             style = self.resolver.style(owner_id, r["rel_path"], r["file_id"], r["id"])
             day = (
-                datetime.fromtimestamp(r["start_time"], UTC).astimezone().strftime("%d.%m. ")
+                datetime.fromtimestamp(r["start_time"], local_tz()).strftime("%d.%m. ")
                 if r["start_time"]
                 else ""
             )

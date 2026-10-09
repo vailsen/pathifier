@@ -24,6 +24,7 @@ uv run ruff check . && uv run ruff format .
 | `PATHIFIER_SECRET_KEY` | – (Pflicht, ≥ 32 Zeichen) | Wurzelschlüssel für Sessions und später Token-Verschlüsselung. Nach Inbetriebnahme nicht mehr ändern. |
 | `PATHIFIER_ADMIN_USER` / `PATHIFIER_ADMIN_PASSWORD` | – | Legt beim **ersten** Start (leere Benutzertabelle) den Admin an. Danach entfernen. |
 | `PATHIFIER_DATA_DIR` | `./data` (Container: `/data`) | SQLite-Index, Benutzerordner, Caches |
+| `PATHIFIER_TIMEZONE` | `TZ`, sonst `Europe/Berlin` | Zeitzone für Datum/Uhrzeit, die der Server anzeigt (Baum, Details, Titel, Sync-Zeitpunkt). Karte und Diagramme nutzen die Zeitzone des Browsers. |
 | `PATHIFIER_HOST` / `PATHIFIER_PORT` | `0.0.0.0` / `8080` | Bind-Adresse |
 | `NICEGUI_STORAGE_PATH` | `.nicegui` (Container: `/data/.nicegui`) | Session-Speicher von NiceGUI |
 | `PATHIFIER_MAP_STYLE_URL` | OpenFreeMap „liberty“ | MapLibre-Style der Basiskarte (lädt der Browser direkt beim Anbieter) |

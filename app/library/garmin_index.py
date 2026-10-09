@@ -2,9 +2,10 @@
 
 import sqlite3
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 
+from app.config import local_tz
 from app.ingest.pipeline import ItemRecord
 from app.ingest.types import map_activity_type
 
@@ -66,7 +67,7 @@ def refresh_garmin_titles(conn: sqlite3.Connection, owner_id: int, rev: int) -> 
         if not name:
             name = r["name"]
         if not name and r["start_time"]:
-            day = datetime.fromtimestamp(r["start_time"], UTC).astimezone().strftime("%d.%m.%Y")
+            day = datetime.fromtimestamp(r["start_time"], local_tz()).strftime("%d.%m.%Y")
             name = f"{names_by_id.get(type_id) or 'Aktivität'} {day}"
         if name != r["name"] or type_id != r["type_id"]:
             changes.append((name, type_id, rev, r["id"]))

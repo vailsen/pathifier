@@ -47,3 +47,27 @@ def test_derived_secrets_differ_by_purpose() -> None:
     assert s.derive_secret("a") != s.derive_secret("b")
     assert s.derive_secret("a") == s.derive_secret("a")
     assert KEY not in s.derive_secret("a")
+
+
+def test_timezone(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app import config
+    from app.ui import format as fmt
+
+    assert load_settings({"PATHIFIER_SECRET_KEY": KEY}).timezone == "Europe/Berlin"
+    tz = {"PATHIFIER_SECRET_KEY": KEY, "TZ": "America/New_York"}
+    assert load_settings(tz).timezone == "America/New_York"  # the container's TZ
+    tz["PATHIFIER_TIMEZONE"] = "Europe/Vienna"
+    assert load_settings(tz).timezone == "Europe/Vienna"  # ours wins
+    with pytest.raises(ConfigError, match="Zeitzone"):
+        load_settings({"PATHIFIER_SECRET_KEY": KEY, "PATHIFIER_TIMEZONE": "Mars/Base"})
+
+    # shown in the configured zone, not the container's UTC (summer: UTC+2 in Berlin)
+    monkeypatch.delenv("TZ", raising=False)
+    monkeypatch.setenv("PATHIFIER_TIMEZONE", "Europe/Berlin")
+    config.local_tz.cache_clear()
+    try:
+        assert fmt.date_time(1719792000) == "01.07.2024, 02:00"  # 2024-07-01 00:00 UTC
+        assert fmt.date(1719784800) == "01.07.2024"  # 22:00 UTC the day before
+        assert fmt.stamp("2024-01-15T10:00:00Z") == "15.01.2024, 11:00"
+    finally:
+        config.local_tz.cache_clear()

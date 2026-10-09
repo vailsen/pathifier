@@ -6,8 +6,9 @@ is expanded (thousands of activities must not travel over the websocket at once)
 
 import sqlite3
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 
+from app.config import local_tz
 from app.library.styles import Resolver, load_links, load_styles, load_visibility
 
 MODES = {"time": "Zeit", "type": "Typ", "series": "Serien"}
@@ -32,11 +33,11 @@ class Activity:
 
     @property
     def year(self) -> int | None:
-        return datetime.fromtimestamp(self.start, UTC).year if self.start else None
+        return datetime.fromtimestamp(self.start, local_tz()).year if self.start else None
 
     @property
     def month(self) -> int | None:
-        return datetime.fromtimestamp(self.start, UTC).month if self.start else None
+        return datetime.fromtimestamp(self.start, local_tz()).month if self.start else None
 
 
 @dataclass(frozen=True)
@@ -208,11 +209,7 @@ class GarminTree:
     def leaf_nodes(self, group_id: str, mode: str) -> list[dict]:
         nodes = []
         for a in self.members(group_id, mode):
-            day = (
-                datetime.fromtimestamp(a.start, UTC).astimezone().strftime("%d.%m. ")
-                if a.start
-                else ""
-            )
+            day = datetime.fromtimestamp(a.start, local_tz()).strftime("%d.%m. ") if a.start else ""
             linked = ", ".join(f or "Bibliothek" for f in sorted(self.links.get(a.item_id, [])))
             nodes.append({"id": f"gi:{a.item_id}", "label": day + a.name, "icon": a.icon,
                           "iconColor": a.color, "hidden": self.is_hidden(a),

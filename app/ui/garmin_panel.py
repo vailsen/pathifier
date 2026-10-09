@@ -18,6 +18,7 @@ from app.library.garmin_tree import MODES, PLACEHOLDER, GarminTree
 from app.library.organise import Forbidden, Target
 from app.library.paths import PathError
 from app.library.service import get_library_service
+from app.ui import format as fmt
 from app.ui.components.map import OverviewMap
 from app.ui.export_dialog import download_dialog
 from app.ui.group import open_group
@@ -190,7 +191,7 @@ class GarminPanel:
         elif s.state in ("error", "auth_error"):
             text = f"⚠ {s.message}"
         else:
-            last = (s.last_sync_at or "").replace("T", " ").replace("Z", " UTC")
+            last = fmt.stamp(s.last_sync_at)
             text = (
                 f"{s.activities} Aktivitäten · zuletzt {last}"
                 if last

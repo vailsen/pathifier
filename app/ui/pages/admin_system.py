@@ -2,6 +2,7 @@
 file problems, recent warnings), plus backups. Refreshes itself every few seconds."""
 
 import time
+from datetime import datetime
 
 from nicegui import background_tasks, ui
 from starlette.requests import Request
@@ -10,7 +11,7 @@ from starlette.responses import RedirectResponse
 from app.admin_status import SystemStatus, system_status
 from app.auth import session
 from app.backup import get_backup_service
-from app.config import get_settings
+from app.config import get_settings, local_tz
 from app.db import get_db
 from app.jobs import Job
 from app.library.service import get_library_service
@@ -23,6 +24,10 @@ STATE_LABELS = {
     "error": "Fehler",
     "auth_error": "Anmeldung nötig",
 }
+
+
+def _clock(ts: float) -> str:
+    return datetime.fromtimestamp(ts, local_tz()).strftime("%d.%m. %H:%M:%S")
 
 
 def _ago(ts: float | None) -> str:
@@ -154,7 +159,7 @@ def _jobs(s: SystemStatus, names: dict[int, str]) -> None:
                 with ui.element("tr"):
                     with ui.element("td"):
                         _result(j.ok if j.finished else None)
-                    _cell(time.strftime("%d.%m. %H:%M:%S", time.localtime(j.started)))
+                    _cell(_clock(j.started))
                     _cell(j.label)
                     _cell(names.get(j.user_id, "–") if j.user_id else "–")
                     _cell(_duration(j.duration))
@@ -235,9 +240,7 @@ def _log(s: SystemStatus) -> None:
     with ui.column().classes("w-full gap-1 pf-log"):
         for line in s.log:
             with ui.row().classes("w-full no-wrap gap-2 items-start"):
-                ui.label(time.strftime("%d.%m. %H:%M:%S", time.localtime(line.time))).classes(
-                    "pf-muted shrink-0"
-                )
+                ui.label(_clock(line.time)).classes("pf-muted shrink-0")
                 ui.label(line.level).classes(
                     "shrink-0 "
                     + ("text-negative" if line.level in ("ERROR", "CRITICAL") else "text-warning")
