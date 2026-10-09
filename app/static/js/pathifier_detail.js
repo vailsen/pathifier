@@ -6,8 +6,17 @@ import {
 } from "/static/js/pathifier_style.js";
 import { ensurePhotoImage } from "/static/js/pathifier_photos.js";
 import {
-  SPEEDS, bearing, fmtClock, indexAt, stateAt, timeline, turnTowards,
+  SPEEDS, bearing, fmtClock, gradeAt, indexAt, metricGradient, profilePaths, scaleColor, stateAt,
+  timeline, turnTowards, valueRange,
 } from "/static/js/pathifier_sim.js";
+
+// what the simulation can colour the route by (and show in its running profile)
+const SIM_METRICS = [
+  { key: "ele", label: "Höhe", icon: "landscape" },
+  { key: "hr", label: "Puls", icon: "favorite" },
+  { key: "speed", label: "Tempo", icon: "speed" },
+];
+const PROFILE_W = 260, PROFILE_H = 54;
 
 const METRICS = [
   { key: "ele", label: "Höhe", unit: "m", color: "#6E685E", area: true },
@@ -68,12 +77,29 @@ export default {
         ${layerMenu("sm")}
       </div>
       <div v-if="sim" class="pf-sim-stats">
-        <div><span>Zeit</span><b>{{ sim.stats.time }}</b></div>
-        <div><span>Distanz</span><b>{{ sim.stats.dist }}</b></div>
-        <div v-if="sim.stats.ele"><span>Höhe</span><b>{{ sim.stats.ele }}</b></div>
-        <div v-if="sim.stats.asc"><span>Aufstieg</span><b>{{ sim.stats.asc }}</b></div>
-        <div v-if="sim.stats.speed"><span>Tempo</span><b>{{ sim.stats.speed }}</b></div>
-        <div v-if="sim.stats.hr"><span>Puls</span><b>{{ sim.stats.hr }}</b></div>
+        <div v-for="r in sim.rows" :key="r.key" class="pf-sim-stat">
+          <q-icon :name="r.icon" size="16px" :style="{ color: r.color || '#6E685E' }" />
+          <div><span>{{ r.label }}</span><b>{{ r.value }}</b></div>
+        </div>
+      </div>
+      <div v-if="sim && simProfile" class="pf-sim-profile">
+        <div class="row items-center no-wrap q-gutter-x-xs">
+          <q-btn-toggle v-model="simMetric" :options="simMetricOptions" no-caps unelevated dense rounded
+                        size="xs" toggle-color="primary" color="white" text-color="grey-8" />
+          <q-space />
+          <span class="pf-sim-range">{{ simProfile.unit }}</span>
+        </div>
+        <div class="pf-sim-plot">
+        <div class="pf-sim-yaxis"><span>{{ simProfile.hi }}</span><span>{{ simProfile.lo }}</span></div>
+        <svg :viewBox="'0 0 ' + simProfile.w + ' ' + simProfile.h" preserveAspectRatio="none" class="pf-sim-chart">
+          <path v-if="simProfile.filled" :d="simProfile.area" fill="rgba(110, 104, 94, 0.18)" />
+          <path :d="simProfile.line" fill="none" :stroke="simProfile.stroke" stroke-width="2"
+                vector-effect="non-scaling-stroke" />
+          <line :x1="sim.x" :x2="sim.x" y1="0" :y2="simProfile.h" stroke="#1f2937" stroke-width="1.5"
+                vector-effect="non-scaling-stroke" />
+        </svg>
+        </div>
+        <div class="pf-sim-xaxis"><span>0 km</span><span>Distanz</span><span>{{ simProfile.total }}</span></div>
       </div>
       <div v-if="sim" class="pf-sim-bar">
         <q-btn round dense unelevated size="sm" color="primary" :icon="sim.playing ? 'pause' : 'play_arrow'"
@@ -88,6 +114,10 @@ export default {
                       @update:model-value="setExaggeration" />
           </div>
         </q-btn-dropdown>
+        <q-btn flat round dense size="sm" :icon="recording ? 'stop_circle' : 'fiber_manual_record'"
+               :class="recording ? 'pf-rec-on' : 'text-negative'" @click="recording ? stopRecording() : startRecording()"
+               aria-label="Video aufnehmen" class="pf-sim-rec">
+          <q-tooltip>{{ recording ? 'Aufnahme beenden und speichern' : 'Als Video aufnehmen (von vorn, mit Anzeigen)' }}</q-tooltip></q-btn>
         <q-btn-dropdown flat dense no-caps size="sm" :label="sim.speed + '×'" class="pf-sim-speed">
           <q-list dense>
             <q-item v-for="v in speeds" :key="v" clickable v-close-popup @click="sim.speed = v"
@@ -125,10 +155,12 @@ export default {
   data() {
     return { metrics: [], metric: "ele", segment: "", error: "", hasDem: false, threeD: false,
       canSim: false, sim: null, speeds: SPEEDS, exaggeration: 1.5,
+      simMetric: "ele", simMetricOptions: [], simProfile: null, recording: false,
       offer: { satellite: false, dem: false }, layers: { ...LAYERS_DEFAULT } };
   },
 
   watch: {
+    simMetric() { if (this.sim) this.colorBy(); },
     metric() { this.renderChart(); },
     pace() { this.renderChart(); },
   },
@@ -257,7 +289,7 @@ export default {
       this.tl ??= timeline(this.streams);
       if (!this.tl.n) return;
       this.simT = 0;
-      this.sim = { playing: true, t: 0, speed: 30, duration: this.tl.duration, stats: {} };
+      this.sim = { playing: true, t: 0, speed: 30, duration: this.tl.duration, rows: [], x: 0 };
       this.simWas3d = this.threeD;
       if (this.hasDem && !this.threeD) this.toggle3d();
       if (!this.map.getLayer("track-sim-trail")) {
@@ -269,9 +301,19 @@ export default {
         const el = document.createElement("div");
         el.className = "pf-sim-dot";
         el.style.background = this.color;
-        this.simDot = new maplibregl.Marker({ element: el, pitchAlignment: "map" });
+        this.simDot = new maplibregl.Marker({ element: el });
       }
       this.simDot.setLngLat([this.tl.lon[0], this.tl.lat[0]]).addTo(this.map);
+      this.simMetricOptions = SIM_METRICS
+        .filter((m) => (m.key !== "speed" || this.tl.timed) && this.streams[m.key]?.some((v) => v != null))
+        .map((m) => ({ label: m.label, value: m.key, icon: m.icon }));
+      if (!this.simMetricOptions.find((m) => m.value === this.simMetric)) {
+        this.simMetric = this.simMetricOptions[0]?.value ?? "ele";
+      }
+      // the value rows are coloured on their own scale each (blue = low .. red = high)
+      this.simRanges = { ele: valueRange(this.streams.ele || []), hr: valueRange(this.streams.hr || []),
+                         speed: valueRange(this.streams.speed || []) };
+      this.colorBy();
       const first = [this.tl.lon[0], this.tl.lat[0]];
       this.simBearing = bearing(first, this.lookAhead(0));
       this.simLast = null;
@@ -286,14 +328,59 @@ export default {
           if (this.simT >= this.sim.duration) this.sim.playing = false;
           this.drawSim(false, dt, ts);
         }
+        if (this.recording) {
+          this.composeFrame();
+          if (!this.sim.playing) this.stopRecording(); // the end of the tour ends the video
+        }
         this.simFrame = requestAnimationFrame(step);
       };
       this.simFrame = requestAnimationFrame(step);
     },
 
+    // the part still ahead is veiled; the covered part shows the route's colours
     trailGradient(frac) {
       const f = Math.min(0.999999, Math.max(1e-6, frac));
-      return ["step", ["line-progress"], "rgba(31, 41, 55, 0.85)", f, "rgba(31, 41, 55, 0)"];
+      return ["step", ["line-progress"], "rgba(255, 255, 255, 0)", f, "rgba(255, 255, 255, 0.6)"];
+    },
+
+    simValues(key) {
+      return key === "speed" && this.pace
+        ? this.streams.speed.map((v) => (v != null && v >= 2 ? 60 / v : null)) : this.streams[key] || [];
+    },
+
+    fmtMetric(key, v) {
+      if (v == null) return "–";
+      if (key === "ele") return `${Math.round(v)} m`;
+      if (key === "hr") return `${Math.round(v)} bpm`;
+      return this.pace ? fmtPace(v) : `${v.toFixed(1).replace(".", ",")} km/h`;
+    },
+
+    // the route coloured by the chosen metric (blue = low .. red = high) + the running profile
+    colorBy() {
+      const key = this.simMetric, values = this.streams[key] || [];
+      const grad = metricGradient(this.tl, values);
+      this.map.setPaintProperty("track", "line-gradient", grad ? grad.expr : null);
+      this.simRange = grad?.range ?? null;
+      const shown = this.simValues(key); // pace: min/km, the scale turned round
+      const prof = profilePaths(this.tl, shown, PROFILE_W, PROFILE_H);
+      if (!prof || !grad) { this.simProfile = null; return; }
+      const r = grad.range, total = this.tl.dist[this.tl.n - 1] || 1;
+      const stops = [];
+      for (let s = 0; s <= 40; s++) {
+        const i = Math.round((s / 40) * (this.tl.n - 1));
+        stops.push([this.tl.dist[i] / total, scaleColor(values[i], r.lo, r.hi)]);
+      }
+      const lo = key === "speed" && this.pace ? r.max : r.min, hi = key === "speed" && this.pace ? r.min : r.max;
+      this.simProfile = {
+        w: PROFILE_W, h: PROFILE_H, line: prof.line, area: prof.area, stops, pts: prof.pts,
+        filled: key === "ele", stroke: { ele: "#6E685E", hr: "#E34948", speed: "#2A78D6" }[key],
+        lo: this.fmtMetric(key, key === "speed" && this.pace ? 60 / lo : lo),
+        hi: this.fmtMetric(key, key === "speed" && this.pace ? 60 / hi : hi),
+        unit: { ele: "Höhe (m)", hr: "Puls (bpm)", speed: this.pace ? "Tempo (min/km)" : "Tempo (km/h)" }[key],
+        total: `${(total / 1000).toFixed(1).replace(".", ",")} km`,
+        loColor: scaleColor(r.lo, r.lo, r.hi), hiColor: scaleColor(r.hi, r.lo, r.hi),
+      };
+      if (this.sim) this.drawSim(true);
     },
 
     togglePlay() {
@@ -339,14 +426,31 @@ export default {
         const kmh = this.streams.speed?.[st.i];
         const speed = kmh == null || !tl.timed ? ""
           : this.pace ? (kmh >= 2 ? fmtPace(60 / kmh) : "–") : `${kmh.toFixed(1).replace(".", ",")} km/h`;
-        this.sim.stats = {
-          time: fmtClock(st.tReal) + (tl.timed ? "" : " (geschätzt)"),
-          dist: `${(st.dist / 1000).toFixed(2).replace(".", ",")} km`,
-          ele: st.ele == null ? "" : `${Math.round(st.ele)} m`,
-          asc: tl.asc[tl.n - 1] > 0 ? `${Math.round(st.asc)} hm` : "",
-          hr: st.hr == null ? "" : `${Math.round(st.hr)} bpm`,
-          speed,
+        // values of the colour metric get its colour (blue low .. red high)
+        const tint = (key, v) => {
+          const r = this.simRanges?.[key];
+          return r && v != null ? scaleColor(v, r.lo, r.hi) : null;
         };
+        const rows = [
+          { key: "time", icon: "schedule", label: "Zeit",
+            value: fmtClock(st.tReal) + (tl.timed ? "" : " (geschätzt)") },
+          { key: "dist", icon: "straighten", label: "Distanz",
+            value: `${(st.dist / 1000).toFixed(2).replace(".", ",")} km` },
+        ];
+        if (st.ele != null) rows.push({ key: "ele", icon: "landscape", label: "Höhe",
+          value: `${Math.round(st.ele)} m`, color: tint("ele", st.ele) });
+        if (tl.asc[tl.n - 1] > 0) rows.push({ key: "asc", icon: "trending_up", label: "Aufstieg",
+          value: `${Math.round(st.asc)} hm` });
+        const grade = gradeAt(tl, st.dist);
+        if (grade != null) rows.push({ key: "grade", icon: "north_east", label: "Steigung",
+          value: `${grade > 0 ? "+" : ""}${grade.toFixed(1).replace(".", ",")} %`,
+          color: scaleColor(grade, -12, 12) });  // downhill blue .. steep red
+        if (speed) rows.push({ key: "speed", icon: "speed", label: "Tempo", value: speed,
+          color: tint("speed", kmh) });
+        if (st.hr != null) rows.push({ key: "hr", icon: "favorite", label: "Puls",
+          value: `${Math.round(st.hr)} bpm`, color: tint("hr", st.hr) });
+        this.sim.rows = rows;
+        this.sim.x = ((st.dist / (tl.dist[tl.n - 1] || 1)) * PROFILE_W).toFixed(1);
       }
       if (this.chart && (jump || ts - this.simTipAt > 250)) {  // the chart follows along
         this.simTipAt = ts;
@@ -354,11 +458,139 @@ export default {
       }
     },
 
+    // ------------------------------------------------------------ video
+
+    // The map canvas plus the overlays drawn onto one canvas, recorded in the browser
+    // (MediaRecorder) - nothing goes to the server. Starts from the beginning.
+    startRecording() {
+      if (!window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) {
+        this.error = "Dieser Browser kann keine Videos aufnehmen.";
+        return;
+      }
+      const src = this.map.getCanvas();
+      const out = document.createElement("canvas");
+      out.width = src.width;
+      out.height = src.height;
+      this.recCanvas = out;
+      const types = ["video/mp4;codecs=avc1", "video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"];
+      const mime = types.find((t) => MediaRecorder.isTypeSupported(t)) || "";
+      const rec = new MediaRecorder(out.captureStream(30), mime ? { mimeType: mime, videoBitsPerSecond: 6e6 } : {});
+      this.recChunks = [];
+      rec.ondataavailable = (e) => { if (e.data.size) this.recChunks.push(e.data); };
+      rec.onstop = () => {
+        const type = rec.mimeType || "video/webm";
+        const blob = new Blob(this.recChunks, { type });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = `pathifier-simulation-${this.itemId}.${type.includes("mp4") ? "mp4" : "webm"}`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      };
+      this.recorder = rec;
+      this.simT = 0;
+      this.sim.playing = true;
+      this.drawSim(true);
+      rec.start(1000);
+      this.recording = true;
+    },
+
+    stopRecording() {
+      this.recording = false;
+      if (this.recorder?.state === "recording") this.recorder.stop();
+      this.recorder = null;
+    },
+
+    composeFrame() {
+      const out = this.recCanvas, src = this.map.getCanvas();
+      const ctx = out.getContext("2d");
+      const k = src.width / this.$refs.map.clientWidth; // device pixels per CSS pixel
+      ctx.drawImage(src, 0, 0);
+      // the position (a DOM marker on screen)
+      const st = stateAt(this.tl, this.simT);
+      const p = this.map.project([st.lon, st.lat]);
+      ctx.beginPath();
+      ctx.arc(p.x * k, p.y * k, 8 * k, 0, Math.PI * 2);
+      ctx.fillStyle = this.color;
+      ctx.fill();
+      ctx.lineWidth = 3 * k;
+      ctx.strokeStyle = "#fff";
+      ctx.stroke();
+      const box = (x, y, w, h) => {
+        ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
+        ctx.beginPath();
+        ctx.roundRect(x, y, w, h, 12 * k);
+        ctx.fill();
+      };
+      // stats, two columns like on screen
+      const rows = this.sim.rows || [];
+      const colW = 120 * k, rowH = 36 * k, pad = 10 * k;
+      const nRows = Math.ceil(rows.length / 2);
+      box(10 * k, 10 * k, colW * 2 + pad * 2, nRows * rowH + pad * 2);
+      rows.forEach((r, j) => {
+        const x = 10 * k + pad + (j % 2) * colW, y = 10 * k + pad + Math.floor(j / 2) * rowH;
+        ctx.fillStyle = r.color || "#6E685E";
+        ctx.font = `${18 * k}px "Material Icons"`;
+        ctx.textBaseline = "top";
+        ctx.fillText(r.icon, x, y + 6 * k);
+        ctx.fillStyle = "#6E685E";
+        ctx.font = `${10 * k}px Inter, sans-serif`;
+        ctx.fillText(r.label.toUpperCase(), x + 24 * k, y);
+        ctx.fillStyle = "#1f2937";
+        ctx.font = `600 ${14 * k}px Inter, sans-serif`;
+        ctx.fillText(r.value, x + 24 * k, y + 13 * k);
+      });
+      // the running profile, bottom left
+      const prof = this.simProfile;
+      if (prof) {
+        const w = PROFILE_W * k, h = PROFILE_H * k, x0 = 10 * k, y0 = out.height - h - 24 * k;
+        box(x0 - 6 * k, y0 - 6 * k, w + 12 * k, h + 12 * k);
+        ctx.beginPath();
+        prof.pts.forEach(([px, py], j) => (j ? ctx.lineTo(x0 + px * k, y0 + py * k) : ctx.moveTo(x0 + px * k, y0 + py * k)));
+        if (prof.filled) {
+          const [lx] = prof.pts[prof.pts.length - 1], [fx] = prof.pts[0];
+          ctx.save();
+          ctx.lineTo(x0 + lx * k, y0 + h);
+          ctx.lineTo(x0 + fx * k, y0 + h);
+          ctx.closePath();
+          ctx.fillStyle = "rgba(110, 104, 94, 0.18)";
+          ctx.fill();
+          ctx.restore();
+          ctx.beginPath();
+          prof.pts.forEach(([px, py], j) => (j ? ctx.lineTo(x0 + px * k, y0 + py * k) : ctx.moveTo(x0 + px * k, y0 + py * k)));
+        }
+        ctx.strokeStyle = prof.stroke;
+        ctx.lineWidth = 2 * k;
+        ctx.stroke();
+        ctx.font = `${10 * k}px Inter, sans-serif`;
+        ctx.textBaseline = "top";
+        ctx.fillStyle = "#1f2937";
+        ctx.fillText(prof.hi, x0 + 4 * k, y0);
+        ctx.textBaseline = "bottom";
+        ctx.fillText(prof.lo, x0 + 4 * k, y0 + h);
+        ctx.fillStyle = "#6E685E";
+        ctx.textAlign = "right";
+        ctx.fillText(`${prof.unit} · ${prof.total}`, x0 + w, y0 + h);
+        ctx.textAlign = "left";
+        const cx = x0 + Number(this.sim.x) * k;
+        ctx.beginPath();
+        ctx.moveTo(cx, y0);
+        ctx.lineTo(cx, y0 + h);
+        ctx.strokeStyle = "#1f2937";
+        ctx.lineWidth = 1.5 * k;
+        ctx.stroke();
+      }
+    },
+
     stopSim() {
       if (this.simFrame) cancelAnimationFrame(this.simFrame);
       this.simFrame = null;
       this.sim = null;
+      if (this.recording) this.stopRecording();
       if (this.map.getLayer("track-sim-trail")) this.map.removeLayer("track-sim-trail");
+      this.map.setPaintProperty("track", "line-gradient", null);
+      this.simProfile = null;
       this.simDot?.remove();
       if (this.threeD && !this.simWas3d) this.toggle3d();
       this.chart?.dispatchAction({ type: "hideTip" });
@@ -432,6 +664,7 @@ export default {
     },
 
     setCursor(idx) {
+      if (this.sim) idx = null; // the simulation's own dot shows the position
       const src = this.map.getSource("cursor");
       if (!src) return;
       src.setData(idx == null ? { type: "FeatureCollection", features: [] }

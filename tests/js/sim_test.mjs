@@ -1,6 +1,6 @@
 // Run by tests/test_stats.py: replay timeline of the simulation and the race.
 import assert from "node:assert/strict";
-import { timeline, stateAt, indexAt, bearing, turnTowards, fmtClock, sliceStreams } from "../../app/static/js/pathifier_sim.js";
+import { timeline, stateAt, indexAt, bearing, turnTowards, fmtClock, sliceStreams, scaleColor, valueRange, metricGradient, profilePaths, gradeAt } from "../../app/static/js/pathifier_sim.js";
 
 // 4 points, 100 m apart; a 10-minute stop between the 2nd and 3rd
 const s = { lat: [48, 48.0009, 48.0018, 48.0027], lon: [11, 11, 11, 11], dist: [0, 100, 200, 300],
@@ -34,4 +34,19 @@ assert.deepEqual(part.dist, [0, 100, 200]);
 assert.deepEqual(part.time, [0, 600, 620]);
 assert.equal(sliceStreams(s, [48.0027, 11], [48.0009, 11]), null); // the other way round
 assert.equal(sliceStreams(s, [48.1, 11], [48.0027, 11]), null); // not passing A
+// colour scale: blue (low) .. red (high), the middle in between
+assert.equal(scaleColor(0, 0, 10), "rgb(42, 120, 214)");
+assert.equal(scaleColor(10, 0, 10), "rgb(227, 73, 72)");
+assert.equal(scaleColor(99, 0, 10), "rgb(227, 73, 72)"); // clamped
+assert.equal(scaleColor(null, 0, 10), "#8A847A");
+const range = valueRange([1, 2, 3, null, 100]);
+assert.equal(range.min, 1) && assert.equal(range.max, 100);
+const grad = metricGradient(tl, s.ele);
+assert.equal(grad.expr[0], "interpolate");
+assert.ok(grad.expr.length > 5 && grad.expr.slice(3).filter((_, k) => k % 2 === 0).every((f, k, a) => k === 0 || f > a[k - 1]));
+const prof = profilePaths(tl, s.ele, 100, 40);
+assert.ok(prof.line.startsWith("M0.0,") && prof.area.endsWith("Z"));
+// incline: +10 m over 100 m is 10 %
+const g = gradeAt(tl, 50, 50);
+assert.ok(Math.abs(g - 10) < 1e-9, String(g));
 console.log("ok");
