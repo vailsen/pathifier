@@ -438,25 +438,26 @@ def _own_group(conn: sqlite3.Connection, user: User, series_id: int) -> sqlite3.
     return row
 
 
-def merge_series(db: Database, user: User, series_id: int, into_id: int) -> None:
-    """Merge group ``series_id`` (with any parts merged into it) into ``into_id``. Each part
-    stays a group of its own underneath, so new tours of a part land in the merged group and
-    the merge can be undone."""
+def merge_series(db: Database, user: User, series_id: int, other_id: int) -> None:
+    """Merge group ``other_id`` (with any parts merged into it) into ``series_id``, which keeps
+    its name. Each part stays a group of its own underneath, so new tours of a part land in the
+    merged group and the merge can be undone."""
     with db.transaction() as conn:
-        src, dst = _own_group(conn, user, series_id), _own_group(conn, user, into_id)
-        into = dst["merged_into"] or dst["id"]  # a part: merge into its group
-        if (src["merged_into"] or src["id"]) == into:
+        keep, other = _own_group(conn, user, series_id), _own_group(conn, user, other_id)
+        root = keep["merged_into"] or keep["id"]  # a part: merge into its group
+        joining = other["merged_into"] or other["id"]
+        if joining == root:
             raise ValueError("Die Gruppen sind schon zusammengeführt.")
         rev = repo.bump_revision(conn)
         conn.execute(
             "UPDATE series SET merged_into = ? WHERE id = ? OR merged_into = ?",
-            (into, src["id"], src["id"]),
+            (root, joining, joining),
         )
-        conn.execute("UPDATE series SET hidden = 0 WHERE merged_into = ?", (into,))
+        conn.execute("UPDATE series SET hidden = 0 WHERE merged_into = ?", (root,))
         conn.execute(
             "UPDATE items SET updated_rev = ? WHERE id IN "
             "(SELECT item_id FROM merged_members WHERE series_id = ?)",
-            (rev, into),
+            (rev, root),
         )
     _notify(user.id, rev)
 

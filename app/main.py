@@ -11,6 +11,7 @@ from app.auth import routes as auth_routes
 from app.auth.bootstrap import bootstrap_admin
 from app.auth.forward import ForwardAuthMiddleware
 from app.backup import get_backup_service
+from app.cache_headers import RevalidateCodeMiddleware
 from app.config import ConfigError, Settings, get_settings
 from app.db import get_db
 from app.integrations.garmin_sync import get_garmin_service
@@ -82,6 +83,7 @@ def main() -> None:
     auth_routes.register(app)
     pwa.register(app)
     app.add_middleware(ForwardAuthMiddleware)
+    app.add_middleware(RevalidateCodeMiddleware)
     app.on_startup(_keep_pings_short)
     app.on_startup(lambda: startup(settings))
     app.on_shutdown(shutdown)

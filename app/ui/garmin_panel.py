@@ -13,7 +13,7 @@ from app.db import get_db
 from app.ingest.export import load_track, to_gpx
 from app.ingest.models import ParseError
 from app.integrations.garmin_sync import GarminService, garmin_dir, get_garmin_service
-from app.library import ops, organise
+from app.library import groups, ops, organise
 from app.library.garmin_tree import MODES, PLACEHOLDER, GarminTree
 from app.library.organise import Forbidden, Target
 from app.library.paths import PathError
@@ -96,12 +96,20 @@ class GarminPanel:
                 _button("upload_file", "Garmin-Export importieren", self.import_dialog,
                         "garmin-import")  # fmt: skip
             # only the hidden activities, all groups open: to find them again
-            self.hidden_toggle = (
-                ui.button(on_click=self.toggle_only_hidden)
-                .props("flat dense no-caps size=sm icon=visibility_off")
-                .classes("self-start text-grey-8")
-                .mark("garmin-only-hidden")
-            )
+            with ui.row().classes("w-full items-center gap-0"):
+                self.hidden_toggle = (
+                    ui.button(on_click=self.toggle_only_hidden)
+                    .props("flat dense no-caps size=sm icon=visibility_off")
+                    .classes("text-grey-8")
+                    .mark("garmin-only-hidden")
+                )
+                # while only the hidden ones are listed: show them all again at once
+                self.show_all_hidden = (
+                    ui.button("Alle einblenden", on_click=self.show_hidden)
+                    .props("flat dense no-caps size=sm icon=visibility")
+                    .classes("text-primary")
+                    .mark("garmin-show-hidden")
+                )
             self.status_label = ui.label().classes("text-xs pf-muted").mark("garmin-status")
             self.progress = ui.linear_progress(value=0, show_value=False, size="4px")
             self.connect_button = (
@@ -191,6 +199,27 @@ class GarminPanel:
         self.tree._props["expanded"] = []
         self.reload()
 
+    async def show_hidden(self) -> None:
+        """Every hidden Garmin activity visible again (and the hidden groups they are in)."""
+        if self.data is None:
+            return
+        hidden = [a for a in self.data.activities if self.data.is_hidden(a)]
+        series = {
+            a.series_id for a in hidden if a.series_id and self.data.series[a.series_id].hidden
+        }
+        with self.db.connect() as conn:
+            rels = dict(conn.execute(
+                "SELECT i.id, f.rel_path FROM items i JOIN files f ON f.id = i.file_id "
+                f"WHERE i.id IN ({','.join('?' for _ in hidden)})",
+                [a.item_id for a in hidden],
+            ).fetchall()) if hidden else {}  # fmt: skip
+        await run.io_bound(groups.show_items, self.db, self.user, list(rels.items()))
+        for sid in series:
+            self._series(sid, hidden=False)
+        self.only_hidden = False
+        ui.notify(f"{len(hidden)} Aktivitäten eingeblendet.")
+        self.reload()
+
     def reload(self) -> None:
         with self.db.connect() as conn:
             self.data = GarminTree(conn, self.user.id)
@@ -202,6 +231,7 @@ class GarminPanel:
             "Alle Aktivitäten zeigen" if self.only_hidden else f"{hidden_n} ausgeblendete zeigen"
         )
         self.hidden_toggle.props(f"icon={'list' if self.only_hidden else 'visibility_off'}")
+        self.show_all_hidden.set_visibility(self.only_hidden)
         if self.only_hidden:
             self.data.keep_hidden_only()
         self.loaded_groups.clear()

@@ -1,8 +1,10 @@
 """Central theme: light, warm neutral background, a single outdoor accent, Inter."""
 
+import hashlib
 from pathlib import Path
 
 from nicegui import app, ui
+from nicegui.dependencies import register_importmap_override
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
@@ -78,15 +80,27 @@ body {{
 """
 
 
+def versioned(url: str) -> str:
+    """``/static/…`` with a short hash of the file's content as query."""
+    data = (STATIC_DIR / url.removeprefix("/static/")).read_bytes()
+    return f"{url}?v={hashlib.sha256(data).hexdigest()[:10]}"
+
+
 def setup_theme() -> None:
     """Once per process: static files, font, CSS and element defaults."""
     # always revalidate (ETag -> cheap 304): after an update, phones and the installed app
     # would otherwise mix new map components with an hour-old stylesheet
     app.add_static_files("/static", STATIC_DIR, max_cache_age=0)
+    # versioned URLs (content hash): a cache in between (e.g. "Cache Assets" in Nginx Proxy
+    # Manager) keys by URL, so after an update the browser gets the new files right away.
+    # The import map rewrites the plain "/static/js/…" imports of the map components.
+    for path in sorted((STATIC_DIR / "js").glob("*.js")):
+        url = f"/static/js/{path.name}"
+        register_importmap_override(url, versioned(url))
     ui.add_head_html(_CSS, shared=True)
     ui.add_head_html(
-        '<link rel="stylesheet" href="/static/vendor/maplibre/maplibre-gl.css">'
-        '<link rel="stylesheet" href="/static/css/pathifier.css">',
+        f'<link rel="stylesheet" href="{versioned("/static/vendor/maplibre/maplibre-gl.css")}">'
+        f'<link rel="stylesheet" href="{versioned("/static/css/pathifier.css")}">',
         shared=True,
     )
     ui.button.default_props("no-caps unelevated")

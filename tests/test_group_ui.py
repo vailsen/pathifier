@@ -34,6 +34,9 @@ async def test_group_dialog(user: User) -> None:
         [table] = list(ElementFilter(kind=ui.table, marker="group-table"))
         [gmap] = list(ElementFilter(kind=GroupMap))
     assert [r["name"] for r in table.rows] == ["Arbeit 23", "Arbeit 16", "Arbeit 9", "Arbeit 2"]
+    # fastest first (km/h descending)
+    assert table.props["pagination"]["sortBy"] == "speed_kmh"
+    assert table.props["pagination"]["descending"] is True
     assert len(gmap.props["ids"]) == 4 and gmap.props["focus"] == table.rows[0]["id"]
 
     # "only this one": the others are hidden on the map (per viewer)
@@ -149,9 +152,9 @@ async def test_hide_and_merge_groups_in_sidebar(user: User) -> None:
         [target] = list(ElementFilter(kind=ui.select, marker="group-merge-target"))
         target.set_value(a)
     user.find(marker="group-merge-ok").click()
-    await user.should_see("Weg A · 6", retries=30)
-    await user.should_not_see(marker=f"group-{b}")
-    user.find(marker=f"group-menu-{a}").click()
-    user.find(marker=f"group-unmerge-{a}").click()
+    await user.should_see("Weg B · 6", retries=30)  # started from B: B's name stays
+    await user.should_not_see(marker=f"group-{a}")
+    user.find(marker=f"group-menu-{b}").click()
+    user.find(marker=f"group-unmerge-{b}").click()
     await user.should_see("Weg B · 3", retries=30)
     await user.should_see("Weg A · 3")
