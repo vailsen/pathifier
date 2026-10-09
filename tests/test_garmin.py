@@ -34,6 +34,8 @@ class FakeServer:
         self.starts = starts
         self.failing: set[int] = set()
         self.durations: dict[int, float] = {}  # Garmin's summary (changes on edits)
+        self.names: dict[int, str] = {}  # renamed in Garmin Connect
+        self.types: dict[int, str] = {}  # re-typed in Garmin Connect
         self.gpx: dict[int, bytes] = {}  # the activity as Garmin exports it now
         self.gpx_downloads: list[int] = []
         self.downloads: list[int] = []
@@ -42,7 +44,8 @@ class FakeServer:
 
     def activities(self) -> list[Activity]:  # newest first, like Garmin Connect
         ids = sorted(self.fits, key=lambda i: self.starts[i], reverse=True)
-        return [Activity(i, f"Aktivität {i}", "road_biking", self.starts[i],
+        return [Activity(i, self.names.get(i, f"Aktivität {i}"),
+                         self.types.get(i, "road_biking"), self.starts[i],
                          self.durations.get(i)) for i in ids]  # fmt: skip
 
 
@@ -59,6 +62,9 @@ class FakeClient:
         if activity_id in self.server.failing:
             raise GarminError("Kein FIT verfügbar")
         return self.server.fits[activity_id]
+
+    def get_activity(self, activity_id: int) -> Activity | None:
+        return next((a for a in self.server.activities() if a.id == activity_id), None)
 
     def download_gpx(self, activity_id: int) -> bytes:
         self.server.gpx_downloads.append(activity_id)
@@ -160,6 +166,21 @@ async def connect(garmin: GarminService, user: users.User) -> None:
 
 
 # ------------------------------------------------------------------ tests
+
+
+def test_activity_from_detail() -> None:
+    """``get_activity`` (one activity's details): type and summary sit in sub-objects."""
+    from app.integrations.garmin import activity_from_detail
+
+    a = activity_from_detail({
+        "activityId": 42, "activityName": "Bretten Laufen",
+        "activityTypeDTO": {"typeKey": "running"},
+        "summaryDTO": {"startTimeGMT": "2024-05-01T10:00:00.0", "elapsedDuration": 1800.5,
+                       "distance": 5000.0},
+    })  # fmt: skip
+    assert a is not None and (a.id, a.name, a.type_key) == (42, "Bretten Laufen", "running")
+    assert (a.duration_s, a.distance_m) == (1800.5, 5000.0) and a.start_time == 1714557600
+    assert activity_from_detail(None) is None and activity_from_detail({}) is None
 
 
 def test_extract_fit_from_zip(synth: Path) -> None:
@@ -393,6 +414,39 @@ async def test_activity_edited_in_garmin_is_fetched_again(
     other = sorted(server.fits)[1]
     assert "Kein GPX" in await garmin.refetch_activity(anna.id, other)
     assert (folder / f"{other}.fit").exists()
+
+
+async def test_renamed_and_retyped_in_garmin(
+    db: Database, anna: users.User, services, server: FakeServer
+) -> None:
+    """Title/type corrected in Garmin Connect (no change to the track): "Neu von Garmin laden"
+    asks Garmin for the current summary; a sync applies changes of listed activities."""
+    garmin, _ = services
+    await connect(garmin, anna)
+    await garmin.sync(anna.id)
+    old, new = (
+        sorted(server.fits, key=lambda i: server.starts[i])[0],
+        max(server.fits, key=lambda i: server.starts[i]),
+    )
+
+    def item(aid: int) -> dict:
+        with db.connect() as conn:
+            item_id = conn.execute(
+                "SELECT i.id FROM items i JOIN files f ON f.id = i.file_id "
+                "WHERE f.garmin_activity_id = ?",
+                (aid,),
+            ).fetchone()[0]
+        return next(r for r in rows(db, anna.id) if r["id"] == item_id)
+
+    assert item(old)["type"] != "running"
+    # the button, for an old activity a sync does not list any more; no GPX needed for that
+    server.names[old], server.types[old] = "Bretten Laufen", "running"
+    assert "Kein GPX" in await garmin.refetch_activity(anna.id, old)
+    assert (item(old)["name"], item(old)["type"]) == ("Bretten Laufen", "running")
+    # a recent one: the next sync lists it with its new title and type
+    server.names[new], server.types[new] = "Abendlauf", "running"
+    await garmin.sync(anna.id)
+    assert (item(new)["name"], item(new)["type"]) == ("Abendlauf", "running")
 
 
 async def test_garmin_links_in_library_folders(

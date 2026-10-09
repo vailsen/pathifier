@@ -48,6 +48,10 @@ class GarminClient(Protocol):
         made in Garmin Connect (trimmed start/end)."""
         ...
 
+    def get_activity(self, activity_id: int) -> Activity | None:
+        """The activity's current summary (title, type, times) as Garmin shows it now."""
+        ...
+
     def dump_tokens(self) -> str: ...
 
 
@@ -102,6 +106,23 @@ def activity_from_json(raw: dict[str, Any]) -> Activity | None:
     )  # fmt: skip
 
 
+def activity_from_detail(raw: dict[str, Any] | None) -> Activity | None:
+    """One activity's details (``get_activity``): type and summary sit in sub-objects."""
+    if not raw:
+        return None
+    summary = raw.get("summaryDTO") or {}
+
+    def pick(key: str) -> Any:
+        return raw[key] if raw.get(key) is not None else summary.get(key)
+
+    return activity_from_json({
+        "activityId": raw.get("activityId"), "activityName": raw.get("activityName"),
+        "activityType": raw.get("activityType") or raw.get("activityTypeDTO"),
+        "startTimeGMT": pick("startTimeGMT"), "elapsedDuration": pick("elapsedDuration"),
+        "duration": pick("duration"), "distance": pick("distance"),
+    })  # fmt: skip
+
+
 def _number(value: Any) -> float | None:
     return float(value) if isinstance(value, int | float) and value >= 0 else None
 
@@ -148,6 +169,13 @@ class _ConnectClient:
             )
         except Exception as e:
             raise _translate(e) from e
+
+    def get_activity(self, activity_id: int) -> Activity | None:
+        try:
+            raw = self.garmin.get_activity(str(activity_id))
+        except Exception as e:
+            raise _translate(e) from e
+        return activity_from_detail(raw if isinstance(raw, dict) else None)
 
     def download_gpx(self, activity_id: int) -> bytes:
         from garminconnect import Garmin

@@ -497,11 +497,11 @@ class GarminPanel:
             return
         ui.notify("Lade die Aktivität neu von Garmin …")
         error = await self.garmin.refetch_activity(self.user.id, row[0])
-        if error:
-            ui.notify(error, type="negative")
+        if error:  # title and type are updated even without a new track
+            ui.notify(f"Titel und Typ aktualisiert, die Strecke nicht: {error}", type="warning")
         else:
             ui.notify("Aktualisiert – so, wie sie jetzt in Garmin Connect ist.", type="positive")
-            self.map.refresh()
+        self.map.refresh()
 
     def _hide_item(self, item_id: int, hidden: bool) -> None:
         target = Target(self.user.id, "item", str(item_id), "")  # own data: path irrelevant
