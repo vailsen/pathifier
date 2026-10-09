@@ -124,7 +124,7 @@ export default {
         </q-btn-dropdown>
         <q-btn flat round dense size="sm" icon="fiber_manual_record" class="text-negative pf-sim-rec"
                @click="startRecording" :disable="!!exporting" aria-label="Video aufnehmen">
-          <q-tooltip>Markierten Teil als Video aufnehmen (1080p, 30 fps, {{ recLabel }}) – die Simulation spielt ihn dabei ab</q-tooltip></q-btn>
+          <q-tooltip>Markierten Teil als Video aufnehmen (1080p, 30 fps, {{ recLabel }}) – die Simulation spielt ihn dabei ab. Handy hochkant: Hochformat-Video, quer: Querformat</q-tooltip></q-btn>
         <q-btn flat dense no-caps size="sm" :label="sim.speed + '×'" class="pf-sim-speed" @click="nextSpeed">
           <q-tooltip>Tempo der Wiedergabe (antippen: schneller)</q-tooltip></q-btn>
       </div>
@@ -135,6 +135,7 @@ export default {
           <b>Aufnahme läuft</b> – die Simulation spielt den markierten Teil jetzt ab und wird dabei
           aufgenommen. Bitte den Browser im Vordergrund lassen, bis das Video gespeichert ist.
           Das Diagramm (Höhe/Puls/Tempo) lässt sich währenddessen umschalten.
+          <span v-if="exporting.portrait">Hochformat-Video – für Querformat das Handy vor dem Start quer halten.</span>
         </div>
         <q-btn flat dense no-caps size="sm" label="Abbrechen" @click="cancelRecording" />
       </div>
@@ -535,7 +536,9 @@ export default {
     async startRecording() {
       if (this.rec) return;
       this.recNote = null;
-      const W = 1920, H = 1080, FPS = 30;
+      // the phone's orientation decides: held upright -> 9:16 video, sideways (or a desktop) -> 16:9
+      const portrait = window.innerHeight > window.innerWidth;
+      const W = portrait ? 1080 : 1920, H = portrait ? 1920 : 1080, FPS = 30;
       // what the browser says it supports is not always what works (a GPU H.264 encoder may
       // still fail with "The given encoding is not supported"): test-encode one frame each
       const found = await this.probeEncoder(W, H, FPS);
@@ -563,16 +566,13 @@ export default {
       rec.out = document.createElement("canvas");
       rec.out.width = W;
       rec.out.height = H;
-      // while recording the map frame itself is 16:9 (on a phone it would be cropped and the
-      // dot - kept in the lower part of the view - would end up off the spot), and sharper
-      const frame = this.$refs.frame;
-      frame.style.height = `${Math.round((frame.clientWidth * 9) / 16)}px`;
-      await this.$nextTick();
-      this.map.resize();
+      // while recording the map itself has the video's shape (cropping would move the dot -
+      // kept in the lower part of the view - off the spot), and it is drawn sharper
+      await this.shapeMap(W / H);
       const h = this.$refs.map.clientHeight || 400;
       this.map.setPixelRatio(Math.min(3, Math.max(window.devicePixelRatio || 1, H / h)));
       this.rec = rec;
-      this.exporting = { progress: 0 };
+      this.exporting = { progress: 0, portrait };
       this.simT = this.recRange.min;
       this.sim.playing = true;
       this.drawSim(true);
@@ -615,6 +615,33 @@ export default {
         }
       }
       return null;
+    },
+
+    // gives the map the aspect ratio ``a`` (null: back to normal): the frame grows to fit it
+    // (at most ~85 % of the screen height), the map is centred in it, the rest stays empty
+    async shapeMap(a) {
+      const frame = this.$refs.frame, el = this.$refs.map;
+      if (!frame || !el) return;
+      if (a == null) {
+        frame.style.height = "";
+        frame.classList.remove("pf-recording");
+        el.style.inset = "0";
+        el.style.width = el.style.height = el.style.left = el.style.top = "";
+        this.map.resize();
+        return;
+      }
+      if (document.fullscreenElement !== frame) {
+        const fit = Math.min(frame.clientWidth / a, window.innerHeight * 0.85);
+        frame.style.height = `${Math.round(Math.max(fit, frame.clientHeight))}px`;
+      }
+      frame.classList.add("pf-recording");
+      await this.$nextTick();
+      const fw = frame.clientWidth, fh = frame.clientHeight;
+      const w = Math.min(fw, fh * a), hh = w / a;
+      Object.assign(el.style, { inset: "auto", width: `${Math.round(w)}px`, height: `${Math.round(hh)}px`,
+                                left: `${Math.round((fw - w) / 2)}px`, top: `${Math.round((fh - hh) / 2)}px` });
+      this.map.resize();
+      frame.scrollIntoView?.({ block: "nearest" });
     },
 
     recState() {
@@ -661,8 +688,7 @@ export default {
       this.exporting = null;
       if (this.sim) this.sim.playing = false;
       this.map.setPixelRatio(rec.ratio);
-      if (this.$refs.frame) this.$refs.frame.style.height = "";
-      this.map.resize();
+      this.shapeMap(null);
       if (this.sim) this.drawSim(true);
       try {
         if (!error && !cancelled) {
@@ -690,7 +716,8 @@ export default {
     // one video frame: the map (with route and dot) and the overlays, laid out for 960 x 540
     composeFrame(out, src, rows, profileX) {
       const ctx = out.getContext("2d");
-      const k = out.height / 540; // the overlays' units: CSS px of a 960 x 540 frame
+      // the overlays' units: CSS px of a 960 x 540 (or 540 x 960) frame
+      const k = Math.min(out.width, out.height) / 540;
       // the map, cropped to fill the frame
       const sc = Math.max(out.width / src.width, out.height / src.height);
       const sw = out.width / sc, sh = out.height / sc;
@@ -703,7 +730,12 @@ export default {
       };
       if (this.title) {  // name and date of the tour, top centre
         ctx.font = `600 ${22 * k}px Inter, sans-serif`;
-        const tw = ctx.measureText(this.title).width;
+        let tw = ctx.measureText(this.title).width;
+        const room = out.width - 64 * k;
+        if (tw > room) {  // a long name on a portrait video: smaller
+          ctx.font = `600 ${Math.max(12, (22 * k * room) / tw)}px Inter, sans-serif`;
+          tw = ctx.measureText(this.title).width;
+        }
         box((out.width - tw) / 2 - 18 * k, 14 * k, tw + 36 * k, 42 * k);
         ctx.fillStyle = "#1f2937";
         ctx.textBaseline = "middle";
