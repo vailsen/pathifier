@@ -147,3 +147,20 @@ def user_geocoder(user_id: int) -> str:
     """photon | nominatim | off for this user's place search."""
     with get_db().connect() as conn:
         return prefs.geocoder(conn, user_id, get_settings())
+
+
+class VrView(ui.element, component=JS_DIR / "pathifier_vr.js"):
+    """Tours on a terrain model in 3D, and in VR/MR via WebXR (e.g. Meta Quest browser).
+
+    Only ids, names and colours go over the websocket; streams and tiles load over HTTP.
+    Events: ``back``.
+    """
+
+    def __init__(
+        self, *, items: list[dict], map_config: dict, heading: str, sim_id: int | None = None
+    ) -> None:
+        super().__init__()
+        self._props["items"] = items  # [{id, name, color, date}]
+        self._props["mapConfig"] = map_config
+        self._props["heading"] = heading
+        self._props["simId"] = sim_id

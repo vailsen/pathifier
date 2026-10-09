@@ -378,6 +378,24 @@ Position von hinten, in 3D, wenn ein Höhenmodell verfügbar ist.
 - ⛶ schaltet auf Vollbild (mit den Anzeigen). Lange Pausen werden verkürzt; geplante Routen ohne
   Zeitstempel laufen mit geschätzten 15 km/h.
 
+## 3D-Modell und VR (Meta Quest)
+
+Der Knopf **3D/VR** (Würfel) in der Karte öffnet die gefilterten Touren im aktuellen
+Kartenausschnitt (die neuesten 60) als Geländemodell in einem neuen Tab, der Knopf in den Details
+nur diese Tour (mit laufender Simulation). Gelände und Luftbild kommen aus denselben Quellen wie die
+3D-Karte (online oder lokale PMTiles), die Touren liegen als farbige Röhren auf dem Gelände.
+
+- **Am Bildschirm:** ziehen dreht, scrollen/zwei Finger zoomen, Klick auf eine Tour wählt sie (der
+  Punkt startet dort), ▶ spielt sie in einer Minute ab, ↕ ändert die Überhöhung.
+- **In der Brille** (Quest-Browser, WebXR): **VR** stellt das Modell vor dich auf Tischhöhe,
+  **Auf den Tisch (MR)** zeigt es mit Passthrough im eigenen Zimmer. Griff packt das Modell (mit
+  beiden Händen: größer/kleiner), rechter Stick dreht und zoomt, linker verschiebt, Trigger auf eine
+  Tour wählt sie, A Start/Pause, B nächste Tour, X Überhöhung, Y zurücksetzen. Die linke Hand trägt
+  eine kleine Anzeige mit Tour, Strecke und Zeit.
+
+Google Earth VR kann keine eigenen Daten laden, deshalb läuft das im Browser (three.js, vendort
+unter `app/static/vendor/three/`).
+
 ## Testdaten
 
 Synthetischer Datensatz im `/data`-Layout (deterministisch per Seed):

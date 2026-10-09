@@ -74,6 +74,8 @@ export default {
                class="pf-sim-start"><q-tooltip>{{ sim ? 'Simulation beenden' : 'Simulation (Nachfahren in 3D)' }}</q-tooltip></q-btn>
         <q-btn v-if="hasDem" round dense unelevated size="sm" :color="threeD ? 'primary' : 'white'" :text-color="threeD ? 'white' : 'grey-9'"
                icon="3d_rotation" @click="toggle3d" aria-label="3D"><q-tooltip>3D-Gelände</q-tooltip></q-btn>
+        <q-btn v-if="canSim" round dense unelevated size="sm" color="white" text-color="grey-9" icon="view_in_ar"
+               @click="openVr" aria-label="3D/VR" class="pf-tool-vr"><q-tooltip>Als 3D-Modell – auch in VR/MR (Meta Quest)</q-tooltip></q-btn>
         ${layerMenu("sm")}
       </div>
       <div v-if="sim" class="pf-sim-stats">
@@ -801,6 +803,10 @@ export default {
         ctx.lineWidth = 2 * k;
         ctx.stroke();
       }
+    },
+
+    openVr() {
+      window.open(`/vr?ids=${this.itemId}&sim=1`, "_blank");
     },
 
     stopSim() {

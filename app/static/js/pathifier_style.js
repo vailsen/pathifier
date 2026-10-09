@@ -17,7 +17,7 @@ const SKY = {
 };
 
 const scripts = new Map();
-function loadScript(src, globalName) {
+export function loadScript(src, globalName) {
   if (window[globalName]) return Promise.resolve(window[globalName]);
   if (!scripts.has(src)) {
     scripts.set(src, new Promise((resolve, reject) => {
