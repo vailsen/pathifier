@@ -126,3 +126,50 @@ async def test_multi_select_pois(user: User) -> None:
     user.find(marker="item-delete-ok").click()
     await user.should_see("Gelöscht.", retries=30)
     assert list(_items(admin.id)) == ["Zwei"]
+
+
+PLANNED = """<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="t" xmlns="http://www.topografix.com/GPX/1/1"
+     xmlns:x="urn:example">
+  <wpt lat="47.1" lon="11.1"><name>Rechts abbiegen</name></wpt>
+  <trk><name>Baunei</name><extensions><x:color>red</x:color></extensions><trkseg>
+    <trkpt lat="47.10" lon="11.10"/><trkpt lat="47.11" lon="11.11"/><trkpt lat="47.12" lon="11.12"/>
+  </trkseg></trk>
+  <wpt lat="47.2" lon="11.2"><name>Halte dich links</name></wpt>
+</gpx>
+"""
+
+
+async def test_drag_an_element_out_of_a_gpx_file(user: User) -> None:
+    """A planned route with turn-by-turn POIs: the track moves into a file of its own (notes
+    and style come along), the POIs stay behind."""
+    lib = library("admin")
+    (lib / "Privat" / "Planung.gpx").write_text(PLANNED, encoding="utf-8")
+    _, admin, _ = await _setup(user)
+    await user.should_see("Privat", retries=30)
+    with get_db().connect() as conn:
+        track = conn.execute("SELECT id FROM items WHERE name = 'Baunei'").fetchone()[0]
+    organise.update_note(get_db(), admin, track, "Notiz zur Route")
+    target = Target(admin.id, "item", str(track), "Privat/Planung.gpx")
+    organise.update_style(get_db(), admin, target, Style(color="#2A78D6"))
+
+    nodes = _tree(user)._props["nodes"]
+    node = _node(nodes, "Baunei")
+    assert node["drag"]  # elements of GPX files with several elements can be dragged out
+    user.find(marker="library-tree").trigger(
+        "node_drop", {"source": node["id"], "target": f"d:{admin.id}:Touren", "copy": False}
+    )
+    await user.should_see("1 Element als eigene Datei abgelegt.", retries=30)
+    new = lib / "Touren" / "Baunei.gpx"
+    text = new.read_text(encoding="utf-8")
+    assert "<trkpt" in text and "x:color" in text and "Rechts abbiegen" not in text
+    rest = (lib / "Privat" / "Planung.gpx").read_text(encoding="utf-8")
+    assert "Baunei" not in rest and "Rechts abbiegen" in rest and "Halte dich links" in rest
+    with get_db().connect() as conn:
+        moved = conn.execute(
+            "SELECT i.id FROM items i JOIN files f ON f.id = i.file_id "
+            "WHERE f.rel_path = 'Touren/Baunei.gpx'"
+        ).fetchone()[0]
+        style = get_style(conn, admin.id, "item", str(moved))
+    assert organise.get_note(get_db(), moved) == "Notiz zur Route"
+    assert style.color == "#2A78D6"

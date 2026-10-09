@@ -538,3 +538,67 @@ def move_garmin_link(db: Database, user: User, item_id: int, old: str, new: str)
         return
     link_garmin(db, user, [item_id], new)
     unlink_garmin(db, user, item_id, old)
+
+
+# ------------------------------------------------------------------ extracting from GPX files
+
+
+def item_metadata(db: Database, owner_id: int, item_id: int) -> dict:
+    """What the users keep on one item (style, per-viewer visibility, notes, type and
+    planned/recorded overrides) - to carry it over when the item moves into a file of its own."""
+    ref = str(item_id)
+    with db.connect() as conn:
+        return {
+            "styles": [tuple(r) for r in conn.execute(
+                "SELECT color, pattern, icon FROM styles WHERE owner_id = ? "
+                "AND target_kind = 'item' AND target_ref = ?", (owner_id, ref))],
+            "visibility": [tuple(r) for r in conn.execute(
+                "SELECT user_id, hidden FROM visibility WHERE owner_id = ? "
+                "AND target_kind = 'item' AND target_ref = ?", (owner_id, ref))],
+            "notes": [tuple(r) for r in conn.execute(
+                "SELECT markdown, updated_by, updated_at FROM notes WHERE item_id = ?",
+                (item_id,))],
+            "type": [tuple(r) for r in conn.execute(
+                "SELECT type_id FROM type_overrides WHERE item_id = ?", (item_id,))],
+            "recorded": [tuple(r) for r in conn.execute(
+                "SELECT recorded FROM recorded_overrides WHERE item_id = ?", (item_id,))],
+        }  # fmt: skip
+
+
+def apply_item_metadata(db: Database, owner_id: int, rel_path: str, meta: dict) -> None:
+    """After the scan that indexed the new single-item file ``rel_path``: its item gets
+    ``meta`` (from ``item_metadata``)."""
+    with db.transaction() as conn:
+        row = conn.execute(
+            "SELECT i.id FROM items i JOIN files f ON f.id = i.file_id WHERE f.owner_id = ? "
+            "AND f.source = 'library' AND f.rel_path = ? ORDER BY i.idx_in_file LIMIT 1",
+            (owner_id, rel_path),
+        ).fetchone()
+        if row is None:
+            return
+        item_id, ref = row[0], str(row[0])
+        for color, pattern, icon in meta.get("styles", []):
+            conn.execute(
+                "INSERT OR REPLACE INTO styles (owner_id, target_kind, target_ref, color, pattern, "
+                "icon) VALUES (?, 'item', ?, ?, ?, ?)",
+                (owner_id, ref, color, pattern, icon))  # fmt: skip
+        for user_id, hidden in meta.get("visibility", []):
+            conn.execute(
+                "INSERT OR REPLACE INTO visibility (user_id, owner_id, target_kind, target_ref, "
+                "hidden) VALUES (?, ?, 'item', ?, ?)",
+                (user_id, owner_id, ref, hidden))  # fmt: skip
+        for markdown, by, at in meta.get("notes", []):
+            conn.execute(
+                "INSERT OR REPLACE INTO notes (item_id, markdown, updated_by, updated_at) "
+                "VALUES (?, ?, ?, ?)", (item_id, markdown, by, at))  # fmt: skip
+        for (type_id,) in meta.get("type", []):
+            conn.execute("INSERT OR REPLACE INTO type_overrides (item_id, type_id) VALUES (?, ?)",
+                         (item_id, type_id))  # fmt: skip
+        for (recorded,) in meta.get("recorded", []):
+            conn.execute(
+                "INSERT OR REPLACE INTO recorded_overrides (item_id, recorded) VALUES (?, ?)",
+                (item_id, recorded),
+            )
+        rev = repo.bump_revision(conn)
+        conn.execute("UPDATE items SET updated_rev = ? WHERE id = ?", (rev, item_id))
+    _notify(owner_id, rev)

@@ -381,6 +381,7 @@ class LibraryPanel:
         """Map selection -> tree: expand the path and highlight the node."""
         node = self.data.item_nodes.get(item_id) if item_id is not None else None
         if node is None:
+            self.clear_selection()
             return
         tree = self.shared_tree if node.startswith(SHARED_PREFIX) else self.tree
         tree.expand(self.data.ancestors.get(item_id, []))
@@ -393,6 +394,16 @@ class LibraryPanel:
             f"setTimeout(() => document.querySelector('#c{tree.id} .q-tree__node--selected')"
             "?.scrollIntoView({block: 'nearest', behavior: 'smooth'}), 200)"
         )
+
+    def clear_selection(self) -> None:
+        if self.selected is None:
+            return
+        self.selected = None
+        for tree in (self.tree, self.shared_tree):
+            if tree._props.get("selected") is not None:
+                tree._props["selected"] = None
+                tree.update()
+        self._render_actions()
 
     def toggle_multi(self) -> None:
         on = self.tree._props.get("tick-strategy") == "none"
@@ -496,6 +507,9 @@ class LibraryPanel:
                 and len(items) == len(targets)
                 and all("d" in self._quick_actions(t) for t in items)
             ):
+                if all(t.rel_path.lower().endswith(".gpx") for t in items) and same_owner:
+                    _icon_button("call_split", "Als eigene Datei herauslösen",
+                                 lambda: self.extract_dialog(items), "action-extract")  # fmt: skip
                 b = _icon_button(
                     "delete", "Aus der Datei löschen", lambda: self.delete_item_dialog(items),
                     "action-delete-item",
@@ -1124,6 +1138,14 @@ class LibraryPanel:
         if source_id.startswith(("l:", "gi:")):  # a Garmin activity: link it (no copy)
             await self._drop_garmin(source_id, dst_owner, dst_folder, copy)
             return
+        source = self.data.targets.get(source_id)
+        if source is not None and source.kind == "item":  # an element out of a GPX file
+            items = [source]
+            if source_id in self.ticked:
+                ticked = [self.data.targets.get(t) for t in self.ticked]
+                items = [t for t in ticked if t is not None and t.kind == "item"]
+            await self.extract(items, dst_owner, dst_folder)
+            return
         sources = self._dragged(source_id)
         if not sources:
             return
@@ -1146,6 +1168,78 @@ class LibraryPanel:
             )
             return
         await self.move_to(sources, dst_folder)
+
+    async def extract(self, items: list[NodeTarget], dst_owner: int, dst_folder: str) -> None:
+        """Elements of GPX files with several elements -> a GPX file of their own each in
+        ``dst_folder`` (same library). Notes, style, type and visibility come along."""
+        if any(t.owner_id != dst_owner for t in items):
+            ui.notify("Herauslösen geht nur innerhalb derselben Bibliothek.", type="warning")
+            return
+        if not all(can_write(self._perm(t.owner_id, t.rel_path)) for t in items) or not can_write(
+            self._perm(dst_owner, dst_folder)
+        ):
+            ui.notify("Keine Schreibrechte.", type="negative")
+            return
+        with self.db.connect() as conn:
+            sql = "SELECT idx_in_file FROM items WHERE id = ?"
+            rows = [(t, conn.execute(sql, (t.item_id,)).fetchone()) for t in items]
+        rows = [(t, r[0]) for t, r in rows if r is not None]
+        done: list[tuple[str, dict]] = []
+        # from the end of each file, so the positions of the rest stay valid
+        for t, idx in sorted(rows, key=lambda tr: (tr[0].file_id or 0, -tr[1])):
+            meta = organise.item_metadata(self.db, t.owner_id, t.item_id or 0)
+            try:
+                new_rel = await run.io_bound(ops.extract_gpx_item, self._root(t.owner_id),
+                                             t.rel_path, idx, dst_folder)  # fmt: skip
+            except _ERRORS as e:
+                ui.notify(str(e), type="negative")
+                break
+            organise.item_removed(self.db, t.owner_id, t.file_id or 0, idx)
+            done.append((new_rel, meta))
+        if not done:
+            return
+        await self.service.scan(dst_owner)
+        for new_rel, meta in done:
+            organise.apply_item_metadata(self.db, dst_owner, new_rel, meta)
+        self.selected = None
+        self.ticked = []
+        n = len(done)
+        ui.notify(f"{n} Element{'e' if n > 1 else ''} als eigene Datei abgelegt.", type="positive")
+
+    def extract_dialog(self, items: list[NodeTarget]) -> None:
+        owner = items[0].owner_id
+        start = parent_of(items[0].rel_path)
+        with self.db.connect() as conn:
+            folders = {"": "Bibliothek (oberste Ebene)"} | {
+                r[0]: r[0]
+                for r in conn.execute(
+                    "SELECT rel_path FROM folders WHERE owner_id = ? ORDER BY rel_path", (owner,)
+                )
+            }
+        with (
+            ui.context.client.layout,
+            ui.dialog() as dialog,
+            ui.card().classes("w-full max-w-md p-5 gap-3"),
+        ):
+            n = len(items)
+            ui.label("Als eigene Datei herauslösen").classes("text-lg font-medium")
+            ui.label(
+                f"{'Das Element wird' if n == 1 else f'Die {n} Elemente werden'} aus der Datei "
+                "genommen und als eigene GPX-Datei abgelegt – Notizen, Stil und Typ bleiben."
+            ).classes("text-sm pf-muted -mt-2")
+            target = ui.select(folders, value=start if start in folders else "",
+                               with_input=True, label="Ordner")  # fmt: skip
+            target.classes("w-full").mark("extract-target")
+
+            async def ok() -> None:
+                dialog.close()
+                await self.extract(items, owner, target.value or "")
+
+            with ui.row().classes("w-full justify-end gap-2"):
+                ui.button("Abbrechen", on_click=dialog.close).props("flat")
+                ui.button("Herauslösen", icon="call_split", on_click=ok).mark("extract-ok")
+        dialog.on("hide", dialog.delete)
+        dialog.open()
 
     async def _drop_garmin(self, source_id: str, dst_owner: int, dst_folder: str,
                            copy: bool) -> None:  # fmt: skip

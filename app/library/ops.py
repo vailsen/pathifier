@@ -11,6 +11,7 @@ import re
 import shutil
 import tempfile
 import zipfile
+from copy import deepcopy
 from pathlib import Path, PurePosixPath
 
 from lxml import etree
@@ -309,6 +310,43 @@ def remove_gpx_item(root: Path, rel: str, idx: int) -> None:
         raise OpsError("Das Element ist nicht mehr in der Datei.")
     gpx.remove(target)
     _atomic_write(path, etree.tostring(tree, xml_declaration=True, encoding="UTF-8"))
+
+
+def extract_gpx_item(root: Path, rel: str, idx: int, folder_rel: str) -> str:
+    """Move item ``idx`` (track, route or waypoint) out of a GPX file with several items into
+    a GPX file of its own in ``folder_rel`` - the element is copied as it is (extensions too).
+    Returns the new file's path relative to ``root``."""
+    path = resolve_rel(root, rel)
+    if not path.is_file() or path.suffix.lower() != ".gpx":
+        raise OpsError("Einzelne Elemente lassen sich nur aus GPX-Dateien herauslösen.")
+    folder = resolve_rel(root, folder_rel)
+    if not folder.is_dir():
+        raise OpsError("Zielordner existiert nicht.")
+    try:
+        tree = etree.parse(str(path), _WRITE_PARSER)
+    except etree.XMLSyntaxError as e:
+        raise OpsError("Die GPX-Datei ist nicht lesbar.") from e
+    gpx = tree.getroot()
+    if local(gpx.tag) != "gpx":
+        raise OpsError("Keine GPX-Datei.")
+    try:
+        target = next((el for i, (el, _) in enumerate(iter_items(gpx)) if i == idx), None)
+    except ParseError as e:
+        raise OpsError(str(e)) from e
+    if target is None:
+        raise OpsError("Das Element ist nicht mehr in der Datei.")
+    # a new document with the same root (namespaces, version, creator) and only this element
+    out = etree.Element(gpx.tag, nsmap=gpx.nsmap)
+    for k, v in gpx.attrib.items():
+        out.set(k, v)
+    out.append(deepcopy(target))
+    name_el = next((c for c in target if local(c.tag) == "name"), None)
+    name = (name_el.text or "").strip() if name_el is not None else ""
+    new_path = unique_path(folder, sanitize_name(f"{(name or path.stem)[:80]}.gpx"))
+    _atomic_write(new_path, etree.tostring(out, xml_declaration=True, encoding="UTF-8"))
+    gpx.remove(target)
+    _atomic_write(path, etree.tostring(tree, xml_declaration=True, encoding="UTF-8"))
+    return _rel(root, new_path)
 
 
 def add_waypoint(
