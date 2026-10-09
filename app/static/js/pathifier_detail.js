@@ -536,22 +536,14 @@ export default {
       if (this.rec) return;
       this.recNote = null;
       const W = 1920, H = 1080, FPS = 30;
-      let config = null, muxCodec = null;
-      for (const [codec, mux] of [["avc1.640028", "avc"], ["avc1.4d0028", "avc"],
-                                   ["vp09.00.40.08", "vp9"], ["av01.0.08M.08", "av1"]]) {
-        const c = { codec, width: W, height: H, bitrate: 10_000_000, framerate: FPS };
-        try {
-          if (window.VideoEncoder && (await VideoEncoder.isConfigSupported(c)).supported) {
-            config = c;
-            muxCodec = mux;
-            break;
-          }
-        } catch (e) { /* this codec string is unknown here: try the next */ }
-      }
-      if (!config) {
+      // what the browser says it supports is not always what works (a GPU H.264 encoder may
+      // still fail with "The given encoding is not supported"): test-encode one frame each
+      const found = await this.probeEncoder(W, H, FPS);
+      if (!found) {
         this.recNote = { ok: false, text: "Dieser Browser kann keine Videos erstellen – bitte ein aktuelles Chrome, Edge, Safari oder Firefox verwenden." };
         return;
       }
+      const [config, muxCodec] = found;
       let Muxer, ArrayBufferTarget;
       try {
         ({ Muxer, ArrayBufferTarget } = await import("/static/vendor/mp4-muxer/mp4-muxer.mjs"));
@@ -561,7 +553,8 @@ export default {
       }
       const muxer = new Muxer({ target: new ArrayBufferTarget(), fastStart: "in-memory",
                                 video: { codec: muxCodec, width: W, height: H } });
-      const rec = { muxer, k: 0, failed: null, FPS, pending: null, ratio: this.map.getPixelRatio() };
+      const rec = { muxer, k: 0, failed: null, FPS, pending: null, ratio: this.map.getPixelRatio(),
+                    codec: { avc: "H.264", vp9: "VP9", av1: "AV1" }[muxCodec] };
       rec.encoder = new VideoEncoder({
         output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
         error: (e) => { rec.failed = e; },
@@ -579,6 +572,44 @@ export default {
       this.sim.playing = true;
       this.drawSim(true);
       rec.pending = this.recState();
+    },
+
+    // the first encoder setup that really encodes a 1080p frame: H.264 (hardware, then
+    // software), then VP9, then AV1 - all of them go into MP4
+    async probeEncoder(W, H, FPS) {
+      if (!window.VideoEncoder) return null;
+      const base = { width: W, height: H, bitrate: 10_000_000, framerate: FPS };
+      const candidates = [
+        [{ ...base, codec: "avc1.640028", avc: { format: "avc" } }, "avc"],
+        [{ ...base, codec: "avc1.640028", avc: { format: "avc" }, hardwareAcceleration: "prefer-software" }, "avc"],
+        [{ ...base, codec: "avc1.42E028", avc: { format: "avc" }, hardwareAcceleration: "prefer-software" }, "avc"],
+        [{ ...base, codec: "vp09.00.40.08" }, "vp9"],
+        [{ ...base, codec: "vp09.00.40.08", hardwareAcceleration: "prefer-software" }, "vp9"],
+        [{ ...base, codec: "av01.0.08M.08" }, "av1"],
+      ];
+      const test = document.createElement("canvas");
+      test.width = W;
+      test.height = H;
+      test.getContext("2d").fillRect(0, 0, W, H);
+      for (const [config, mux] of candidates) {
+        let enc = null;
+        try {
+          if (!(await VideoEncoder.isConfigSupported(config)).supported) continue;
+          let failed = null, got = 0;
+          enc = new VideoEncoder({ output: () => { got++; }, error: (e) => { failed = e; } });
+          enc.configure(config);
+          const vf = new VideoFrame(test, { timestamp: 0 });
+          enc.encode(vf, { keyFrame: true });
+          vf.close();
+          await enc.flush();
+          if (!failed && got > 0) return [config, mux];
+        } catch (e) {
+          /* this one does not work here: the next */
+        } finally {
+          if (enc && enc.state !== "closed") enc.close();
+        }
+      }
+      return null;
     },
 
     recState() {
@@ -637,7 +668,7 @@ export default {
           a.click();
           a.remove();
           setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-          this.recNote = { ok: true, text: `Video gespeichert (${Math.round(rec.k / rec.FPS)} s) – siehe Downloads.` };
+          this.recNote = { ok: true, text: `Video gespeichert (${Math.round(rec.k / rec.FPS)} s, MP4/${rec.codec}) – siehe Downloads.` };
         } else if (error) {
           this.recNote = { ok: false, text: error };
         }
