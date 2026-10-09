@@ -11,7 +11,7 @@ from app.auth.users import User
 from app.config import get_settings
 from app.db import Database
 from app.library import repo
-from app.library.access import shares_for
+from app.library.access import shared_links, shares_for
 from app.library.colors import tour_shade
 from app.library.organise import Forbidden, Target, update_hidden
 from app.library.segments import compute_efforts, near_on_overview, reference_length
@@ -124,7 +124,8 @@ def collection(conn: sqlite3.Connection, user_id: int, item_ids: list[int]) -> l
 
     if not item_ids:
         return []
-    scope, params = visible_scope_sql(user_id, shares_for(conn, user_id))
+    shares = shares_for(conn, user_id)
+    scope, params = visible_scope_sql(user_id, shares)
     rows: list[sqlite3.Row] = []
     for chunk in range(0, len(item_ids), 500):
         ids = item_ids[chunk : chunk + 500]
@@ -136,8 +137,9 @@ def collection(conn: sqlite3.Connection, user_id: int, item_ids: list[int]) -> l
     rows.sort(key=lambda r: r["start_time"] or 0, reverse=True)
     owners = {r["owner_id"] for r in rows}
     resolver = Resolver(
-        load_styles(conn, owners), load_visibility(conn, user_id), load_links(conn, {user_id})
-    )
+        load_styles(conn, owners), load_visibility(conn, user_id),
+        load_links(conn, {user_id}) | shared_links(conn, shares), viewer=user_id,
+    )  # fmt: skip
     return [
         {
             "id": r["id"], "name": r["name"] or "Ohne Titel", "start": r["start_time"],

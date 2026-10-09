@@ -90,7 +90,7 @@ Auf Mobile: Vollbild-Dialog, die Abschnitte liegen gestapelt untereinander.
 - **Lokales User-Management** (zunächst zusätzlich zu Authelia, „doppelt gemoppelt“). Später ist OIDC bzw. Forward-Auth-Header als zweiter Provider vorgesehen.
 - Ein Admin, beim ersten Start über Env-Variablen angelegt.
 - **Jeder User hat einen eigenen, privaten Datenbereich** (Ordner/Dateien). Es gibt keinen gemeinsamen Bereich.
-- **Freigaben durch den Besitzer:** einzelne Dateien oder Ordner (vererbt auf alles darin) an **Benutzer oder Gruppen**, jeweils Lesen oder Schreiben. Mit Schreibrecht dürfen andere bearbeiten, hinzufügen und löschen.
+- **Freigaben durch den Besitzer:** einzelne Dateien oder Ordner (vererbt auf alles darin) an **Benutzer oder Gruppen**, jeweils Lesen oder Schreiben. Mit Schreibrecht dürfen andere bearbeiten, hinzufügen und löschen. In den Ordner verknüpfte Garmin-Aktivitäten werden mit freigegeben, immer nur lesend; der übrige Garmin-Bereich bleibt privat. Im Freigabe-Dialog gibt die Auswahl einer Person/Gruppe sofort frei.
 - **Abschnitt „Geteilt“:** Geteilte Objekte erscheinen dort bei *allen* Beteiligten gleich („Name · Besitzer“) – auch beim Besitzer selbst, zusätzlich zu seinem eigenen Baum (dort mit Freigabe-Symbol).
 - **Gruppen** verwaltet der Admin.
 - Pro User: Garmin-Verbindung, Immich-Token, Kartenquelle, Anzeigeeinstellungen.

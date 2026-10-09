@@ -7,6 +7,7 @@ covers the set of shares: if it changed, the client gets everything again.
 """
 
 import asyncio
+import hashlib
 import json
 import sqlite3
 from collections import OrderedDict
@@ -18,7 +19,7 @@ from app.api.common import compress, encoded_response, require_user
 from app.db import get_db
 from app.ingest.symbols import SYMBOLS
 from app.library import repo
-from app.library.access import Share, scope_token, shares_for
+from app.library.access import Share, scope_token, shared_links, shares_for
 from app.library.styles import Resolver, load_links, load_styles, load_visibility
 
 FORMAT_VERSION = 6  # 6: "linked" (a Garmin activity linked into the library)
@@ -38,8 +39,8 @@ def _round(value: float | None, digits: int = 0) -> float | int | None:
 
 
 def visible_scope_sql(user_id: int, shares: list[Share]) -> tuple[str, list[object]]:
-    """WHERE fragment (items i JOIN files f) for everything ``user_id`` may see. Shares only
-    ever cover library files: Garmin data is private."""
+    """WHERE fragment (items i JOIN files f) for everything ``user_id`` may see. Shares cover
+    library files; Garmin data is private except activities linked into a shared folder."""
     parts, params = ["i.owner_id = ?"], [user_id]
     for s in shares:
         if s.kind == "file":
@@ -55,6 +56,13 @@ def visible_scope_sql(user_id: int, shares: list[Share]) -> tuple[str, list[obje
                 "AND (f.rel_path = ? OR substr(f.rel_path, 1, ?) = ?))"
             )
             params += [s.owner_id, s.path, len(s.path) + 1, s.path + "/"]
+        if s.kind == "folder":  # the owner's Garmin activities linked into the shared folder
+            parts.append(
+                "(i.owner_id = ? AND f.source = 'garmin' AND EXISTS (SELECT 1 "
+                "FROM garmin_links l WHERE l.item_id = i.id "
+                "AND (? = '' OR l.folder = ? OR substr(l.folder, 1, ?) = ?)))"
+            )
+            params += [s.owner_id, s.path, s.path, len(s.path) + 1, s.path + "/"]
     return "(" + " OR ".join(parts) + ")", params
 
 
@@ -62,8 +70,7 @@ def build_payload(
     conn: sqlite3.Connection, user_id: int, since: int, client_scope: str | None
 ) -> tuple[int, str, bytes]:
     rev = repo.get_revision(conn)
-    shares = shares_for(conn, user_id)
-    scope = scope_token(shares)
+    shares, scope = view_scope(conn, user_id)
     full = since <= 0 or since > rev or client_scope != scope
     where, params = visible_scope_sql(user_id, shares)
     rows = conn.execute(
@@ -96,10 +103,31 @@ def build_payload(
                 (*owners, since),
             )
         ]
-    links = load_links(conn, {user_id})  # Garmin links are private: only the viewer's own
+    links = load_links(conn, {user_id})  # the viewer's own Garmin links
+    foreign = shared_links(conn, shares)  # others' activities linked into shared folders
     resolver = Resolver(
-        load_styles(conn, {r["owner_id"] for r in rows}), load_visibility(conn, user_id), links
-    )
+        load_styles(conn, {r["owner_id"] for r in rows}), load_visibility(conn, user_id),
+        links | foreign, viewer=user_id,
+    )  # fmt: skip
+    # someone else's activity with a library twin: the twin wins only if the viewer sees it
+    twins = {
+        r["id"]: t[0]
+        for r in rows
+        if r["owner_id"] != user_id and r["source"] == "garmin" and r["has_twin"]
+        for t in conn.execute("SELECT id FROM items WHERE duplicate_of = ?", (r["id"],))
+    }
+    if twins:
+        where_twin, params_twin = visible_scope_sql(user_id, shares)
+        marks = ",".join("?" for _ in twins)
+        seen = {
+            t[0]
+            for t in conn.execute(
+                f"SELECT i.id FROM items i JOIN files f ON f.id = i.file_id "
+                f"WHERE {where_twin} AND i.id IN ({marks})",
+                (*params_twin, *twins.values()),
+            )
+        }
+        twins = {k: v for k, v in twins.items() if v in seen}
     types = [
         dict(r)
         for r in conn.execute(
@@ -124,12 +152,13 @@ def build_payload(
             resolver.hidden(owner, rel, file_id, r["id"]) or bool(r["series_hidden"]),
             None if owner == user_id else r["username"],
             # a Garmin activity with a library twin: the library copy is shown and counted
-            bool(r["has_twin"]),
-            r["source"],
+            r["id"] in twins if r["id"] in foreign else bool(r["has_twin"]),
+            # others' linked activities belong to the shared library folder for the viewer
+            r["source"] if owner == user_id else "library",
             plan,
             r["grp"],
             # in both sections: the map hides it only when both sections are switched off
-            r["id"] in links,
+            r["id"] in links and owner == user_id,
         ])  # fmt: skip
     payload = {
         "v": FORMAT_VERSION,
@@ -146,11 +175,22 @@ def build_payload(
     return rev, scope, body
 
 
+def view_scope(conn: sqlite3.Connection, user_id: int) -> tuple[list[Share], str]:
+    """The viewer's shares and a token that changes whenever the set of visible things changes
+    beyond the revision's deltas (shares, Garmin activities linked into shared folders)."""
+    shares = shares_for(conn, user_id)
+    token = scope_token(shares)
+    linked = sorted(shared_links(conn, shares))
+    if linked:
+        token += "-" + hashlib.sha1(",".join(map(str, linked)).encode()).hexdigest()[:8]
+    return shares, token
+
+
 def _payload(user_id: int, since: int, client_scope: str | None) -> tuple[str, bytes, bytes]:
     """(etag, brotli, gzip)"""
     with get_db().connect() as conn:
         rev = repo.get_revision(conn)
-        scope = scope_token(shares_for(conn, user_id))
+        _, scope = view_scope(conn, user_id)
         effective_since = since if 0 < since <= rev and client_scope == scope else 0
         key = (user_id, rev, scope)
         if effective_since == 0 and key in _cache:

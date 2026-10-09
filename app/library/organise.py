@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from app.auth.users import User
 from app.db import Database
 from app.library import dedup, repo
-from app.library.access import Perm, can_write, permission_for
+from app.library.access import Perm, can_write, item_permission, permission_for
 from app.library.service import get_library_service
 from app.library.styles import (
     Style,
@@ -39,6 +39,12 @@ class Target:
 
 
 def _perm(conn: sqlite3.Connection, user: User, target: Target) -> Perm | None:
+    if target.kind == "item":  # Garmin activities: private, or read-only via a shared link
+        return item_permission(conn, user.id, int(target.ref))
+    if target.kind == "file" and target.owner_id != user.id:
+        row = conn.execute("SELECT source FROM files WHERE id = ?", (int(target.ref),)).fetchone()
+        if row is None or row["source"] != "library":
+            return None
     return permission_for(conn, user.id, target.owner_id, target.rel_path)
 
 
