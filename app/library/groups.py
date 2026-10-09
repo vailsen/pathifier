@@ -164,20 +164,32 @@ def visibility(conn: sqlite3.Connection, user_id: int, item_ids: list[int]) -> l
                                                       r["id"])} for r in rows]  # fmt: skip
 
 
+def show_items(db: Database, user: User, items: list[tuple[int, str]]) -> None:
+    """Make the user's own tours ``[(item id, rel path)]`` visible: their own hide setting goes;
+    one still hidden by its file or folder gets an explicit "shown" (the user asked to see it)."""
+    for item_id, rel in items:
+        update_hidden(db, user, Target(user.id, "item", str(item_id), rel), None)
+    if not items:
+        return
+    with db.connect() as conn:
+        still = [r for r in visibility(conn, user.id, [i for i, _ in items]) if r["hidden"]]
+    rels = dict(items)
+    for r in still:
+        update_hidden(db, user, Target(user.id, "item", str(r["id"]), rels[r["id"]]), False)
+
+
 def set_member_visibility(
     db: Database, user: User, series_id: int, show: set[int] | None, hide: set[int]
 ) -> None:
-    """Show ``show`` (None: all members) and hide ``hide`` - per viewer, like the eye toggle.
-    "Show" removes the tour's own hide setting: a hidden folder keeps hiding its tours."""
+    """Show ``show`` (None: all members) and hide ``hide`` - per viewer, like the eye toggle."""
     with db.connect() as conn:
         if get_group(conn, user.id, series_id) is None:
             raise Forbidden("Diese Gruppe gibt es nicht (mehr).")
         rows = {r["id"]: r for r in conn.execute(
             "SELECT i.id, f.rel_path FROM merged_members m JOIN items i ON i.id = m.item_id "
             "JOIN files f ON f.id = i.file_id WHERE m.series_id = ?", (series_id,))}  # fmt: skip
-    for item_id in set(rows) if show is None else show & set(rows):
-        update_hidden(db, user, Target(user.id, "item", str(item_id), rows[item_id]["rel_path"]),
-                      None)  # fmt: skip
+    show_items(db, user, [(i, rows[i]["rel_path"]) for i in (set(rows) if show is None
+                                                             else show & set(rows))])  # fmt: skip
     for item_id in hide & set(rows):
         update_hidden(db, user, Target(user.id, "item", str(item_id), rows[item_id]["rel_path"]),
                       True)  # fmt: skip

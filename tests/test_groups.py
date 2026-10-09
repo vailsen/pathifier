@@ -68,6 +68,13 @@ async def test_library_tours_form_a_group(db: Database, commutes: users.User) ->
     with db.connect() as conn:
         hidden = {r["name"]: r["hidden"] for r in groups.members(conn, commutes.id, group.id)}
     assert hidden == {"Arbeit 23": False, "Arbeit 16": True, "Arbeit 9": True, "Arbeit 2": True}
+    # hidden by its file (the tree's eye): "show all" shows it all the same
+    from app.library.organise import Target, update_hidden
+
+    rel = next(r["rel_path"] for r in rows if r["id"] == keep)
+    with db.connect() as conn:
+        file_id = conn.execute("SELECT file_id FROM items WHERE id = ?", (keep,)).fetchone()[0]
+    update_hidden(db, commutes, Target(commutes.id, "file", str(file_id), rel), True)
     groups.set_member_visibility(db, commutes, group.id, None, set())
     with db.connect() as conn:
         assert not any(r["hidden"] for r in groups.members(conn, commutes.id, group.id))
@@ -165,12 +172,14 @@ async def test_merge_groups_by_hand(db: Database, commutes: users.User) -> None:
     with pytest.raises(Forbidden):
         merge_series(db, bob, variant.id, main.id)
 
-    merge_series(db, commutes, variant.id, main.id)
+    with db.transaction() as conn:
+        conn.execute("UPDATE series SET name = 'Hauptweg' WHERE id = ?", (main.id,))
+    merge_series(db, commutes, main.id, variant.id)  # started from "Hauptweg": its name stays
     with pytest.raises(ValueError):  # already one group
-        merge_series(db, commutes, main.id, variant.id)
+        merge_series(db, commutes, variant.id, main.id)
     with db.connect() as conn:
         [merged] = groups.list_groups(conn, commutes.id)
-        assert (merged.id, merged.count, merged.parts) == (main.id, 7, 1)
+        assert (merged.id, merged.name, merged.count, merged.parts) == (main.id, "Hauptweg", 7, 1)
         assert groups.group_of(conn, commutes.id, _id(db, "Variante 3")).id == main.id
         assert groups.get_group(conn, commutes.id, variant.id).id == main.id  # part -> group
         assert len(groups.members(conn, commutes.id, main.id)) == 7

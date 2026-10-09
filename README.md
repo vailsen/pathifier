@@ -308,7 +308,7 @@ der Arbeitsweg) werden automatisch **gruppiert**, aus Bibliothek und Garmin zusa
 bleibt einzeln sichtbar. Die Gruppe öffnet sich über den Detaildialog („Gruppe …“), die
 Aktionsleiste im Baum oder die Seitenleiste („Gruppen & Abschnitte“):
 
-- Karte aller Touren der Gruppe, Tabelle mit Datum, Distanz, Zeit in Bewegung, Tempo, Aufstieg,
+- Karte aller Touren der Gruppe, Tabelle (zuerst nach Tempo, die schnellste oben) mit Datum, Distanz, Zeit in Bewegung, Tempo, Aufstieg,
   Puls, Leistung – nach jeder Spalte sortierbar;
 - pro Tour ein-/ausblenden, **„Nur diese zeigen“**, „Alle Touren einblenden“ (erscheint, sobald
   Touren ausgeblendet sind), die ganze Gruppe ausblenden; ausgeblendete Touren fehlen auch im Diagramm;
@@ -324,7 +324,7 @@ Aktionsleiste im Baum oder die Seitenleiste („Gruppen & Abschnitte“):
   Ausblenden und **Zusammenführen**. Ausgeblendete Gruppen verschwinden aus der Liste („… ausgeblendete
   zeigen“ holt sie zum Einblenden zurück). Zusammengeführte Gruppen (Symbol ⤵, z. B. zwei leicht
   verschiedene Varianten des Arbeitswegs) bleiben darunter getrennte Gruppen: Neue Touren beider
-  Varianten landen automatisch in der zusammengeführten Gruppe; „Zusammenführung aufheben“ trennt
+  Varianten landen automatisch in der zusammengeführten Gruppe, die den Namen der Gruppe behält, von der das Zusammenführen ausging; „Zusammenführung aufheben“ trennt
   sie wieder;
 - **„Als Favorit speichern“**: Der Abschnitt steht dann in der Seitenleiste und wertet beim Öffnen
   *alle* Touren der Bibliothek aus, die ihn von A nach B fahren – unabhängig von Gruppen.

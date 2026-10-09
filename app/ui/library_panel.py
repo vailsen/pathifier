@@ -866,7 +866,8 @@ class LibraryPanel:
         ):
             ui.label("Gruppen zusammenführen").classes("text-lg font-medium")
             ui.label(
-                f"„{name}“ wird Teil der gewählten Gruppe. Neue Touren beider Strecken landen "
+                f"Die gewählte Gruppe wird Teil von „{name}“ (der Name bleibt). Neue Touren "
+                "beider Strecken landen "
                 "dann automatisch in der zusammengeführten Gruppe; über das Menü lässt sich das "
                 "wieder aufheben."
             ).classes("text-sm pf-muted")

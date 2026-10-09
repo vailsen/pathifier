@@ -79,3 +79,9 @@ async def test_connect_with_mfa_and_sync(fake_garmin: FakeServer, user: User) ->
     assert leaves(tree._props["nodes"]) == [f"gi:{item_id}"]
     user.find(marker="garmin-only-hidden").click()
     await user.should_see("1 ausgeblendete zeigen")
+    await user.should_not_see(marker="garmin-show-hidden")
+    # "Alle einblenden" while only the hidden ones are listed
+    user.find(marker="garmin-only-hidden").click()
+    user.find(marker="garmin-show-hidden").click()
+    await user.should_see("1 Aktivitäten eingeblendet.")
+    await user.should_not_see(marker="garmin-only-hidden", retries=30)

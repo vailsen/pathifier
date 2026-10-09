@@ -406,12 +406,15 @@ class GroupDialog:
             columns.append({"name": "actions", "label": "", "field": "id", "align": "right"})
         self.table.columns = columns
         self.table.rows = table_rows
-        mode = "segment" if seg_on else "tours"
+        mode = "segment" if seg_on else f"tours-{self.pace}"
         if self._sorted_for != mode:  # default order per mode; the user's own sorting stays
             self._sorted_for = mode
             self.table._props["pagination"] = (
                 {"sortBy": "elapsed_s", "descending": False, "rowsPerPage": 0}  # fastest first
                 if seg_on
+                # fastest first: km/h descending, or seconds per km ascending
+                else {"sortBy": "speed_kmh", "descending": not self.pace, "rowsPerPage": 0}
+                if self.series_id
                 else {"sortBy": "start", "descending": True, "rowsPerPage": 0}  # newest first
             )
         self.chart.show(
