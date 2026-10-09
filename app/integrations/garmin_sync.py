@@ -297,6 +297,7 @@ class GarminService:
         # 3. refreshed tokens back into storage, index, done
         secrets.store(self.db, user_id, "garmin", await run.io_bound(client.dump_tokens))
         await self.library.scan(user_id)
+        await self._apply_titles(user_id)  # renamed/re-typed in Garmin Connect: no new file
         message = f"{len(todo) - errors} neue Aktivitäten" if todo else "Alles aktuell"
         if updated:
             message += f", {updated} in Garmin bearbeitete aktualisiert"
@@ -391,14 +392,7 @@ class GarminService:
                 self.library.request_scan(user_id)  # the map fills while importing
         self._save_export_metadata(user_id, activities, store)  # imported ids: downloaded
         await self.library.scan(user_id)
-        # also for activities indexed before (an earlier import, progressive scans)
-        with self.db.transaction() as conn:
-            rev = repo.get_revision(conn) + 1  # the revision only moves on real changes
-            changed = refresh_garmin_titles(conn, user_id, rev)
-            if changed:
-                repo.bump_revision(conn, user_id)
-        if changed:
-            self.library.changed.emit(user_id, rev)
+        await self._apply_titles(user_id)  # also for activities indexed before
         self._set_state(user_id, state="idle", message=result.message, done=0, total=0)
         return result
 
@@ -577,15 +571,38 @@ class GarminService:
                 (user_id, activity_id),
             ).fetchone()
         activity = Activity(activity_id, *(tuple(row) if row else (None, None, None, None, None)))
+        error = ""
         try:
             client: GarminClient = await run.io_bound(self.backend.from_tokens, tokens)
-            await self._refetch(user_id, client, garmin_dir(self.settings, user.username),
-                                activity)  # fmt: skip
+            # title and type as they are now (e.g. corrected in Garmin Connect afterwards)
+            current = await run.io_bound(client.get_activity, activity_id)
+            if current is not None and current.id == activity_id:
+                self._save_metadata(user_id, [current])
+                activity = current
+            try:
+                await self._refetch(user_id, client, garmin_dir(self.settings, user.username),
+                                    activity)  # fmt: skip
+            except (GarminAuthError, GarminRateLimited):
+                raise
+            except GarminError as e:
+                error = str(e)  # no new track - title and type are updated all the same
             secrets.store(self.db, user_id, "garmin", await run.io_bound(client.dump_tokens))
         except GarminError as e:
             return str(e)
         await self.library.scan(user_id)
-        return ""
+        await self._apply_titles(user_id)
+        return error
+
+    async def _apply_titles(self, user_id: int) -> None:
+        """Titles/types from ``garmin_activities`` onto the indexed items - also when the file
+        itself did not change (renamed or re-typed in Garmin Connect)."""
+        with self.db.transaction() as conn:
+            rev = repo.get_revision(conn) + 1  # the revision only moves on real changes
+            changed = refresh_garmin_titles(conn, user_id, rev)
+            if changed:
+                repo.bump_revision(conn, user_id)
+        if changed:
+            self.library.changed.emit(user_id, rev)
 
     # ------------------------------------------------------------ lifecycle
 

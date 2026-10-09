@@ -134,7 +134,9 @@ Zusammenfassung (Dauer, Distanz) mit dem Stand beim Laden; hat sie sich geänder
 Datei deutlich länger als Garmin angibt –, lädt er die Aktivität als `<ID>.gpx` neu (das FIT bleibt
 als `<ID>.fit.orig` liegen). Die Tour behält dabei Notizen, Gruppe und Sichtbarkeit. Der Sync
 schaut nur die neuesten Aktivitäten an; für ältere gibt es im Garmin-Baum bei der Aktivität den
-Knopf **„Von Garmin neu laden“** (Wolke mit Pfeilen).
+Knopf **„Von Garmin neu laden“** (Wolke mit Pfeilen). Er übernimmt auch Titel und Typ, wie sie jetzt
+in Garmin Connect stehen (z. B. nachträglich von Radfahren auf Laufen korrigiert); bei den neuesten
+Aktivitäten erledigt das schon der nächste Sync. Ein in Pathifier selbst gesetzter Typ hat Vorrang.
 
 Liegt dieselbe Tour auch in der Bibliothek (Start ±3 min, ähnliche Dauer, gleicher Startpunkt),
 gewinnt die Bibliotheks-Kopie: Nur sie erscheint auf der Karte und zählt in der Statistik. Die
