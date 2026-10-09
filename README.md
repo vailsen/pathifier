@@ -216,7 +216,9 @@ den ohnehin geladenen Kartendaten – die Seite kostet kaum Server-Upload. Ein K
 (ein Typ in einem Jahr/Monat) öffnet dessen Touren als Liste mit Karte und Verlaufsdiagramm.
 
 **Tempo** zeigen Gruppen-, Listen- und Detaildialog wahlweise in km/h oder min/km; die Wahl gilt pro
-Aktivitätstyp und Benutzer (Laufen und Traillauf starten mit min/km).
+Aktivitätstyp und Benutzer (zu Fuß – Wandern, Spazieren, Laufen, Traillauf – startet mit min/km,
+alles andere mit km/h). **Herunterladen** (Detaildialog, Garmin-Aktionsleiste) bietet GPX (mit Puls,
+Trittfrequenz, Leistung – auch aus Garmin-FIT) oder eine Garmin-Strecke (FIT-Course).
 
 ## Karten: Satellit, Höhenlinien, 3D, Heatmap, lokale PMTiles
 
@@ -232,7 +234,7 @@ Browser lädt diese Kacheln direkt (`PATHIFIER_ROUTES_URL` mit `{kind}`, leer = 
 Überblick über alle Touren. Touren desselben Typs bekommen leicht abgestufte Helligkeiten ihrer
 Typfarbe („Farbe je Tour leicht abstufen“, abschaltbar) – der Typ bleibt erkennbar. Ein Klick auf
 eine Tour öffnet ein kleines Fenster mit **Details** und, falls sie zu einer Gruppe gehört,
-**Gruppe**; das klappt auch bei eingeschalteter Heatmap. Auf dem Handy lässt sich das Filter-Panel nach unten wegwischen (ohne dass die Seite neu lädt). Der **Zeitraum**-Regler zoomt nach dem
+**Gruppe**; das klappt auch bei eingeschalteter Heatmap. Im Filter grenzen Regler Länge, Dauer und **Aufstieg** (Höhenmeter) ein; Touren ohne Höhendaten fallen beim Aufstiegs-Filter heraus. Auf dem Handy lässt sich das Filter-Panel nach unten wegwischen (ohne dass die Seite neu lädt). Der **Zeitraum**-Regler zoomt nach dem
 Ziehen: Die Auswahl füllt dann drei Viertel der Breite, links und rechts bleibt ein grauer Rand –
 zieht man einen Griff hinein, zoomt er wieder heraus; das Symbol neben dem Zeitraum zeigt alles.
 Ein gesuchter Ort lässt sich über „Als POI speichern“ in eine neue oder vorhandene GPX-Datei eines
@@ -308,7 +310,9 @@ Aktionsleiste im Baum oder die Seitenleiste („Gruppen & Abschnitte“):
 
 - Karte aller Touren der Gruppe, Tabelle mit Datum, Distanz, Zeit in Bewegung, Tempo, Aufstieg,
   Puls, Leistung – nach jeder Spalte sortierbar;
-- pro Tour ein-/ausblenden, **„Nur diese zeigen“**, „Alle zeigen“, die ganze Gruppe ausblenden;
+- pro Tour ein-/ausblenden, **„Nur diese zeigen“**, „Alle Touren einblenden“ (erscheint, sobald
+  Touren ausgeblendet sind), die ganze Gruppe ausblenden; ausgeblendete Touren fehlen auch im Diagramm;
+- ein **Zeitraum**-Regler grenzt Diagramm, Tabelle und Karte auf einen Zeitraum ein;
 - **„Abschnitt wählen“**: Anfang (A) und Ende (B) auf der Karte antippen (z. B. Fuß und Gipfel eines
   Anstiegs). Die Tabelle zeigt dann nur diesen Abschnitt: Zeit, Abstand zur Bestzeit, Tempo,
   Anstieg, Puls, Leistung – berechnet aus den vollständigen Dateien;
@@ -317,7 +321,11 @@ Aktionsleiste im Baum oder die Seitenleiste („Gruppen & Abschnitte“):
 - unter der Karte ein **Diagramm** (Datum gegen Zeit, Tempo, Puls oder Leistung), die Tabelle im
   Abschnitt nach Bestzeit sortiert; jede Tour hat ihre eigene Farbabstufung;
 - in der Seitenleiste: Überfahren hebt die Gruppe auf der Karte hervor; ⋮ zum Zeigen, Umbenennen,
-  Ausblenden;
+  Ausblenden und **Zusammenführen**. Ausgeblendete Gruppen verschwinden aus der Liste („… ausgeblendete
+  zeigen“ holt sie zum Einblenden zurück). Zusammengeführte Gruppen (Symbol ⤵, z. B. zwei leicht
+  verschiedene Varianten des Arbeitswegs) bleiben darunter getrennte Gruppen: Neue Touren beider
+  Varianten landen automatisch in der zusammengeführten Gruppe; „Zusammenführung aufheben“ trennt
+  sie wieder;
 - **„Als Favorit speichern“**: Der Abschnitt steht dann in der Seitenleiste und wertet beim Öffnen
   *alle* Touren der Bibliothek aus, die ihn von A nach B fahren – unabhängig von Gruppen.
 

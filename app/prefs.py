@@ -98,17 +98,28 @@ def set_drawer_width(conn: sqlite3.Connection, user_id: int, width: object) -> i
     return clamped
 
 
-PACE_DEFAULT = ("running", "trail_running")  # these show tempo as min/km unless changed
+# on foot: tempo as min/km, on wheels and everything else km/h - unless the user switched
+PACE_DEFAULT = ("hiking", "walking", "running", "trail_running")
 
 
 def pace_types(conn: sqlite3.Connection, user_id: int) -> set[str]:
-    """Activity types whose tempo the user reads as pace (min/km) instead of km/h."""
-    data = _load(conn, user_id).get("pace_types")
-    return {t for t in data if isinstance(t, str)} if isinstance(data, list) else set(PACE_DEFAULT)
+    """Activity types whose tempo the user reads as pace (min/km) instead of km/h: the defaults,
+    changed by the user's own choices per type (``pace``: {type: bool})."""
+    data = _load(conn, user_id)
+    out = set(PACE_DEFAULT)
+    old = data.get("pace_types")  # before per-type choices: the types switched to pace
+    if isinstance(old, list):
+        out |= {t for t in old if isinstance(t, str)}
+    choices = data.get("pace")
+    if isinstance(choices, dict):
+        for key, pace in choices.items():
+            if isinstance(key, str) and isinstance(pace, bool):
+                (out.add if pace else out.discard)(key)
+    return out
 
 
 def set_pace(conn: sqlite3.Connection, user_id: int, type_key: str | None, pace: bool) -> None:
-    current = pace_types(conn, user_id)
-    key = type_key or "other"
-    current = current | {key} if pace else current - {key}
-    set_pref(conn, user_id, "pace_types", sorted(current))
+    choices = _load(conn, user_id).get("pace")
+    choices = dict(choices) if isinstance(choices, dict) else {}
+    choices[type_key or "other"] = pace
+    set_pref(conn, user_id, "pace", choices)

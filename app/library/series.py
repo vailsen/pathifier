@@ -194,7 +194,11 @@ def detect_series(conn: sqlite3.Connection, owner_id: int, rev: int) -> int:
             changed_items |= before ^ mset
     for sid in set(old) - kept:
         changed_items |= old[sid]
-        conn.execute("DELETE FROM series WHERE id = ?", (sid,))
+        # a group others were merged into stays (empty) as long as it has parts
+        if conn.execute("SELECT 1 FROM series WHERE merged_into = ?", (sid,)).fetchone():
+            conn.execute("DELETE FROM series_members WHERE series_id = ?", (sid,))
+        else:
+            conn.execute("DELETE FROM series WHERE id = ?", (sid,))
     if changed_items:
         conn.executemany(
             "UPDATE items SET updated_rev = ? WHERE id = ?", [(rev, i) for i in changed_items]

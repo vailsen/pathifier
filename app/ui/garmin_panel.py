@@ -19,6 +19,7 @@ from app.library.organise import Forbidden, Target
 from app.library.paths import PathError
 from app.library.service import get_library_service
 from app.ui.components.map import OverviewMap
+from app.ui.export_dialog import download_dialog
 from app.ui.group import open_group
 
 _HEADER = """
@@ -40,6 +41,15 @@ def _button(icon: str, tip: str, on_click: Callable, mark: str | None = None) ->
     if mark:
         b.mark(mark)
     return b
+
+
+def _group_ids(nodes: list[dict]) -> list[str]:
+    out = []
+    for n in nodes:
+        if n.get("children"):
+            out.append(n["id"])
+            out += _group_ids(n["children"])
+    return out
 
 
 def _dismiss(dialog: ui.dialog) -> None:
@@ -65,6 +75,7 @@ class GarminPanel:
         self.selected: str | None = None
         self.data: GarminTree | None = None
         self.loaded_groups: set[str] = set()
+        self.only_hidden = False
 
         self.dialog_host = ui.element("div")
         with ui.column().classes("w-full gap-1 mt-3"):
@@ -84,6 +95,13 @@ class GarminPanel:
                 )
                 _button("upload_file", "Garmin-Export importieren", self.import_dialog,
                         "garmin-import")  # fmt: skip
+            # only the hidden activities, all groups open: to find them again
+            self.hidden_toggle = (
+                ui.button(on_click=self.toggle_only_hidden)
+                .props("flat dense no-caps size=sm icon=visibility_off")
+                .classes("self-start text-grey-8")
+                .mark("garmin-only-hidden")
+            )
             self.status_label = ui.label().classes("text-xs pf-muted").mark("garmin-status")
             self.progress = ui.linear_progress(value=0, show_value=False, size="4px")
             self.connect_button = (
@@ -168,12 +186,30 @@ class GarminPanel:
         if owner_id == self.user.id:
             self.reload()
 
+    def toggle_only_hidden(self) -> None:
+        self.only_hidden = not self.only_hidden
+        self.tree._props["expanded"] = []
+        self.reload()
+
     def reload(self) -> None:
         with self.db.connect() as conn:
             self.data = GarminTree(conn, self.user.id)
+        hidden_n = self.data.hidden_count
+        if not hidden_n:
+            self.only_hidden = False
+        self.hidden_toggle.set_visibility(hidden_n > 0)
+        self.hidden_toggle.text = (
+            "Alle Aktivitäten zeigen" if self.only_hidden else f"{hidden_n} ausgeblendete zeigen"
+        )
+        self.hidden_toggle.props(f"icon={'list' if self.only_hidden else 'visibility_off'}")
+        if self.only_hidden:
+            self.data.keep_hidden_only()
         self.loaded_groups.clear()
         nodes = self.data.nodes(self.mode)
         expanded = set(self.tree._props.get("expanded") or [])
+        if self.only_hidden:  # every group open: the hidden ones are what is looked for
+            expanded = set(_group_ids(nodes))
+            self.tree._props["expanded"] = sorted(expanded)
         self._fill(nodes, expanded)
         self.tree._props["nodes"] = nodes
         self.tree.update()
@@ -294,8 +330,8 @@ class GarminPanel:
                 else:
                     _button("drive_file_move", "In Library übernehmen (als GPX)",
                             lambda: self.adopt_dialog(item_id), "garmin-adopt")  # fmt: skip
-                _button("route", "Als Garmin-Strecke (FIT) herunterladen",
-                        lambda: ui.download.from_url(f"/api/export/course/{item_id}"))  # fmt: skip
+                _button("download", "Herunterladen (GPX oder Garmin-Strecke)",
+                        lambda: download_dialog(item_id), "garmin-download")  # fmt: skip
                 if self.garmin.status(self.user.id).connected:
                     _button("cloud_sync", "Von Garmin neu laden (mit Änderungen aus Garmin "
                             "Connect, z. B. gekürzt)", lambda: self._refetch(a.file_id),

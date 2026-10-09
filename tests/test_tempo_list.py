@@ -24,10 +24,15 @@ def test_pace_format_and_prefs(db) -> None:
     assert fmt.tempo(25.0, False) == "25,0 km/h" and fmt.tempo(15.0, True) == "4:00 /km"
     admin = users.create_user(db, "pacer", "password-1234")
     with db.transaction() as conn:
-        assert prefs.pace_types(conn, admin.id) == {"running", "trail_running"}  # default
+        on_foot = {"hiking", "walking", "running", "trail_running"}
+        assert prefs.pace_types(conn, admin.id) == on_foot  # default: min/km on foot
         prefs.set_pace(conn, admin.id, "cycling", True)
         prefs.set_pace(conn, admin.id, "running", False)
-        assert prefs.pace_types(conn, admin.id) == {"cycling", "trail_running"}
+        assert prefs.pace_types(conn, admin.id) == on_foot - {"running"} | {"cycling"}
+        # a choice saved before per-type choices (the whole list) still counts
+        prefs.set_pref(conn, admin.id, "pace", {})
+        prefs.set_pref(conn, admin.id, "pace_types", ["water"])
+        assert prefs.pace_types(conn, admin.id) == on_foot | {"water"}
 
 
 async def _rides(user: User) -> int:

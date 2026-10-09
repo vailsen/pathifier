@@ -41,9 +41,22 @@ async def test_group_dialog(user: User) -> None:
     user.find(marker="group-table").trigger("only", keep)
     await user.should_see("4 ähnliche Touren")
     assert sorted(gmap.props["hiddenIds"]) == sorted(r["id"] for r in table.rows if r["id"] != keep)
+    with user:
+        [chart] = list(ElementFilter(kind=GroupChart))
+    assert [p["id"] for p in chart.props["points"]] == [keep]  # hidden tours leave the chart
     user.find(marker="group-show-all").click()
     await user.should_see("4 ähnliche Touren")
-    assert gmap.props["hiddenIds"] == []
+    assert gmap.props["hiddenIds"] == [] and len(chart.props["points"]) == 4
+    await user.should_not_see(marker="group-show-all")
+
+    # the time range narrows table, chart and map (rides on May 2, 9, 16, 23)
+    days = sorted(int(r["start"] // 86400) for r in table.rows)
+    user.find(marker="group-dates").trigger("change", {"min": days[2], "max": days[3]})
+    await user.should_see("2 ähnliche Touren")
+    assert [r["name"] for r in table.rows] == ["Arbeit 23", "Arbeit 16"]
+    assert len(chart.props["points"]) == 2 and len(gmap.props["ids"]) == 2
+    user.find(marker="group-dates").trigger("change", {"min": days[0], "max": days[3]})
+    await user.should_see("4 ähnliche Touren")
 
     # mark the climb: A at its foot, B at the top -> the table shows that stretch only
     user.find(marker="segment-pick").click()
@@ -100,3 +113,45 @@ async def test_rename_group_in_sidebar(user: User) -> None:
     user.find(marker="group-rename-name").clear().type("Arbeitsweg")
     user.find(marker="group-rename-ok").click()
     await user.should_see("Arbeitsweg · 3", retries=30)
+
+
+async def test_hide_and_merge_groups_in_sidebar(user: User) -> None:
+    lib = root("admin") / "Pendeln"
+    lib.mkdir(parents=True)
+    for day in (2, 9, 16):
+        (lib / f"Arbeit {day}.gpx").write_text(ride(f"Arbeit {day}", day, 50))
+        (lib / f"Variante {day}.gpx").write_text(ride(f"Variante {day}", day + 1, 50, lon=11.505))
+    service = get_library_service()
+    service._pool = ThreadPoolExecutor(1)  # type: ignore[assignment]
+    await login(user)
+    await user.should_see("Bibliothek", retries=30)
+    await service.scan(users.list_users(get_db())[0].id)
+    await user.should_see("Gruppen & Abschnitte")
+    with get_db().connect() as conn:
+        a, b = (r[0] for r in conn.execute("SELECT id FROM series ORDER BY id"))
+        conn.execute("UPDATE series SET name = 'Weg A' WHERE id = ?", (a,))
+        conn.execute("UPDATE series SET name = 'Weg B' WHERE id = ?", (b,))
+    user.find(marker=f"group-menu-{b}").click()
+    user.find(marker=f"group-hide-{b}").click()
+    # hidden groups leave the list; a button brings them back for un-hiding
+    await user.should_not_see(marker=f"group-{b}", retries=30)
+    user.find(marker="groups-hidden").click()
+    await user.should_see(marker=f"group-{b}")
+    user.find(marker=f"group-menu-{b}").click()
+    user.find(marker=f"group-hide-{b}").click()
+    await user.should_not_see(marker="groups-hidden", retries=30)
+
+    # merge B into A: one group with both routes, marked as merged; split again
+    user.find(marker=f"group-menu-{b}").click()
+    user.find(marker=f"group-merge-{b}").click()
+    await user.should_see(marker="group-merge-target")
+    with user:
+        [target] = list(ElementFilter(kind=ui.select, marker="group-merge-target"))
+        target.set_value(a)
+    user.find(marker="group-merge-ok").click()
+    await user.should_see("Weg A · 6", retries=30)
+    await user.should_not_see(marker=f"group-{b}")
+    user.find(marker=f"group-menu-{a}").click()
+    user.find(marker=f"group-unmerge-{a}").click()
+    await user.should_see("Weg B · 3", retries=30)
+    await user.should_see("Weg A · 3")

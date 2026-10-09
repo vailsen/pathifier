@@ -57,3 +57,25 @@ async def test_connect_with_mfa_and_sync(fake_garmin: FakeServer, user: User) ->
         [tree] = list(ElementFilter(kind=ui.tree, marker="garmin-tree", only_visible=False))
     years = [n["label"] for n in tree._props["nodes"]]
     assert years and all("(" in y for y in years)  # e.g. "2023 (5)"
+
+    # a hidden activity is found again with "… ausgeblendete zeigen" (all groups open)
+    from app.library.organise import Target, update_hidden
+
+    with get_db().connect() as conn:
+        item_id, rel = conn.execute(
+            "SELECT i.id, f.rel_path FROM items i JOIN files f ON f.id = i.file_id "
+            "WHERE f.source = 'garmin' ORDER BY i.id LIMIT 1"
+        ).fetchone()
+    update_hidden(get_db(), admin, Target(admin.id, "item", str(item_id), rel), True)
+    await user.should_see("1 ausgeblendete zeigen", retries=30)
+    user.find(marker="garmin-only-hidden").click()
+    await user.should_see("Alle Aktivitäten zeigen")
+
+    def leaves(nodes: list[dict]) -> list[str]:
+        return [n["id"] for n in nodes if n["id"].startswith("gi:")] + [
+            x for n in nodes for x in leaves(n.get("children") or [])
+        ]
+
+    assert leaves(tree._props["nodes"]) == [f"gi:{item_id}"]
+    user.find(marker="garmin-only-hidden").click()
+    await user.should_see("1 ausgeblendete zeigen")

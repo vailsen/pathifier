@@ -643,6 +643,7 @@ class LibraryPanel:
     GROUPS_SHOWN = 5
 
     groups_expanded = False  # "Alle … Gruppen" stays open across reloads until collapsed
+    groups_show_hidden = False  # hidden groups are left out of the list unless asked for
 
     def _render_groups(self, show_all: bool | None = None) -> None:
         if show_all is not None:
@@ -650,28 +651,28 @@ class LibraryPanel:
         show_all = self.groups_expanded
         self.groups_box.clear()
         with self.db.connect() as conn:
-            rows = conn.execute(
-                "SELECT s.id, s.name, s.hidden, count(m.item_id) AS n FROM series s "
-                "JOIN series_members m ON m.series_id = s.id WHERE s.owner_id = ? "
-                "GROUP BY s.id ORDER BY n DESC, s.name",
-                (self.user.id,),
-            ).fetchall()
+            every = groups.list_groups(conn, self.user.id)
             segments = groups.list_segments(conn, self.user.id)
+        hidden_n = sum(g.hidden for g in every)
+        rows = every if self.groups_show_hidden else [g for g in every if not g.hidden]
         with self.groups_box:
-            if not rows and not segments:
+            if not every and not segments:
                 ui.label(
                     "Ähnliche Touren (z. B. der Arbeitsweg) werden automatisch gruppiert, "
                     "sobald es mindestens drei davon gibt."
                 ).classes("text-xs pf-muted")
-            for r in rows if show_all else rows[: self.GROUPS_SHOWN]:
-                gid = r["id"]
+            for g in rows if show_all else rows[: self.GROUPS_SHOWN]:
+                gid = g.id
                 with ui.row().classes("w-full items-center no-wrap gap-0") as row:
-                    b = ui.button(f"{r['name']} · {r['n']}", icon="repeat",
+                    b = ui.button(f"{g.name} · {g.count}",
+                                  icon="call_merge" if g.parts else "repeat",
                                   on_click=lambda g=gid: self.open_group(g, None))  # fmt: skip
                     b.props("flat dense no-caps align=left").classes(
                         "flex-1 min-w-0 text-grey-9 pf-group-btn"
                     ).mark(f"group-{gid}")
-                    if r["hidden"]:
+                    if g.parts:
+                        b.tooltip(f"Zusammengeführt aus {g.parts + 1} Gruppen")
+                    if g.hidden:
                         b.classes("pf-node-hidden")
                     with (
                         ui.button(icon="more_vert")
@@ -683,22 +684,48 @@ class LibraryPanel:
                         ui.menu_item("Auf der Karte zeigen",
                                      lambda g=gid: self.map.run_method("fitGroup", g))  # fmt: skip
                         ui.menu_item(
-                            "Umbenennen", lambda g=gid, n=r["name"]: self._rename_group(g, n)
+                            "Umbenennen", lambda g=gid, n=g.name: self._rename_group(g, n)
                         ).mark(f"group-rename-{gid}")
-                        hide_label = "Einblenden" if r["hidden"] else "Ausblenden"
+                        hide_label = "Einblenden" if g.hidden else "Ausblenden"
                         ui.menu_item(
-                            hide_label, lambda g=gid, h=r["hidden"]: self._hide_group(g, not h)
-                        )
+                            hide_label, lambda g=gid, h=g.hidden: self._hide_group(g, not h)
+                        ).mark(f"group-hide-{gid}")
+                        if len(every) > 1:
+                            ui.menu_item(
+                                "Zusammenführen mit …",
+                                lambda g=gid, n=g.name: self._merge_group(g, n, every),
+                            ).mark(f"group-merge-{gid}")
+                        if g.parts:
+                            ui.menu_item(
+                                "Zusammenführung aufheben", lambda g=gid: self._unmerge_group(g)
+                            ).mark(f"group-unmerge-{gid}")
                 # hovering highlights the group on the map - in the browser, no server round trip
                 map_js = f"getElement({self.map.id})"
                 row.on("mouseenter", js_handler=f"() => {map_js}.hoverGroup({gid})")
                 row.on("mouseleave", js_handler=f"() => {map_js}.hoverGroup(null)")
-            if len(rows) > self.GROUPS_SHOWN:
-                more = ui.button(
-                    "Weniger anzeigen" if show_all else f"Alle {len(rows)} Gruppen",
-                    on_click=lambda: self._render_groups(not show_all),
-                )
-                more.props("flat dense no-caps size=sm").classes("text-primary").mark("groups-more")
+            with ui.row().classes("w-full items-center gap-0"):
+                if len(rows) > self.GROUPS_SHOWN:
+                    more = ui.button(
+                        "Weniger anzeigen" if show_all else f"Alle {len(rows)} Gruppen",
+                        on_click=lambda: self._render_groups(not show_all),
+                    )
+                    more.props("flat dense no-caps size=sm").classes("text-primary").mark(
+                        "groups-more"
+                    )
+                if hidden_n:
+
+                    def flip() -> None:
+                        self.groups_show_hidden = not self.groups_show_hidden
+                        self._render_groups()
+
+                    label = (
+                        "Ausgeblendete verbergen"
+                        if self.groups_show_hidden
+                        else f"{hidden_n} ausgeblendete zeigen"
+                    )
+                    ui.button(label, icon="visibility_off", on_click=flip).props(
+                        "flat dense no-caps size=sm"
+                    ).classes("text-grey-7").mark("groups-hidden")
             for seg in segments:
                 ui.button(f"{seg.name} · {fmt_km(seg.distance_m)}", icon="flag",
                           on_click=lambda sid=seg.id: self.open_segment(sid)).props(
@@ -829,6 +856,50 @@ class LibraryPanel:
                 ui.button("Umbenennen", on_click=ok).mark("group-rename-ok")
         dialog.on("hide", dialog.delete)
         dialog.open()
+
+    def _merge_group(self, series_id: int, name: str, every: list[groups.Group]) -> None:
+        others = {g.id: f"{g.name} · {g.count}" for g in every if g.id != series_id}
+        with (
+            ui.context.client.layout,
+            ui.dialog() as dialog,
+            ui.card().classes("w-full max-w-md p-5 gap-4"),
+        ):
+            ui.label("Gruppen zusammenführen").classes("text-lg font-medium")
+            ui.label(
+                f"„{name}“ wird Teil der gewählten Gruppe. Neue Touren beider Strecken landen "
+                "dann automatisch in der zusammengeführten Gruppe; über das Menü lässt sich das "
+                "wieder aufheben."
+            ).classes("text-sm pf-muted")
+            target = ui.select(others, label="Zusammenführen mit", with_input=True)
+            target.classes("w-full").mark("group-merge-target")
+
+            def ok() -> None:
+                if target.value is None:
+                    ui.notify("Bitte eine Gruppe wählen.", type="warning")
+                    return
+                try:
+                    organise.merge_series(self.db, self.user, series_id, int(target.value))
+                except (ValueError, Forbidden) as e:
+                    ui.notify(str(e), type="warning")
+                    return
+                dialog.close()
+                ui.notify("Gruppen zusammengeführt.", type="positive")
+                self._group_changed()
+
+            with ui.row().classes("w-full justify-end gap-2"):
+                ui.button("Abbrechen", on_click=dialog.close).props("flat")
+                ui.button("Zusammenführen", icon="call_merge", on_click=ok).mark("group-merge-ok")
+        dialog.on("hide", dialog.delete)
+        dialog.open()
+
+    def _unmerge_group(self, series_id: int) -> None:
+        try:
+            organise.unmerge_series(self.db, self.user, series_id)
+        except Forbidden as e:
+            ui.notify(str(e), type="negative")
+            return
+        ui.notify("Zusammenführung aufgehoben.")
+        self._group_changed()
 
     def _hide_group(self, series_id: int, hidden: bool) -> None:
         try:

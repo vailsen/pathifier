@@ -19,13 +19,13 @@ N = 80  # points, 100 m apart, northwards: 7.9 km; the "climb" is points 30..50
 
 
 def ride(name: str, day: int, climb_s: float, flat_s: float = 20.0, hr: int = 140,
-         stop_at: int = N) -> str:  # fmt: skip
+         stop_at: int = N, lon: float = 11.5) -> str:  # fmt: skip
     t = datetime(2024, 5, day, 7, 0, tzinfo=UTC)
     pts = []
     for i in range(stop_at):
         ele = 400 + max(0, min(i, 50) - 30) * 8  # +160 m between points 30 and 50
         pts.append(
-            f'<trkpt lat="{48 + i * 0.0009 + (i % 3) * 0.00001:.6f}" lon="11.5"><ele>{ele}</ele>'
+            f'<trkpt lat="{48 + i * 0.0009 + (i % 3) * 0.00001:.6f}" lon="{lon}"><ele>{ele}</ele>'
             f"<time>{t.strftime('%Y-%m-%dT%H:%M:%SZ')}</time><extensions><hr>{hr}</hr>"
             "</extensions></trkpt>"
         )
@@ -140,3 +140,48 @@ def test_sparse_recording_matches_between_points() -> None:
     assert effort is not None and abs(effort.elapsed_s - 600) < 1  # 20 steps of 30 s
     assert abs(effort.distance_m - 20 * 150) < 5
     assert best_effort(track, b, a, 3000) is None  # the other direction is no effort
+
+
+async def test_merge_groups_by_hand(db: Database, commutes: users.User) -> None:
+    from app.library.organise import merge_series, unmerge_series
+
+    lib = root("anna") / "Pendeln"
+    for day in (3, 10, 17):  # a variant 400 m further east: a group of its own
+        (lib / f"Variante {day}.gpx").write_text(ride(f"Variante {day}", day, 50, lon=11.505))
+
+    async def rescan() -> None:
+        with ThreadPoolExecutor(1) as pool:
+            await scan_library(db, commutes.id, root("anna"), pool, tolerance_m=10)
+        with db.transaction() as conn:
+            detect_series(conn, commutes.id, 2)
+
+    await rescan()
+    with db.connect() as conn:
+        main = groups.group_of(conn, commutes.id, _id(db, "Arbeit 2"))
+        variant = groups.group_of(conn, commutes.id, _id(db, "Variante 3"))
+        assert main and variant and main.id != variant.id
+        assert [g.count for g in groups.list_groups(conn, commutes.id)] == [4, 3]
+    bob = users.create_user(db, "bob", PW)
+    with pytest.raises(Forbidden):
+        merge_series(db, bob, variant.id, main.id)
+
+    merge_series(db, commutes, variant.id, main.id)
+    with pytest.raises(ValueError):  # already one group
+        merge_series(db, commutes, main.id, variant.id)
+    with db.connect() as conn:
+        [merged] = groups.list_groups(conn, commutes.id)
+        assert (merged.id, merged.count, merged.parts) == (main.id, 7, 1)
+        assert groups.group_of(conn, commutes.id, _id(db, "Variante 3")).id == main.id
+        assert groups.get_group(conn, commutes.id, variant.id).id == main.id  # part -> group
+        assert len(groups.members(conn, commutes.id, main.id)) == 7
+
+    # a new ride on the variant joins the merged group, no new group appears
+    (lib / "Variante 24.gpx").write_text(ride("Variante 24", 24, 50, lon=11.505))
+    await rescan()
+    with db.connect() as conn:
+        [merged] = groups.list_groups(conn, commutes.id)
+        assert merged.count == 8 and merged.parts == 1
+
+    unmerge_series(db, commutes, main.id)
+    with db.connect() as conn:
+        assert [g.count for g in groups.list_groups(conn, commutes.id)] == [4, 4]

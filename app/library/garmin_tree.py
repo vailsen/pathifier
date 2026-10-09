@@ -53,7 +53,7 @@ class GarminTree:
         resolver = Resolver(load_styles(conn, {owner_id}), load_visibility(conn, owner_id))
         rows = conn.execute(
             "SELECT i.id, i.file_id, f.rel_path, i.name, i.start_time, t.key, t.name AS tname, "
-            "t.icon, t.color, (SELECT m.series_id FROM series_members m WHERE m.item_id = i.id "
+            "t.icon, t.color, (SELECT m.series_id FROM merged_members m WHERE m.item_id = i.id "
             " LIMIT 1) AS series_id "
             "FROM items i JOIN files f ON f.id = i.file_id "
             "LEFT JOIN type_overrides o ON o.item_id = i.id "
@@ -98,7 +98,9 @@ class GarminTree:
             r["id"]: Series(r["id"], r["name"], bool(r["hidden"]), garmin_counts[r["id"]])
             for r in sorted(
                 conn.execute(
-                    "SELECT id, name, hidden FROM series WHERE owner_id = ?", (owner_id,)
+                    "SELECT id, name, hidden FROM series WHERE owner_id = ? "
+                    "AND merged_into IS NULL",
+                    (owner_id,),
                 ).fetchall(),
                 key=lambda r: -garmin_counts.get(r["id"], 0),
             )
@@ -175,6 +177,25 @@ class GarminTree:
                 out.append(group(gid, s.name, s.count, "repeat", "#2F6B4F", lazy=True,
                                  hidden=s.hidden))  # fmt: skip
         return out
+
+    def keep_hidden_only(self) -> None:
+        """Only the hidden activities (hidden themselves or by their group): to find them
+        again in a collapsed tree."""
+        self.activities = [a for a in self.activities if self.is_hidden(a)]
+        self.by_id = {a.item_id: a for a in self.activities}
+        counts: dict[int, int] = {}
+        for a in self.activities:
+            if a.series_id is not None:
+                counts[a.series_id] = counts.get(a.series_id, 0) + 1
+        self.series = {
+            sid: Series(s.id, s.name, s.hidden, counts[sid])
+            for sid, s in self.series.items()
+            if sid in counts
+        }
+
+    @property
+    def hidden_count(self) -> int:
+        return sum(self.is_hidden(a) for a in self.activities)
 
     def is_hidden(self, a: Activity) -> bool:
         return a.hidden or bool(a.series_id and self.series[a.series_id].hidden)

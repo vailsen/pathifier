@@ -100,12 +100,16 @@ async def test_item_streams_and_ownership(user: User, library: Path) -> None:
             f"/api/items/{ids['Rundweg & Gipfel']}", headers={"If-None-Match": r.headers["etag"]}
         )
     ).status_code == 304
+    gpx = await user.http_client.get(f"/api/export/gpx/{ids['Rundweg & Gipfel']}")
+    assert gpx.status_code == 200 and gpx.text.count("<trkpt") == 6
+    assert "Rundweg" in gpx.headers["content-disposition"]
 
     # someone else's item is invisible
     other = users.create_user(get_db(), "bob", "bob-password-1")
     with get_db().connect() as conn:
         conn.execute("UPDATE items SET owner_id = ? WHERE id = ?", (other.id, ids["Gipfel"]))
     assert (await user.http_client.get(f"/api/items/{ids['Gipfel']}")).status_code == 404
+    assert (await user.http_client.get(f"/api/export/gpx/{ids['Gipfel']}")).status_code == 404
 
 
 async def test_thumbnail_roundtrip(user: User, library: Path) -> None:
