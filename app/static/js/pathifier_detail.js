@@ -104,8 +104,16 @@ export default {
       <div v-if="sim" class="pf-sim-bar">
         <q-btn round dense unelevated size="sm" color="primary" :icon="sim.playing ? 'pause' : 'play_arrow'"
                @click="togglePlay" :aria-label="sim.playing ? 'Pause' : 'Abspielen'" class="pf-sim-play" />
-        <q-slider :model-value="sim.t" :min="0" :max="sim.duration" :step="0" dense color="primary"
-                  class="pf-sim-seek" @update:model-value="seek" />
+        <!-- the scrubber; the two red markers on it set the part a video covers -->
+        <div ref="scrub" class="pf-sim-scrub">
+          <div class="pf-rec-span" :style="{ left: pct(recRange.min) + '%', width: (pct(recRange.max) - pct(recRange.min)) + '%' }"></div>
+          <q-slider :model-value="sim.t" :min="0" :max="sim.duration" :step="0" dense color="primary"
+                    class="pf-sim-seek" @update:model-value="seek" />
+          <div class="pf-rec-mark" :style="{ left: pct(recRange.min) + '%' }" @pointerdown.stop.prevent="dragMark('min', $event)">
+            <q-tooltip>Video ab hier (ziehen)</q-tooltip></div>
+          <div class="pf-rec-mark pf-rec-mark--end" :style="{ left: pct(recRange.max) + '%' }" @pointerdown.stop.prevent="dragMark('max', $event)">
+            <q-tooltip>Video bis hier (ziehen)</q-tooltip></div>
+        </div>
         <q-btn-dropdown v-if="threeD" flat dense no-caps size="sm" icon="terrain" class="pf-sim-exag"
                         :label="exaggeration.toFixed(1).replace('.', ',') + '×'">
           <div class="q-px-md q-pt-sm q-pb-xs" style="width: 200px">
@@ -114,19 +122,17 @@ export default {
                       @update:model-value="setExaggeration" />
           </div>
         </q-btn-dropdown>
-        <q-btn flat round dense size="sm" :icon="recording ? 'stop_circle' : 'fiber_manual_record'"
-               :class="recording ? 'pf-rec-on' : 'text-negative'" @click="recording ? stopRecording() : startRecording()"
-               aria-label="Video aufnehmen" class="pf-sim-rec">
-          <q-tooltip>{{ recording ? 'Aufnahme beenden und speichern' : 'Den markierten Teil als Video aufnehmen (mit Anzeigen)' }}</q-tooltip></q-btn>
+        <q-btn flat round dense size="sm" icon="fiber_manual_record" class="text-negative pf-sim-rec"
+               @click="exportVideo" :disable="!!exporting" aria-label="Video erstellen">
+          <q-tooltip>Video des markierten Teils erstellen (1080p, 30 fps, {{ recLabel }})</q-tooltip></q-btn>
         <q-btn flat dense no-caps size="sm" :label="sim.speed + '×'" class="pf-sim-speed" @click="nextSpeed">
           <q-tooltip>Tempo der Wiedergabe (antippen: schneller)</q-tooltip></q-btn>
       </div>
-      <div v-if="sim" class="pf-sim-recbar">
-        <q-icon name="fiber_manual_record" size="12px" class="text-negative" />
-        <span>Aufnahme</span>
-        <q-range v-model="recRange" :min="0" :max="sim.duration" :step="0" dense color="negative"
-                 class="pf-sim-seek pf-sim-recrange" :disable="recording" />
-        <span class="pf-sim-clock">{{ recLabel }}</span>
+      <div v-if="exporting" class="pf-sim-export">
+        <q-circular-progress :value="exporting.progress" size="28px" :thickness="0.2" color="negative" show-value
+                             font-size="9px" />
+        <span>Video wird erstellt …</span>
+        <q-btn flat dense no-caps size="sm" label="Abbrechen" @click="exporting.cancel = true" />
       </div>
     </div>
     <div v-if="metrics.length" class="column q-gutter-y-xs">
@@ -159,7 +165,7 @@ export default {
   data() {
     return { metrics: [], metric: "ele", segment: "", error: "", hasDem: false, threeD: false,
       canSim: false, sim: null, speeds: SPEEDS, exaggeration: 1.5,
-      simMetric: "ele", simMetricOptions: [], simProfile: null, recording: false,
+      simMetric: "ele", simMetricOptions: [], simProfile: null, exporting: null,
       recRange: { min: 0, max: 1 },
       offer: { satellite: false, dem: false }, layers: { ...LAYERS_DEFAULT } };
   },
@@ -168,7 +174,7 @@ export default {
     // the marked part and how long its video will be at the current tempo
     recLabel() {
       const v = (this.recRange.max - this.recRange.min) / (this.sim?.speed || 1);
-      return `${fmtClock(v)} Video`;
+      return `${fmtClock(v)} Min.`;
     },
   },
 
@@ -342,14 +348,7 @@ export default {
           if (this.simT >= this.sim.duration) this.sim.playing = false;
           this.drawSim(false, dt, ts);
         }
-        if (this.recording) {
-          this.composeFrame();
-          // the end of the marked range (or of the tour) ends the video
-          if (!this.sim.playing || this.simT >= this.recRange.max) {
-            this.sim.playing = false;
-            this.stopRecording();
-          }
-        }
+
         this.simFrame = requestAnimationFrame(step);
       };
       this.simFrame = requestAnimationFrame(step);
@@ -447,6 +446,19 @@ export default {
       });
       if (jump || ts - this.simStatsAt > 200) {
         this.simStatsAt = ts;
+        this.sim.rows = this.simRows(st);
+        this.sim.x = ((st.dist / (tl.dist[tl.n - 1] || 1)) * PROFILE_W).toFixed(1);
+      }
+      if (this.chart && (jump || ts - this.simTipAt > 250)) {  // the chart follows along
+        this.simTipAt = ts;
+        this.chart.dispatchAction({ type: "showTip", seriesIndex: 0, dataIndex: st.i });
+      }
+    },
+
+    // the values at one state (screen overlay and video)
+    simRows(st) {
+      const tl = this.tl;
+      {
         const kmh = this.streams.speed?.[st.i];
         const speed = kmh == null || !tl.timed ? ""
           : this.pace ? (kmh >= 2 ? fmtPace(60 / kmh) : "–") : `${kmh.toFixed(1).replace(".", ",")} km/h`;
@@ -473,136 +485,239 @@ export default {
           color: tint("speed", kmh) });
         if (st.hr != null) rows.push({ key: "hr", icon: "favorite", label: "Puls",
           value: `${Math.round(st.hr)} bpm`, color: tint("hr", st.hr) });
-        this.sim.rows = rows;
-        this.sim.x = ((st.dist / (tl.dist[tl.n - 1] || 1)) * PROFILE_W).toFixed(1);
-      }
-      if (this.chart && (jump || ts - this.simTipAt > 250)) {  // the chart follows along
-        this.simTipAt = ts;
-        this.chart.dispatchAction({ type: "showTip", seriesIndex: 0, dataIndex: st.i });
+        return rows;
       }
     },
 
     // ------------------------------------------------------------ video
 
-    // The map canvas plus the overlays drawn onto one canvas, recorded in the browser
-    // (MediaRecorder) - nothing goes to the server. Starts from the beginning.
-    startRecording() {
-      if (!window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) {
-        this.error = "Dieser Browser kann keine Videos aufnehmen.";
+    pct(t) {
+      return this.sim?.duration ? (100 * t) / this.sim.duration : 0;
+    },
+
+    // drag a video marker along the scrubber
+    dragMark(which, e) {
+      const rect = this.$refs.scrub.getBoundingClientRect();
+      const doc = e.target.ownerDocument;
+      const move = (ev) => {
+        const f = Math.min(1, Math.max(0, (ev.clientX - rect.left) / rect.width));
+        const t = f * this.sim.duration;
+        this.recRange = which === "min"
+          ? { min: Math.min(t, this.recRange.max - 1), max: this.recRange.max }
+          : { min: this.recRange.min, max: Math.max(t, this.recRange.min + 1) };
+        this.seek(this.recRange[which]); // the map shows where the marker sits
+      };
+      const up = () => {
+        doc.removeEventListener("pointermove", move);
+        doc.removeEventListener("pointerup", up);
+      };
+      doc.addEventListener("pointermove", move);
+      doc.addEventListener("pointerup", up);
+    },
+
+    // The video is made in the background: a second, hidden map (960 x 540 CSS px at pixel
+    // ratio 2 = 1920 x 1080) renders the marked part frame by frame - exactly 30 fps however
+    // fast the device draws - and the browser encodes it (WebCodecs H.264, MP4). Nothing goes
+    // to the server; the visible simulation can go on meanwhile.
+    async exportVideo() {
+      const W = 1920, H = 1080, FPS = 30;
+      // H.264 plays everywhere; browsers without an H.264 encoder get VP9 or AV1 (also in MP4)
+      let config = null, muxCodec = null;
+      for (const [codec, mux] of [["avc1.640028", "avc"], ["avc1.4d0028", "avc"],
+                                   ["vp09.00.40.08", "vp9"], ["av01.0.08M.08", "av1"]]) {
+        const c = { codec, width: W, height: H, bitrate: 10_000_000, framerate: FPS };
+        if (window.VideoEncoder && (await VideoEncoder.isConfigSupported(c)).supported) {
+          config = c;
+          muxCodec = mux;
+          break;
+        }
+      }
+      if (!config) {
+        this.error = "Dieser Browser kann keine Videos erstellen (aktuelles Chrome, Edge, Safari oder Firefox nötig).";
         return;
       }
-      const src = this.map.getCanvas();
-      const out = document.createElement("canvas");
-      out.width = src.width;
-      out.height = src.height;
-      this.recCanvas = out;
-      const types = ["video/mp4;codecs=avc1", "video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"];
-      const mime = types.find((t) => MediaRecorder.isTypeSupported(t)) || "";
-      const rec = new MediaRecorder(out.captureStream(30), mime ? { mimeType: mime, videoBitsPerSecond: 6e6 } : {});
-      this.recChunks = [];
-      rec.ondataavailable = (e) => { if (e.data.size) this.recChunks.push(e.data); };
-      rec.onstop = () => {
-        const type = rec.mimeType || "video/webm";
-        const blob = new Blob(this.recChunks, { type });
-        const a = document.createElement("a");
-        a.href = URL.createObjectURL(blob);
-        a.download = `pathifier-simulation-${this.itemId}.${type.includes("mp4") ? "mp4" : "webm"}`;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-      };
-      this.recorder = rec;
-      this.simT = this.recRange.min;
-      this.sim.playing = true;
-      this.drawSim(true);
-      rec.start(1000);
-      this.recording = true;
+      this.exporting = { progress: 0, cancel: false };
+      const { Muxer, ArrayBufferTarget } = await import("/static/vendor/mp4-muxer/mp4-muxer.mjs");
+      const muxer = new Muxer({ target: new ArrayBufferTarget(), fastStart: "in-memory",
+                                video: { codec: muxCodec, width: W, height: H } });
+      let failed = null;
+      const encoder = new VideoEncoder({
+        output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
+        error: (e) => { failed = e; },
+      });
+      encoder.configure(config);
+      const host = document.createElement("div");
+      host.style.cssText = "position:fixed; left:-12000px; top:0; width:960px; height:540px; pointer-events:none;";
+      document.body.appendChild(host);
+      let vmap = null;
+      try {
+        vmap = await this.videoMap(host);
+        const out = document.createElement("canvas");
+        out.width = W;
+        out.height = H;
+        const tl = this.tl, total = tl.dist[tl.n - 1] || 1;
+        const { min, max } = this.recRange;
+        const speed = this.sim?.speed || 30;
+        const step = speed / FPS; // replay seconds per video frame
+        const n = Math.max(1, Math.ceil((max - min) / step));
+        const rendered = () => new Promise((r) => { vmap.once("render", r); vmap.triggerRepaint(); });
+        // the route and the first tiles ready before the first frame (at most a few seconds)
+        await new Promise((r) => { vmap.once("idle", r); vmap.triggerRepaint(); setTimeout(r, 6000); });
+        let heading = null;
+        for (let k = 0; k <= n && !this.exporting?.cancel && !failed; k++) {
+          const st = stateAt(tl, Math.min(max, min + k * step));
+          const pos = [st.lon, st.lat];
+          vmap.getSource("sim-dot").setData({ type: "Feature", properties: {},
+            geometry: { type: "Point", coordinates: pos } });
+          vmap.setPaintProperty("track-sim-trail", "line-gradient", this.trailGradient(st.dist / total));
+          const target = bearing(pos, this.lookAhead(st.dist));
+          heading = heading == null ? target : turnTowards(heading, target, 1.5 / FPS);
+          vmap.jumpTo({ center: pos, bearing: heading, pitch: this.threeD ? 62 : 50, zoom: 15.4,
+                        padding: { top: 189, bottom: 0, left: 0, right: 0 } });
+          await rendered();
+          // tiles still loading: wait for them, but not forever (a tile server may not answer)
+          const until = performance.now() + 500;
+          while (!vmap.areTilesLoaded() && performance.now() < until) await rendered();
+          this.composeFrame(out, vmap.getCanvas(), this.simRows(st), (st.dist / total) * PROFILE_W);
+          const vf = new VideoFrame(out, { timestamp: Math.round((k * 1e6) / FPS), duration: Math.round(1e6 / FPS) });
+          encoder.encode(vf, { keyFrame: k % (FPS * 2) === 0 });
+          vf.close();
+          while (encoder.encodeQueueSize > 8) await new Promise((r) => setTimeout(r, 5));
+          if (k % 5 === 0 && this.exporting) this.exporting.progress = Math.round((100 * k) / n);
+        }
+        if (this.exporting && !this.exporting.cancel && !failed) {
+          await encoder.flush();
+          muxer.finalize();
+          const blob = new Blob([muxer.target.buffer], { type: "video/mp4" });
+          const a = document.createElement("a");
+          a.href = URL.createObjectURL(blob);
+          a.download = `${(this.title || "pathifier-simulation").replace(/[^\p{L}\p{N} ._-]+/gu, "_")}.mp4`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+        }
+        if (failed) this.error = `Video fehlgeschlagen: ${failed.message || failed}`;
+      } catch (e) {
+        this.error = `Video fehlgeschlagen: ${e.message || e}`;
+      } finally {
+        if (encoder.state !== "closed") encoder.close();
+        vmap?.remove();
+        host.remove();
+        this.exporting = null;
+      }
     },
 
-    stopRecording() {
-      this.recording = false;
-      if (this.recorder?.state === "recording") this.recorder.stop();
-      this.recorder = null;
+    // the hidden map for the video: same base map, layers, 3D and route colours as on screen
+    async videoMap(host) {
+      const { style } = await loadStyle(this.mapConfig);
+      const vmap = new maplibregl.Map({
+        container: host, style, pixelRatio: 2, interactive: false, attributionControl: false,
+        center: [this.tl.lon[0], this.tl.lat[0]], zoom: 15,
+        canvasContextAttributes: { preserveDrawingBuffer: true },
+      });
+      await new Promise((r) => (vmap.loaded() ? r() : vmap.once("load", r)));
+      await setupOverlays(vmap, this.mapConfig, "track-casing");
+      applyLayers(vmap, this.mapConfig, this.layers);
+      if (this.threeD) setTerrain(vmap, true, this.exaggeration);
+      const line = { type: "Feature", properties: {},
+                     geometry: { type: "LineString", coordinates: this.coords } };
+      vmap.addSource("track", { type: "geojson", data: line, lineMetrics: true });
+      vmap.addSource("sim-dot", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+      const round = { "line-cap": "round", "line-join": "round" };
+      vmap.addLayer({ id: "track-casing", type: "line", source: "track", layout: round,
+        paint: { "line-color": "#ffffff", "line-width": 9, "line-opacity": 0.85 } });
+      const grad = this.map.getPaintProperty("track", "line-gradient");
+      vmap.addLayer({ id: "track", type: "line", source: "track", layout: round,
+        paint: grad ? { "line-width": 6, "line-gradient": grad } : { "line-width": 6, "line-color": this.color } });
+      vmap.addLayer({ id: "track-sim-trail", type: "line", source: "track", layout: round,
+        paint: { "line-width": 7, "line-gradient": this.trailGradient(0) } });
+      vmap.addLayer({ id: "track-sim-dot", type: "circle", source: "sim-dot",
+        paint: { "circle-radius": 10, "circle-color": this.color, "circle-stroke-color": "#ffffff",
+                 "circle-stroke-width": 3.5, "circle-pitch-alignment": "map" } });
+      return vmap;
     },
 
-    composeFrame() {
-      const out = this.recCanvas, src = this.map.getCanvas();
+    // one video frame: the map (with route and dot) and the overlays, laid out for 960 x 540
+    composeFrame(out, src, rows, profileX) {
       const ctx = out.getContext("2d");
-      const k = src.width / this.$refs.map.clientWidth; // device pixels per CSS pixel
-      ctx.drawImage(src, 0, 0);
+      const k = out.height / 540; // the overlays' units: CSS px of a 960 x 540 frame
+      // the map, cropped to fill the frame
+      const sc = Math.max(out.width / src.width, out.height / src.height);
+      const sw = out.width / sc, sh = out.height / sc;
+      ctx.drawImage(src, (src.width - sw) / 2, (src.height - sh) / 2, sw, sh, 0, 0, out.width, out.height);
       const box = (x, y, w, h) => {
-        ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
+        ctx.fillStyle = "rgba(255, 255, 255, 0.93)";
         ctx.beginPath();
         ctx.roundRect(x, y, w, h, 12 * k);
         ctx.fill();
       };
       if (this.title) {  // name and date of the tour, top centre
-        ctx.font = `600 ${16 * k}px Inter, sans-serif`;
+        ctx.font = `600 ${22 * k}px Inter, sans-serif`;
         const tw = ctx.measureText(this.title).width;
-        box((out.width - tw) / 2 - 14 * k, 10 * k, tw + 28 * k, 32 * k);
+        box((out.width - tw) / 2 - 18 * k, 14 * k, tw + 36 * k, 42 * k);
         ctx.fillStyle = "#1f2937";
         ctx.textBaseline = "middle";
         ctx.textAlign = "center";
-        ctx.fillText(this.title, out.width / 2, 26 * k);
+        ctx.fillText(this.title, out.width / 2, 35 * k);
         ctx.textAlign = "left";
       }
-      // stats, two columns like on screen
-      const rows = this.sim.rows || [];
-      const colW = 120 * k, rowH = 36 * k, pad = 10 * k;
+      // the values, two columns
+      const colW = 150 * k, rowH = 46 * k, pad = 12 * k, top = 70 * k;
       const nRows = Math.ceil(rows.length / 2);
-      box(10 * k, 10 * k, colW * 2 + pad * 2, nRows * rowH + pad * 2);
+      box(14 * k, top, colW * 2 + pad * 2, nRows * rowH + pad * 2 - 6 * k);
       rows.forEach((r, j) => {
-        const x = 10 * k + pad + (j % 2) * colW, y = 10 * k + pad + Math.floor(j / 2) * rowH;
-        ctx.fillStyle = r.color || "#6E685E";
-        ctx.font = `${18 * k}px "Material Icons"`;
+        const x = 14 * k + pad + (j % 2) * colW, y = top + pad + Math.floor(j / 2) * rowH;
         ctx.textBaseline = "top";
+        ctx.fillStyle = r.color || "#6E685E";
+        ctx.font = `${24 * k}px "Material Icons"`;
         ctx.fillText(r.icon, x, y + 6 * k);
         ctx.fillStyle = "#6E685E";
-        ctx.font = `${10 * k}px Inter, sans-serif`;
-        ctx.fillText(r.label.toUpperCase(), x + 24 * k, y);
+        ctx.font = `${12 * k}px Inter, sans-serif`;
+        ctx.fillText(r.label.toUpperCase(), x + 32 * k, y);
         ctx.fillStyle = "#1f2937";
-        ctx.font = `600 ${14 * k}px Inter, sans-serif`;
-        ctx.fillText(r.value, x + 24 * k, y + 13 * k);
+        ctx.font = `600 ${19 * k}px Inter, sans-serif`;
+        ctx.fillText(r.value, x + 32 * k, y + 15 * k);
       });
       // the running profile, bottom left
       const prof = this.simProfile;
       if (prof) {
-        const w = PROFILE_W * k, h = PROFILE_H * k, x0 = 10 * k, y0 = out.height - h - 24 * k;
-        box(x0 - 6 * k, y0 - 6 * k, w + 12 * k, h + 12 * k);
-        ctx.beginPath();
-        prof.pts.forEach(([px, py], j) => (j ? ctx.lineTo(x0 + px * k, y0 + py * k) : ctx.moveTo(x0 + px * k, y0 + py * k)));
-        if (prof.filled) {
-          const [lx] = prof.pts[prof.pts.length - 1], [fx] = prof.pts[0];
-          ctx.save();
-          ctx.lineTo(x0 + lx * k, y0 + h);
-          ctx.lineTo(x0 + fx * k, y0 + h);
-          ctx.closePath();
-          ctx.fillStyle = "rgba(110, 104, 94, 0.18)";
-          ctx.fill();
-          ctx.restore();
+        const sx = 340 / PROFILE_W, w = 340 * k, h = 80 * k, x0 = 26 * k, y0 = out.height - h - 26 * k;
+        const px = (p) => x0 + p[0] * sx * k, py = (p) => y0 + (p[1] / PROFILE_H) * h;
+        box(x0 - 12 * k, y0 - 12 * k, w + 24 * k, h + 24 * k);
+        const path = () => {
           ctx.beginPath();
-          prof.pts.forEach(([px, py], j) => (j ? ctx.lineTo(x0 + px * k, y0 + py * k) : ctx.moveTo(x0 + px * k, y0 + py * k)));
+          prof.pts.forEach((p, j) => (j ? ctx.lineTo(px(p), py(p)) : ctx.moveTo(px(p), py(p))));
+        };
+        if (prof.filled) {
+          path();
+          ctx.lineTo(px(prof.pts[prof.pts.length - 1]), y0 + h);
+          ctx.lineTo(px(prof.pts[0]), y0 + h);
+          ctx.closePath();
+          ctx.fillStyle = "rgba(110, 104, 94, 0.2)";
+          ctx.fill();
         }
+        path();
         ctx.strokeStyle = prof.stroke;
-        ctx.lineWidth = 2 * k;
+        ctx.lineWidth = 2.5 * k;
         ctx.stroke();
-        ctx.font = `${10 * k}px Inter, sans-serif`;
-        ctx.textBaseline = "top";
+        ctx.font = `600 ${12 * k}px Inter, sans-serif`;
         ctx.fillStyle = "#1f2937";
-        ctx.fillText(prof.hi, x0 + 4 * k, y0);
+        ctx.textBaseline = "top";
+        ctx.fillText(prof.hi, x0 + 4 * k, y0 + 2 * k);
         ctx.textBaseline = "bottom";
-        ctx.fillText(prof.lo, x0 + 4 * k, y0 + h);
+        ctx.fillText(prof.lo, x0 + 4 * k, y0 + h - 2 * k);
+        ctx.font = `${12 * k}px Inter, sans-serif`;
         ctx.fillStyle = "#6E685E";
         ctx.textAlign = "right";
-        ctx.fillText(`${prof.unit} · ${prof.total}`, x0 + w, y0 + h);
+        ctx.fillText(`${prof.unit} · ${prof.total}`, x0 + w, y0 + h - 2 * k);
         ctx.textAlign = "left";
-        const cx = x0 + Number(this.sim.x) * k;
+        const cx = x0 + profileX * sx * k;
         ctx.beginPath();
         ctx.moveTo(cx, y0);
         ctx.lineTo(cx, y0 + h);
         ctx.strokeStyle = "#1f2937";
-        ctx.lineWidth = 1.5 * k;
+        ctx.lineWidth = 2 * k;
         ctx.stroke();
       }
     },
@@ -611,7 +726,6 @@ export default {
       if (this.simFrame) cancelAnimationFrame(this.simFrame);
       this.simFrame = null;
       this.sim = null;
-      if (this.recording) this.stopRecording();
       if (this.map.getLayer("track-sim-trail")) this.map.removeLayer("track-sim-trail");
       this.map.setPaintProperty("track", "line-gradient", null);
       this.simProfile = null;
