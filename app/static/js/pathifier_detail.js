@@ -563,7 +563,12 @@ export default {
       rec.out = document.createElement("canvas");
       rec.out.width = W;
       rec.out.height = H;
-      // a sharper map while recording (the frame is cropped to 16:9 and scaled to 1080p)
+      // while recording the map frame itself is 16:9 (on a phone it would be cropped and the
+      // dot - kept in the lower part of the view - would end up off the spot), and sharper
+      const frame = this.$refs.frame;
+      frame.style.height = `${Math.round((frame.clientWidth * 9) / 16)}px`;
+      await this.$nextTick();
+      this.map.resize();
       const h = this.$refs.map.clientHeight || 400;
       this.map.setPixelRatio(Math.min(3, Math.max(window.devicePixelRatio || 1, H / h)));
       this.rec = rec;
@@ -656,6 +661,9 @@ export default {
       this.exporting = null;
       if (this.sim) this.sim.playing = false;
       this.map.setPixelRatio(rec.ratio);
+      if (this.$refs.frame) this.$refs.frame.style.height = "";
+      this.map.resize();
+      if (this.sim) this.drawSim(true);
       try {
         if (!error && !cancelled) {
           await rec.encoder.flush();
