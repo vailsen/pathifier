@@ -13,13 +13,13 @@ import logging
 import sqlite3
 import time
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import lru_cache
 
 from nicegui import Event, background_tasks
 
 from app.auth import secrets
-from app.config import Settings, get_settings
+from app.config import Settings, get_settings, local_tz
 from app.db import Database, get_db
 from app.integrations.immich import (
     Asset,
@@ -80,12 +80,13 @@ def photos_of_day(conn: sqlite3.Connection, user_id: int, photo_id: int) -> tupl
     ).fetchone()
     if row is None:
         return [], 0
-    day = datetime.fromtimestamp(row[0]).replace(hour=0, minute=0, second=0, microsecond=0)
-    start = day.timestamp()
+    day = datetime.fromtimestamp(row[0], local_tz()).replace(hour=0, minute=0, second=0,
+                                                             microsecond=0)  # fmt: skip
+    start, end = day.timestamp(), (day + timedelta(days=1)).timestamp()  # 23/25 h on DST days
     rows = conn.execute(
         "SELECT id, asset_id, taken_at, lat, lon, kind, name FROM immich_assets "
         "WHERE user_id = ? AND taken_at >= ? AND taken_at < ? ORDER BY taken_at, id",
-        (user_id, start, start + 86400),
+        (user_id, start, end),
     ).fetchall()
     photos = [Photo(*r) for r in rows]
     return photos, next((i for i, p in enumerate(photos) if p.id == photo_id), 0)

@@ -2,6 +2,8 @@
 
 from datetime import UTC, datetime
 
+from app.config import local_tz
+
 
 def _num(value: float, digits: int = 0) -> str:
     text = f"{value:,.{digits}f}"
@@ -47,13 +49,28 @@ def number(value: float | None, unit: str) -> str:
 def date_time(ts: float | None) -> str:
     if ts is None:
         return "ohne Datum"
-    return datetime.fromtimestamp(ts, UTC).astimezone().strftime("%d.%m.%Y, %H:%M")
+    return datetime.fromtimestamp(ts, local_tz()).strftime("%d.%m.%Y, %H:%M")
 
 
 def date(ts: float | None) -> str:
     if ts is None:
         return "ohne Datum"
-    return datetime.fromtimestamp(ts, UTC).astimezone().strftime("%d.%m.%Y")
+    return datetime.fromtimestamp(ts, local_tz()).strftime("%d.%m.%Y")
+
+
+def stamp(iso: str | None, empty: str = "") -> str:
+    """A stored UTC time ("2025-05-01T10:00:00Z") in the local zone: 01.05.2025, 12:00."""
+    if not iso:
+        return empty
+    try:
+        dt = datetime.fromisoformat(iso.replace("Z", "+00:00"))
+    except ValueError:
+        return iso
+    return (
+        (dt if dt.tzinfo else dt.replace(tzinfo=UTC))
+        .astimezone(local_tz())
+        .strftime("%d.%m.%Y, %H:%M")
+    )
 
 
 def clock(seconds: float | None) -> str:

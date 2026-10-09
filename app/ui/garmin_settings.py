@@ -7,6 +7,7 @@ from nicegui import ui
 from app.auth.users import User
 from app.integrations.garmin import GarminError
 from app.integrations.garmin_sync import get_garmin_service
+from app.ui import format as fmt
 
 
 class GarminCard:
@@ -43,7 +44,7 @@ class GarminCard:
         with self.body:
             ui.label(f"Verbunden als {s.account or 'unbekannt'}.").classes("text-sm")
             if s.last_sync_at:
-                ui.label(f"Zuletzt synchronisiert: {s.last_sync_at.replace('T', ' ')[:16]} UTC"
+                ui.label(f"Zuletzt synchronisiert: {fmt.stamp(s.last_sync_at)}"
                          + (f" · {s.message}" if s.message else "")).classes(
                     "text-xs pf-muted")  # fmt: skip
             with ui.row().classes("w-full justify-end gap-2"):

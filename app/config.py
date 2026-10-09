@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from ipaddress import IPv4Network, IPv6Network, ip_network
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 MIN_SECRET_KEY_LENGTH = 32
 DEFAULT_MAP_STYLE = "https://tiles.openfreemap.org/styles/liberty"
@@ -31,6 +32,9 @@ GEOCODERS = ("photon", "nominatim", "off")
 OIDC_TOKEN_AUTH = ("client_secret_basic", "client_secret_post")
 
 
+DEFAULT_TIMEZONE = "Europe/Berlin"
+
+
 class ConfigError(RuntimeError):
     """Raised when the environment does not describe a valid configuration."""
 
@@ -39,6 +43,7 @@ class ConfigError(RuntimeError):
 class Settings:
     data_dir: Path
     secret_key: str
+    timezone: str = DEFAULT_TIMEZONE
     host: str = "0.0.0.0"
     port: int = 8080
     admin_user: str | None = None
@@ -214,6 +219,7 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
     return Settings(
         data_dir=Path(env.get("PATHIFIER_DATA_DIR", "./data")).resolve(),
         secret_key=secret_key,
+        timezone=_timezone(env),
         host=env.get("PATHIFIER_HOST", "0.0.0.0"),
         port=_int(env, "PATHIFIER_PORT", 8080, minimum=1),
         admin_user=env.get("PATHIFIER_ADMIN_USER") or None,
@@ -254,6 +260,31 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         geocoder_contact=(env.get("PATHIFIER_GEOCODER_CONTACT") or "").strip() or None,
         **_auth_settings(env),
     )
+
+
+def _timezone_name(env: Mapping[str, str]) -> str:
+    """PATHIFIER_TIMEZONE, else the container's TZ, else Europe/Berlin."""
+    return (env.get("PATHIFIER_TIMEZONE") or env.get("TZ") or DEFAULT_TIMEZONE).lstrip(":")
+
+
+def _timezone(env: Mapping[str, str]) -> str:
+    name = _timezone_name(env)
+    try:
+        ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError) as e:
+        raise ConfigError(f"Unbekannte Zeitzone {name!r} (z. B. Europe/Berlin).") from e
+    return name
+
+
+@lru_cache(maxsize=1)
+def local_tz() -> ZoneInfo:
+    """The zone the server shows dates and times in (tree labels, details, titles). The map
+    and charts run in the browser and use the browser's zone. Works without settings (worker
+    processes); an invalid name falls back to UTC here - ``load_settings`` reports it."""
+    try:
+        return ZoneInfo(_timezone_name(os.environ))
+    except (ZoneInfoNotFoundError, ValueError):
+        return ZoneInfo("UTC")
 
 
 @lru_cache(maxsize=1)
