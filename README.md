@@ -368,7 +368,7 @@ Position von hinten, in 3D, wenn ein Höhenmodell verfügbar ist.
 - **Video:** ● spielt den markierten Teil ab und nimmt ihn dabei auf – ein Hinweis bittet, den
   Browser im Vordergrund zu lassen, bis das Video gespeichert ist; das Diagramm (Höhe/Puls/Tempo)
   lässt sich währenddessen umschalten. Jedes gezeichnete Bild wird genau ein Videobild (30 fps,
-  1920 × 1080 mit Titel und Datum, Werten und Profil), das Video läuft also flüssig, auch wenn der
+  1920 × 1080, Handy hochkant gehalten 1080 × 1920 im Hochformat – mit Titel und Datum, Werten und Profil), das Video läuft also flüssig, auch wenn der
   Bildschirm ruckelt. Der Browser kodiert selbst (H.264 als MP4; ohne H.264-Encoder VP9/AV1 in
   MP4) – nichts geht an den Server. Die Länge ergibt sich aus dem Tempo (Hinweis am ●).
 - ⛶ schaltet auf Vollbild (mit den Anzeigen). Lange Pausen werden verkürzt; geplante Routen ohne
