@@ -339,6 +339,14 @@ class GarminPanel:
             ])  # fmt: skip
         self._render_actions()
 
+    def clear_selection(self) -> None:
+        if self.selected is None:
+            return
+        self.selected = None
+        self.tree._props["selected"] = None
+        self.tree.update()
+        self._render_actions()
+
     def reveal(self, item_id: int | None) -> bool:
         """Map selection -> Garmin tree. False if the item is not a Garmin activity."""
         if item_id is None or self.data is None or item_id not in self.data.by_id:

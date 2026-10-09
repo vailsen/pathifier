@@ -10,6 +10,10 @@ import {
 import { SPEEDS, fmtClock, sliceStreams, stateAt, timeline } from "/static/js/pathifier_sim.js";
 
 const EMPTY = { type: "FeatureCollection", features: [] };
+// during a race the runners get clearly different colours (the validated type palette, no
+// violet) instead of the shades of one type colour; the lines follow for the race's length
+const RACE_COLORS = ["#2A78D6", "#E34948", "#EDA100", "#008300", "#E87BA4", "#1F5F99",
+  "#EB6834", "#1BAF7A", "#6B7280"];
 
 // local metres around a latitude: good enough for snapping within a few kilometres
 function project(lat0) {
@@ -190,7 +194,8 @@ export default {
           continue;
         }
         features.push({ type: "Feature", geometry: { type: "LineString", coordinates: coords },
-          properties: { id, color: this.colors[id] || "#2F6B4F", hidden: hidden.has(id), focus: id === this.focus } });
+          properties: { id, color: this.raceColors?.[id] || this.colors[id] || "#2F6B4F",
+                        hidden: hidden.has(id), focus: id === this.focus } });
         if (!hidden.has(id) || fit) for (const c of coords) bounds.extend(c);
       }
       this.missing = missing;
@@ -266,7 +271,7 @@ export default {
         if (!part || part.lat.length < 2) { skipped++; return; }
         const tl = timeline(part);
         if (!tl.timed) { skipped++; return; } // a planned route has no pace to race with
-        runners.push({ ...entries[k], tl });
+        runners.push({ ...entries[k], color: RACE_COLORS[runners.length % RACE_COLORS.length], tl });
       });
       if (runners.length < 1) {
         this.raceNote = "Keine der gewählten Touren hat Zeitstempel" + (seg ? " auf diesem Abschnitt." : ".");
@@ -276,28 +281,33 @@ export default {
       this.raceNote = skipped ? `${skipped} Tour(en) ohne passende Zeitdaten ausgelassen` : "";
       if (skipped) setTimeout(() => (this.raceNote = ""), 4000);
       this.runners = runners;
-      if (!this.map.getSource("race")) {
-        this.map.addSource("race", { type: "geojson", data: EMPTY });
-        this.map.addLayer({ id: "race-dots", type: "circle", source: "race",
-          paint: { "circle-radius": 7, "circle-color": ["get", "color"], "circle-stroke-color": "#ffffff",
-                   "circle-stroke-width": 2.5 } });
-      }
+      this.raceColors = Object.fromEntries(runners.map((r) => [r.id, r.color]));
+      this.draw(false);
+      // runners as DOM markers: moving them costs nothing on the map side (no re-tiling)
+      this.raceDots = runners.map((r) => {
+        const el = document.createElement("div");
+        el.className = "pf-sim-dot pf-race-dot";
+        el.style.background = r.color;
+        return new maplibregl.Marker({ element: el }).setLngLat([r.tl.lon[0], r.tl.lat[0]]).addTo(this.map);
+      });
       // the whole field in view (the stretch only, on a segment)
       const bounds = new maplibregl.LngLatBounds();
       for (const r of runners) for (let i = 0; i < r.tl.n; i++) bounds.extend([r.tl.lon[i], r.tl.lat[i]]);
       this.map.fitBounds(bounds, { padding: 50, duration: 400, maxZoom: 16 });
       const duration = Math.max(...runners.map((r) => r.tl.duration));
       this.race = { playing: true, t: 0, speed: 30, duration, clock: "0:00", board: [] };
+      this.raceT = 0;
       this.raceLast = null;
-      this.drawRace();
+      this.raceUiAt = 0;
+      this.drawRace(true);
       const step = (ts) => {
         if (!this.race) return;
         const dt = this.raceLast == null ? 0 : Math.min(0.25, (ts - this.raceLast) / 1000);
         this.raceLast = ts;
         if (this.race.playing) {
-          this.race.t = Math.min(this.race.duration, this.race.t + dt * this.race.speed);
-          if (this.race.t >= this.race.duration) this.race.playing = false;
-          this.drawRace();
+          this.raceT = Math.min(this.race.duration, this.raceT + dt * this.race.speed);
+          if (this.raceT >= this.race.duration) this.race.playing = false;
+          this.drawRace(!this.race.playing, ts);
         }
         this.raceFrame = requestAnimationFrame(step);
       };
@@ -306,27 +316,29 @@ export default {
 
     toggleRace() {
       if (!this.race) return;
-      if (!this.race.playing && this.race.t >= this.race.duration) this.race.t = 0;
+      if (!this.race.playing && this.raceT >= this.race.duration) this.raceT = 0;
       this.race.playing = !this.race.playing;
     },
 
     seekRace(v) {
       if (!this.race) return;
-      this.race.t = v;
-      this.drawRace();
+      this.raceT = v;
+      this.drawRace(true);
     },
 
-    drawRace() {
-      const t = this.race.t;
-      const features = [], board = [];
-      for (const r of this.runners) {
+    drawRace(force = false, ts = performance.now()) {
+      const t = this.raceT;
+      const board = [];
+      this.runners.forEach((r, k) => {
         const st = stateAt(r.tl, t);
-        features.push({ type: "Feature", properties: { color: r.color },
-          geometry: { type: "Point", coordinates: [st.lon, st.lat] } });
+        this.raceDots[k].setLngLat([st.lon, st.lat]);
         board.push({ id: r.id, color: r.color, name: r.name, done: st.done,
           finish: r.tl.duration, dist: st.dist });
-      }
-      this.map.getSource("race")?.setData({ type: "FeatureCollection", features });
+      });
+      // the overlay (board, clock, slider) a few times a second - enough to read
+      if (!force && ts - this.raceUiAt < 200) return;
+      this.raceUiAt = ts;
+      this.race.t = t;
       // finished first (by their time), then by the distance covered
       board.sort((a, b) => (a.done && b.done ? a.finish - b.finish : a.done ? -1 : b.done ? 1 : b.dist - a.dist));
       const lead = board[0];
@@ -343,7 +355,12 @@ export default {
       if (this.raceFrame) cancelAnimationFrame(this.raceFrame);
       this.raceFrame = null;
       this.race = null;
-      this.map?.getSource("race")?.setData(EMPTY);
+      this.raceDots?.forEach((m) => m.remove());
+      this.raceDots = null;
+      if (this.raceColors) {
+        this.raceColors = null;
+        this.draw(false);
+      }
       if (emit) this.$emit("race-end", {});
     },
 

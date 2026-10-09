@@ -10,6 +10,7 @@ the prefix ``s|`` (the same object may appear in both trees).
 
 import sqlite3
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import PurePosixPath
 
 from app.ingest.symbols import glyph
@@ -273,6 +274,9 @@ class _Builder:
                     "children": [item_node(it, rel, it["name"] or "Ohne Titel")
                                  for it in file_items],
                 }  # fmt: skip
+                if rel.lower().endswith(".gpx"):  # an element can be dragged out into a folder
+                    for child in node["children"]:
+                        child["drag"] = True
             node["shared"] = own and f["id"] in self.shared_files
             node["drag"] = True  # a whole file (items inside multi-item files are not draggable)
             if f["status"] != "conflict":  # shown without ".gpx" etc. (the icon tells the kind)
@@ -331,8 +335,13 @@ class _Builder:
                 continue  # the folder is gone (deleted outside the app)
             node_id = f"l:{r['id']}:{rel}"
             style = self.resolver.style(owner_id, r["rel_path"], r["file_id"], r["id"])
+            day = (
+                datetime.fromtimestamp(r["start_time"], UTC).astimezone().strftime("%d.%m.%Y ")
+                if r["start_time"]
+                else ""
+            )
             node = {
-                "id": node_id, "label": r["name"] or "Aktivität",
+                "id": node_id, "label": day + (r["name"] or "Aktivität"),
                 "icon": r["type_icon"] or "route",
                 "iconColor": style.color or r["color"] or "#6B7280",
                 "hidden": self.resolver.hidden(owner_id, r["rel_path"], r["file_id"], r["id"]),
@@ -343,6 +352,10 @@ class _Builder:
             self.data.targets[node_id] = NodeTarget(
                 "link", owner_id, rel, r["id"], r["file_id"], self.perm(owner_id, rel)
             )
+            # the map (or the Garmin tree) selects the activity: its first link is revealed
+            if r["id"] not in self.data.item_nodes:
+                self.data.item_nodes[r["id"]] = node_id
+                self.data.ancestors[r["id"]] = [f"d:{owner_id}:{a}" for a in _ancestors(rel)]
 
 
 def build_tree(conn: sqlite3.Connection, viewer_id: int, sort: TreeSort | None = None) -> TreeData:

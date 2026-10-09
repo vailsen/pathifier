@@ -139,10 +139,15 @@ gewinnt die Bibliotheks-Kopie: Nur sie erscheint auf der Karte und zählt in der
 Garmin-Aktivität bleibt im Garmin-Baum, markiert mit „in der Bibliothek“; im Detaildialog sind beide
 verlinkt.
 
+**Elemente aus GPX-Dateien herauslösen:** Eine GPX-Datei mit mehreren Elementen (z. B. eine
+geplante Route mit Abbiege-Hinweisen als POIs) erscheint als aufklappbare Datei. Einzelne Elemente
+lassen sich auf einen Ordner ziehen oder über „Als eigene Datei herauslösen“ in eine eigene
+GPX-Datei verschieben (Notizen, Stil, Typ bleiben); die übrigen löscht „Aus der Datei löschen“.
+
 **In Ordner verknüpfen:** Garmin-Aktivitäten lassen sich in Ordner der Bibliothek *verknüpfen* –
 keine Kopie, kein Duplikat. Im Garmin-Bereich per Mehrfachauswahl (☑) oder für eine Aktivität über
 die Aktionsleiste, oder per Drag & Drop auf einen Ordner. Im Ordner erscheint die Aktivität mit
-Uhr-Symbol; dort lässt sie sich ein-/ausblenden, gestalten, herunterladen, in einen anderen Ordner
+Uhr-Symbol und Datum; dort lässt sie sich ein-/ausblenden, gestalten, herunterladen, in einen anderen Ordner
 ziehen (Strg/⌥: zusätzlich verknüpfen) oder die Verknüpfung entfernen. Ausblenden wirkt an beiden
 Stellen, ein ausgeblendeter Bibliotheksordner blendet seine verknüpften Aktivitäten mit aus.
 Verknüpfungen sieht nur ihr Besitzer – auch in freigegebenen Ordnern (Garmin-Daten bleiben privat).
@@ -339,14 +344,15 @@ Aktionsleiste im Baum oder die Seitenleiste („Gruppen & Abschnitte“):
   *alle* Touren der Bibliothek aus, die ihn von A nach B fahren – unabhängig von Gruppen;
 - **Rennen**: Touren in der Tabelle abhaken (☑) und „Rennen“ – alle starten gleichzeitig auf der
   Karte des Dialogs (2D), mit Rangliste (Abstand zur führenden Tour, Zielzeit), Pause, Spulen und
-  Tempo (10×–300×). Ist ein Abschnitt gewählt, läuft das Rennen nur von A nach B. Lange Pausen in
+  Tempo (10×–300×); die Touren bekommen fürs Rennen deutlich verschiedene Farben. Ist ein
+  Abschnitt gewählt, läuft das Rennen nur von A nach B. Lange Pausen in
   den Aufzeichnungen (> 30 s) werden auf 2 s verkürzt.
 
 ## Simulation (Nachfahren)
 
 Im Detaildialog startet **▶** (Kartenwerkzeuge) die Simulation einer Tour: Die Kamera folgt der
 Position von hinten, in 3D, wenn ein Höhenmodell verfügbar ist. Unten Abspielen/Pause, Spulen und
-Tempo (Standard 30×), oben links Zeit, Distanz, Höhe, bisheriger Aufstieg, Tempo und Puls; das
+Tempo (Standard 30×) und in 3D die **Überhöhung** (1–3×), oben links Zeit, Distanz, Höhe, bisheriger Aufstieg, Tempo und Puls; das
 Diagramm läuft mit. ⛶ schaltet auf Vollbild (mit den Anzeigen). Lange Pausen werden verkürzt;
 geplante Routen ohne Zeitstempel laufen mit geschätzten 15 km/h.
 

@@ -47,8 +47,11 @@ def home_page(request: Request) -> RedirectResponse | None:
             garmin = GarminPanel(user, overview, on_open=open_item)
 
         def reveal(item_id: int | None) -> None:
+            # both trees follow the map: a linked Garmin activity is highlighted in both, and a
+            # tree that does not hold the new selection drops its old highlight
             if not garmin.reveal(item_id):
-                panel.reveal(item_id)
+                garmin.clear_selection()
+            panel.reveal(item_id)
 
         overview.on("select", lambda e: reveal(e.args.get("id")))
         overview.on("open", lambda e: open_item(e.args["id"]))

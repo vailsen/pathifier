@@ -86,6 +86,12 @@ async def test_connect_with_mfa_and_sync(fake_garmin: FakeServer, user: User) ->
     await user.should_see("1 Aktivitäten eingeblendet.")
     await user.should_not_see(marker="garmin-only-hidden", retries=30)
 
+    def fake_ids() -> list[int]:
+        with get_db().connect() as conn:
+            return [r[0] for r in conn.execute(
+                "SELECT i.id FROM items i JOIN files f ON f.id = i.file_id "
+                "WHERE f.source = 'garmin' ORDER BY i.id")]  # fmt: skip
+
     # multi-select activities and link them into the library (no copy); unlink again
     with get_db().connect() as conn:
         solo = conn.execute(
@@ -108,6 +114,20 @@ async def test_connect_with_mfa_and_sync(fake_garmin: FakeServer, user: User) ->
         await asyncio.sleep(0.05)
     link = next(n for n in lib._props["nodes"] if n["id"] == f"l:{solo}:")
     assert link["link"] and link["acts"] == "hsu"
+    # the map selects the activity: highlighted in both trees; another one: the link drops it
+    from app.ui.components.map import OverviewMap
+
+    user.find(marker="garmin-multi").click()  # back to single selection
+    user.find(kind=OverviewMap).trigger("select", {"id": solo})
+    await user.should_see(marker="garmin-details")
+    assert lib._props["selected"] == f"l:{solo}:"
+    other = next(i for i in fake_ids() if i != solo)
+    user.find(kind=OverviewMap).trigger("select", {"id": other})
+    for _ in range(20):
+        if lib._props.get("selected") is None:
+            break
+        await asyncio.sleep(0.05)
+    assert lib._props.get("selected") is None
     user.find(marker="library-tree").trigger("node_action", {"id": f"l:{solo}:", "action": "u"})
     await user.should_see("Verknüpfung entfernt", retries=30)
     with get_db().connect() as conn:

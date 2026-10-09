@@ -80,6 +80,14 @@ export default {
                @click="togglePlay" :aria-label="sim.playing ? 'Pause' : 'Abspielen'" class="pf-sim-play" />
         <q-slider :model-value="sim.t" :min="0" :max="sim.duration" :step="0" dense color="primary"
                   class="pf-sim-seek" @update:model-value="seek" />
+        <q-btn-dropdown v-if="threeD" flat dense no-caps size="sm" icon="terrain" class="pf-sim-exag"
+                        :label="exaggeration.toFixed(1).replace('.', ',') + '×'">
+          <div class="q-px-md q-pt-sm q-pb-xs" style="width: 200px">
+            <div class="text-caption">Überhöhung</div>
+            <q-slider v-model="exaggeration" :min="1" :max="3" :step="0.1" dense color="primary"
+                      @update:model-value="setExaggeration" />
+          </div>
+        </q-btn-dropdown>
         <q-btn-dropdown flat dense no-caps size="sm" :label="sim.speed + '×'" class="pf-sim-speed">
           <q-list dense>
             <q-item v-for="v in speeds" :key="v" clickable v-close-popup @click="sim.speed = v"
@@ -116,7 +124,7 @@ export default {
 
   data() {
     return { metrics: [], metric: "ele", segment: "", error: "", hasDem: false, threeD: false,
-      canSim: false, sim: null, speeds: SPEEDS,
+      canSim: false, sim: null, speeds: SPEEDS, exaggeration: 1.5,
       offer: { satellite: false, dem: false }, layers: { ...LAYERS_DEFAULT } };
   },
 
@@ -200,7 +208,8 @@ export default {
       }
       this.coords = s.lon.map((lon, i) => [lon, s.lat[i]]);
       const line = { type: "Feature", geometry: { type: "LineString", coordinates: this.coords }, properties: {} };
-      this.map.addSource("track", { type: "geojson", data: line });
+      // lineMetrics: the simulation draws the part already covered as a gradient on this line
+      this.map.addSource("track", { type: "geojson", data: line, lineMetrics: true });
       this.map.addSource("segment", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
       this.map.addSource("cursor", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
       this.map.addLayer({ id: "track-casing", type: "line", source: "track",
@@ -241,34 +250,40 @@ export default {
 
     // ------------------------------------------------------------ simulation
 
+    // Light on purpose (phones): the dot is a DOM marker (no GeoJSON re-tiling per frame),
+    // the trail is a gradient on the existing track line (GPU only), and the Vue overlay
+    // (slider, stats) is updated a few times a second, not every frame.
     startSim() {
       this.tl ??= timeline(this.streams);
       if (!this.tl.n) return;
+      this.simT = 0;
       this.sim = { playing: true, t: 0, speed: 30, duration: this.tl.duration, stats: {} };
       this.simWas3d = this.threeD;
       if (this.hasDem && !this.threeD) this.toggle3d();
-      if (!this.map.getSource("sim-dot")) {
-        this.map.addSource("sim-trail", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
-        this.map.addSource("sim-dot", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
-        this.map.addLayer({ id: "track-sim-trail", type: "line", source: "sim-trail",
+      if (!this.map.getLayer("track-sim-trail")) {
+        this.map.addLayer({ id: "track-sim-trail", type: "line", source: "track",
           layout: { "line-cap": "round", "line-join": "round" },
-          paint: { "line-color": "#1f2937", "line-width": 5, "line-opacity": 0.75 } });
-        this.map.addLayer({ id: "track-sim-dot", type: "circle", source: "sim-dot",
-          paint: { "circle-radius": 8, "circle-color": this.color, "circle-stroke-color": "#ffffff",
-                   "circle-stroke-width": 3, "circle-pitch-alignment": "map" } });
+          paint: { "line-width": 5, "line-gradient": this.trailGradient(0) } });
       }
+      if (!this.simDot) {
+        const el = document.createElement("div");
+        el.className = "pf-sim-dot";
+        el.style.background = this.color;
+        this.simDot = new maplibregl.Marker({ element: el, pitchAlignment: "map" });
+      }
+      this.simDot.setLngLat([this.tl.lon[0], this.tl.lat[0]]).addTo(this.map);
       const first = [this.tl.lon[0], this.tl.lat[0]];
       this.simBearing = bearing(first, this.lookAhead(0));
       this.simLast = null;
-      this.simStatsAt = this.simTrailAt = this.simTipAt = 0;
+      this.simStatsAt = this.simTrailAt = this.simTipAt = this.simUiAt = 0;
       this.drawSim(true);
       const step = (ts) => {
         if (!this.sim) return;
         const dt = this.simLast == null ? 0 : Math.min(0.25, (ts - this.simLast) / 1000);
         this.simLast = ts;
         if (this.sim.playing) {
-          this.sim.t = Math.min(this.sim.duration, this.sim.t + dt * this.sim.speed);
-          if (this.sim.t >= this.sim.duration) this.sim.playing = false;
+          this.simT = Math.min(this.sim.duration, this.simT + dt * this.sim.speed);
+          if (this.simT >= this.sim.duration) this.sim.playing = false;
           this.drawSim(false, dt, ts);
         }
         this.simFrame = requestAnimationFrame(step);
@@ -276,15 +291,20 @@ export default {
       this.simFrame = requestAnimationFrame(step);
     },
 
+    trailGradient(frac) {
+      const f = Math.min(0.999999, Math.max(1e-6, frac));
+      return ["step", ["line-progress"], "rgba(31, 41, 55, 0.85)", f, "rgba(31, 41, 55, 0)"];
+    },
+
     togglePlay() {
       if (!this.sim) return;
-      if (!this.sim.playing && this.sim.t >= this.sim.duration) this.sim.t = 0; // from the start
+      if (!this.sim.playing && this.simT >= this.sim.duration) this.simT = 0; // from the start
       this.sim.playing = !this.sim.playing;
     },
 
     seek(v) {
       if (!this.sim) return;
-      this.sim.t = v;
+      this.simT = v;
       this.drawSim(true);
     },
 
@@ -295,17 +315,17 @@ export default {
     },
 
     drawSim(jump, dt = 0, ts = performance.now()) {
-      const tl = this.tl, st = stateAt(tl, this.sim.t);
+      const tl = this.tl, st = stateAt(tl, this.simT);
       const pos = [st.lon, st.lat];
-      this.map.getSource("sim-dot")?.setData({ type: "Feature", properties: {},
-        geometry: { type: "Point", coordinates: pos } });
-      if (jump || ts - this.simTrailAt > 200) {
+      this.simDot?.setLngLat(pos);
+      if (jump || ts - this.simTrailAt > 100) {
         this.simTrailAt = ts;
-        const coords = [];
-        for (let k = 0; k <= st.i; k++) coords.push([tl.lon[k], tl.lat[k]]);
-        coords.push(pos);
-        this.map.getSource("sim-trail")?.setData({ type: "Feature", properties: {},
-          geometry: { type: "LineString", coordinates: coords } });
+        const total = tl.dist[tl.n - 1] || 1;
+        this.map.setPaintProperty("track-sim-trail", "line-gradient", this.trailGradient(st.dist / total));
+      }
+      if (jump || ts - this.simUiAt > 200) {  // the slider: a few updates a second suffice
+        this.simUiAt = ts;
+        this.sim.t = this.simT;
       }
       const target = bearing(pos, this.lookAhead(st.dist));
       this.simBearing = jump ? target : turnTowards(this.simBearing, target, Math.min(1, dt * 1.5));
@@ -314,7 +334,7 @@ export default {
         center: pos, bearing: this.simBearing, pitch: this.threeD ? 62 : 50, zoom: 15.4,
         padding: { top: Math.round(h * 0.35), bottom: 0, left: 0, right: 0 },
       });
-      if (jump || ts - this.simStatsAt > 120) {
+      if (jump || ts - this.simStatsAt > 200) {
         this.simStatsAt = ts;
         const kmh = this.streams.speed?.[st.i];
         const speed = kmh == null || !tl.timed ? ""
@@ -338,8 +358,8 @@ export default {
       if (this.simFrame) cancelAnimationFrame(this.simFrame);
       this.simFrame = null;
       this.sim = null;
-      for (const id of ["track-sim-dot", "track-sim-trail"]) if (this.map.getLayer(id)) this.map.removeLayer(id);
-      for (const id of ["sim-dot", "sim-trail"]) if (this.map.getSource(id)) this.map.removeSource(id);
+      if (this.map.getLayer("track-sim-trail")) this.map.removeLayer("track-sim-trail");
+      this.simDot?.remove();
       if (this.threeD && !this.simWas3d) this.toggle3d();
       this.chart?.dispatchAction({ type: "hideTip" });
       const b = new maplibregl.LngLatBounds(this.coords[0], this.coords[0]);
@@ -347,9 +367,14 @@ export default {
       this.map.fitBounds(b, { padding: 36, duration: 600, maxZoom: 16, bearing: 0, pitch: 0 });
     },
 
+    setExaggeration(v) {
+      this.exaggeration = v;
+      if (this.threeD) setTerrain(this.map, true, v);
+    },
+
     toggle3d() {
       this.threeD = !this.threeD;
-      setTerrain(this.map, this.threeD, 1.5);
+      setTerrain(this.map, this.threeD, this.exaggeration);
     },
 
     setLayer(key, value) {
