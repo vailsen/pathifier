@@ -85,3 +85,30 @@ async def test_connect_with_mfa_and_sync(fake_garmin: FakeServer, user: User) ->
     user.find(marker="garmin-show-hidden").click()
     await user.should_see("1 Aktivitäten eingeblendet.")
     await user.should_not_see(marker="garmin-only-hidden", retries=30)
+
+    # multi-select activities and link them into the library (no copy); unlink again
+    with get_db().connect() as conn:
+        solo = conn.execute(
+            "SELECT i.id FROM items i JOIN files f ON f.id = i.file_id WHERE f.source = 'garmin' "
+            "AND NOT EXISTS (SELECT 1 FROM items d WHERE d.duplicate_of = i.id) "
+            "ORDER BY i.id LIMIT 1"
+        ).fetchone()[0]
+    user.find(marker="garmin-multi").click()
+    user.find(marker="garmin-tree").trigger("update:ticked", [f"gi:{solo}"])
+    await user.should_see("1 ausgewählt")
+    user.find(marker="garmin-link").click()
+    await user.should_see("In Ordner verknüpfen")
+    user.find(marker="garmin-link-ok").click()
+    await user.should_see("1 verknüpft.", retries=30)
+    with user:
+        [lib] = list(ElementFilter(kind=ui.tree, marker="library-tree", only_visible=False))
+    for _ in range(40):
+        if any(n["id"] == f"l:{solo}:" for n in lib._props["nodes"]):
+            break
+        await asyncio.sleep(0.05)
+    link = next(n for n in lib._props["nodes"] if n["id"] == f"l:{solo}:")
+    assert link["link"] and link["acts"] == "hsu"
+    user.find(marker="library-tree").trigger("node_action", {"id": f"l:{solo}:", "action": "u"})
+    await user.should_see("Verknüpfung entfernt", retries=30)
+    with get_db().connect() as conn:
+        assert conn.execute("SELECT count(*) FROM garmin_links").fetchone()[0] == 0

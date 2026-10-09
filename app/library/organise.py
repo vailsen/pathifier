@@ -481,3 +481,60 @@ def unmerge_series(db: Database, user: User, series_id: int) -> None:
             (root, root),
         )
     _notify(user.id, rev)
+
+
+# ------------------------------------------------------------------ Garmin links
+
+
+def link_garmin(db: Database, user: User, item_ids: list[int], folder: str) -> tuple[int, int]:
+    """Show the user's Garmin activities in a library folder - as links, no copies.
+    Returns (linked, skipped): skipped are activities with a library twin (the copy is in the
+    library already), foreign ids and links that exist."""
+    with db.transaction() as conn:
+        if (
+            folder
+            and not conn.execute(
+                "SELECT 1 FROM folders WHERE owner_id = ? AND rel_path = ?", (user.id, folder)
+            ).fetchone()
+        ):
+            raise Forbidden("Diesen Ordner gibt es nicht (mehr).")
+        ok = [
+            r[0]
+            for chunk in range(0, len(item_ids), 500)
+            for r in conn.execute(
+                "SELECT i.id FROM items i JOIN files f ON f.id = i.file_id "
+                "WHERE i.owner_id = ? AND f.source = 'garmin' AND i.kind = 'track' "
+                "AND NOT EXISTS (SELECT 1 FROM items d WHERE d.duplicate_of = i.id) "
+                f"AND i.id IN ({','.join('?' for _ in item_ids[chunk : chunk + 500])})",
+                (user.id, *item_ids[chunk : chunk + 500]),
+            )
+        ]
+        rev = repo.bump_revision(conn)
+        linked = 0
+        for item_id in ok:
+            linked += conn.execute(
+                "INSERT OR IGNORE INTO garmin_links (owner_id, item_id, folder) VALUES (?, ?, ?)",
+                (user.id, item_id, folder),
+            ).rowcount
+            conn.execute("UPDATE items SET updated_rev = ? WHERE id = ?", (rev, item_id))
+    _notify(user.id, rev)
+    return linked, len(item_ids) - linked
+
+
+def unlink_garmin(db: Database, user: User, item_id: int, folder: str) -> None:
+    with db.transaction() as conn:
+        rev = repo.bump_revision(conn)
+        conn.execute(
+            "DELETE FROM garmin_links WHERE owner_id = ? AND item_id = ? AND folder = ?",
+            (user.id, item_id, folder),
+        )
+        conn.execute("UPDATE items SET updated_rev = ? WHERE id = ?", (rev, item_id))
+    _notify(user.id, rev)
+
+
+def move_garmin_link(db: Database, user: User, item_id: int, old: str, new: str) -> None:
+    """Drag a linked activity to another folder."""
+    if old == new:
+        return
+    link_garmin(db, user, [item_id], new)
+    unlink_garmin(db, user, item_id, old)
