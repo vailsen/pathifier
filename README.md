@@ -357,18 +357,20 @@ Im Detaildialog startet **▶** (Kartenwerkzeuge) die Simulation einer Tour: Die
 Position von hinten, in 3D, wenn ein Höhenmodell verfügbar ist.
 
 - Unten: Abspielen/Pause, Spulen, Tempo (Standard 30×, antippen = schneller), in 3D die
-  **Überhöhung** (1–3×) und ● **Video aufnehmen**. Darüber die rote Leiste **Aufnahme**: ihre zwei
-  Griffe markieren den Teil der Tour, der aufgenommen wird (mit der Videolänge beim aktuellen Tempo).
+  **Überhöhung** (1–3×) und ● **Video erstellen**. Die zwei roten Fähnchen auf der Zeitleiste
+  markieren den Teil der Tour fürs Video (ziehen).
 - Oben links mit Symbolen: Zeit, Distanz, Höhe, bisheriger Aufstieg, momentane **Steigung** (%),
   Tempo und Puls. Höhe, Puls, Tempo und Steigung sind farbig markiert (blau = niedrig/bergab,
   rot = hoch/steil), jeweils auf der eigenen Spanne der Tour.
 - Die Strecke auf der Karte ist nach der gewählten Größe eingefärbt; vor der Position liegt sie
   heller. Unten links läuft ein kleines Profil mit (umschaltbar: Höhe, Puls, Tempo; Achsen mit
   Werten und Distanz). Das Diagramm unter der Karte folgt ebenfalls.
-- **Video:** ● spielt den markierten Teil ab und nimmt ihn mit Karte, Titel und Datum und allen
-  Anzeigen auf (im Browser, nichts
-  geht an den Server); am Ende oder mit ■ wird die Datei gespeichert (MP4, wo der Browser es kann,
-  sonst WebM). Die Länge ergibt sich aus dem Tempo – eine 3-h-Tour dauert bei 30× sechs Minuten.
+- **Video:** ● erstellt das Video des markierten Teils **im Hintergrund** – eine zweite,
+  unsichtbare Karte rechnet Bild für Bild (1920 × 1080, genau 30 fps, egal wie schnell das Gerät
+  zeichnet), mit Titel und Datum, Werten und Profil; man kann währenddessen weiter zuschauen. Der
+  Browser kodiert es selbst (H.264 als MP4; ohne H.264-Encoder VP9/AV1 in MP4) – nichts geht an
+  den Server. Die Länge ergibt sich aus dem Tempo (Hinweis am ●). Läuft nur, solange der Tab offen
+  und sichtbar ist (aktuelles Chrome, Edge, Safari oder Firefox).
 - ⛶ schaltet auf Vollbild (mit den Anzeigen). Lange Pausen werden verkürzt; geplante Routen ohne
   Zeitstempel laufen mit geschätzten 15 km/h.
 
