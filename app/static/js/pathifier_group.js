@@ -7,6 +7,7 @@ import { OverviewStore, decodePolyline } from "/static/js/pathifier_data.js";
 import {
   LAYERS_DEFAULT, applyLayers, layerMenu, loadPrefs, loadStyle, savePrefs, setupOverlays,
 } from "/static/js/pathifier_style.js";
+import { SPEEDS, fmtClock, sliceStreams, stateAt, timeline } from "/static/js/pathifier_sim.js";
 
 const EMPTY = { type: "FeatureCollection", features: [] };
 
@@ -47,7 +48,28 @@ export default {
     <div ref="map" style="position:absolute; inset:0"></div>
     <div class="pf-map-tools pf-map-tools--detail">${layerMenu("sm")}</div>
     <div v-if="picking" class="pf-pick-hint">{{ picking === 'a' ? 'Anfang (A) auf der Tour antippen' : 'Ende (B) antippen' }}</div>
-    <div v-if="missing" class="pf-pick-hint pf-pick-hint--bottom">{{ missing }} Touren noch nicht geladen</div>
+    <div v-if="missing && !race" class="pf-pick-hint pf-pick-hint--bottom">{{ missing }} Touren noch nicht geladen</div>
+    <div v-if="race && race.board.length" class="pf-race-board">
+      <div v-for="(r, k) in race.board" :key="r.id" class="pf-race-row">
+        <b>{{ k + 1 }}.</b><span class="pf-swatch" :style="{ background: r.color }"></span>
+        <span class="pf-race-name">{{ r.name }}</span><b>{{ r.value }}</b>
+      </div>
+    </div>
+    <div v-if="race" class="pf-sim-bar pf-race-bar">
+      <q-btn round dense unelevated size="sm" color="primary" :icon="race.playing ? 'pause' : 'play_arrow'"
+             @click="toggleRace" :aria-label="race.playing ? 'Pause' : 'Abspielen'" class="pf-race-play" />
+      <q-slider :model-value="race.t" :min="0" :max="race.duration" :step="0" dense color="primary"
+                class="pf-sim-seek" @update:model-value="seekRace" />
+      <span class="pf-sim-clock">{{ race.clock }}</span>
+      <q-btn-dropdown flat dense no-caps size="sm" :label="race.speed + '×'">
+        <q-list dense>
+          <q-item v-for="v in speeds" :key="v" clickable v-close-popup @click="race.speed = v"
+                  :active="v === race.speed"><q-item-section>{{ v }}×</q-item-section></q-item>
+        </q-list>
+      </q-btn-dropdown>
+      <q-btn flat round dense size="sm" icon="close" @click="stopRace" aria-label="Rennen beenden" class="pf-race-stop" />
+    </div>
+    <div v-if="raceNote" class="pf-pick-hint pf-pick-hint--bottom">{{ raceNote }}</div>
   </div>`,
 
   props: {
@@ -62,10 +84,11 @@ export default {
     dataUrl: { type: String, default: "/api/overview" },
   },
 
-  emits: ["pick", "select"],
+  emits: ["pick", "select", "race-end"],
 
   data() {
-    return { offer: { satellite: false, dem: false }, layers: { ...LAYERS_DEFAULT }, missing: 0 };
+    return { offer: { satellite: false, dem: false }, layers: { ...LAYERS_DEFAULT }, missing: 0,
+      race: null, raceNote: "", speeds: SPEEDS };
   },
 
   watch: {
@@ -103,6 +126,7 @@ export default {
   },
 
   unmounted() {
+    if (this.raceFrame) cancelAnimationFrame(this.raceFrame);
     this.resizeObserver?.disconnect();
     this.markers?.forEach((m) => m.remove());
     this.ends?.forEach((m) => m.remove());
@@ -222,6 +246,105 @@ export default {
       const part = ref && s.a && s.b ? slice(ref, snap(ref, [s.a[1], s.a[0]]), snap(ref, [s.b[1], s.b[0]])) : null;
       this.map.getSource("segment").setData(part ? { type: "FeatureCollection", features: [
         { type: "Feature", geometry: { type: "LineString", coordinates: part }, properties: {} }] } : EMPTY);
+    },
+
+    // ------------------------------------------------------------ race
+
+    // entries: [{id, color, name}] - the full streams come from /api/items (HTTP, cached)
+    async startRace(entries) {
+      this.stopRace(false);
+      this.raceNote = "Rennen wird geladen …";
+      const seg = this.segment?.a && this.segment?.b ? this.segment : null;
+      const loaded = await Promise.all(entries.map((e) =>
+        fetch(`/api/items/${e.id}`, { credentials: "same-origin" })
+          .then((r) => (r.ok ? r.json() : null)).catch(() => null)));
+      const runners = [];
+      let skipped = 0;
+      loaded.forEach((s, k) => {
+        if (!s || s.kind !== "track" || s.lat.length < 2) { skipped++; return; }
+        const part = seg ? sliceStreams(s, seg.a, seg.b) : s;
+        if (!part || part.lat.length < 2) { skipped++; return; }
+        const tl = timeline(part);
+        if (!tl.timed) { skipped++; return; } // a planned route has no pace to race with
+        runners.push({ ...entries[k], tl });
+      });
+      if (runners.length < 1) {
+        this.raceNote = "Keine der gewählten Touren hat Zeitstempel" + (seg ? " auf diesem Abschnitt." : ".");
+        setTimeout(() => (this.raceNote = ""), 4000);
+        return;
+      }
+      this.raceNote = skipped ? `${skipped} Tour(en) ohne passende Zeitdaten ausgelassen` : "";
+      if (skipped) setTimeout(() => (this.raceNote = ""), 4000);
+      this.runners = runners;
+      if (!this.map.getSource("race")) {
+        this.map.addSource("race", { type: "geojson", data: EMPTY });
+        this.map.addLayer({ id: "race-dots", type: "circle", source: "race",
+          paint: { "circle-radius": 7, "circle-color": ["get", "color"], "circle-stroke-color": "#ffffff",
+                   "circle-stroke-width": 2.5 } });
+      }
+      // the whole field in view (the stretch only, on a segment)
+      const bounds = new maplibregl.LngLatBounds();
+      for (const r of runners) for (let i = 0; i < r.tl.n; i++) bounds.extend([r.tl.lon[i], r.tl.lat[i]]);
+      this.map.fitBounds(bounds, { padding: 50, duration: 400, maxZoom: 16 });
+      const duration = Math.max(...runners.map((r) => r.tl.duration));
+      this.race = { playing: true, t: 0, speed: 30, duration, clock: "0:00", board: [] };
+      this.raceLast = null;
+      this.drawRace();
+      const step = (ts) => {
+        if (!this.race) return;
+        const dt = this.raceLast == null ? 0 : Math.min(0.25, (ts - this.raceLast) / 1000);
+        this.raceLast = ts;
+        if (this.race.playing) {
+          this.race.t = Math.min(this.race.duration, this.race.t + dt * this.race.speed);
+          if (this.race.t >= this.race.duration) this.race.playing = false;
+          this.drawRace();
+        }
+        this.raceFrame = requestAnimationFrame(step);
+      };
+      this.raceFrame = requestAnimationFrame(step);
+    },
+
+    toggleRace() {
+      if (!this.race) return;
+      if (!this.race.playing && this.race.t >= this.race.duration) this.race.t = 0;
+      this.race.playing = !this.race.playing;
+    },
+
+    seekRace(v) {
+      if (!this.race) return;
+      this.race.t = v;
+      this.drawRace();
+    },
+
+    drawRace() {
+      const t = this.race.t;
+      const features = [], board = [];
+      for (const r of this.runners) {
+        const st = stateAt(r.tl, t);
+        features.push({ type: "Feature", properties: { color: r.color },
+          geometry: { type: "Point", coordinates: [st.lon, st.lat] } });
+        board.push({ id: r.id, color: r.color, name: r.name, done: st.done,
+          finish: r.tl.duration, dist: st.dist });
+      }
+      this.map.getSource("race")?.setData({ type: "FeatureCollection", features });
+      // finished first (by their time), then by the distance covered
+      board.sort((a, b) => (a.done && b.done ? a.finish - b.finish : a.done ? -1 : b.done ? 1 : b.dist - a.dist));
+      const lead = board[0];
+      this.race.board = board.map((r) => ({
+        id: r.id, color: r.color, name: r.name,
+        value: r.done ? fmtClock(r.finish)
+          : r === lead ? `${(r.dist / 1000).toFixed(2).replace(".", ",")} km`
+          : `−${Math.round(lead.dist - r.dist)} m`,
+      }));
+      this.race.clock = fmtClock(t);
+    },
+
+    stopRace(emit = true) {
+      if (this.raceFrame) cancelAnimationFrame(this.raceFrame);
+      this.raceFrame = null;
+      this.race = null;
+      this.map?.getSource("race")?.setData(EMPTY);
+      if (emit) this.$emit("race-end", {});
     },
 
     onClick(e) {

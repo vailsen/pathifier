@@ -5,6 +5,9 @@ import {
   LAYERS_DEFAULT, applyLayers, layerMenu, loadStyle, setTerrain, setupOverlays,
 } from "/static/js/pathifier_style.js";
 import { ensurePhotoImage } from "/static/js/pathifier_photos.js";
+import {
+  SPEEDS, bearing, fmtClock, indexAt, stateAt, timeline, turnTowards,
+} from "/static/js/pathifier_sim.js";
 
 const METRICS = [
   { key: "ele", label: "Höhe", unit: "m", color: "#6E685E", area: true },
@@ -55,11 +58,34 @@ function fmtDuration(s) {
 export default {
   template: `
   <div class="pf-detail column q-gutter-y-md">
-    <div class="pf-detail-map"><div ref="map" style="position:absolute; inset:0"></div>
-      <div v-if="hasDem || offer.satellite" class="pf-map-tools pf-map-tools--detail">
+    <div ref="frame" class="pf-detail-map"><div ref="map" style="position:absolute; inset:0"></div>
+      <div v-if="hasDem || offer.satellite || canSim" class="pf-map-tools pf-map-tools--detail">
+        <q-btn v-if="canSim" round dense unelevated size="sm" :color="sim ? 'primary' : 'white'" :text-color="sim ? 'white' : 'grey-9'"
+               :icon="sim ? 'stop' : 'play_arrow'" @click="sim ? stopSim() : startSim()" aria-label="Simulation"
+               class="pf-sim-start"><q-tooltip>{{ sim ? 'Simulation beenden' : 'Simulation (Nachfahren in 3D)' }}</q-tooltip></q-btn>
         <q-btn v-if="hasDem" round dense unelevated size="sm" :color="threeD ? 'primary' : 'white'" :text-color="threeD ? 'white' : 'grey-9'"
                icon="3d_rotation" @click="toggle3d" aria-label="3D"><q-tooltip>3D-Gelände</q-tooltip></q-btn>
         ${layerMenu("sm")}
+      </div>
+      <div v-if="sim" class="pf-sim-stats">
+        <div><span>Zeit</span><b>{{ sim.stats.time }}</b></div>
+        <div><span>Distanz</span><b>{{ sim.stats.dist }}</b></div>
+        <div v-if="sim.stats.ele"><span>Höhe</span><b>{{ sim.stats.ele }}</b></div>
+        <div v-if="sim.stats.asc"><span>Aufstieg</span><b>{{ sim.stats.asc }}</b></div>
+        <div v-if="sim.stats.speed"><span>Tempo</span><b>{{ sim.stats.speed }}</b></div>
+        <div v-if="sim.stats.hr"><span>Puls</span><b>{{ sim.stats.hr }}</b></div>
+      </div>
+      <div v-if="sim" class="pf-sim-bar">
+        <q-btn round dense unelevated size="sm" color="primary" :icon="sim.playing ? 'pause' : 'play_arrow'"
+               @click="togglePlay" :aria-label="sim.playing ? 'Pause' : 'Abspielen'" class="pf-sim-play" />
+        <q-slider :model-value="sim.t" :min="0" :max="sim.duration" :step="0" dense color="primary"
+                  class="pf-sim-seek" @update:model-value="seek" />
+        <q-btn-dropdown flat dense no-caps size="sm" :label="sim.speed + '×'" class="pf-sim-speed">
+          <q-list dense>
+            <q-item v-for="v in speeds" :key="v" clickable v-close-popup @click="sim.speed = v"
+                    :active="v === sim.speed"><q-item-section>{{ v }}×</q-item-section></q-item>
+          </q-list>
+        </q-btn-dropdown>
       </div>
     </div>
     <div v-if="metrics.length" class="column q-gutter-y-xs">
@@ -90,6 +116,7 @@ export default {
 
   data() {
     return { metrics: [], metric: "ele", segment: "", error: "", hasDem: false, threeD: false,
+      canSim: false, sim: null, speeds: SPEEDS,
       offer: { satellite: false, dem: false }, layers: { ...LAYERS_DEFAULT } };
   },
 
@@ -119,6 +146,8 @@ export default {
       dragRotate: false,
     });
     this.map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
+    // full screen with the overlays (simulation stats and controls)
+    this.map.addControl(new maplibregl.FullscreenControl({ container: this.$refs.frame }), "top-right");
     this.map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-left");
     this.resizeObserver = new ResizeObserver(() => {
       this.map?.resize();
@@ -132,6 +161,7 @@ export default {
     this.hasDem = this.offer.dem;
     if (!streams) return;
     this.drawGeometry();
+    this.canSim = streams.kind === "track" && streams.lat.length > 1;
     if (streams.kind === "track") {
       this.metrics = METRICS.filter((m) => streams[m.key]?.some((v) => v != null)).map((m) => ({ label: m.label, value: m.key }));
       if (this.metrics.length && !this.metrics.find((m) => m.value === this.metric)) this.metric = this.metrics[0].value;
@@ -153,6 +183,7 @@ export default {
   },
 
   unmounted() {
+    if (this.simFrame) cancelAnimationFrame(this.simFrame);
     if (this.onStripHover) document.removeEventListener("pf-photo-hover", this.onStripHover);
     this.resizeObserver?.disconnect();
     this.chart?.dispose();
@@ -206,6 +237,114 @@ export default {
         this.setCursor(idx);
         this.chart.dispatchAction({ type: "showTip", seriesIndex: 0, dataIndex: idx });
       });
+    },
+
+    // ------------------------------------------------------------ simulation
+
+    startSim() {
+      this.tl ??= timeline(this.streams);
+      if (!this.tl.n) return;
+      this.sim = { playing: true, t: 0, speed: 30, duration: this.tl.duration, stats: {} };
+      this.simWas3d = this.threeD;
+      if (this.hasDem && !this.threeD) this.toggle3d();
+      if (!this.map.getSource("sim-dot")) {
+        this.map.addSource("sim-trail", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+        this.map.addSource("sim-dot", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+        this.map.addLayer({ id: "track-sim-trail", type: "line", source: "sim-trail",
+          layout: { "line-cap": "round", "line-join": "round" },
+          paint: { "line-color": "#1f2937", "line-width": 5, "line-opacity": 0.75 } });
+        this.map.addLayer({ id: "track-sim-dot", type: "circle", source: "sim-dot",
+          paint: { "circle-radius": 8, "circle-color": this.color, "circle-stroke-color": "#ffffff",
+                   "circle-stroke-width": 3, "circle-pitch-alignment": "map" } });
+      }
+      const first = [this.tl.lon[0], this.tl.lat[0]];
+      this.simBearing = bearing(first, this.lookAhead(0));
+      this.simLast = null;
+      this.simStatsAt = this.simTrailAt = this.simTipAt = 0;
+      this.drawSim(true);
+      const step = (ts) => {
+        if (!this.sim) return;
+        const dt = this.simLast == null ? 0 : Math.min(0.25, (ts - this.simLast) / 1000);
+        this.simLast = ts;
+        if (this.sim.playing) {
+          this.sim.t = Math.min(this.sim.duration, this.sim.t + dt * this.sim.speed);
+          if (this.sim.t >= this.sim.duration) this.sim.playing = false;
+          this.drawSim(false, dt, ts);
+        }
+        this.simFrame = requestAnimationFrame(step);
+      };
+      this.simFrame = requestAnimationFrame(step);
+    },
+
+    togglePlay() {
+      if (!this.sim) return;
+      if (!this.sim.playing && this.sim.t >= this.sim.duration) this.sim.t = 0; // from the start
+      this.sim.playing = !this.sim.playing;
+    },
+
+    seek(v) {
+      if (!this.sim) return;
+      this.sim.t = v;
+      this.drawSim(true);
+    },
+
+    // a point ~150 m ahead: the camera looks along the route, not along GPS jitter
+    lookAhead(d) {
+      const k = Math.min(this.tl.n - 1, indexAt(this.tl.dist, d + 150) + 1);
+      return [this.tl.lon[k], this.tl.lat[k]];
+    },
+
+    drawSim(jump, dt = 0, ts = performance.now()) {
+      const tl = this.tl, st = stateAt(tl, this.sim.t);
+      const pos = [st.lon, st.lat];
+      this.map.getSource("sim-dot")?.setData({ type: "Feature", properties: {},
+        geometry: { type: "Point", coordinates: pos } });
+      if (jump || ts - this.simTrailAt > 200) {
+        this.simTrailAt = ts;
+        const coords = [];
+        for (let k = 0; k <= st.i; k++) coords.push([tl.lon[k], tl.lat[k]]);
+        coords.push(pos);
+        this.map.getSource("sim-trail")?.setData({ type: "Feature", properties: {},
+          geometry: { type: "LineString", coordinates: coords } });
+      }
+      const target = bearing(pos, this.lookAhead(st.dist));
+      this.simBearing = jump ? target : turnTowards(this.simBearing, target, Math.min(1, dt * 1.5));
+      const h = this.$refs.map.clientHeight;
+      this.map.jumpTo({
+        center: pos, bearing: this.simBearing, pitch: this.threeD ? 62 : 50, zoom: 15.4,
+        padding: { top: Math.round(h * 0.35), bottom: 0, left: 0, right: 0 },
+      });
+      if (jump || ts - this.simStatsAt > 120) {
+        this.simStatsAt = ts;
+        const kmh = this.streams.speed?.[st.i];
+        const speed = kmh == null || !tl.timed ? ""
+          : this.pace ? (kmh >= 2 ? fmtPace(60 / kmh) : "–") : `${kmh.toFixed(1).replace(".", ",")} km/h`;
+        this.sim.stats = {
+          time: fmtClock(st.tReal) + (tl.timed ? "" : " (geschätzt)"),
+          dist: `${(st.dist / 1000).toFixed(2).replace(".", ",")} km`,
+          ele: st.ele == null ? "" : `${Math.round(st.ele)} m`,
+          asc: tl.asc[tl.n - 1] > 0 ? `${Math.round(st.asc)} hm` : "",
+          hr: st.hr == null ? "" : `${Math.round(st.hr)} bpm`,
+          speed,
+        };
+      }
+      if (this.chart && (jump || ts - this.simTipAt > 250)) {  // the chart follows along
+        this.simTipAt = ts;
+        this.chart.dispatchAction({ type: "showTip", seriesIndex: 0, dataIndex: st.i });
+      }
+    },
+
+    stopSim() {
+      if (this.simFrame) cancelAnimationFrame(this.simFrame);
+      this.simFrame = null;
+      this.sim = null;
+      for (const id of ["track-sim-dot", "track-sim-trail"]) if (this.map.getLayer(id)) this.map.removeLayer(id);
+      for (const id of ["sim-dot", "sim-trail"]) if (this.map.getSource(id)) this.map.removeSource(id);
+      if (this.threeD && !this.simWas3d) this.toggle3d();
+      this.chart?.dispatchAction({ type: "hideTip" });
+      const b = new maplibregl.LngLatBounds(this.coords[0], this.coords[0]);
+      for (const c of this.coords) b.extend(c);
+      this.map.fitBounds(b, { padding: 36, duration: 600, maxZoom: 16, bearing: 0, pitch: 0 });
     },
 
     toggle3d() {

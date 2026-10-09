@@ -246,7 +246,13 @@ class GroupDialog:
                 self.chart.on("select", lambda e: self.set_focus(e.args["id"]))
                 self._sorted_for: str | None = None
                 self.table = (
-                    ui.table(columns=[], rows=[], row_key="id")
+                    ui.table(
+                        columns=[],
+                        rows=[],
+                        row_key="id",
+                        selection="multiple",
+                        on_select=lambda _: self.render_segment_bar(),
+                    )
                     .props(
                         "flat dense binary-state-sort :rows-per-page-options='[0]' hide-pagination "
                         ":table-row-class-fn=\"row => row.focus ? 'pf-row-focus' : ''\""
@@ -505,10 +511,37 @@ class GroupDialog:
         self.state.days = None if (lo, hi) == self._date_bounds else (lo, hi)
         self.render()
 
+    def _race_entries(self) -> list[dict]:
+        rows = {r["id"]: r for r in self.table.rows}
+        return [
+            {"id": r["id"], "color": rows[r["id"]]["color"],
+             "name": f"{fmt.date(rows[r['id']]['start'])} {rows[r['id']]['name']}"}
+            for r in self.table.selected or [] if r.get("id") in rows
+        ]  # fmt: skip
+
+    def start_race(self) -> None:
+        entries = self._race_entries()
+        if len(entries) < 2:
+            ui.notify("Für ein Rennen mindestens zwei Touren in der Tabelle auswählen.")
+            return
+        self.map.run_method("startRace", entries)
+
     def render_segment_bar(self) -> None:
         s = self.state
         self.segment_bar.clear()
         with self.segment_bar:
+            if not s.picking:
+                n = len(self._race_entries())
+                race = ui.button(f"Rennen ({n})" if n else "Rennen", icon="sports_score",
+                                 on_click=self.start_race)  # fmt: skip
+                race.props("outline dense no-caps").mark("group-race")
+                race.tooltip(
+                    "Gewählte Touren (Häkchen in der Tabelle) gleichzeitig starten lassen"
+                    + (" – nur auf dem gewählten Abschnitt" if s.segment and s.segment.get("b")
+                       else "")
+                )  # fmt: skip
+                if n < 2:
+                    race.props("disable")
             if s.picking:
                 ui.label(
                     "Tippe auf der Karte auf den Anfang (A)"
