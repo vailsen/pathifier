@@ -365,12 +365,12 @@ Position von hinten, in 3D, wenn ein Höhenmodell verfügbar ist.
 - Die Strecke auf der Karte ist nach der gewählten Größe eingefärbt; vor der Position liegt sie
   heller. Unten links läuft ein kleines Profil mit (umschaltbar: Höhe, Puls, Tempo; Achsen mit
   Werten und Distanz). Das Diagramm unter der Karte folgt ebenfalls.
-- **Video:** ● erstellt das Video des markierten Teils **im Hintergrund** – eine zweite,
-  unsichtbare Karte rechnet Bild für Bild (1920 × 1080, genau 30 fps, egal wie schnell das Gerät
-  zeichnet), mit Titel und Datum, Werten und Profil; man kann währenddessen weiter zuschauen. Der
-  Browser kodiert es selbst (H.264 als MP4; ohne H.264-Encoder VP9/AV1 in MP4) – nichts geht an
-  den Server. Die Länge ergibt sich aus dem Tempo (Hinweis am ●). Läuft nur, solange der Tab offen
-  und sichtbar ist (aktuelles Chrome, Edge, Safari oder Firefox).
+- **Video:** ● spielt den markierten Teil ab und nimmt ihn dabei auf – ein Hinweis bittet, den
+  Browser im Vordergrund zu lassen, bis das Video gespeichert ist; das Diagramm (Höhe/Puls/Tempo)
+  lässt sich währenddessen umschalten. Jedes gezeichnete Bild wird genau ein Videobild (30 fps,
+  1920 × 1080 mit Titel und Datum, Werten und Profil), das Video läuft also flüssig, auch wenn der
+  Bildschirm ruckelt. Der Browser kodiert selbst (H.264 als MP4; ohne H.264-Encoder VP9/AV1 in
+  MP4) – nichts geht an den Server. Die Länge ergibt sich aus dem Tempo (Hinweis am ●).
 - ⛶ schaltet auf Vollbild (mit den Anzeigen). Lange Pausen werden verkürzt; geplante Routen ohne
   Zeitstempel laufen mit geschätzten 15 km/h.
 

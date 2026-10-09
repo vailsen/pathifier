@@ -123,16 +123,25 @@ export default {
           </div>
         </q-btn-dropdown>
         <q-btn flat round dense size="sm" icon="fiber_manual_record" class="text-negative pf-sim-rec"
-               @click="exportVideo" :disable="!!exporting" aria-label="Video erstellen">
-          <q-tooltip>Video des markierten Teils erstellen (1080p, 30 fps, {{ recLabel }})</q-tooltip></q-btn>
+               @click="startRecording" :disable="!!exporting" aria-label="Video aufnehmen">
+          <q-tooltip>Markierten Teil als Video aufnehmen (1080p, 30 fps, {{ recLabel }}) – die Simulation spielt ihn dabei ab</q-tooltip></q-btn>
         <q-btn flat dense no-caps size="sm" :label="sim.speed + '×'" class="pf-sim-speed" @click="nextSpeed">
           <q-tooltip>Tempo der Wiedergabe (antippen: schneller)</q-tooltip></q-btn>
       </div>
       <div v-if="exporting" class="pf-sim-export">
-        <q-circular-progress :value="exporting.progress" size="28px" :thickness="0.2" color="negative" show-value
+        <q-circular-progress :value="exporting.progress" size="30px" :thickness="0.2" color="negative" show-value
                              font-size="9px" />
-        <span>Video wird erstellt …</span>
-        <q-btn flat dense no-caps size="sm" label="Abbrechen" @click="exporting.cancel = true" />
+        <div class="pf-sim-export-text">
+          <b>Aufnahme läuft</b> – die Simulation spielt den markierten Teil jetzt ab und wird dabei
+          aufgenommen. Bitte den Browser im Vordergrund lassen, bis das Video gespeichert ist.
+          Das Diagramm (Höhe/Puls/Tempo) lässt sich währenddessen umschalten.
+        </div>
+        <q-btn flat dense no-caps size="sm" label="Abbrechen" @click="cancelRecording" />
+      </div>
+      <div v-if="recNote" class="pf-sim-export pf-sim-export--note">
+        <q-icon :name="recNote.ok ? 'check_circle' : 'error'" size="20px" :class="recNote.ok ? 'text-positive' : 'text-negative'" />
+        <div class="pf-sim-export-text">{{ recNote.text }}</div>
+        <q-btn flat round dense size="sm" icon="close" @click="recNote = null" />
       </div>
     </div>
     <div v-if="metrics.length" class="column q-gutter-y-xs">
@@ -165,7 +174,7 @@ export default {
   data() {
     return { metrics: [], metric: "ele", segment: "", error: "", hasDem: false, threeD: false,
       canSim: false, sim: null, speeds: SPEEDS, exaggeration: 1.5,
-      simMetric: "ele", simMetricOptions: [], simProfile: null, exporting: null,
+      simMetric: "ele", simMetricOptions: [], simProfile: null, exporting: null, recNote: null,
       recRange: { min: 0, max: 1 },
       offer: { satellite: false, dem: false }, layers: { ...LAYERS_DEFAULT } };
   },
@@ -243,6 +252,7 @@ export default {
   },
 
   unmounted() {
+    if (this.rec) this.finishRecording(null, true);
     if (this.simFrame) cancelAnimationFrame(this.simFrame);
     if (this.onStripHover) document.removeEventListener("pf-photo-hover", this.onStripHover);
     this.resizeObserver?.disconnect();
@@ -343,7 +353,9 @@ export default {
         if (!this.sim) return;
         const dt = this.simLast == null ? 0 : Math.min(0.25, (ts - this.simLast) / 1000);
         this.simLast = ts;
-        if (this.sim.playing) {
+        if (this.rec) {
+          this.recordStep(ts);
+        } else if (this.sim.playing) {
           this.simT = Math.min(this.sim.duration, this.simT + dt * this.sim.speed);
           if (this.simT >= this.sim.duration) this.sim.playing = false;
           this.drawSim(false, dt, ts);
@@ -401,18 +413,19 @@ export default {
     },
 
     nextSpeed() {
+      if (this.rec) return;
       const k = SPEEDS.indexOf(this.sim.speed);
       this.sim.speed = SPEEDS[(k + 1) % SPEEDS.length];
     },
 
     togglePlay() {
-      if (!this.sim) return;
+      if (!this.sim || this.rec) return;
       if (!this.sim.playing && this.simT >= this.sim.duration) this.simT = 0; // from the start
       this.sim.playing = !this.sim.playing;
     },
 
     seek(v) {
-      if (!this.sim) return;
+      if (!this.sim || this.rec) return; // the recording runs on its own clock
       this.simT = v;
       this.drawSim(true);
     },
@@ -515,80 +528,108 @@ export default {
       doc.addEventListener("pointerup", up);
     },
 
-    // The video is made in the background: a second, hidden map (960 x 540 CSS px at pixel
-    // ratio 2 = 1920 x 1080) renders the marked part frame by frame - exactly 30 fps however
-    // fast the device draws - and the browser encodes it (WebCodecs H.264, MP4). Nothing goes
-    // to the server; the visible simulation can go on meanwhile.
-    async exportVideo() {
+    // Recording: the visible simulation plays the marked part; every frame it draws becomes
+    // exactly one video frame (timestamps k/30 s), so the video is smooth even if the screen
+    // stutters. Map + overlays are composed onto a 1920 x 1080 canvas and encoded in the
+    // browser (WebCodecs H.264, else VP9/AV1, in MP4) - nothing goes to the server.
+    async startRecording() {
+      if (this.rec) return;
+      this.recNote = null;
       const W = 1920, H = 1080, FPS = 30;
-      // H.264 plays everywhere; browsers without an H.264 encoder get VP9 or AV1 (also in MP4)
       let config = null, muxCodec = null;
       for (const [codec, mux] of [["avc1.640028", "avc"], ["avc1.4d0028", "avc"],
                                    ["vp09.00.40.08", "vp9"], ["av01.0.08M.08", "av1"]]) {
         const c = { codec, width: W, height: H, bitrate: 10_000_000, framerate: FPS };
-        if (window.VideoEncoder && (await VideoEncoder.isConfigSupported(c)).supported) {
-          config = c;
-          muxCodec = mux;
-          break;
-        }
+        try {
+          if (window.VideoEncoder && (await VideoEncoder.isConfigSupported(c)).supported) {
+            config = c;
+            muxCodec = mux;
+            break;
+          }
+        } catch (e) { /* this codec string is unknown here: try the next */ }
       }
       if (!config) {
-        this.error = "Dieser Browser kann keine Videos erstellen (aktuelles Chrome, Edge, Safari oder Firefox nötig).";
+        this.recNote = { ok: false, text: "Dieser Browser kann keine Videos erstellen – bitte ein aktuelles Chrome, Edge, Safari oder Firefox verwenden." };
         return;
       }
-      this.exporting = { progress: 0, cancel: false };
-      const { Muxer, ArrayBufferTarget } = await import("/static/vendor/mp4-muxer/mp4-muxer.mjs");
+      let Muxer, ArrayBufferTarget;
+      try {
+        ({ Muxer, ArrayBufferTarget } = await import("/static/vendor/mp4-muxer/mp4-muxer.mjs"));
+      } catch (e) {
+        this.recNote = { ok: false, text: `Video-Modul nicht ladbar: ${e.message || e}` };
+        return;
+      }
       const muxer = new Muxer({ target: new ArrayBufferTarget(), fastStart: "in-memory",
                                 video: { codec: muxCodec, width: W, height: H } });
-      let failed = null;
-      const encoder = new VideoEncoder({
+      const rec = { muxer, k: 0, failed: null, FPS, pending: null, ratio: this.map.getPixelRatio() };
+      rec.encoder = new VideoEncoder({
         output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
-        error: (e) => { failed = e; },
+        error: (e) => { rec.failed = e; },
       });
-      encoder.configure(config);
-      const host = document.createElement("div");
-      host.style.cssText = "position:fixed; left:-12000px; top:0; width:960px; height:540px; pointer-events:none;";
-      document.body.appendChild(host);
-      let vmap = null;
+      rec.encoder.configure(config);
+      rec.out = document.createElement("canvas");
+      rec.out.width = W;
+      rec.out.height = H;
+      // a sharper map while recording (the frame is cropped to 16:9 and scaled to 1080p)
+      const h = this.$refs.map.clientHeight || 400;
+      this.map.setPixelRatio(Math.min(3, Math.max(window.devicePixelRatio || 1, H / h)));
+      this.rec = rec;
+      this.exporting = { progress: 0 };
+      this.simT = this.recRange.min;
+      this.sim.playing = true;
+      this.drawSim(true);
+      rec.pending = this.recState();
+    },
+
+    recState() {
+      const st = stateAt(this.tl, this.simT);
+      return { rows: this.simRows(st), x: (st.dist / (this.tl.dist[this.tl.n - 1] || 1)) * PROFILE_W };
+    },
+
+    // one recording step per animation frame: the map now shows the state set last frame -
+    // compose and encode it, then move on by exactly 1/30 s of video
+    async recordStep(ts) {
+      const rec = this.rec;
+      if (!rec || rec.busy) return;
+      if (rec.failed) return this.finishRecording(`Aufnahme fehlgeschlagen: ${rec.failed.message || rec.failed}`);
+      if (rec.encoder.encodeQueueSize > 6) return; // let the encoder catch up
+      rec.busy = true;
       try {
-        vmap = await this.videoMap(host);
-        const out = document.createElement("canvas");
-        out.width = W;
-        out.height = H;
-        const tl = this.tl, total = tl.dist[tl.n - 1] || 1;
+        this.composeFrame(rec.out, this.map.getCanvas(), rec.pending.rows, rec.pending.x);
+        const vf = new VideoFrame(rec.out, { timestamp: Math.round((rec.k * 1e6) / rec.FPS),
+                                             duration: Math.round(1e6 / rec.FPS) });
+        rec.encoder.encode(vf, { keyFrame: rec.k % (rec.FPS * 2) === 0 });
+        vf.close();
+        rec.k++;
         const { min, max } = this.recRange;
-        const speed = this.sim?.speed || 30;
-        const step = speed / FPS; // replay seconds per video frame
-        const n = Math.max(1, Math.ceil((max - min) / step));
-        const rendered = () => new Promise((r) => { vmap.once("render", r); vmap.triggerRepaint(); });
-        // the route and the first tiles ready before the first frame (at most a few seconds)
-        await new Promise((r) => { vmap.once("idle", r); vmap.triggerRepaint(); setTimeout(r, 6000); });
-        let heading = null;
-        for (let k = 0; k <= n && !this.exporting?.cancel && !failed; k++) {
-          const st = stateAt(tl, Math.min(max, min + k * step));
-          const pos = [st.lon, st.lat];
-          vmap.getSource("sim-dot").setData({ type: "Feature", properties: {},
-            geometry: { type: "Point", coordinates: pos } });
-          vmap.setPaintProperty("track-sim-trail", "line-gradient", this.trailGradient(st.dist / total));
-          const target = bearing(pos, this.lookAhead(st.dist));
-          heading = heading == null ? target : turnTowards(heading, target, 1.5 / FPS);
-          vmap.jumpTo({ center: pos, bearing: heading, pitch: this.threeD ? 62 : 50, zoom: 15.4,
-                        padding: { top: 189, bottom: 0, left: 0, right: 0 } });
-          await rendered();
-          // tiles still loading: wait for them, but not forever (a tile server may not answer)
-          const until = performance.now() + 500;
-          while (!vmap.areTilesLoaded() && performance.now() < until) await rendered();
-          this.composeFrame(out, vmap.getCanvas(), this.simRows(st), (st.dist / total) * PROFILE_W);
-          const vf = new VideoFrame(out, { timestamp: Math.round((k * 1e6) / FPS), duration: Math.round(1e6 / FPS) });
-          encoder.encode(vf, { keyFrame: k % (FPS * 2) === 0 });
-          vf.close();
-          while (encoder.encodeQueueSize > 8) await new Promise((r) => setTimeout(r, 5));
-          if (k % 5 === 0 && this.exporting) this.exporting.progress = Math.round((100 * k) / n);
-        }
-        if (this.exporting && !this.exporting.cancel && !failed) {
-          await encoder.flush();
-          muxer.finalize();
-          const blob = new Blob([muxer.target.buffer], { type: "video/mp4" });
+        if (this.simT >= max) return this.finishRecording();
+        this.simT = Math.min(max, this.simT + this.sim.speed / rec.FPS);
+        this.drawSim(false, 1 / rec.FPS, ts);
+        rec.pending = this.recState();
+        this.exporting.progress = Math.round((100 * (this.simT - min)) / Math.max(1, max - min));
+      } catch (e) {
+        return this.finishRecording(`Aufnahme fehlgeschlagen: ${e.message || e}`);
+      } finally {
+        rec.busy = false;
+      }
+    },
+
+    cancelRecording() {
+      this.finishRecording(null, true);
+    },
+
+    async finishRecording(error = null, cancelled = false) {
+      const rec = this.rec;
+      if (!rec) return;
+      this.rec = null;
+      this.exporting = null;
+      if (this.sim) this.sim.playing = false;
+      this.map.setPixelRatio(rec.ratio);
+      try {
+        if (!error && !cancelled) {
+          await rec.encoder.flush();
+          rec.muxer.finalize();
+          const blob = new Blob([rec.muxer.target.buffer], { type: "video/mp4" });
           const a = document.createElement("a");
           a.href = URL.createObjectURL(blob);
           a.download = `${(this.title || "pathifier-simulation").replace(/[^\p{L}\p{N} ._-]+/gu, "_")}.mp4`;
@@ -596,46 +637,15 @@ export default {
           a.click();
           a.remove();
           setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+          this.recNote = { ok: true, text: `Video gespeichert (${Math.round(rec.k / rec.FPS)} s) – siehe Downloads.` };
+        } else if (error) {
+          this.recNote = { ok: false, text: error };
         }
-        if (failed) this.error = `Video fehlgeschlagen: ${failed.message || failed}`;
       } catch (e) {
-        this.error = `Video fehlgeschlagen: ${e.message || e}`;
+        this.recNote = { ok: false, text: `Video fehlgeschlagen: ${e.message || e}` };
       } finally {
-        if (encoder.state !== "closed") encoder.close();
-        vmap?.remove();
-        host.remove();
-        this.exporting = null;
+        if (rec.encoder.state !== "closed") rec.encoder.close();
       }
-    },
-
-    // the hidden map for the video: same base map, layers, 3D and route colours as on screen
-    async videoMap(host) {
-      const { style } = await loadStyle(this.mapConfig);
-      const vmap = new maplibregl.Map({
-        container: host, style, pixelRatio: 2, interactive: false, attributionControl: false,
-        center: [this.tl.lon[0], this.tl.lat[0]], zoom: 15,
-        canvasContextAttributes: { preserveDrawingBuffer: true },
-      });
-      await new Promise((r) => (vmap.loaded() ? r() : vmap.once("load", r)));
-      await setupOverlays(vmap, this.mapConfig, "track-casing");
-      applyLayers(vmap, this.mapConfig, this.layers);
-      if (this.threeD) setTerrain(vmap, true, this.exaggeration);
-      const line = { type: "Feature", properties: {},
-                     geometry: { type: "LineString", coordinates: this.coords } };
-      vmap.addSource("track", { type: "geojson", data: line, lineMetrics: true });
-      vmap.addSource("sim-dot", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
-      const round = { "line-cap": "round", "line-join": "round" };
-      vmap.addLayer({ id: "track-casing", type: "line", source: "track", layout: round,
-        paint: { "line-color": "#ffffff", "line-width": 9, "line-opacity": 0.85 } });
-      const grad = this.map.getPaintProperty("track", "line-gradient");
-      vmap.addLayer({ id: "track", type: "line", source: "track", layout: round,
-        paint: grad ? { "line-width": 6, "line-gradient": grad } : { "line-width": 6, "line-color": this.color } });
-      vmap.addLayer({ id: "track-sim-trail", type: "line", source: "track", layout: round,
-        paint: { "line-width": 7, "line-gradient": this.trailGradient(0) } });
-      vmap.addLayer({ id: "track-sim-dot", type: "circle", source: "sim-dot",
-        paint: { "circle-radius": 10, "circle-color": this.color, "circle-stroke-color": "#ffffff",
-                 "circle-stroke-width": 3.5, "circle-pitch-alignment": "map" } });
-      return vmap;
     },
 
     // one video frame: the map (with route and dot) and the overlays, laid out for 960 x 540
@@ -723,6 +733,7 @@ export default {
     },
 
     stopSim() {
+      if (this.rec) this.finishRecording(); // what was recorded so far is saved
       if (this.simFrame) cancelAnimationFrame(this.simFrame);
       this.simFrame = null;
       this.sim = null;
