@@ -79,6 +79,8 @@ function samplePoints(coords, spacing, out) {
 
 // ---------------------------------------------------------------- component
 
+const VR_MAX = 60; // tours in the 3D/VR view (as in app/ui/pages/vr.py)
+
 export default {
   template: `
   <div class="pf-map-root">
@@ -132,6 +134,8 @@ export default {
       <q-btn round dense unelevated :color="prefs.heat ? 'primary' : 'white'"
              :text-color="prefs.heat ? 'white' : 'grey-9'" icon="local_fire_department" class="pf-tool-heat"
              @click="toggle('heat')" aria-label="Heatmap"><q-tooltip>Heatmap der gefilterten Touren</q-tooltip></q-btn>
+      <q-btn round dense unelevated color="white" text-color="grey-9" icon="view_in_ar" class="pf-tool-vr"
+             @click="openVr" aria-label="3D/VR"><q-tooltip>Touren im Kartenausschnitt als 3D-Modell – auch in VR/MR (Meta Quest)</q-tooltip></q-btn>
       <div v-if="prefs.threeD && hasDem" class="pf-exaggeration">
         <div class="pf-filter-label">Überhöhung <span>{{ prefs.exaggeration.toFixed(1).replace('.', ',') }}×</span></div>
         <q-slider v-model="prefs.exaggeration" :min="1" :max="3" :step="0.1" dense color="primary"
@@ -1311,6 +1315,24 @@ export default {
       if ((this.showPhotos && this.photos) || (this.showAllPhotos && this.allPhotos)) this.updatePhotos();
       this.map.setFilter("heat-lines", trackFilter);
       if (this.prefs.heat) this.applyHeat();
+    },
+
+    // the filtered tours in the current map view (newest first, at most VR_MAX) -> /vr
+    openVr() {
+      const v = this.map.getBounds();
+      const ids = [];
+      for (const e of this.filteredList) {
+        if (this.items.get(e.id)?.kind !== "track") continue;
+        const b = this.bboxes.get(e.id);
+        if (b && (b[2] < v.getWest() || b[0] > v.getEast() || b[3] < v.getSouth() || b[1] > v.getNorth())) continue;
+        ids.push(e.id);
+        if (ids.length >= VR_MAX) break;
+      }
+      if (!ids.length) {
+        this.$q.notify({ message: "Im Kartenausschnitt ist keine gefilterte Tour.", type: "warning" });
+        return;
+      }
+      window.open(`/vr?ids=${ids.join(",")}`, "_blank");
     },
 
     matches(it, f) {

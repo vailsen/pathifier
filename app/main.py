@@ -26,6 +26,7 @@ from app.ui.pages import (  # noqa: F401  (registers pages)
     home,
     login,
     stats,
+    vr,
 )
 from app.ui.theme import STATIC_DIR, setup_theme
 
