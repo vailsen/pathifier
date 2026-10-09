@@ -84,6 +84,8 @@ an den Besitzer von `./data` anpassen, wichtig bei NFS).
 
 ## Bibliothek
 
+In der Seitenleiste liegen **Bibliothek** und **Garmin** als Reiter nebeneinander; Smart Folders sowie Gruppen & Abschnitte stehen darunter (sie umfassen beide). Wählt die Karte eine Tour, wechselt der Reiter zu ihrer Quelle; zieht man eine Garmin-Aktivität über den Reiter „Bibliothek“, öffnet er sich zum Ablegen.
+
 Pro Benutzer liegt die Bibliothek unter `$PATHIFIER_DATA_DIR/users/<benutzer>/library/` – beliebig
 verschachtelte Ordner mit GPX, KML, KMZ und GeoJSON. Befüllen per Upload/ZIP in der WebUI, per
 Syncthing oder direkt im Dateisystem; Änderungen erkennt der Watcher bzw. der Rescan.
@@ -148,8 +150,9 @@ GPX-Datei verschieben (Notizen, Stil, Typ bleiben); die übrigen löscht „Aus 
 keine Kopie, kein Duplikat. Im Garmin-Bereich per Mehrfachauswahl (☑) oder für eine Aktivität über
 die Aktionsleiste, oder per Drag & Drop auf einen Ordner. Im Ordner erscheint die Aktivität mit
 Uhr-Symbol und Datum; dort lässt sie sich ein-/ausblenden, gestalten, herunterladen, in einen anderen Ordner
-ziehen (Strg/⌥: zusätzlich verknüpfen) oder die Verknüpfung entfernen. Ausblenden wirkt an beiden
-Stellen, ein ausgeblendeter Bibliotheksordner blendet seine verknüpften Aktivitäten mit aus.
+ziehen (Strg/⌥: zusätzlich verknüpfen) oder die Verknüpfung entfernen. Ausblenden der Aktivität selbst wirkt an beiden
+Stellen; sonst gilt: Auf der Karte bleibt sie, solange sie an *einer* Stelle sichtbar ist – erst wenn
+Garmin-Bereich *und* Bibliothek (bzw. ihr Ordner dort) ausgeblendet sind, verschwindet sie.
 Verknüpfungen sieht nur ihr Besitzer – auch in freigegebenen Ordnern (Garmin-Daten bleiben privat).
 Umbenennen/Verschieben eines Ordners nimmt die Verknüpfungen mit, Löschen entfernt sie.
 
@@ -353,15 +356,17 @@ Aktionsleiste im Baum oder die Seitenleiste („Gruppen & Abschnitte“):
 Im Detaildialog startet **▶** (Kartenwerkzeuge) die Simulation einer Tour: Die Kamera folgt der
 Position von hinten, in 3D, wenn ein Höhenmodell verfügbar ist.
 
-- Unten: Abspielen/Pause, Spulen, Tempo (Standard 30×), in 3D die **Überhöhung** (1–3×) und ●
-  **Video aufnehmen**.
+- Unten: Abspielen/Pause, Spulen, Tempo (Standard 30×, antippen = schneller), in 3D die
+  **Überhöhung** (1–3×) und ● **Video aufnehmen**. Darüber die rote Leiste **Aufnahme**: ihre zwei
+  Griffe markieren den Teil der Tour, der aufgenommen wird (mit der Videolänge beim aktuellen Tempo).
 - Oben links mit Symbolen: Zeit, Distanz, Höhe, bisheriger Aufstieg, momentane **Steigung** (%),
   Tempo und Puls. Höhe, Puls, Tempo und Steigung sind farbig markiert (blau = niedrig/bergab,
   rot = hoch/steil), jeweils auf der eigenen Spanne der Tour.
 - Die Strecke auf der Karte ist nach der gewählten Größe eingefärbt; vor der Position liegt sie
   heller. Unten links läuft ein kleines Profil mit (umschaltbar: Höhe, Puls, Tempo; Achsen mit
   Werten und Distanz). Das Diagramm unter der Karte folgt ebenfalls.
-- **Video:** ● startet die Tour von vorn und nimmt sie mit allen Anzeigen auf (im Browser, nichts
+- **Video:** ● spielt den markierten Teil ab und nimmt ihn mit Karte, Titel und Datum und allen
+  Anzeigen auf (im Browser, nichts
   geht an den Server); am Ende oder mit ■ wird die Datei gespeichert (MP4, wo der Browser es kann,
   sonst WebM). Die Länge ergibt sich aus dem Tempo – eine 3-h-Tour dauert bei 30× sechs Minuten.
 - ⛶ schaltet auf Vollbild (mit den Anzeigen). Lange Pausen werden verkürzt; geplante Routen ohne

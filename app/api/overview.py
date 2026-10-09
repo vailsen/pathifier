@@ -21,10 +21,10 @@ from app.library import repo
 from app.library.access import Share, scope_token, shares_for
 from app.library.styles import Resolver, load_links, load_styles, load_visibility
 
-FORMAT_VERSION = 5
+FORMAT_VERSION = 6  # 6: "linked" (a Garmin activity linked into the library)
 FIELDS = ["id", "kind", "type", "start", "dist", "dur", "moving", "asc", "name", "geom",
           "lon", "lat", "icon", "color", "pattern", "hidden", "owner", "dup", "src",
-          "plan", "grp"]  # fmt: skip
+          "plan", "grp", "linked"]  # fmt: skip
 
 # only full payloads are cached (a few MB each); deltas are small and cheap to rebuild
 _cache: OrderedDict[tuple[int, int, str], tuple[bytes, bytes]] = OrderedDict()
@@ -96,10 +96,9 @@ def build_payload(
                 (*owners, since),
             )
         ]
+    links = load_links(conn, {user_id})  # Garmin links are private: only the viewer's own
     resolver = Resolver(
-        load_styles(conn, {r["owner_id"] for r in rows}),
-        load_visibility(conn, user_id),
-        load_links(conn, {user_id}),  # Garmin links are private: only the viewer's own
+        load_styles(conn, {r["owner_id"] for r in rows}), load_visibility(conn, user_id), links
     )
     types = [
         dict(r)
@@ -129,6 +128,8 @@ def build_payload(
             r["source"],
             plan,
             r["grp"],
+            # in both sections: the map hides it only when both sections are switched off
+            r["id"] in links,
         ])  # fmt: skip
     payload = {
         "v": FORMAT_VERSION,

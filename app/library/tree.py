@@ -336,7 +336,7 @@ class _Builder:
             node_id = f"l:{r['id']}:{rel}"
             style = self.resolver.style(owner_id, r["rel_path"], r["file_id"], r["id"])
             day = (
-                datetime.fromtimestamp(r["start_time"], UTC).astimezone().strftime("%d.%m.%Y ")
+                datetime.fromtimestamp(r["start_time"], UTC).astimezone().strftime("%d.%m. ")
                 if r["start_time"]
                 else ""
             )
@@ -344,7 +344,9 @@ class _Builder:
                 "id": node_id, "label": day + (r["name"] or "Aktivität"),
                 "icon": r["type_icon"] or "route",
                 "iconColor": style.color or r["color"] or "#6B7280",
-                "hidden": self.resolver.hidden(owner_id, r["rel_path"], r["file_id"], r["id"]),
+                # greyed in a hidden folder (the map shows it while Garmin shows it)
+                "hidden": self.resolver.hidden(owner_id, r["rel_path"], r["file_id"], r["id"])
+                or self.resolver.folder_hidden(owner_id, rel),
                 "link": True, "drag": True,
             }  # fmt: skip
             folder(rel).append(node)

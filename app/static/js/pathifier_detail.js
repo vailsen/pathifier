@@ -117,13 +117,16 @@ export default {
         <q-btn flat round dense size="sm" :icon="recording ? 'stop_circle' : 'fiber_manual_record'"
                :class="recording ? 'pf-rec-on' : 'text-negative'" @click="recording ? stopRecording() : startRecording()"
                aria-label="Video aufnehmen" class="pf-sim-rec">
-          <q-tooltip>{{ recording ? 'Aufnahme beenden und speichern' : 'Als Video aufnehmen (von vorn, mit Anzeigen)' }}</q-tooltip></q-btn>
-        <q-btn-dropdown flat dense no-caps size="sm" :label="sim.speed + '×'" class="pf-sim-speed">
-          <q-list dense>
-            <q-item v-for="v in speeds" :key="v" clickable v-close-popup @click="sim.speed = v"
-                    :active="v === sim.speed"><q-item-section>{{ v }}×</q-item-section></q-item>
-          </q-list>
-        </q-btn-dropdown>
+          <q-tooltip>{{ recording ? 'Aufnahme beenden und speichern' : 'Den markierten Teil als Video aufnehmen (mit Anzeigen)' }}</q-tooltip></q-btn>
+        <q-btn flat dense no-caps size="sm" :label="sim.speed + '×'" class="pf-sim-speed" @click="nextSpeed">
+          <q-tooltip>Tempo der Wiedergabe (antippen: schneller)</q-tooltip></q-btn>
+      </div>
+      <div v-if="sim" class="pf-sim-recbar">
+        <q-icon name="fiber_manual_record" size="12px" class="text-negative" />
+        <span>Aufnahme</span>
+        <q-range v-model="recRange" :min="0" :max="sim.duration" :step="0" dense color="negative"
+                 class="pf-sim-seek pf-sim-recrange" :disable="recording" />
+        <span class="pf-sim-clock">{{ recLabel }}</span>
       </div>
     </div>
     <div v-if="metrics.length" class="column q-gutter-y-xs">
@@ -148,6 +151,7 @@ export default {
     needsThumbnail: Boolean,
     photos: { type: Array, default: () => [] }, // [{id, lon, lat}] of the viewer's Immich photos
     pace: { type: Boolean, default: false }, // tempo as min/km (runners) instead of km/h
+    title: { type: String, default: "" }, // name and date, shown in the simulation video
   },
 
   emits: ["thumbnail", "photo"],
@@ -156,7 +160,16 @@ export default {
     return { metrics: [], metric: "ele", segment: "", error: "", hasDem: false, threeD: false,
       canSim: false, sim: null, speeds: SPEEDS, exaggeration: 1.5,
       simMetric: "ele", simMetricOptions: [], simProfile: null, recording: false,
+      recRange: { min: 0, max: 1 },
       offer: { satellite: false, dem: false }, layers: { ...LAYERS_DEFAULT } };
+  },
+
+  computed: {
+    // the marked part and how long its video will be at the current tempo
+    recLabel() {
+      const v = (this.recRange.max - this.recRange.min) / (this.sim?.speed || 1);
+      return `${fmtClock(v)} Video`;
+    },
   },
 
   watch: {
@@ -182,7 +195,8 @@ export default {
       center: [10.5, 47.8],
       zoom: 6,
       attributionControl: { compact: true },
-      preserveDrawingBuffer: true, // needed for the screenshot (canvas.toBlob)
+      // the screenshot (thumbnail) and the video read the canvas: MapLibre >= 5 takes it here
+      canvasContextAttributes: { preserveDrawingBuffer: true },
       dragRotate: false,
     });
     this.map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
@@ -268,7 +282,7 @@ export default {
 
       // map hover -> chart tooltip
       this.map.on("mousemove", (e) => {
-        if (!this.chart) return;
+        if (!this.chart || this.sim) return; // during the simulation: no hover search (lag)
         const idx = this.nearestIndex(e.lngLat, e.point);
         if (idx == null) {
           this.chart.dispatchAction({ type: "hideTip" });
@@ -297,13 +311,13 @@ export default {
           layout: { "line-cap": "round", "line-join": "round" },
           paint: { "line-width": 5, "line-gradient": this.trailGradient(0) } });
       }
-      if (!this.simDot) {
-        const el = document.createElement("div");
-        el.className = "pf-sim-dot";
-        el.style.background = this.color;
-        this.simDot = new maplibregl.Marker({ element: el });
+      if (!this.map.getSource("sim-dot")) {
+        this.map.addSource("sim-dot", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+        this.map.addLayer({ id: "track-sim-dot", type: "circle", source: "sim-dot",
+          paint: { "circle-radius": 8, "circle-color": this.color, "circle-stroke-color": "#ffffff",
+                   "circle-stroke-width": 3, "circle-pitch-alignment": "map" } });
       }
-      this.simDot.setLngLat([this.tl.lon[0], this.tl.lat[0]]).addTo(this.map);
+      this.recRange = { min: 0, max: this.tl.duration };
       this.simMetricOptions = SIM_METRICS
         .filter((m) => (m.key !== "speed" || this.tl.timed) && this.streams[m.key]?.some((v) => v != null))
         .map((m) => ({ label: m.label, value: m.key, icon: m.icon }));
@@ -330,7 +344,11 @@ export default {
         }
         if (this.recording) {
           this.composeFrame();
-          if (!this.sim.playing) this.stopRecording(); // the end of the tour ends the video
+          // the end of the marked range (or of the tour) ends the video
+          if (!this.sim.playing || this.simT >= this.recRange.max) {
+            this.sim.playing = false;
+            this.stopRecording();
+          }
         }
         this.simFrame = requestAnimationFrame(step);
       };
@@ -383,6 +401,11 @@ export default {
       if (this.sim) this.drawSim(true);
     },
 
+    nextSpeed() {
+      const k = SPEEDS.indexOf(this.sim.speed);
+      this.sim.speed = SPEEDS[(k + 1) % SPEEDS.length];
+    },
+
     togglePlay() {
       if (!this.sim) return;
       if (!this.sim.playing && this.simT >= this.sim.duration) this.simT = 0; // from the start
@@ -404,7 +427,8 @@ export default {
     drawSim(jump, dt = 0, ts = performance.now()) {
       const tl = this.tl, st = stateAt(tl, this.simT);
       const pos = [st.lon, st.lat];
-      this.simDot?.setLngLat(pos);
+      this.map.getSource("sim-dot")?.setData({ type: "Feature", properties: {},
+        geometry: { type: "Point", coordinates: pos } });
       if (jump || ts - this.simTrailAt > 100) {
         this.simTrailAt = ts;
         const total = tl.dist[tl.n - 1] || 1;
@@ -489,7 +513,7 @@ export default {
         setTimeout(() => URL.revokeObjectURL(a.href), 60000);
       };
       this.recorder = rec;
-      this.simT = 0;
+      this.simT = this.recRange.min;
       this.sim.playing = true;
       this.drawSim(true);
       rec.start(1000);
@@ -507,22 +531,22 @@ export default {
       const ctx = out.getContext("2d");
       const k = src.width / this.$refs.map.clientWidth; // device pixels per CSS pixel
       ctx.drawImage(src, 0, 0);
-      // the position (a DOM marker on screen)
-      const st = stateAt(this.tl, this.simT);
-      const p = this.map.project([st.lon, st.lat]);
-      ctx.beginPath();
-      ctx.arc(p.x * k, p.y * k, 8 * k, 0, Math.PI * 2);
-      ctx.fillStyle = this.color;
-      ctx.fill();
-      ctx.lineWidth = 3 * k;
-      ctx.strokeStyle = "#fff";
-      ctx.stroke();
       const box = (x, y, w, h) => {
         ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
         ctx.beginPath();
         ctx.roundRect(x, y, w, h, 12 * k);
         ctx.fill();
       };
+      if (this.title) {  // name and date of the tour, top centre
+        ctx.font = `600 ${16 * k}px Inter, sans-serif`;
+        const tw = ctx.measureText(this.title).width;
+        box((out.width - tw) / 2 - 14 * k, 10 * k, tw + 28 * k, 32 * k);
+        ctx.fillStyle = "#1f2937";
+        ctx.textBaseline = "middle";
+        ctx.textAlign = "center";
+        ctx.fillText(this.title, out.width / 2, 26 * k);
+        ctx.textAlign = "left";
+      }
       // stats, two columns like on screen
       const rows = this.sim.rows || [];
       const colW = 120 * k, rowH = 36 * k, pad = 10 * k;
@@ -591,7 +615,8 @@ export default {
       if (this.map.getLayer("track-sim-trail")) this.map.removeLayer("track-sim-trail");
       this.map.setPaintProperty("track", "line-gradient", null);
       this.simProfile = null;
-      this.simDot?.remove();
+      if (this.map.getLayer("track-sim-dot")) this.map.removeLayer("track-sim-dot");
+      if (this.map.getSource("sim-dot")) this.map.removeSource("sim-dot");
       if (this.threeD && !this.simWas3d) this.toggle3d();
       this.chart?.dispatchAction({ type: "hideTip" });
       const b = new maplibregl.LngLatBounds(this.coords[0], this.coords[0]);

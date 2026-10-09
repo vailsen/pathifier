@@ -709,8 +709,12 @@ export default {
     },
 
     // items of a switched-off section (whole library / Garmin) count as hidden
+    // hidden itself, or its section (library / Garmin) is switched off; a Garmin activity
+    // linked into the library belongs to both and stays while either section is on
     isOff(it) {
-      return it.hidden || this.hiddenSources.includes(it.src);
+      if (it.hidden) return true;
+      if (it.linked) return this.hiddenSources.includes("garmin") && this.hiddenSources.includes("library");
+      return this.hiddenSources.includes(it.src);
     },
 
     toggle(key) {

@@ -2,7 +2,7 @@
 // requests), the filter predicate and formatting helpers. One source of truth for "which
 // items does this filter select", so map and statistics always agree.
 
-const CACHE_VERSION = 5;
+const CACHE_VERSION = 6; // 6: items carry "linked"
 
 export const MONTHS = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
 

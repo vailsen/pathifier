@@ -154,7 +154,12 @@ def _section(icon: str, title: str) -> ui.row:
 
 
 class LibraryPanel:
-    def __init__(self, user: User, overview: OverviewMap, on_open: Callable[[int], object]) -> None:
+    def __init__(
+        self, user: User, overview: OverviewMap, on_open: Callable[[int], object], *,
+        below: ui.element | None = None,
+    ) -> None:  # fmt: skip
+        """``below``: where smart folders and groups go (under the Library/Garmin tabs);
+        without it they follow the library tree."""
         self.user = user
         self.map = overview
         self.on_open = on_open
@@ -168,7 +173,7 @@ class LibraryPanel:
 
         # dialogs live here: the action bar that opens them is rebuilt on every change
         self.dialog_host = ui.element("div")
-        with ui.column().classes("w-full gap-2 no-wrap"):
+        with ui.column().classes("w-full gap-2 no-wrap") as host:
             with _section("folder", "Bibliothek") as root_row:
                 with (
                     ui.button(on_click=self.toggle_section)
@@ -214,11 +219,11 @@ class LibraryPanel:
                 _section("folder_shared", "Geteilt")
                 self.shared_tree = self._make_tree("shared-tree")
 
-            with ui.column().classes("w-full gap-1 mt-3"):
+            with below if below is not None else host, ui.column().classes("w-full gap-1 mt-3"):
                 _section("filter_alt", "Smart Folders")
                 self.smart_box = ui.column().classes("w-full gap-0")
 
-            with ui.column().classes("w-full gap-1 mt-3"):
+            with below if below is not None else host, ui.column().classes("w-full gap-1 mt-3"):
                 _section("repeat", "Gruppen & Abschnitte")
                 self.groups_box = ui.column().classes("w-full gap-0")
 
@@ -377,12 +382,13 @@ class LibraryPanel:
         self.ticked = [t for t in ticked if t in self.data.targets]
         self._render_actions()
 
-    def reveal(self, item_id: int | None) -> None:
-        """Map selection -> tree: expand the path and highlight the node."""
+    def reveal(self, item_id: int | None) -> bool:
+        """Map selection -> tree: expand the path and highlight the node. False if the tree
+        does not hold the item."""
         node = self.data.item_nodes.get(item_id) if item_id is not None else None
         if node is None:
             self.clear_selection()
-            return
+            return False
         tree = self.shared_tree if node.startswith(SHARED_PREFIX) else self.tree
         tree.expand(self.data.ancestors.get(item_id, []))
         self.selected = node
@@ -394,6 +400,7 @@ class LibraryPanel:
             f"setTimeout(() => document.querySelector('#c{tree.id} .q-tree__node--selected')"
             "?.scrollIntoView({block: 'nearest', behavior: 'smooth'}), 200)"
         )
+        return True
 
     def clear_selection(self) -> None:
         if self.selected is None:
