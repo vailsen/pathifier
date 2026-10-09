@@ -43,15 +43,45 @@ def home_page(request: Request) -> RedirectResponse | None:
 
         assert drawer_slot is not None
         with drawer_slot:
-            panel = LibraryPanel(user, overview, on_open=open_item)
-            garmin = GarminPanel(user, overview, on_open=open_item)
+            # the two data sources side by side as tabs; smart folders and groups (both span
+            # library and Garmin) below them
+            with (
+                ui.tabs()
+                .props("dense no-caps inline-label align=justify")
+                .classes("w-full pf-source-tabs") as tabs
+            ):
+                lib_tab = ui.tab("library", "Bibliothek", icon="folder").mark("tab-library")
+                garmin_tab = ui.tab("garmin", "Garmin", icon="watch").mark("tab-garmin")
+            # dragging a Garmin activity over the library tab opens it (to drop it on a folder)
+            for tab in (lib_tab, garmin_tab):
+                tab.on("dragenter", js_handler="(e) => e.currentTarget.click()")
+            with (
+                ui.tab_panels(tabs, value=lib_tab)
+                .props("keep-alive")
+                .classes("w-full pf-source-panels")
+            ):
+                with ui.tab_panel(lib_tab).classes("p-0") as lib_host:
+                    pass
+                with ui.tab_panel(garmin_tab).classes("p-0 pt-2") as garmin_host:
+                    pass
+            below = ui.column().classes("w-full gap-0")
+            with lib_host:
+                panel = LibraryPanel(user, overview, on_open=open_item, below=below)
+            with garmin_host:
+                garmin = GarminPanel(user, overview, on_open=open_item)
 
         def reveal(item_id: int | None) -> None:
             # both trees follow the map: a linked Garmin activity is highlighted in both, and a
-            # tree that does not hold the new selection drops its old highlight
-            if not garmin.reveal(item_id):
+            # tree that does not hold the new selection drops its old highlight; the tab
+            # switches to the source that holds it (the library wins for linked ones)
+            in_garmin = garmin.reveal(item_id)
+            if not in_garmin:
                 garmin.clear_selection()
-            panel.reveal(item_id)
+            in_library = panel.reveal(item_id)
+            if in_library and tabs.value != "library" and not in_garmin:
+                tabs.set_value("library")
+            elif in_garmin and not in_library and tabs.value != "garmin":
+                tabs.set_value("garmin")
 
         overview.on("select", lambda e: reveal(e.args.get("id")))
         overview.on("open", lambda e: open_item(e.args["id"]))

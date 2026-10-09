@@ -90,7 +90,7 @@ class GarminPanel:
         self.ticked: list[int] = []
 
         self.dialog_host = ui.element("div")
-        with ui.column().classes("w-full gap-1 mt-3"):
+        with ui.column().classes("w-full gap-1"):
             with ui.row().classes("w-full items-center no-wrap gap-0"):
                 ui.icon("watch", size="xs").classes("pf-muted")
                 ui.label("Garmin").classes("pf-section-title ml-2")

@@ -336,7 +336,7 @@ class _Builder:
             node_id = f"l:{r['id']}:{rel}"
             style = self.resolver.style(owner_id, r["rel_path"], r["file_id"], r["id"])
             day = (
-                datetime.fromtimestamp(r["start_time"], UTC).astimezone().strftime("%d.%m.%Y ")
+                datetime.fromtimestamp(r["start_time"], UTC).astimezone().strftime("%d.%m. ")
                 if r["start_time"]
                 else ""
             )

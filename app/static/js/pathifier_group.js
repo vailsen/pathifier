@@ -65,12 +65,9 @@ export default {
       <q-slider :model-value="race.t" :min="0" :max="race.duration" :step="0" dense color="primary"
                 class="pf-sim-seek" @update:model-value="seekRace" />
       <span class="pf-sim-clock">{{ race.clock }}</span>
-      <q-btn-dropdown flat dense no-caps size="sm" :label="race.speed + '×'">
-        <q-list dense>
-          <q-item v-for="v in speeds" :key="v" clickable v-close-popup @click="race.speed = v"
-                  :active="v === race.speed"><q-item-section>{{ v }}×</q-item-section></q-item>
-        </q-list>
-      </q-btn-dropdown>
+      <!-- a button, not a menu: v-close-popup inside the dialog closed the dialog as well -->
+      <q-btn flat dense no-caps size="sm" :label="race.speed + '×'" class="pf-race-speed"
+             @click="race.speed = speeds[(speeds.indexOf(race.speed) + 1) % speeds.length]" />
       <q-btn flat round dense size="sm" icon="close" @click="stopRace" aria-label="Rennen beenden" class="pf-race-stop" />
     </div>
     <div v-if="raceNote" class="pf-pick-hint pf-pick-hint--bottom">{{ raceNote }}</div>

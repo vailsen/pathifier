@@ -80,9 +80,10 @@ class DetailView(ui.element, component=JS_DIR / "pathifier_detail.js"):
 
     def __init__(
         self, *, item_id: int, map_config: dict, color: str, needs_thumbnail: bool,
-        photos: list[dict] | None = None,
+        photos: list[dict] | None = None, title: str = "",
     ) -> None:  # fmt: skip
         super().__init__()
+        self._props["title"] = title  # name and date: shown in the simulation video
         self._props["photos"] = photos or []
         self._props["itemId"] = item_id
         self._props["mapConfig"] = map_config

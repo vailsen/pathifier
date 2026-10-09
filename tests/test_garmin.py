@@ -436,7 +436,7 @@ async def test_garmin_links_in_library_folders(
     assert own_tree()[node]["link"] and not own_tree()[node]["hidden"]
     import re
 
-    assert re.match(r"\d\d\.\d\d\.\d{4} ", own_tree()[node]["label"])  # with its date
+    assert re.match(r"\d\d\.\d\d\. ", own_tree()[node]["label"])  # with its day (as in Garmin)
 
     # hidden in the library (its folder) -> hidden on the map and in the Garmin section
     update_hidden(db, anna, Target(anna.id, "folder", folder, folder), True)

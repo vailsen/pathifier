@@ -309,6 +309,14 @@ async def open_detail(
                     color=color,
                     needs_thumbnail=is_track and not thumb_exists,
                     photos=located,
+                    title=" · ".join(
+                        x
+                        for x in (
+                            item["name"],
+                            fmt.date(item["start_time"]) if item["start_time"] else "",
+                        )
+                        if x
+                    ),
                 )
                 .classes("w-full")
                 .on("thumbnail", show_gallery)
