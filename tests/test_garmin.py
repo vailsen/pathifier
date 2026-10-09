@@ -457,17 +457,58 @@ async def test_garmin_links_in_library_folders(
     assert own_tree()[node]["hidden"]
     update_hidden(db, anna, Target(anna.id, "item", str(solo), ""), None)
 
-    # private: someone the whole library is shared with never sees the link
+    # shared with the folder: a share of it carries the linked activity along, read-only;
+    # the rest of the Garmin data stays private
+    from app.api.items import load_item
+    from app.api.overview import view_scope
+    from app.library.organise import Forbidden, update_note
+
     bob = users.create_user(db, "bob", PW)
-    organise.set_share(db, anna, "folder", "", "user", bob.id, "rw")
+
+    def shared_nodes() -> dict:
+        with db.connect() as conn:
+            data = build_tree(conn, bob.id)
+        found, stack = {}, list(data.shared)
+        while stack:
+            n = stack.pop()
+            found[n["id"]] = n
+            stack += n.get("children", [])
+        return found
+
     with db.connect() as conn:
-        shared = build_tree(conn, bob.id)
-    stack = list(shared.shared)
-    while stack:
-        n = stack.pop()
-        assert not n["id"].startswith(("l:", "s|l:"))
-        stack += n.get("children", [])
-    assert all(r["src"] == "library" for r in rows(db, bob.id))
+        garmin_ids = {r[0] for r in conn.execute(
+            "SELECT i.id FROM items i JOIN files f ON f.id = i.file_id "
+            "WHERE f.source = 'garmin'")}  # fmt: skip
+    parent = folder.rpartition("/")[0]
+    for path in ("", parent, folder) if parent else ("", folder):
+        organise.set_share(db, anna, "folder", path, "user", bob.id, "r")
+        seen = {r["id"]: r for r in rows(db, bob.id)}
+        assert set(seen) & garmin_ids == {solo}, path  # only the linked one
+        assert seen[solo]["src"] == "library" and not seen[solo]["linked"]
+        assert f"s|l:{solo}:{folder}" in shared_nodes()
+        organise.set_share(db, anna, "folder", path, "user", bob.id, None)
+    organise.set_share(db, anna, "folder", folder, "user", bob.id, "rw")
+    item, perm = load_item(bob, solo) or (None, None)
+    assert item is not None and perm == "r"  # read-only even in a writable folder
+    assert load_item(bob, twin) is None  # not linked: private
+    with pytest.raises(Forbidden):
+        update_note(db, bob, solo, "von Bob")
+    # bob hides the shared folder: the activity goes with it (for bob only)
+    update_hidden(db, bob, Target(anna.id, "folder", folder, folder), True)
+    assert next(r for r in rows(db, bob.id) if r["id"] == solo)["hidden"]
+    assert not next(r for r in rows(db, anna.id) if r["id"] == solo)["hidden"]
+    update_hidden(db, bob, Target(anna.id, "folder", folder, folder), None)
+    # unlinked: gone for bob - the scope changes, so his map reloads fully
+    with db.connect() as conn:
+        before = view_scope(conn, bob.id)[1]
+    organise.unlink_garmin(db, anna, solo, folder)
+    with db.connect() as conn:
+        assert view_scope(conn, bob.id)[1] != before
+    assert solo not in {r["id"] for r in rows(db, bob.id)}
+    assert load_item(bob, solo) is None and not any("l:" in k for k in shared_nodes())
+    organise.link_garmin(db, anna, [solo], folder)
+    organise.set_share(db, anna, "folder", folder, "user", bob.id, None)
+    assert load_item(bob, solo) is None
 
     # the link follows a renamed folder and goes with a deleted one
     organise.folder_renamed(db, anna.id, folder, folder + "-neu")

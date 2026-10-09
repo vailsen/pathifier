@@ -2,6 +2,9 @@
 
 Every user has a private library. Owners share single files or folders (incl. everything
 below) with users or groups, read-only ('r') or read/write ('rw').
+
+Garmin data is private - except activities the owner linked into a shared library folder
+(``garmin_links``): those are shared with the folder, but only for reading.
 """
 
 import hashlib
@@ -110,3 +113,43 @@ def scope_token(shares: list[Share]) -> str:
         for s in sorted(shares, key=lambda s: (s.owner_id, s.kind, s.path))
     )
     return hashlib.sha1(raw.encode()).hexdigest()[:12]
+
+
+def linked_folders(conn: sqlite3.Connection, item_id: int) -> list[str]:
+    return [r[0] for r in conn.execute(
+        "SELECT folder FROM garmin_links WHERE item_id = ?", (item_id,))]  # fmt: skip
+
+
+def item_permission(conn: sqlite3.Connection, user_id: int, item_id: int) -> Perm | None:
+    """The user's permission on an item: library items by their file's path, Garmin
+    activities only for their owner - or read-only through a share of a folder they are
+    linked into."""
+    row = conn.execute(
+        "SELECT i.owner_id, f.source, f.rel_path FROM items i JOIN files f ON f.id = i.file_id "
+        "WHERE i.id = ?",
+        (item_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    if row["owner_id"] == user_id:
+        return "owner"
+    if row["source"] == "library":
+        return permission_for(conn, user_id, row["owner_id"], row["rel_path"])
+    shares = shares_for(conn, user_id)
+    folders = linked_folders(conn, item_id)
+    seen = any(permission(shares, user_id, row["owner_id"], f) for f in folders)
+    return "r" if seen else None
+
+
+def shared_links(conn: sqlite3.Connection, shares: list[Share]) -> dict[int, list[str]]:
+    """Garmin item id -> the folders it is linked into that ``shares`` cover (other owners'
+    activities a viewer sees through a folder share)."""
+    out: dict[int, list[str]] = {}
+    for owner in {s.owner_id for s in shares if s.kind == "folder"}:
+        folders = [s.path for s in shares if s.owner_id == owner and s.kind == "folder"]
+        for item_id, folder in conn.execute(
+            "SELECT item_id, folder FROM garmin_links WHERE owner_id = ?", (owner,)
+        ):
+            if any(under(p, folder) for p in folders):
+                out.setdefault(item_id, []).append(folder)
+    return out

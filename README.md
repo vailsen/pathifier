@@ -153,7 +153,8 @@ Uhr-Symbol und Datum; dort lässt sie sich ein-/ausblenden, gestalten, herunterl
 ziehen (Strg/⌥: zusätzlich verknüpfen) oder die Verknüpfung entfernen. Ausblenden der Aktivität selbst wirkt an beiden
 Stellen; sonst gilt: Auf der Karte bleibt sie, solange sie an *einer* Stelle sichtbar ist – erst wenn
 Garmin-Bereich *und* Bibliothek (bzw. ihr Ordner dort) ausgeblendet sind, verschwindet sie.
-Verknüpfungen sieht nur ihr Besitzer – auch in freigegebenen Ordnern (Garmin-Daten bleiben privat).
+Wird ein Ordner freigegeben, sehen die anderen die darin verknüpften Aktivitäten mit – nur lesend
+(Details, Download, eigenes Ausblenden); der übrige Garmin-Bereich bleibt privat.
 Umbenennen/Verschieben eines Ordners nimmt die Verknüpfungen mit, Löschen entfernt sie.
 
 ## Immich

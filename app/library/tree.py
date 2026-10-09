@@ -20,6 +20,7 @@ from app.library.access import (
     outgoing_shares,
     permission,
     share_roots,
+    shared_links,
     shares_for,
     under,
 )
@@ -125,7 +126,8 @@ class _Builder:
         self.resolver = Resolver(
             load_styles(conn, owners),
             load_visibility(conn, viewer_id),
-            load_links(conn, {viewer_id}),
+            load_links(conn, {viewer_id}) | shared_links(conn, self.incoming),
+            viewer=viewer_id,
         )
         self.shared_folders = {s.path for s in self.outgoing if s.kind == "folder"}
         self.shared_files = {s.file_id for s in self.outgoing if s.kind == "file"}
@@ -222,8 +224,8 @@ class _Builder:
             for rel in sorted(f for f in folders if under(prefix, f) and f != prefix):
                 folder(rel)
 
-        if own and only_file is None:
-            self.add_links(owner_id, prefix, folder, folders)
+        if only_file is None:  # also in shared folders: the owner shares them with the folder
+            self.add_links(owner_id, prefix, folder, folders, id_prefix)
 
         dupes = self.dupes(owner_id)
 
@@ -317,9 +319,12 @@ class _Builder:
                     self.data.item_nodes[it["id"]] = node_id
                     self.data.ancestors[it["id"]] = ancestors
 
-    def add_links(self, owner_id: int, prefix: str, folder, folders: dict) -> None:
-        """Garmin activities linked into the owner's folders (own tree only: Garmin data is
-        private, a share never shows them). Node id ``l:<item id>:<folder>``."""
+    def add_links(
+        self, owner_id: int, prefix: str, folder, folders: dict, id_prefix: str = ""
+    ) -> None:
+        """Garmin activities linked into the owner's folders below ``prefix``. A folder share
+        carries them along, read-only (the rest of the owner's Garmin data stays private).
+        Node id ``l:<item id>:<folder>`` (with ``id_prefix`` in the shared section)."""
         rows = self.conn.execute(
             "SELECT l.folder, i.id, i.file_id, i.name, i.start_time, i.distance_m, i.ascent_m, "
             "f.rel_path, t.icon AS type_icon, t.color FROM garmin_links l "
@@ -333,7 +338,9 @@ class _Builder:
             rel = r["folder"]
             if rel and rel not in folders:
                 continue  # the folder is gone (deleted outside the app)
-            node_id = f"l:{r['id']}:{rel}"
+            if not under(prefix, rel):
+                continue
+            node_id = f"{id_prefix}l:{r['id']}:{rel}"
             style = self.resolver.style(owner_id, r["rel_path"], r["file_id"], r["id"])
             day = (
                 datetime.fromtimestamp(r["start_time"], UTC).astimezone().strftime("%d.%m. ")
@@ -347,17 +354,31 @@ class _Builder:
                 # greyed in a hidden folder (the map shows it while Garmin shows it)
                 "hidden": self.resolver.hidden(owner_id, r["rel_path"], r["file_id"], r["id"])
                 or self.resolver.folder_hidden(owner_id, rel),
-                "link": True, "drag": True,
+                # dragging (move/copy the link) only in the own tree
+                "link": True, "drag": not id_prefix,
             }  # fmt: skip
             folder(rel).append(node)
             self.metrics[node_id] = _Metrics(r["start_time"], r["distance_m"], r["ascent_m"])
+            own = owner_id == self.viewer_id
             self.data.targets[node_id] = NodeTarget(
-                "link", owner_id, rel, r["id"], r["file_id"], self.perm(owner_id, rel)
-            )
+                "link", owner_id, rel, r["id"], r["file_id"],
+                self.perm(owner_id, rel) if own else "r",  # others' Garmin data: read-only
+            )  # fmt: skip
             # the map (or the Garmin tree) selects the activity: its first link is revealed
             if r["id"] not in self.data.item_nodes:
                 self.data.item_nodes[r["id"]] = node_id
-                self.data.ancestors[r["id"]] = [f"d:{owner_id}:{a}" for a in _ancestors(rel)]
+                self.data.ancestors[r["id"]] = self._link_ancestors(owner_id, prefix, rel,
+                                                                    id_prefix)  # fmt: skip
+
+    def _link_ancestors(self, owner_id: int, prefix: str, rel: str, id_prefix: str) -> list[str]:
+        if not id_prefix:
+            return [f"d:{owner_id}:{a}" for a in _ancestors(rel)]
+        # in the shared section: the share's root node, then the folders below it
+        return [f"{id_prefix}d:{owner_id}:{prefix}"] + [
+            f"{id_prefix}d:{owner_id}:{a}"
+            for a in _ancestors(rel)
+            if under(prefix, a) and a != prefix
+        ]
 
 
 def build_tree(conn: sqlite3.Connection, viewer_id: int, sort: TreeSort | None = None) -> TreeData:

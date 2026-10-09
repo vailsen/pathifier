@@ -495,7 +495,11 @@ class LibraryPanel:
             elif single and single.kind != "item":
                 _icon_button("download", "Herunterladen", lambda: self.download(single),
                              "action-download")  # fmt: skip
-            if links and len(links) == len(targets):
+            if (
+                links
+                and len(links) == len(targets)
+                and all(t.owner_id == self.user.id for t in links)
+            ):
                 _icon_button("link_off", "Verknüpfung entfernen (die Aktivität bleibt bei Garmin)",
                              lambda: self.unlink(links), "action-unlink")  # fmt: skip
             if single and single.kind in ("folder", "file") and single.perm == "owner":
@@ -543,7 +547,7 @@ class LibraryPanel:
         An item inside a multi-item file can be deleted from a GPX file (rewritten)."""
         writable = can_write(t.perm)
         if t.kind == "link":  # a linked Garmin activity: never renamed or deleted from here
-            return "hsu"
+            return "hsu" if t.owner_id == self.user.id else "h"  # others': only via a share
         acts = "h" + ("s" if writable else "")
         if t.kind != "item" and writable and t.rel_path:
             acts += "r"
@@ -655,7 +659,7 @@ class LibraryPanel:
 
     @staticmethod
     def _as_target(t: NodeTarget) -> Target:
-        if t.kind == "link":  # the activity itself (own Garmin data: the path is irrelevant)
+        if t.kind == "link":  # the activity itself (access: ``item_permission``)
             return Target(t.owner_id, "item", str(t.item_id), "")
         if t.kind == "folder":
             return Target(t.owner_id, "folder", t.rel_path, t.rel_path)
@@ -1565,15 +1569,25 @@ class LibraryPanel:
 
             render()
             if grantees:
+                # picking a person or group shares right away (no extra button to miss)
+                def pick(e: events.ValueChangeEventArguments) -> None:
+                    if not e.value:
+                        return
+                    change(e.value, perm.value)
+                    ui.notify(f"Freigegeben für {grantees.get(e.value, '?')}.", type="positive")
+                    who.set_value(None)
+
                 with ui.row().classes("w-full items-center no-wrap gap-2"):
-                    who = ui.select(grantees, label="Person oder Gruppe", with_input=True)
-                    who.classes("flex-1").mark("share-grantee")
                     perm = ui.toggle({"r": "Lesen", "rw": "Schreiben"}, value="r")
                     perm.props("dense no-caps unelevated toggle-color=primary")
-                    add = ui.button(
-                        icon="add", on_click=lambda: who.value and change(who.value, perm.value)
-                    )
-                    add.props("round dense").tooltip("Freigeben").mark("share-add")
+                    who = ui.select(grantees, label="Freigeben für …", with_input=True,
+                                    on_change=pick)  # fmt: skip
+                    who.classes("flex-1").mark("share-grantee")
+                if kind == "folder":
+                    ui.label(
+                        "Mit dem Ordner werden auch die darin verknüpften Garmin-Aktivitäten "
+                        "freigegeben (nur lesend)."
+                    ).classes("text-xs pf-muted -mt-2")
             else:
                 ui.label("Es gibt noch keine anderen Benutzer.").classes("text-sm pf-muted")
             with ui.row().classes("w-full justify-end"):

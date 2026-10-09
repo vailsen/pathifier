@@ -18,7 +18,7 @@ from app.db import get_db
 from app.ingest.export import load_track, to_course, to_gpx
 from app.ingest.models import ParseError
 from app.library import repo
-from app.library.access import permission_for, under
+from app.library.access import item_permission, permission_for, under
 from app.library.ops import sanitize_name
 from app.library.paths import PathError, library_root, normalize_rel
 
@@ -48,8 +48,14 @@ def register(app: FastAPI) -> None:
         user = require_user()
         with get_db().connect() as conn:
             f = repo.get_file(conn, file_id)
-            private = f is not None and f["source"] != "library" and f["owner_id"] != user.id
-            perm = f and not private and permission_for(conn, user.id, f["owner_id"], f["rel_path"])
+            if f is not None and f["source"] != "library" and f["owner_id"] != user.id:
+                # someone else's Garmin activity: only if it is linked into a shared folder
+                perm = any(
+                    item_permission(conn, user.id, r[0])
+                    for r in conn.execute("SELECT id FROM items WHERE file_id = ?", (file_id,))
+                )
+            else:
+                perm = f and permission_for(conn, user.id, f["owner_id"], f["rel_path"])
         if not f or not perm:
             raise HTTPException(status_code=404, detail="Nicht gefunden")
         path = get_settings().users_dir / f["owner_name"] / f["source"] / f["rel_path"]

@@ -206,7 +206,9 @@ async def open_detail(
                 if not planned:
                     ui.label(fmt.date_time(item["start_time"]))
                     ui.label("·")
-                if item["source"] == "garmin":
+                if item["source"] == "garmin" and item["owner_id"] != user.id:
+                    ui.label(f"{item['owner_name']}: Garmin-Aktivität (freigegebener Ordner)")
+                elif item["source"] == "garmin":
                     ui.label(f"Garmin Connect · Aktivität {item['rel_path'].removesuffix('.fit')}")
                 else:
                     owner = "" if item["owner_id"] == user.id else f"{item['owner_name']}: "
