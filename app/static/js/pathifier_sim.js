@@ -141,3 +141,80 @@ export function sliceStreams(s, a, b, within = 150) {
     time: cut(s.time).map((t) => (t == null || t0 == null ? null : t - t0)),
   };
 }
+
+// colour scale low -> high (blue, green, amber, red: the validated palette, no violet)
+export const SCALE = ["#2A78D6", "#1BAF7A", "#EDA100", "#E34948"];
+
+function hexRgb(h) {
+  const n = parseInt(h.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+// colour of v between lo and hi on SCALE
+export function scaleColor(v, lo, hi) {
+  if (v == null || !isFinite(v)) return "#8A847A";
+  const x = hi > lo ? Math.min(1, Math.max(0, (v - lo) / (hi - lo))) : 0.5;
+  const pos = x * (SCALE.length - 1), k = Math.min(SCALE.length - 2, Math.floor(pos)), f = pos - k;
+  const a = hexRgb(SCALE[k]), b = hexRgb(SCALE[k + 1]);
+  const c = a.map((ai, i) => Math.round(ai + (b[i] - ai) * f));
+  return `rgb(${c[0]}, ${c[1]}, ${c[2]})`;
+}
+
+// robust range (5th..95th percentile): single GPS/HR spikes do not flatten the scale
+export function valueRange(values) {
+  const v = values.filter((x) => x != null && isFinite(x)).sort((a, b) => a - b);
+  if (!v.length) return null;
+  const q = (p) => v[Math.min(v.length - 1, Math.max(0, Math.round(p * (v.length - 1))))];
+  return { lo: q(0.05), hi: q(0.95), min: v[0], max: v[v.length - 1] };
+}
+
+// MapLibre line-gradient over line-progress for a metric (at most ``n`` stops)
+export function metricGradient(tl, values, n = 160) {
+  const r = valueRange(values);
+  const total = tl.dist[tl.n - 1] || 1;
+  if (!r || tl.n < 2) return null;
+  const expr = ["interpolate", ["linear"], ["line-progress"]];
+  let last = -1;
+  for (let s = 0; s <= n; s++) {
+    const i = Math.round((s / n) * (tl.n - 1));
+    const f = tl.dist[i] / total;
+    if (f <= last) continue;
+    // a short window average: the colour follows the trend, not every sample
+    let sum = 0, cnt = 0;
+    for (let j = Math.max(0, i - 3); j <= Math.min(tl.n - 1, i + 3); j++) {
+      if (values[j] != null) { sum += values[j]; cnt++; }
+    }
+    expr.push(f, scaleColor(cnt ? sum / cnt : null, r.lo, r.hi));
+    last = f;
+  }
+  return expr.length > 5 ? { expr, range: r } : null;
+}
+
+// SVG path (width x height) of a metric over the distance, and the filled area under it
+export function profilePaths(tl, values, w, h, n = 240) {
+  const r = valueRange(values);
+  const total = tl.dist[tl.n - 1] || 1;
+  if (!r) return null;
+  const lo = r.min, hi = r.max > r.min ? r.max : r.min + 1;
+  const pts = [];
+  for (let s = 0; s <= n; s++) {
+    const i = Math.round((s / n) * (tl.n - 1));
+    const v = values[i];
+    if (v == null) continue;
+    pts.push([(tl.dist[i] / total) * w, h - 2 - ((v - lo) / (hi - lo)) * (h - 4)]);
+  }
+  if (pts.length < 2) return null;
+  const line = "M" + pts.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join("L");
+  return { line, area: `${line}L${pts[pts.length - 1][0].toFixed(1)},${h}L${pts[0][0].toFixed(1)},${h}Z`,
+           pts, range: r };
+}
+
+// momentary incline in percent at distance d: elevation change over about ±half metres
+export function gradeAt(tl, d, half = 50) {
+  const i = indexAt(tl.dist, d - half);
+  let j = indexAt(tl.dist, d + half);
+  if (tl.dist[j] < d + half && j < tl.n - 1) j++; // the first point at or beyond d + half
+  const run = tl.dist[j] - tl.dist[i];
+  if (run < 20 || tl.ele[i] == null || tl.ele[j] == null) return null;
+  return ((tl.ele[j] - tl.ele[i]) / run) * 100;
+}

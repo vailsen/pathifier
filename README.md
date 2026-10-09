@@ -351,10 +351,21 @@ Aktionsleiste im Baum oder die Seitenleiste („Gruppen & Abschnitte“):
 ## Simulation (Nachfahren)
 
 Im Detaildialog startet **▶** (Kartenwerkzeuge) die Simulation einer Tour: Die Kamera folgt der
-Position von hinten, in 3D, wenn ein Höhenmodell verfügbar ist. Unten Abspielen/Pause, Spulen und
-Tempo (Standard 30×) und in 3D die **Überhöhung** (1–3×), oben links Zeit, Distanz, Höhe, bisheriger Aufstieg, Tempo und Puls; das
-Diagramm läuft mit. ⛶ schaltet auf Vollbild (mit den Anzeigen). Lange Pausen werden verkürzt;
-geplante Routen ohne Zeitstempel laufen mit geschätzten 15 km/h.
+Position von hinten, in 3D, wenn ein Höhenmodell verfügbar ist.
+
+- Unten: Abspielen/Pause, Spulen, Tempo (Standard 30×), in 3D die **Überhöhung** (1–3×) und ●
+  **Video aufnehmen**.
+- Oben links mit Symbolen: Zeit, Distanz, Höhe, bisheriger Aufstieg, momentane **Steigung** (%),
+  Tempo und Puls. Höhe, Puls, Tempo und Steigung sind farbig markiert (blau = niedrig/bergab,
+  rot = hoch/steil), jeweils auf der eigenen Spanne der Tour.
+- Die Strecke auf der Karte ist nach der gewählten Größe eingefärbt; vor der Position liegt sie
+  heller. Unten links läuft ein kleines Profil mit (umschaltbar: Höhe, Puls, Tempo; Achsen mit
+  Werten und Distanz). Das Diagramm unter der Karte folgt ebenfalls.
+- **Video:** ● startet die Tour von vorn und nimmt sie mit allen Anzeigen auf (im Browser, nichts
+  geht an den Server); am Ende oder mit ■ wird die Datei gespeichert (MP4, wo der Browser es kann,
+  sonst WebM). Die Länge ergibt sich aus dem Tempo – eine 3-h-Tour dauert bei 30× sechs Minuten.
+- ⛶ schaltet auf Vollbild (mit den Anzeigen). Lange Pausen werden verkürzt; geplante Routen ohne
+  Zeitstempel laufen mit geschätzten 15 km/h.
 
 ## Testdaten
 
