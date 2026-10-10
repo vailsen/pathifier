@@ -250,7 +250,10 @@
 .pf-item-popup { display: flex; flex-direction: column; gap: 6px; min-width: 150px; }
 .pf-item-popup-row { display: flex; flex-wrap: wrap; gap: 6px; }
 .pf-item-popup button { border: 0; border-radius: 999px; cursor: pointer; font: inherit;
-  font-size: .8rem; padding: 5px 12px; }
+  font-size: .8rem; padding: 5px 12px 5px 9px; display: inline-flex; align-items: center; gap: 5px; }
+.pf-item-popup button .material-icons { font-size: 15px; }
+.pf-popup-section { margin-top: 4px; font-size: .66rem; font-weight: 600; letter-spacing: .06em;
+  text-transform: uppercase; color: var(--pf-muted); }
 .pf-item-popup .pf-popup-details { background: var(--pf-accent); color: #fff; }
 .pf-item-popup .pf-popup-group { background: #EAF1EC; color: var(--pf-accent); }
 /* photo strip: arrows on devices with a mouse, thin visible scrollbar */
