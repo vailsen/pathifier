@@ -934,28 +934,45 @@ export default {
       const title = document.createElement("div");
       title.className = "pf-photo-popup-title";
       title.textContent = it.name || "Ohne Titel";
-      const row = document.createElement("div");
-      row.className = "pf-item-popup-row";
-      const button = (label, cls, handler) => {
+      // two small sections: look at it (Analyse) and what the map shows (Sichtbarkeit)
+      const section = (heading) => {
+        const head = document.createElement("div");
+        head.className = "pf-popup-section";
+        head.textContent = heading;
+        const row = document.createElement("div");
+        row.className = "pf-item-popup-row";
+        box.append(head, row);
+        return row;
+      };
+      const button = (row, label, icon, cls, handler) => {
         const b = document.createElement("button");
         b.type = "button";
-        b.textContent = label;
         b.className = cls;
+        const i = document.createElement("i");
+        i.className = "material-icons";
+        i.textContent = icon;
+        b.append(i, document.createTextNode(label));
         b.addEventListener("click", () => {
           this.popup?.remove();
           handler();
         });
         row.append(b);
       };
-      button("Details", "pf-popup-details", () => this.$emit("open", { id }));
-      button("Nur diese", "pf-popup-group", () => this.focusOn([id], it.name || "Ohne Titel"));
+      box.append(title);
+      let n = 0;
+      if (it.grp != null) for (const other of this.items.values()) if (other.grp === it.grp) n++;
+      const analysis = section("Analyse");
+      button(analysis, "Details", "open_in_full", "pf-popup-details", () => this.$emit("open", { id }));
       if (it.grp != null) {
-        let n = 0;
-        for (const other of this.items.values()) if (other.grp === it.grp) n++;
-        button(`Gruppe · ${n} ähnliche`, "pf-popup-group", () => this.$emit("group", { id: it.grp, item: id }));
-        button("Nur Gruppe", "pf-popup-group", () => this.focusGroup(it.grp, `Gruppe von „${it.name || "Ohne Titel"}“`));
+        button(analysis, `Gruppe · ${n} ähnliche`, "repeat", "pf-popup-group",
+               () => this.$emit("group", { id: it.grp, item: id }));
       }
-      box.append(title, row);
+      const show = section("Sichtbarkeit");
+      button(show, "Nur diese", "filter_center_focus", "pf-popup-group", () => this.focusOn([id], it.name || "Ohne Titel"));
+      if (it.grp != null) {
+        button(show, "Nur Gruppe", "filter_center_focus", "pf-popup-group",
+               () => this.focusGroup(it.grp, `Gruppe von „${it.name || "Ohne Titel"}“`));
+      }
       this.popup = new maplibregl.Popup({ closeButton: false, maxWidth: "260px", offset: 10 })
         .setLngLat(lngLat)
         .setDOMContent(box)

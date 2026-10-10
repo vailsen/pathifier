@@ -400,10 +400,13 @@ umschaltbar (10–300×), ein Regler springt an jede Stelle, ⌖ zeigt nur die g
 - **Meta Quest** (Quest-Browser, WebXR): **VR** stellt das Modell vor dich auf Tischhöhe, **Auf den
   Tisch (MR)** zeigt es mit Passthrough im eigenen Zimmer. Steuerung wie in Google Earth VR:
   linker Stick fliegt dorthin, wohin du schaust (schnell hoch über dem Gelände, langsam dicht
-  darüber), rechter Stick dreht dich und zoomt die Welt um dich herum. Griff packt das Modell (mit
-  beiden Händen: größer/kleiner), Trigger auf eine Tour wählt sie, A Start/Pause, B nächste Tour,
-  rechten Stick drücken: Tempo, X Überhöhung, Y zurücksetzen, linken Stick drücken: Diagramm. Die
-  Controller werden angezeigt; die linke Hand trägt die Werte mit Profil, die rechte die Belegung.
+  darüber), rechter Stick dreht dich und zoomt die Welt um dich herum. Griff packt das Modell; mit
+  beiden Händen größer/kleiner und kippen (um dich herum – so steht die Landschaft auch aufrecht vor
+  den Augen). Trigger auf eine Tour wählt sie, A Start/Pause, B nächste Tour, rechten Stick
+  drücken: Tempo, X Überhöhung, Y zurücksetzen (halten: Tafel an die andere Hand), linken Stick
+  drücken: Diagramm. Die Controller werden angezeigt; eine Hand trägt die Werte mit Profil, die
+  andere die Belegung. Eine Tafel mit der anderen Hand greifen und loslassen: sie bleibt im Raum
+  stehen; an einer Hand loslassen: dort wieder festmachen.
 - **Handy** (Android/Chrome, „Auf den Tisch“): Handy langsam über den Tisch bewegen, bis der grüne
   Ring erscheint, dann tippen – dort steht das Modell (ohne Ring kommt es vor das Handy). Ein Finger
   verschiebt es auf dem Tisch, zwei Finger vergrößern/verkleinern und drehen, ⌖ stellt es neu ab.

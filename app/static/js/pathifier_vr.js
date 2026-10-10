@@ -35,6 +35,11 @@ const METRICS = [
 ];
 const PROFILE_W = 260, PROFILE_H = 54;
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
+const yawQ = (a) => new THREE.Quaternion().setFromAxisAngle(Y_AXIS, a);
+// where the panels sit on a hand (grip space): the values tablet and the button legend
+const DOCK = { tablet: { pos: [0, 0.12, 0.03], rx: -0.75 }, legend: { pos: [0, 0.07, 0.02], rx: -0.75 } };
+const PANEL_REACH = 0.16; // m: a grip this close to a panel takes the panel, not the model
+const LONG_PRESS = 0.6; // s: holding Y swaps the hands of the panels
 const absolute = (url) => (url.startsWith("/") ? location.origin + url : url);
 const num = (v, d = 0) => v.toFixed(d).replace(".", ",");
 
@@ -186,8 +191,10 @@ export default {
           </div>
           <div v-if="!arPhone && listOpen" class="pf-vr-help">
             Brille: <b>schauen + linker Stick</b> fliegt, <b>rechter Stick</b> dreht und zoomt, <b>Griff</b> packt
-            das Modell, <b>Trigger</b> wählt eine Tour, <b>A</b> Start/Pause, <b>B</b> nächste Tour, <b>X</b> Überhöhung,
-            <b>Y</b> zurücksetzen, <b>Sticks drücken</b>: Tempo / Diagramm.
+            das Modell (<b>beide Griffe</b>: größer/kleiner und kippen – auch aufrecht vor die Augen), <b>Trigger</b>
+            wählt eine Tour, <b>A</b> Start/Pause, <b>B</b> nächste Tour, <b>X</b> Überhöhung, <b>Y</b> zurücksetzen
+            (<b>halten</b>: Tafel an die andere Hand), <b>Sticks drücken</b>: Tempo / Diagramm. Die Tafel mit der
+            anderen Hand greifen und loslassen: bleibt im Raum stehen; an einer Hand loslassen: dort festmachen.
           </div>
         </div>
         <div v-if="ready && profile" class="pf-vr-profile pf-vr-float" :style="panelStyle('profile')"
@@ -680,7 +687,7 @@ export default {
     },
 
     turnModel(a) {
-      this.root.rotation.y += a;
+      this.root.quaternion.premultiply(yawQ(a));
     },
 
     async enter(mode) {
@@ -870,7 +877,8 @@ export default {
 
     gestureStart() {
       const pts = [...this.touches.values()];
-      const g = { n: pts.length, scale: this.root.scale.x, rot: this.root.rotation.y, moved: 0, t0: performance.now() };
+      const g = { n: pts.length, scale: this.root.scale.x, quat: this.root.quaternion.clone(), moved: 0,
+                  t0: performance.now() };
       if (pts.length >= 2) {
         g.d = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
         g.a = Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x);
@@ -893,7 +901,7 @@ export default {
         const d = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
         const a = Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x);
         this.root.scale.setScalar(Math.max(this.baseScale * 0.2, Math.min(1, g.scale * (d / Math.max(10, g.d)))));
-        this.root.rotation.y = g.rot - (a - g.a);
+        this.root.quaternion.copy(g.quat).premultiply(yawQ(-(a - g.a)));
         g.moved = 99;
       } else if (pts.length === 1 && g.n === 1) {
         g.moved = Math.max(g.moved, Math.hypot(p.x - g.x, p.y - g.y));
@@ -920,6 +928,8 @@ export default {
 
     setupControllers() {
       this.hands = [];
+      this.grips = {}; // handedness -> grip space
+      this.panelHand = "left"; // the hand carrying the values (the legend sits on the other)
       const r = this.renderer;
       const models = new XRControllerModelFactory();
       models.path = "/static/vendor/webxr-profiles"; // Quest controllers, served by us
@@ -934,8 +944,9 @@ export default {
           c.userData.hand = e.data.handedness;
           c.userData.screen = e.data.targetRayMode === "screen";
           if (e.data.targetRayMode !== "tracked-pointer") return;
-          if (c.userData.hand === "left") this.attachTablet(grip);
-          else this.attachLegend(grip);
+          c.userData.grip = grip;
+          this.grips[c.userData.hand] = grip;
+          this.dockPanels();
         });
         c.addEventListener("disconnected", () => { c.userData.source = null; });
         c.addEventListener("selectstart", () => this.onTrigger(c));
@@ -965,22 +976,97 @@ export default {
       if (this.pickRay(ray) && !this.playing) this.togglePlay();
     },
 
-    // grip: the model follows the hand (position and turn); both grips: scale with the distance
+    // grip near a panel (that is not on this hand): take the panel. Otherwise the model: one
+    // hand moves and turns it, two hands also scale and tilt it - around the user's head, so
+    // the landscape can also stand upright in front of the eyes.
     grabStart(c) {
       const p = new THREE.Vector3().setFromMatrixPosition(c.matrixWorld);
-      c.userData.grab = { p, yaw: this.yawOf(c), pos: this.root.position.clone(), rot: this.root.rotation.y };
-      const both = this.hands.filter((h) => h.userData.grab);
-      if (both.length === 2) {
-        const [a, b] = both.map((h) => new THREE.Vector3().setFromMatrixPosition(h.matrixWorld));
-        this.twoHand = { d: a.distanceTo(b), scale: this.root.scale.x, mid: a.clone().add(b).multiplyScalar(0.5),
-                         pos: this.root.position.clone() };
+      const panel = this.panelNear(c, p);
+      if (panel) {
+        c.userData.panelGrab = panel;
+        (c.userData.grip || c).attach(panel.mesh); // follows the hand, keeps where it is
+        return;
       }
+      c.userData.grab = { p, yaw: this.yawOf(c), pos: this.root.position.clone(),
+                          quat: this.root.quaternion.clone() };
+      this.startTwoHand();
+    },
+
+    startTwoHand() {
+      const both = this.hands.filter((h) => h.userData.grab);
+      if (both.length !== 2) return;
+      const [a, b] = both.map((h) => new THREE.Vector3().setFromMatrixPosition(h.matrixWorld));
+      const [qa, qb] = both.map((h) => new THREE.Quaternion().setFromRotationMatrix(h.matrixWorld));
+      const cam = this.renderer.xr.getCamera();
+      this.twoHand = {
+        a, b, qa, qb, mid: a.clone().add(b).multiplyScalar(0.5),
+        head: new THREE.Vector3().setFromMatrixPosition(cam.matrixWorld),
+        pos: this.root.position.clone(), quat: this.root.quaternion.clone(), scale: this.root.scale.x,
+      };
     },
 
     grabEnd(c) {
+      if (c.userData.panelGrab) {
+        this.releasePanel(c, c.userData.panelGrab);
+        c.userData.panelGrab = null;
+        return;
+      }
       c.userData.grab = null;
       this.twoHand = null;
       for (const h of this.hands) if (h.userData.grab) this.grabStart(h); // the other hand goes on
+    },
+
+    // a panel within reach of this controller that this hand does not carry already
+    panelNear(c, p) {
+      for (const panel of [this.tablet, this.legend]) {
+        if (!panel || panel.mesh.parent === c.userData.grip) continue;
+        const at = new THREE.Vector3().setFromMatrixPosition(panel.mesh.matrixWorld);
+        if (at.distanceTo(p) < PANEL_REACH) return panel;
+      }
+      return null;
+    },
+
+    // let go near the other hand: it docks there (and the hands swap); elsewhere: it stays
+    // in the room where it was put
+    releasePanel(c, panel) {
+      const at = new THREE.Vector3().setFromMatrixPosition(panel.mesh.matrixWorld);
+      for (const [hand, grip] of Object.entries(this.grips)) {
+        if (grip === c.userData.grip) continue;
+        if (at.distanceTo(new THREE.Vector3().setFromMatrixPosition(grip.matrixWorld)) < PANEL_REACH * 1.4) {
+          if (panel === this.tablet) this.panelHand = hand;
+          else this.panelHand = hand === "left" ? "right" : "left";
+          panel.docked = true;
+          this.dockPanels();
+          return;
+        }
+      }
+      panel.docked = false;
+      this.scene.attach(panel.mesh); // floats in the room
+    },
+
+    // panels onto their hands: the values on ``panelHand``, the legend on the other
+    dockPanels() {
+      const other = this.panelHand === "left" ? "right" : "left";
+      for (const [key, hand] of [["tablet", this.panelHand], ["legend", other]]) {
+        const grip = this.grips[hand];
+        if (!grip) continue;
+        if (!this[key]) this[key] = key === "tablet" ? canvasPlane(1024, 760, 0.22) : canvasPlane(640, 260, 0.13);
+        const panel = this[key];
+        if (panel.docked === false) continue; // put somewhere in the room: stays there
+        const d = DOCK[key];
+        grip.add(panel.mesh);
+        panel.mesh.position.set(...d.pos);
+        panel.mesh.rotation.set(d.rx, 0, 0);
+        panel.docked = true;
+      }
+    },
+
+    // Y held: the values to the other hand (and back home if they were put in the room)
+    swapHands() {
+      this.panelHand = this.panelHand === "left" ? "right" : "left";
+      if (this.tablet) this.tablet.docked = true;
+      if (this.legend) this.legend.docked = true;
+      this.dockPanels();
     },
 
     yawOf(obj) {
@@ -992,11 +1078,27 @@ export default {
     updateGrab() {
       const both = this.hands.filter((h) => h.userData.grab);
       if (both.length === 2 && this.twoHand) {
-        const [a, b] = both.map((h) => new THREE.Vector3().setFromMatrixPosition(h.matrixWorld));
         const g = this.twoHand;
-        const s = Math.max(this.baseScale * 0.2, Math.min(1, g.scale * (a.distanceTo(b) / Math.max(1e-3, g.d))));
-        // scale around the point between the hands
-        this.root.position.copy(g.pos).sub(g.mid).multiplyScalar(s / g.scale).add(g.mid);
+        const [a, b] = both.map((h) => new THREE.Vector3().setFromMatrixPosition(h.matrixWorld));
+        const [qa, qb] = both.map((h) => new THREE.Quaternion().setFromRotationMatrix(h.matrixWorld));
+        const v0 = g.b.clone().sub(g.a), v1 = b.clone().sub(a);
+        const axis = v1.clone().normalize();
+        // the hands' line turning (swing) plus both wrists tilting about that line (twist)
+        const swing = new THREE.Quaternion().setFromUnitVectors(v0.clone().normalize(), axis);
+        const da = qa.clone().multiply(g.qa.clone().invert()), db = qb.clone().multiply(g.qb.clone().invert());
+        const d = da.slerp(db, 0.5);
+        const along = new THREE.Vector3(d.x, d.y, d.z).projectOnVector(axis);
+        const twist = new THREE.Quaternion(along.x, along.y, along.z, d.w);
+        if (twist.lengthSq() < 1e-9) twist.identity();
+        else twist.normalize();
+        const q = twist.multiply(swing);
+        const s = Math.max(this.baseScale * 0.2, Math.min(1, g.scale * (v1.length() / Math.max(1e-3, v0.length()))));
+        const k = s / g.scale;
+        const mid = a.clone().add(b).multiplyScalar(0.5);
+        // turn and scale around the head, and follow the hands
+        this.root.position.copy(g.pos).sub(g.head).multiplyScalar(k).applyQuaternion(q).add(g.head)
+          .add(mid.sub(g.mid));
+        this.root.quaternion.copy(g.quat).premultiply(q);
         this.root.scale.setScalar(s);
         return;
       }
@@ -1006,15 +1108,15 @@ export default {
       const dyaw = this.yawOf(c) - g.yaw;
       const off = g.pos.clone().sub(g.p).applyAxisAngle(Y_AXIS, dyaw); // turn around the hand
       this.root.position.copy(p).add(off);
-      this.root.rotation.y = g.rot + dyaw;
+      this.root.quaternion.copy(g.quat).premultiply(yawQ(dyaw));
     },
 
     // the head's height above the model surface below it (room metres): sets the flying speed
+    // (along the model's own "up", so it also works with the landscape tilted)
     heightAboveGround(head) {
       const local = this.root.worldToLocal(head.clone());
       const [px, py] = this.frameGeo.toPx(local.x, local.z);
-      const ground = new THREE.Vector3(local.x, this.y(this.hf.at(px, py)), local.z);
-      return head.y - this.root.localToWorld(ground).y;
+      return (local.y - this.y(this.hf.at(px, py))) * this.root.scale.x;
     },
 
     // Google Earth VR style: the left stick flies where you look (forward/back, sideways), the
@@ -1045,7 +1147,7 @@ export default {
           if (ax) { // turn yourself: the world turns the other way around your head
             const a = ax * dt * 1.4;
             this.root.position.sub(head).applyAxisAngle(Y_AXIS, a).add(head);
-            this.root.rotation.y += a;
+            this.root.quaternion.premultiply(yawQ(a));
           }
           if (ay) { // stick forward: zoom in (the world grows around you)
             const s0 = this.root.scale.x;
@@ -1063,8 +1165,18 @@ export default {
           if (hit(3)) this.nextSpeed();
         } else {
           if (hit(4)) this.nextExaggeration();
-          if (hit(5)) this.resetView();
           if (hit(3)) this.nextMetric();
+          // Y: short = reset, held = the panels change hands
+          if (hit(5)) c.userData.yDown = { t: performance.now(), done: false };
+          const y = c.userData.yDown;
+          if (y && now[5] && !y.done && performance.now() - y.t > LONG_PRESS * 1000) {
+            y.done = true;
+            this.swapHands();
+          }
+          if (y && !now[5]) {
+            if (!y.done) this.resetView();
+            c.userData.yDown = null;
+          }
         }
         c.userData.pressed = now;
       }
@@ -1072,24 +1184,8 @@ export default {
 
     // ------------------------------------------------------------------ panels in the headset
 
-    // left hand: like the simulation overlay - title, values, running profile, button hints
-    attachTablet(grip) {
-      if (this.tablet) return;
-      this.tablet = canvasPlane(1024, 760, 0.22);
-      this.tablet.mesh.position.set(0, 0.12, 0.03);
-      this.tablet.mesh.rotation.x = -0.75;
-      grip.add(this.tablet.mesh);
-    },
-
-    // right hand: what its buttons do
-    attachLegend(grip) {
-      if (this.legend) return;
-      this.legend = canvasPlane(640, 260, 0.13);
-      this.legend.mesh.position.set(0, 0.07, 0.02);
-      this.legend.mesh.rotation.x = -0.75;
-      grip.add(this.legend.mesh);
-    },
-
+    // the values panel (on a hand or in the room): like the simulation overlay - title, values,
+    // running profile, button hints
     drawTablet() {
       const p = this.tablet;
       if (!p) return;
@@ -1122,7 +1218,9 @@ export default {
       });
       const prof = this.profile;
       if (prof) {
-        const x0 = 36, y0 = 360, w = W - 72, h = 210, sx = w / PROFILE_W, sy = h / PROFILE_H;
+        // below the last row of values (3 rows with heart rate), down to the hints
+        const y0 = 150 + Math.ceil(rows.length / 3) * 92 + 16;
+        const x0 = 36, w = W - 72, h = Math.max(110, 585 - y0), sx = w / PROFILE_W, sy = h / PROFILE_H;
         ctx.fillStyle = "rgba(110, 104, 94, 0.08)";
         ctx.fillRect(x0, y0, w, h);
         const path = () => {
@@ -1162,9 +1260,9 @@ export default {
       }
       ctx.fillStyle = "#6E685E";
       ctx.font = "28px Inter, sans-serif";
-      ctx.fillText("X Überhöhung · Y zurücksetzen · Stick: fliegen (wohin du schaust)", 36, 600);
-      ctx.fillText("Stick drücken: Diagramm wechseln · Griff: Modell packen", 36, 645);
-      ctx.fillText("Trigger auf eine Tour: wählen und dort starten", 36, 690);
+      ctx.fillText("Links: X Überhöhung · Y zurück (halten: Tafel-Hand tauschen)", 36, 600);
+      ctx.fillText("Stick: fliegen, wohin du schaust · drücken: Diagramm", 36, 645);
+      ctx.fillText("Tafel mit der anderen Hand greifen: im Raum abstellen", 36, 690);
       p.tex.needsUpdate = true;
     },
 
@@ -1180,12 +1278,12 @@ export default {
       ctx.textBaseline = "top";
       ctx.fillStyle = "#1f2937";
       ctx.font = "600 34px Inter, sans-serif";
-      ctx.fillText(`A ${this.playing ? "Pause" : "Start"} · B nächste Tour`, 26, 22);
+      ctx.fillText(`Rechts: A ${this.playing ? "Pause" : "Start"} · B nächste`, 26, 22);
       ctx.font = "30px Inter, sans-serif";
       ctx.fillStyle = "#6E685E";
       ctx.fillText("Stick ↔ drehen · ↕ zoomen", 26, 82);
       ctx.fillText(`Stick drücken: Tempo (${this.speed}×)`, 26, 132);
-      ctx.fillText("Trigger: Tour wählen · Griff: packen", 26, 182);
+      ctx.fillText("Trigger: Tour · Griff (beide): kippen", 26, 182);
       p.tex.needsUpdate = true;
     },
 
