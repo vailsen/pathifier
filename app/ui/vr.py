@@ -1,5 +1,6 @@
 """The tours of the 3D/VR view (/vr): which ones the user may see, with name, colour, date."""
 
+from app import prefs
 from app.db import get_db
 from app.library.access import item_permission
 from app.library.styles import Resolver, load_styles
@@ -25,7 +26,8 @@ def vr_items(user_id: int, ids: list[int]) -> list[dict]:
             for r in (
                 conn.execute(
                     "SELECT i.id, i.name, i.kind, i.start_time, i.owner_id, i.file_id, f.rel_path, "
-                    "COALESCE(ro.recorded, i.recorded) AS recorded, t.color AS type_color "
+                    "COALESCE(ro.recorded, i.recorded) AS recorded, t.color AS type_color, "
+                    "t.key AS type_key "
                     "FROM items i JOIN files f ON f.id = i.file_id "
                     "LEFT JOIN type_overrides o ON o.item_id = i.id "
                     "LEFT JOIN recorded_overrides ro ON ro.item_id = i.id "
@@ -39,6 +41,7 @@ def vr_items(user_id: int, ids: list[int]) -> list[dict]:
             if r is not None and r["kind"] == "track"
         ]
         resolver = Resolver(load_styles(conn, {r["owner_id"] for r in rows}), {})
+        pace = prefs.pace_types(conn, user_id)
     return [
         {
             "id": r["id"],
@@ -47,6 +50,7 @@ def vr_items(user_id: int, ids: list[int]) -> list[dict]:
             or r["type_color"]
             or "#2F6B4F",
             "date": "Geplant" if not r["recorded"] else fmt.date(r["start_time"]),
+            "pace": (r["type_key"] or "other") in pace,  # tempo as min/km
         }
         for r in rows
     ]

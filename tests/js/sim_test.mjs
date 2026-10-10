@@ -1,6 +1,6 @@
 // Run by tests/test_stats.py: replay timeline of the simulation and the race.
 import assert from "node:assert/strict";
-import { timeline, stateAt, indexAt, bearing, turnTowards, fmtClock, sliceStreams, scaleColor, valueRange, metricGradient, profilePaths, gradeAt } from "../../app/static/js/pathifier_sim.js";
+import { timeline, stateAt, indexAt, bearing, turnTowards, fmtClock, sliceStreams, scaleColor, valueRange, metricGradient, profilePaths, gradeAt, simRows, speedFor, fmtPace, SPEEDS } from "../../app/static/js/pathifier_sim.js";
 
 // 4 points, 100 m apart; a 10-minute stop between the 2nd and 3rd
 const s = { lat: [48, 48.0009, 48.0018, 48.0027], lon: [11, 11, 11, 11], dist: [0, 100, 200, 300],
@@ -49,4 +49,21 @@ assert.ok(prof.line.startsWith("M0.0,") && prof.area.endsWith("Z"));
 // incline: +10 m over 100 m is 10 %
 const g = gradeAt(tl, 50, 50);
 assert.ok(Math.abs(g - 10) < 1e-9, String(g));
+// the values shown at a state (simulation overlay, video, VR panel)
+{
+  const st2 = { lat: [48, 48.0009, 48.0018], lon: [11, 11, 11], dist: [0, 100, 200], time: [0, 30, 60],
+                ele: [500, 510, 520], hr: [100, 110, null], speed: [null, 12, 12] };
+  const t2 = timeline(st2);
+  const rows = simRows(t2, st2, stateAt(t2, 30));
+  assert.deepEqual(rows.map((r) => r.key), ["time", "dist", "ele", "asc", "grade", "speed", "hr"]);
+  assert.equal(rows.find((r) => r.key === "dist").value, "0,10 km");
+  assert.equal(rows.find((r) => r.key === "speed").value, "12,0 km/h");
+  const pace = simRows(t2, st2, stateAt(t2, 30), { pace: true });
+  assert.equal(pace.find((r) => r.key === "speed").value, "5:00 /km");
+  assert.equal(fmtPace(5.5), "5:30 /km");
+  // about a minute of replay: 2 h -> 120x
+  assert.equal(speedFor(7200), 120);
+  assert.ok(SPEEDS.includes(speedFor(10)) && SPEEDS.includes(speedFor(1e6)));
+}
+
 console.log("ok");

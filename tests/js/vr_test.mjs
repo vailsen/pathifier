@@ -58,6 +58,8 @@ near(c[0], 0); near(c[1], 0);
 assert.ok(f.toLocal(2180 * TILE, 1421 * TILE)[0] > 0 && f.toLocal(2179 * TILE, 1422 * TILE)[1] > 0);
 assert.ok(f.mpp > 20 && f.mpp < 30, String(f.mpp)); // 38.2 * cos(48°) ≈ 25.6
 near(f.width, 2 * TILE * f.mpp);
+const back = f.toPx(...f.toLocal(2179.3 * TILE, 1420.6 * TILE));
+near(back[0], 2179.3 * TILE); near(back[1], 1420.6 * TILE);
 
 // thinning keeps the ends and skips points without a position
 assert.deepEqual(thinIndices([1, null, 3, 4, 5], [1, 1, 1, 1, 1], 10), [0, 2, 3, 4]);

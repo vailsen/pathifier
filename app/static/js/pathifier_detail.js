@@ -6,8 +6,8 @@ import {
 } from "/static/js/pathifier_style.js";
 import { ensurePhotoImage } from "/static/js/pathifier_photos.js";
 import {
-  SPEEDS, bearing, fmtClock, gradeAt, indexAt, metricGradient, profilePaths, scaleColor, stateAt,
-  timeline, turnTowards, valueRange,
+  SPEEDS, bearing, fmtClock, fmtPace, gradeAt, indexAt, metricGradient, profilePaths, scaleColor,
+  simRows, stateAt, timeline, turnTowards, valueRange,
 } from "/static/js/pathifier_sim.js";
 
 // what the simulation can colour the route by (and show in its running profile)
@@ -27,12 +27,6 @@ const METRICS = [
 ];
 const THUMB_W = 480, THUMB_H = 320;
 
-// minutes per km as 5:23 (/km)
-function fmtPace(min, unit = true) {
-  if (min == null) return "–";
-  const s = Math.round(min * 60);
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}${unit ? " /km" : ""}`;
-}
 
 let echartsPromise = null;
 function loadEcharts() {
@@ -473,36 +467,7 @@ export default {
 
     // the values at one state (screen overlay and video)
     simRows(st) {
-      const tl = this.tl;
-      {
-        const kmh = this.streams.speed?.[st.i];
-        const speed = kmh == null || !tl.timed ? ""
-          : this.pace ? (kmh >= 2 ? fmtPace(60 / kmh) : "–") : `${kmh.toFixed(1).replace(".", ",")} km/h`;
-        // values of the colour metric get its colour (blue low .. red high)
-        const tint = (key, v) => {
-          const r = this.simRanges?.[key];
-          return r && v != null ? scaleColor(v, r.lo, r.hi) : null;
-        };
-        const rows = [
-          { key: "time", icon: "schedule", label: "Zeit",
-            value: fmtClock(st.tReal) + (tl.timed ? "" : " (geschätzt)") },
-          { key: "dist", icon: "straighten", label: "Distanz",
-            value: `${(st.dist / 1000).toFixed(2).replace(".", ",")} km` },
-        ];
-        if (st.ele != null) rows.push({ key: "ele", icon: "landscape", label: "Höhe",
-          value: `${Math.round(st.ele)} m`, color: tint("ele", st.ele) });
-        if (tl.asc[tl.n - 1] > 0) rows.push({ key: "asc", icon: "trending_up", label: "Aufstieg",
-          value: `${Math.round(st.asc)} hm` });
-        const grade = gradeAt(tl, st.dist);
-        if (grade != null) rows.push({ key: "grade", icon: "north_east", label: "Steigung",
-          value: `${grade > 0 ? "+" : ""}${grade.toFixed(1).replace(".", ",")} %`,
-          color: scaleColor(grade, -12, 12) });  // downhill blue .. steep red
-        if (speed) rows.push({ key: "speed", icon: "speed", label: "Tempo", value: speed,
-          color: tint("speed", kmh) });
-        if (st.hr != null) rows.push({ key: "hr", icon: "favorite", label: "Puls",
-          value: `${Math.round(st.hr)} bpm`, color: tint("hr", st.hr) });
-        return rows;
-      }
+      return simRows(this.tl, this.streams, st, { pace: this.pace, ranges: this.simRanges });
     },
 
     // ------------------------------------------------------------ video

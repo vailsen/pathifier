@@ -125,6 +125,9 @@ export function localFrame(grid) {
     toLocal(px, py) {
       return [(px - cx) * mpp, (py - cy) * mpp];
     },
+    toPx(x, z) {
+      return [x / mpp + cx, z / mpp + cy];
+    },
   };
 }
 

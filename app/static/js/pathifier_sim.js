@@ -218,3 +218,44 @@ export function gradeAt(tl, d, half = 50) {
   if (run < 20 || tl.ele[i] == null || tl.ele[j] == null) return null;
   return ((tl.ele[j] - tl.ele[i]) / run) * 100;
 }
+
+// minutes per km as 5:23 (/km)
+export function fmtPace(min, unit = true) {
+  if (min == null) return "–";
+  const s = Math.round(min * 60);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}${unit ? " /km" : ""}`;
+}
+
+// the values at one replay state: the simulation overlay, its video and the VR panel.
+// ``ranges``: {ele, speed, hr} -> {lo, hi} to tint values of the coloured metric
+export function simRows(tl, streams, st, { pace = false, ranges = null } = {}) {
+  const kmh = streams.speed?.[st.i];
+  const speed = kmh == null || !tl.timed ? ""
+    : pace ? (kmh >= 2 ? fmtPace(60 / kmh) : "–") : `${kmh.toFixed(1).replace(".", ",")} km/h`;
+  const tint = (key, v) => {
+    const r = ranges?.[key];
+    return r && v != null ? scaleColor(v, r.lo, r.hi) : null;
+  };
+  const rows = [
+    { key: "time", icon: "schedule", label: "Zeit", value: fmtClock(st.tReal) + (tl.timed ? "" : " (geschätzt)") },
+    { key: "dist", icon: "straighten", label: "Distanz", value: `${(st.dist / 1000).toFixed(2).replace(".", ",")} km` },
+  ];
+  if (st.ele != null) rows.push({ key: "ele", icon: "landscape", label: "Höhe",
+    value: `${Math.round(st.ele)} m`, color: tint("ele", st.ele) });
+  if (tl.asc[tl.n - 1] > 0) rows.push({ key: "asc", icon: "trending_up", label: "Aufstieg",
+    value: `${Math.round(st.asc)} hm` });
+  const grade = gradeAt(tl, st.dist);
+  if (grade != null) rows.push({ key: "grade", icon: "north_east", label: "Steigung",
+    value: `${grade > 0 ? "+" : ""}${grade.toFixed(1).replace(".", ",")} %`,
+    color: scaleColor(grade, -12, 12) });  // downhill blue .. steep red
+  if (speed) rows.push({ key: "speed", icon: "speed", label: "Tempo", value: speed, color: tint("speed", kmh) });
+  if (st.hr != null) rows.push({ key: "hr", icon: "favorite", label: "Puls",
+    value: `${Math.round(st.hr)} bpm`, color: tint("hr", st.hr) });
+  return rows;
+}
+
+// the playback speed that replays ``seconds`` of (shortened) tour in about a minute
+export function speedFor(seconds) {
+  const want = seconds / 60;
+  return SPEEDS.reduce((a, b) => (Math.abs(b - want) < Math.abs(a - want) ? b : a));
+}
