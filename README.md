@@ -398,8 +398,11 @@ umschaltbar (10–300×).
   beiden Händen: größer/kleiner), Trigger auf eine Tour wählt sie, A Start/Pause, B nächste Tour,
   rechten Stick drücken: Tempo, X Überhöhung, Y zurücksetzen, linken Stick drücken: Diagramm. Die
   Controller werden angezeigt; die linke Hand trägt die Werte mit Profil, die rechte die Belegung.
-- **Handy** (Android/Chrome, „Auf den Tisch“): Handy auf den Tisch richten und tippen – dort steht
-  das Modell. Zwei Finger vergrößern/verkleinern und drehen, ein Finger dreht, ⌖ stellt es neu ab.
+- **Handy** (Android/Chrome, „Auf den Tisch“): Handy langsam über den Tisch bewegen, bis der grüne
+  Ring erscheint, dann tippen – dort steht das Modell (ohne Ring kommt es vor das Handy). Ein Finger
+  verschiebt es auf dem Tisch, zwei Finger vergrößern/verkleinern und drehen, ⌖ stellt es neu ab.
+- Die Werte- und die Profil-Tafel lassen sich mit dem Finger/der Maus verschieben; der Knopf an
+  ihrer Ecke ändert die Größe (gemerkt in diesem Browser, „zurücksetzen“ stellt alles zurück).
 
 Google Earth VR kann keine eigenen Daten laden, deshalb läuft das im Browser (three.js und die
 Quest-Controller-Modelle sind vendort unter `app/static/vendor/three/` und `…/webxr-profiles/`).

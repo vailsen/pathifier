@@ -94,6 +94,19 @@ function roundBox(ctx, x, y, w, h, r) {
   ctx.fill();
 }
 
+// where the value and profile panels sit and how big they are - per device (a phone and a PC
+// want different places), so in this browser only
+const LAYOUT_KEY = "pf-vr-panels";
+const SIZES = [1, 0.85, 0.7, 1.2];
+function loadLayout() {
+  try {
+    const v = JSON.parse(localStorage.getItem(LAYOUT_KEY) || "{}");
+    return { stats: { dx: 0, dy: 0, s: 1, ...v.stats }, profile: { dx: 0, dy: 0, s: 1, ...v.profile } };
+  } catch {
+    return { stats: { dx: 0, dy: 0, s: 1 }, profile: { dx: 0, dy: 0, s: 1 } };
+  }
+}
+
 export default {
   template: `
   <div class="pf-vr">
@@ -101,6 +114,7 @@ export default {
     <div ref="ui" class="pf-vr-ui" :class="{ 'pf-vr-ui--ar': arPhone }">
       <div v-if="arPhone" class="pf-vr-gestures" @pointerdown="gDown" @pointermove="gMove"
            @pointerup="gUp" @pointercancel="gUp"></div>
+      <div class="pf-vr-top">
       <div class="pf-vr-bar">
         <q-btn flat round dense :icon="xrMode ? 'close' : 'arrow_back'" @click="goBack"
                :aria-label="xrMode ? 'Beenden' : 'Zurück zur Karte'" class="pf-vr-back" />
@@ -110,15 +124,26 @@ export default {
         </div>
         <q-space />
         <template v-if="ready && !xrMode">
-          <q-btn v-if="modes.vr" unelevated no-caps color="primary" icon="view_in_ar" label="VR"
-                 class="pf-vr-enter" @click="enter('immersive-vr')" />
+          <q-btn v-if="modes.vr" unelevated no-caps color="primary" icon="view_in_ar" :label="narrow ? undefined : 'VR'"
+                 class="pf-vr-enter" @click="enter('immersive-vr')" aria-label="VR"><q-tooltip>VR</q-tooltip></q-btn>
           <q-btn v-if="modes.ar" unelevated no-caps color="primary" icon="table_restaurant"
-                 label="Auf den Tisch (MR)" class="pf-vr-enter" @click="enter('immersive-ar')" />
+                 :label="narrow ? undefined : 'Auf den Tisch (MR)'" class="pf-vr-enter" @click="enter('immersive-ar')"
+                 aria-label="Auf den Tisch (MR)"><q-tooltip>Auf den Tisch (Mixed Reality)</q-tooltip></q-btn>
         </template>
       </div>
-      <div v-if="arPhone" class="pf-vr-arhint">{{ placing
-        ? 'Handy auf den Tisch richten und tippen – dort steht dann das Modell.'
-        : 'Zwei Finger: größer/kleiner und drehen · ein Finger: drehen · Tipp auf eine Tour wählt sie' }}</div>
+      <div v-if="arPhone && (placing || hintOn)" class="pf-vr-arhint">{{ placing
+        ? 'Handy langsam über den Tisch bewegen, bis der grüne Ring erscheint – dann tippen (ohne Ring: das Modell kommt vor das Handy).'
+        : 'Ein Finger: verschieben · zwei Finger: größer/kleiner und drehen · Tipp auf eine Tour wählt sie' }}</div>
+      <div v-if="ready && current && rows.length" class="pf-sim-stats pf-vr-stats pf-vr-float"
+           :style="panelStyle('stats')" @pointerdown="panelDown('stats', $event)">
+        <div v-for="r in rows" :key="r.key" class="pf-sim-stat">
+          <q-icon :name="r.icon" size="16px" :style="{ color: r.color || '#6E685E' }" />
+          <div><span>{{ r.label }}</span><b>{{ r.value }}</b></div>
+        </div>
+        <q-btn flat round dense size="xs" icon="open_in_full" class="pf-vr-size" @click.stop="cycleSize('stats')"
+               aria-label="Größe"><q-tooltip>Größe ändern (verschieben: ziehen)</q-tooltip></q-btn>
+      </div>
+      </div>
       <div v-if="arPhone" class="pf-vr-artools">
         <q-btn round dense unelevated color="white" text-color="grey-9" icon="my_location" @click="placing = true"
                aria-label="Neu abstellen"><q-tooltip>Neu abstellen</q-tooltip></q-btn>
@@ -126,12 +151,6 @@ export default {
         <q-btn round dense unelevated color="white" text-color="grey-9" icon="zoom_out" @click="scaleModel(0.8)" aria-label="Kleiner" />
         <q-btn round dense unelevated color="white" text-color="grey-9" icon="rotate_left" @click="turnModel(0.4)" aria-label="Links drehen" />
         <q-btn round dense unelevated color="white" text-color="grey-9" icon="rotate_right" @click="turnModel(-0.4)" aria-label="Rechts drehen" />
-      </div>
-      <div v-if="ready && current && rows.length" class="pf-sim-stats pf-vr-stats">
-        <div v-for="r in rows" :key="r.key" class="pf-sim-stat">
-          <q-icon :name="r.icon" size="16px" :style="{ color: r.color || '#6E685E' }" />
-          <div><span>{{ r.label }}</span><b>{{ r.value }}</b></div>
-        </div>
       </div>
       <div v-if="ready" class="pf-vr-bottom">
         <div v-if="ready" class="pf-vr-panel">
@@ -162,7 +181,10 @@ export default {
             <b>Y</b> zurücksetzen, <b>Sticks drücken</b>: Tempo / Diagramm.
           </div>
         </div>
-        <div v-if="ready && profile" class="pf-vr-profile">
+        <div v-if="ready && profile" class="pf-vr-profile pf-vr-float" :style="panelStyle('profile')"
+             @pointerdown="panelDown('profile', $event)">
+          <q-btn flat round dense size="xs" icon="open_in_full" class="pf-vr-size" @click.stop="cycleSize('profile')"
+                 aria-label="Größe"><q-tooltip>Größe ändern (verschieben: ziehen)</q-tooltip></q-btn>
           <div class="row items-center no-wrap q-gutter-x-xs">
             <q-btn-toggle v-model="metric" :options="metricOptions" no-caps unelevated dense rounded
                           size="xs" toggle-color="primary" color="white" text-color="grey-8" />
@@ -196,6 +218,7 @@ export default {
       playing: false, exaggeration: 1.5, speed: 60, metric: "ele", rows: [], profile: null, cursorX: 0,
       xrMode: null, arPhone: false, placing: false, metricOptions: [],
       listOpen: window.innerWidth >= 600, // phones: the model first, the list on request
+      narrow: window.innerWidth < 600, hintOn: false, layout: loadLayout(),
     };
   },
 
@@ -236,6 +259,50 @@ export default {
   },
 
   methods: {
+    // ------------------------------------------------------------------ movable panels
+
+    panelStyle(key) {
+      const l = this.layout[key];
+      return { transform: `translate(${l.dx}px, ${l.dy}px) scale(${l.s})` };
+    },
+
+    // drag a panel anywhere (not from its buttons); the position is kept in this browser
+    panelDown(key, e) {
+      if (e.target.closest(".q-btn, .q-btn-toggle")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const l = this.layout[key], x0 = e.clientX, y0 = e.clientY, dx0 = l.dx, dy0 = l.dy;
+      const doc = e.target.ownerDocument;
+      const move = (ev) => {
+        l.dx = dx0 + ev.clientX - x0;
+        l.dy = dy0 + ev.clientY - y0;
+      };
+      const up = () => {
+        doc.removeEventListener("pointermove", move);
+        doc.removeEventListener("pointerup", up);
+        doc.removeEventListener("pointercancel", up);
+        this.saveLayout();
+      };
+      doc.addEventListener("pointermove", move);
+      doc.addEventListener("pointerup", up);
+      doc.addEventListener("pointercancel", up);
+    },
+
+    cycleSize(key) {
+      const l = this.layout[key];
+      l.s = SIZES[(SIZES.indexOf(l.s) + 1) % SIZES.length];
+      this.saveLayout();
+    },
+
+    saveLayout() {
+      try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(this.layout)); } catch { /* private mode */ }
+    },
+
+    resetLayout() {
+      this.layout = { stats: { dx: 0, dy: 0, s: 1 }, profile: { dx: 0, dy: 0, s: 1 } };
+      this.saveLayout();
+    },
+
     // opened in its own tab from the map: closing it returns to the map tab
     goBack() {
       if (this.xrMode) {
@@ -270,12 +337,17 @@ export default {
       this.controls.enableDamping = true;
       this.root = new THREE.Group(); // the model: scaled, moved and turned as a whole
       scene.add(this.root);
-      this.reticle = new THREE.Mesh(new THREE.RingGeometry(0.035, 0.045, 32).rotateX(-Math.PI / 2),
-                                    new THREE.MeshBasicMaterial({ color: 0xffffff }));
+      this.reticle = new THREE.Group(); // where a tap puts the model: green ring, white rim, centre dot
+      const flat = (geo, color) => new THREE.Mesh(geo.rotateX(-Math.PI / 2),
+                                                  new THREE.MeshBasicMaterial({ color, depthTest: false }));
+      this.reticle.add(flat(new THREE.RingGeometry(0.05, 0.062, 40), 0xffffff),
+                       flat(new THREE.RingGeometry(0.038, 0.05, 40), 0x2f6b4f),
+                       flat(new THREE.CircleGeometry(0.008, 16), 0xffffff));
       this.reticle.matrixAutoUpdate = false;
       this.reticle.visible = false;
       scene.add(this.reticle);
       this.onResize = () => {
+        this.narrow = window.innerWidth < 600;
         if (r.xr.isPresenting) return;
         this.camera.aspect = el.clientWidth / el.clientHeight;
         this.camera.updateProjectionMatrix();
@@ -566,9 +638,26 @@ export default {
       this.root.rotation.set(0, this.yawOf(cam), 0);
       this.root.visible = true;
       this.placing = false;
+      this.hintOn = true; // how to move it, for a few seconds
+      clearTimeout(this.hintTimer);
+      this.hintTimer = setTimeout(() => { this.hintOn = false; }, 7000);
+    },
+
+    // where a finger points on the table the model stands on (phone AR)
+    fingerOnTable(clientX, clientY) {
+      const cam = this.renderer.xr.getCamera().cameras?.[0];
+      if (!cam) return null;
+      const rect = this.$refs.ui.getBoundingClientRect();
+      const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1,
+                                    -((clientY - rect.top) / rect.height) * 2 + 1);
+      const ray = new THREE.Raycaster();
+      ray.setFromCamera(ndc, cam);
+      const tableY = this.root.position.y + this.bottom * this.root.scale.x;
+      return ray.ray.intersectPlane(new THREE.Plane(Y_AXIS, -tableY), new THREE.Vector3());
     },
 
     resetView() {
+      this.resetLayout();
       if (this.arPhone) this.placing = true;
       else if (this.renderer.xr.isPresenting) this.placeForXR();
       else this.placeForScreen();
@@ -761,6 +850,8 @@ export default {
       } else if (pts.length === 1) {
         g.x = pts[0].x;
         g.y = pts[0].y;
+        g.p0 = this.root.visible ? this.fingerOnTable(g.x, g.y) : null;
+        g.r0 = this.root.position.clone();
       }
       return g;
     },
@@ -778,9 +869,12 @@ export default {
         this.root.rotation.y = g.rot - (a - g.a);
         g.moved = 99;
       } else if (pts.length === 1 && g.n === 1) {
-        const dx = p.x - g.x;
-        g.moved = Math.max(g.moved, Math.hypot(dx, p.y - g.y));
-        if (g.moved > 8) this.root.rotation.y = g.rot + dx * 0.01;
+        g.moved = Math.max(g.moved, Math.hypot(p.x - g.x, p.y - g.y));
+        const at = g.moved > 8 && g.p0 ? this.fingerOnTable(p.x, p.y) : null;
+        if (at) { // one finger slides the model over the table
+          this.root.position.x = g.r0.x + at.x - g.p0.x;
+          this.root.position.z = g.r0.z + at.z - g.p0.z;
+        }
       }
     },
 
