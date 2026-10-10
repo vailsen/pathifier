@@ -382,19 +382,27 @@ Position von hinten, in 3D, wenn ein Höhenmodell verfügbar ist.
 
 Der Knopf **3D/VR** (Würfel) in der Karte öffnet die gefilterten Touren im aktuellen
 Kartenausschnitt (die neuesten 60) als Geländemodell in einem neuen Tab, der Knopf in den Details
-nur diese Tour (mit laufender Simulation). Gelände und Luftbild kommen aus denselben Quellen wie die
-3D-Karte (online oder lokale PMTiles), die Touren liegen als farbige Röhren auf dem Gelände.
+nur diese Tour (mit laufender Simulation); „Zurück“ schließt den Tab wieder. Gelände und Luftbild
+kommen aus denselben Quellen wie die 3D-Karte (online oder lokale PMTiles), die Touren liegen als
+Linien gleicher Bildschirmbreite auf dem Gelände (auch bei großen Gebieten und beim Hineinzoomen).
+Wie bei der Simulation in den Details zeigt die Ansicht Zeit, Distanz, Höhe, Aufstieg, Steigung,
+Tempo und Puls sowie das mitlaufende Profil (Höhe/Puls/Tempo); das Tempo der Wiedergabe ist
+umschaltbar (10–300×).
 
 - **Am Bildschirm:** ziehen dreht, scrollen/zwei Finger zoomen, Klick auf eine Tour wählt sie (der
-  Punkt startet dort), ▶ spielt sie in einer Minute ab, ↕ ändert die Überhöhung.
-- **In der Brille** (Quest-Browser, WebXR): **VR** stellt das Modell vor dich auf Tischhöhe,
-  **Auf den Tisch (MR)** zeigt es mit Passthrough im eigenen Zimmer. Griff packt das Modell (mit
-  beiden Händen: größer/kleiner), rechter Stick dreht und zoomt, linker verschiebt, Trigger auf eine
-  Tour wählt sie, A Start/Pause, B nächste Tour, X Überhöhung, Y zurücksetzen. Die linke Hand trägt
-  eine kleine Anzeige mit Tour, Strecke und Zeit.
+  Punkt startet dort).
+- **Meta Quest** (Quest-Browser, WebXR): **VR** stellt das Modell vor dich auf Tischhöhe, **Auf den
+  Tisch (MR)** zeigt es mit Passthrough im eigenen Zimmer. Steuerung wie in Google Earth VR:
+  linker Stick fliegt dorthin, wohin du schaust (schnell hoch über dem Gelände, langsam dicht
+  darüber), rechter Stick dreht dich und zoomt die Welt um dich herum. Griff packt das Modell (mit
+  beiden Händen: größer/kleiner), Trigger auf eine Tour wählt sie, A Start/Pause, B nächste Tour,
+  rechten Stick drücken: Tempo, X Überhöhung, Y zurücksetzen, linken Stick drücken: Diagramm. Die
+  Controller werden angezeigt; die linke Hand trägt die Werte mit Profil, die rechte die Belegung.
+- **Handy** (Android/Chrome, „Auf den Tisch“): Handy auf den Tisch richten und tippen – dort steht
+  das Modell. Zwei Finger vergrößern/verkleinern und drehen, ein Finger dreht, ⌖ stellt es neu ab.
 
-Google Earth VR kann keine eigenen Daten laden, deshalb läuft das im Browser (three.js, vendort
-unter `app/static/vendor/three/`).
+Google Earth VR kann keine eigenen Daten laden, deshalb läuft das im Browser (three.js und die
+Quest-Controller-Modelle sind vendort unter `app/static/vendor/three/` und `…/webxr-profiles/`).
 
 ## Testdaten
 

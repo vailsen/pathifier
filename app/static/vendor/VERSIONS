@@ -1,3 +1,5 @@
 maplibre-gl 6.11.0, echarts 6.1.0 (common build), pmtiles 4.5.0 (IIFE), @protomaps/basemaps 5.7.2 (IIFE)
 maplibre-contour 0.1.1 (BSD-3-Clause, dist/index.mjs)
 three 0.170.0 (MIT, build/three.module.min.js + examples/jsm/controls/OrbitControls.js with the 'three' import made relative)
+three 0.170.0 examples: webxr/XRControllerModelFactory, loaders/GLTFLoader, utils/BufferGeometryUtils, libs/motion-controllers, lines/* (imports of 'three' made relative) - under three/jsm/
+@webxr-input-profiles/assets 1.0.20 (MIT): Quest controller profiles only (webxr-profiles/)

@@ -1,22 +1,42 @@
-// 3D/VR view of tours on terrain (three.js + WebXR, e.g. in the Meta Quest browser): the terrain
-// as a table model from the DEM and imagery the maps use, the tours as tubes, a simulation dot.
-// Without a headset it is a normal 3D view (drag to turn, scroll to zoom).
+// 3D/VR view of tours on terrain (three.js + WebXR): the terrain as a model from the DEM and
+// imagery the maps use, the tours as lines, a simulation dot with the same values and running
+// profile as the simulation in the details.
+// - screen: drag to turn, scroll/pinch to zoom, click a tour
+// - Meta Quest (VR or MR): fly like in Google Earth VR (look + left stick), turn/zoom with the
+//   right stick, grab the model with the grips; values on a panel on the left hand
+// - phone (AR): tap on the table to put the model there, pinch/twist to size and turn it
 import * as THREE from "/static/vendor/three/three.module.min.js";
 import { OrbitControls } from "/static/vendor/three/OrbitControls.js";
+import { XRControllerModelFactory } from "/static/vendor/three/jsm/webxr/XRControllerModelFactory.js";
+import { Line2 } from "/static/vendor/three/jsm/lines/Line2.js";
+import { LineGeometry } from "/static/vendor/three/jsm/lines/LineGeometry.js";
+import { LineMaterial } from "/static/vendor/three/jsm/lines/LineMaterial.js";
 import { loadScript } from "/static/js/pathifier_style.js";
-import { fmtClock, stateAt, timeline } from "/static/js/pathifier_sim.js";
+import {
+  SPEEDS, profilePaths, simRows, speedFor, stateAt, timeline, valueRange,
+} from "/static/js/pathifier_sim.js";
 import {
   EXAGGERATIONS, HeightField, TILE, decodeHeights, imageZoom, localFrame, lonLatToPx, pickGrid,
   thinIndices, trackBounds,
 } from "/static/js/pathifier_vrgeo.js";
 
-const MODEL_SIZE = 1.2; // m: the longer side of the table model
-const TABLE = { y: 0.85, z: -0.75 }; // where the model appears in VR/MR (in front, table height)
-const SIM_SECONDS = 60; // a tour replays in one minute
+const MODEL_SIZE = 1.2; // m: the longer side of the model on a table (VR/MR, screen)
+const DESK_SIZE = 0.5; // m: on a phone's desk (AR)
+const TABLE = { y: 0.85, z: -0.75 }; // where the model appears in the headset
 const SKY = 0xdfe8ee;
 const BASE = 0x6b5b4b; // the model's sides
-const MAX_POINTS = 800; // per tube
+const MAX_POINTS = 2000; // per line
+const DOT_ROOM = 0.007; // m: the dot's radius in the room, whatever the model's scale
+const LINE_PX = 3; // line width in pixels (the same at every zoom)
+const METRICS = [
+  { key: "ele", label: "Höhe", unit: "Höhe (m)", stroke: "#6E685E", filled: true },
+  { key: "hr", label: "Puls", unit: "Puls (bpm)", stroke: "#E34948" },
+  { key: "speed", label: "Tempo", unit: "Tempo (km/h)", stroke: "#2A78D6" },
+];
+const PROFILE_W = 260, PROFILE_H = 54;
+const Y_AXIS = new THREE.Vector3(0, 1, 0);
 const absolute = (url) => (url.startsWith("/") ? location.origin + url : url);
+const num = (v, d = 0) => v.toFixed(d).replace(".", ",");
 
 // tile loader for the map config's dem/satellite entry: (z, x, y) -> ImageBitmap | null
 async function tileSource(cfg) {
@@ -55,65 +75,140 @@ async function pool(jobs, n, fn) {
   return out;
 }
 
+// a canvas texture on a plane (panels in the headset)
+function canvasPlane(w, h, metres) {
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(metres, (metres * h) / w),
+                              new THREE.MeshBasicMaterial({ map: tex, transparent: true }));
+  return { canvas, tex, mesh, last: "" };
+}
+
+function roundBox(ctx, x, y, w, h, r) {
+  ctx.fillStyle = "rgba(255, 255, 255, 0.94)";
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, r);
+  ctx.fill();
+}
+
 export default {
   template: `
   <div class="pf-vr">
     <div ref="stage" class="pf-vr-stage"></div>
-    <div class="pf-vr-bar">
-      <q-btn flat round dense icon="arrow_back" @click="$emit('back')" aria-label="Zurück zur Karte" />
-      <div class="pf-vr-title">
-        <div class="pf-vr-heading">{{ heading }}</div>
-        <div class="pf-vr-status">{{ status }}</div>
-      </div>
-      <q-space />
-      <q-btn v-if="ready && modes.vr" unelevated no-caps color="primary" icon="view_in_ar" label="VR"
-             class="pf-vr-enter" @click="enter('immersive-vr')" />
-      <q-btn v-if="ready && modes.ar" unelevated no-caps color="primary" icon="table_restaurant"
-             label="Auf den Tisch (MR)" class="pf-vr-enter" @click="enter('immersive-ar')" />
-    </div>
-    <div v-if="ready" class="pf-vr-panel">
-      <div class="row items-center no-wrap q-gutter-x-xs">
-        <q-btn round dense unelevated size="sm" color="primary" :icon="playing ? 'pause' : 'play_arrow'"
-               @click="togglePlay" :disable="!current" aria-label="Simulation" />
-        <div class="pf-vr-now">{{ nowLabel }}</div>
+    <div ref="ui" class="pf-vr-ui" :class="{ 'pf-vr-ui--ar': arPhone }">
+      <div v-if="arPhone" class="pf-vr-gestures" @pointerdown="gDown" @pointermove="gMove"
+           @pointerup="gUp" @pointercancel="gUp"></div>
+      <div class="pf-vr-bar">
+        <q-btn flat round dense :icon="xrMode ? 'close' : 'arrow_back'" @click="goBack"
+               :aria-label="xrMode ? 'Beenden' : 'Zurück zur Karte'" class="pf-vr-back" />
+        <div class="pf-vr-title">
+          <div class="pf-vr-heading">{{ heading }}</div>
+          <div class="pf-vr-status">{{ status }}</div>
+        </div>
         <q-space />
-        <q-btn flat dense no-caps size="sm" icon="height" :label="exaggerationLabel" @click="nextExaggeration">
-          <q-tooltip>Überhöhung</q-tooltip></q-btn>
-        <q-btn flat round dense size="sm" icon="center_focus_strong" @click="resetView" aria-label="Ansicht zurücksetzen" />
+        <template v-if="ready && !xrMode">
+          <q-btn v-if="modes.vr" unelevated no-caps color="primary" icon="view_in_ar" label="VR"
+                 class="pf-vr-enter" @click="enter('immersive-vr')" />
+          <q-btn v-if="modes.ar" unelevated no-caps color="primary" icon="table_restaurant"
+                 label="Auf den Tisch (MR)" class="pf-vr-enter" @click="enter('immersive-ar')" />
+        </template>
       </div>
-      <div class="pf-vr-list">
-        <div v-for="t in tours" :key="t.id" class="pf-vr-tour" :class="{ 'pf-vr-tour--on': current && current.id === t.id }"
-             @click="selectTour(t.id, true)">
-          <span class="pf-vr-swatch" :style="{ background: t.color }"></span>
-          <span class="ellipsis">{{ t.name }}</span>
-          <span class="pf-vr-date">{{ t.date }}</span>
+      <div v-if="arPhone" class="pf-vr-arhint">{{ placing
+        ? 'Handy auf den Tisch richten und tippen – dort steht dann das Modell.'
+        : 'Zwei Finger: größer/kleiner und drehen · ein Finger: drehen · Tipp auf eine Tour wählt sie' }}</div>
+      <div v-if="arPhone" class="pf-vr-artools">
+        <q-btn round dense unelevated color="white" text-color="grey-9" icon="my_location" @click="placing = true"
+               aria-label="Neu abstellen"><q-tooltip>Neu abstellen</q-tooltip></q-btn>
+        <q-btn round dense unelevated color="white" text-color="grey-9" icon="zoom_in" @click="scaleModel(1.25)" aria-label="Größer" />
+        <q-btn round dense unelevated color="white" text-color="grey-9" icon="zoom_out" @click="scaleModel(0.8)" aria-label="Kleiner" />
+        <q-btn round dense unelevated color="white" text-color="grey-9" icon="rotate_left" @click="turnModel(0.4)" aria-label="Links drehen" />
+        <q-btn round dense unelevated color="white" text-color="grey-9" icon="rotate_right" @click="turnModel(-0.4)" aria-label="Rechts drehen" />
+      </div>
+      <div v-if="ready && current && rows.length" class="pf-sim-stats pf-vr-stats">
+        <div v-for="r in rows" :key="r.key" class="pf-sim-stat">
+          <q-icon :name="r.icon" size="16px" :style="{ color: r.color || '#6E685E' }" />
+          <div><span>{{ r.label }}</span><b>{{ r.value }}</b></div>
         </div>
       </div>
-      <div class="pf-vr-help">
-        Mit Brille: <b>Griff</b> packt das Modell (beide Hände: größer/kleiner), <b>Sticks</b> drehen,
-        zoomen und verschieben, <b>Trigger</b> auf eine Tour wählt sie, <b>A</b> Start/Pause, <b>B</b> nächste Tour,
-        <b>X</b> Überhöhung, <b>Y</b> zurücksetzen.
+      <div v-if="ready" class="pf-vr-bottom">
+        <div v-if="ready" class="pf-vr-panel">
+          <div class="row items-center no-wrap q-gutter-x-xs">
+            <q-btn round dense unelevated size="sm" color="primary" :icon="playing ? 'pause' : 'play_arrow'"
+                   @click="togglePlay" :disable="!current" aria-label="Simulation" class="pf-vr-play" />
+            <div class="pf-vr-now">{{ current ? current.name : 'Tour wählen' }}</div>
+            <q-space />
+            <q-btn flat dense no-caps size="sm" :label="speed + '×'" @click="nextSpeed" class="pf-vr-speed">
+              <q-tooltip>Tempo der Wiedergabe</q-tooltip></q-btn>
+            <q-btn flat dense no-caps size="sm" icon="height" :label="exaggerationLabel" @click="nextExaggeration"
+                   class="pf-vr-exag"><q-tooltip>Überhöhung</q-tooltip></q-btn>
+            <q-btn flat round dense size="sm" icon="center_focus_strong" @click="resetView" aria-label="Ansicht zurücksetzen" />
+            <q-btn v-if="!arPhone" flat round dense size="sm" :icon="listOpen ? 'expand_more' : 'list'"
+                   @click="listOpen = !listOpen" :aria-label="listOpen ? 'Liste einklappen' : 'Touren'" />
+          </div>
+          <div v-if="!arPhone && listOpen" class="pf-vr-list">
+            <div v-for="t in tours" :key="t.id" class="pf-vr-tour" :class="{ 'pf-vr-tour--on': current && current.id === t.id }"
+                 @click="selectTour(t.id, true)">
+              <span class="pf-vr-swatch" :style="{ background: t.color }"></span>
+              <span class="ellipsis">{{ t.name }}</span>
+              <span class="pf-vr-date">{{ t.date }}</span>
+            </div>
+          </div>
+          <div v-if="!arPhone && listOpen" class="pf-vr-help">
+            Brille: <b>schauen + linker Stick</b> fliegt, <b>rechter Stick</b> dreht und zoomt, <b>Griff</b> packt
+            das Modell, <b>Trigger</b> wählt eine Tour, <b>A</b> Start/Pause, <b>B</b> nächste Tour, <b>X</b> Überhöhung,
+            <b>Y</b> zurücksetzen, <b>Sticks drücken</b>: Tempo / Diagramm.
+          </div>
+        </div>
+        <div v-if="ready && profile" class="pf-vr-profile">
+          <div class="row items-center no-wrap q-gutter-x-xs">
+            <q-btn-toggle v-model="metric" :options="metricOptions" no-caps unelevated dense rounded
+                          size="xs" toggle-color="primary" color="white" text-color="grey-8" />
+            <q-space />
+            <span class="pf-sim-range">{{ profile.unit }}</span>
+          </div>
+          <div class="pf-sim-plot">
+            <div class="pf-sim-yaxis"><span>{{ profile.hi }}</span><span>{{ profile.lo }}</span></div>
+            <svg :viewBox="'0 0 ' + profile.w + ' ' + profile.h" preserveAspectRatio="none" class="pf-sim-chart">
+              <path v-if="profile.filled" :d="profile.area" fill="rgba(110, 104, 94, 0.18)" />
+              <path :d="profile.line" fill="none" :stroke="profile.stroke" stroke-width="2" vector-effect="non-scaling-stroke" />
+              <line :x1="cursorX" :x2="cursorX" y1="0" :y2="profile.h" stroke="#1f2937" stroke-width="1.5" vector-effect="non-scaling-stroke" />
+            </svg>
+          </div>
+          <div class="pf-sim-xaxis"><span>0 km</span><span>Distanz</span><span>{{ profile.total }}</span></div>
+        </div>
       </div>
     </div>
   </div>`,
 
   props: {
-    items: Array, // [{id, name, color, date}]
+    items: Array, // [{id, name, color, date, pace}]
     mapConfig: Object,
     simId: Number, // start the simulation of this tour
     heading: String,
   },
 
   data() {
-    return { status: "Lade Touren …", ready: false, modes: { vr: false, ar: false }, tours: [],
-             current: null, playing: false, simT: 0, exaggeration: 1.5, nowLabel: "" };
+    return {
+      status: "Lade Touren …", ready: false, modes: { vr: false, ar: false }, tours: [], current: null,
+      playing: false, exaggeration: 1.5, speed: 60, metric: "ele", rows: [], profile: null, cursorX: 0,
+      xrMode: null, arPhone: false, placing: false, metricOptions: [],
+      listOpen: window.innerWidth >= 600, // phones: the model first, the list on request
+    };
   },
 
   computed: {
-    exaggerationLabel() { return `${String(this.exaggeration).replace(".", ",")}×`; },
+    exaggerationLabel() { return `${num(this.exaggeration, this.exaggeration % 1 ? 1 : 0)}×`; },
+  },
+
+  watch: {
+    metric() { this.buildProfile(); },
   },
 
   async mounted() {
+    this.tour = null; // the selected tour's heavy data (outside Vue's reactivity)
     this.setupRenderer();
     if (navigator.xr) {
       const [vr, ar] = await Promise.all(["immersive-vr", "immersive-ar"].map(
@@ -141,13 +236,26 @@ export default {
   },
 
   methods: {
+    // opened in its own tab from the map: closing it returns to the map tab
+    goBack() {
+      if (this.xrMode) {
+        this.renderer.xr.getSession()?.end();
+        return;
+      }
+      if (window.opener && !window.opener.closed) {
+        window.close();
+        setTimeout(() => this.$emit("back"), 300); // still open (the browser refused): navigate
+        return;
+      }
+      this.$emit("back");
+    },
+
     setupRenderer() {
       const el = this.$refs.stage;
       const r = new THREE.WebGLRenderer({ antialias: true, alpha: true });
       r.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
       r.setSize(el.clientWidth, el.clientHeight);
       r.xr.enabled = true;
-      r.xr.setReferenceSpaceType("local-floor");
       el.appendChild(r.domElement);
       this.renderer = r;
       const scene = new THREE.Scene();
@@ -157,11 +265,16 @@ export default {
       sun.position.set(-1, 2, 1); // from the north-west, like map hillshading
       scene.add(sun);
       this.scene = scene;
-      this.camera = new THREE.PerspectiveCamera(50, el.clientWidth / el.clientHeight, 0.01, 100);
+      this.camera = new THREE.PerspectiveCamera(50, el.clientWidth / el.clientHeight, 0.01, 20000);
       this.controls = new OrbitControls(this.camera, r.domElement);
       this.controls.enableDamping = true;
       this.root = new THREE.Group(); // the model: scaled, moved and turned as a whole
       scene.add(this.root);
+      this.reticle = new THREE.Mesh(new THREE.RingGeometry(0.035, 0.045, 32).rotateX(-Math.PI / 2),
+                                    new THREE.MeshBasicMaterial({ color: 0xffffff }));
+      this.reticle.matrixAutoUpdate = false;
+      this.reticle.visible = false;
+      scene.add(this.reticle);
       this.onResize = () => {
         if (r.xr.isPresenting) return;
         this.camera.aspect = el.clientWidth / el.clientHeight;
@@ -169,9 +282,17 @@ export default {
         r.setSize(el.clientWidth, el.clientHeight);
       };
       window.addEventListener("resize", this.onResize);
-      r.domElement.addEventListener("click", (e) => this.pickAt(e));
+      // a click (not the end of a drag) picks a tour
+      r.domElement.addEventListener("pointerdown", (e) => { this.downAt = [e.clientX, e.clientY]; });
+      r.domElement.addEventListener("click", (e) => {
+        const d = this.downAt ? Math.hypot(e.clientX - this.downAt[0], e.clientY - this.downAt[1]) : 0;
+        if (d < 6) this.pickAt(e.clientX, e.clientY, this.camera);
+      });
+      // taps on the overlay in phone AR are ours, not XR "select" events
+      this.$refs.ui.addEventListener("beforexrselect", (e) => e.preventDefault());
       this.clock = new THREE.Clock();
       this.setupControllers();
+      this.lineSize = new THREE.Vector2();
       r.setAnimationLoop((t, frame) => this.frame(frame));
     },
 
@@ -212,22 +333,43 @@ export default {
       this.hf = hf;
       this.frameGeo = localFrame(grid);
       [this.minEle] = hf.range();
+      this.size = Math.max(this.frameGeo.width, this.frameGeo.depth);
+      this.lift = this.size / 1500; // lines just above the surface
 
       // 3. imagery for the surface (satellite if there is one)
       this.status = "Lade Luftbild …";
       const texture = await this.loadImagery(grid);
 
-      // 4. meshes
+      // 4. meshes; the heavy part (streams, meshes) stays outside Vue, the list gets a copy
       this.status = "Baue Modell …";
       this.buildTerrain(texture);
-      // the heavy part (streams, meshes) stays outside Vue's reactivity; the list gets a copy
-      this.tourData = tours.map((t) => ({ ...t, tl: timeline(t.streams) }));
+      this.tourData = tours.map((t) => this.prepareTour(t));
       this.tours = this.tourData.map((t) => ({ id: t.id, name: t.name, color: t.color, date: t.date }));
-      this.buildTubes();
+      this.buildLines();
+      this.buildDot();
       this.placeForScreen();
-      const area = `${(this.frameGeo.width / 1000).toFixed(1)} × ${(this.frameGeo.depth / 1000).toFixed(1)} km`;
+      const area = `${num(this.frameGeo.width / 1000, 1)} × ${num(this.frameGeo.depth / 1000, 1)} km`;
       this.status = `${tours.length} ${tours.length === 1 ? "Tour" : "Touren"} · ${area}`
         + (this.items.length > tours.length ? ` · ${this.items.length - tours.length} ohne Strecke` : "");
+    },
+
+    // a tour's replay clock and its points on the model (x, z and the ground below, once)
+    prepareTour(t) {
+      const s = t.streams;
+      const idx = thinIndices(s.lat, s.lon, MAX_POINTS);
+      const n = idx.length;
+      const x = new Float32Array(n), z = new Float32Array(n), ground = new Float32Array(n);
+      idx.forEach((i, k) => {
+        const [px, py] = lonLatToPx(s.lon[i], s.lat[i], this.grid.z);
+        [x[k], z[k]] = this.frameGeo.toLocal(px, py);
+        ground[k] = this.hf.at(px, py);
+      });
+      const ranges = {};
+      for (const key of ["ele", "speed", "hr"]) {
+        const r = s[key] && valueRange(s[key]);
+        if (r) ranges[key] = r;
+      }
+      return { ...t, tl: timeline(s), idx, x, z, ground, ranges };
     },
 
     async loadImagery(grid) {
@@ -308,11 +450,11 @@ export default {
       for (let j = 1; j < vy; j++) edge.push(j * vx + vx - 1); // east
       for (let i = vx - 2; i >= 0; i--) edge.push((vy - 1) * vx + i); // south
       for (let j = vy - 2; j >= 0; j--) edge.push(j * vx); // west
-      const bottom = -this.frameGeo.width * 0.015;
+      this.bottom = -this.frameGeo.width * 0.015;
       const sp = new Float32Array(edge.length * 6), idx = [];
       edge.forEach((k, e) => {
         sp.set([pos.array[k * 3], pos.array[k * 3 + 1], pos.array[k * 3 + 2],
-                pos.array[k * 3], bottom, pos.array[k * 3 + 2]], e * 6);
+                pos.array[k * 3], this.bottom, pos.array[k * 3 + 2]], e * 6);
         if (e) idx.push((e - 1) * 2, (e - 1) * 2 + 1, e * 2, e * 2, (e - 1) * 2 + 1, e * 2 + 1);
       });
       const g = this.sides.geometry;
@@ -327,67 +469,71 @@ export default {
       return (ele - this.minEle) * this.exaggeration;
     },
 
-    // a point of a tour on the terrain surface (the DEM, not the GPS elevation: no floating)
+    // a point on the terrain surface (the DEM, not the GPS elevation: no floating)
     pointAt(lon, lat, lift) {
       const [px, py] = lonLatToPx(lon, lat, this.grid.z);
       const [x, z] = this.frameGeo.toLocal(px, py);
       return new THREE.Vector3(x, this.y(this.hf.at(px, py)) + lift, z);
     },
 
-    buildTubes() {
+    linePositions(t) {
+      const out = new Float32Array(t.x.length * 3);
+      for (let k = 0; k < t.x.length; k++) {
+        out[k * 3] = t.x[k];
+        out[k * 3 + 1] = this.y(t.ground[k]) + this.lift;
+        out[k * 3 + 2] = t.z[k];
+      }
+      return out;
+    },
+
+    // lines with a fixed width in pixels: thin on a big area, and at any zoom
+    buildLines() {
+      this.lineMaterials = [];
       for (const t of this.tourData) {
-        if (t.mesh) {
-          this.root.remove(t.mesh);
-          t.mesh.geometry.dispose();
-        }
+        if (t.x.length < 2) continue;
+        const geo = new LineGeometry();
+        geo.setPositions(this.linePositions(t));
+        const mat = new LineMaterial({ color: t.color, linewidth: LINE_PX, worldUnits: false, transparent: true });
+        t.line = new Line2(geo, mat);
+        t.line.userData.tourId = t.id;
+        this.root.add(t.line);
+        this.lineMaterials.push(mat);
       }
-      const size = Math.max(this.frameGeo.width, this.frameGeo.depth);
-      this.radius = size / 450;
-      for (const t of this.tourData) {
-        const s = t.streams;
-        const idx = thinIndices(s.lat, s.lon, MAX_POINTS);
-        if (idx.length < 2) continue;
-        const pts = idx.map((i) => this.pointAt(s.lon[i], s.lat[i], this.radius));
-        const curve = new THREE.CatmullRomCurve3(pts, false, "centripetal");
-        const geo = new THREE.TubeGeometry(curve, Math.min(2000, pts.length * 2), this.radius, 6, false);
-        const mat = new THREE.MeshLambertMaterial({ color: t.color, emissive: t.color, emissiveIntensity: 0.35 });
-        t.mesh = new THREE.Mesh(geo, mat);
-        t.mesh.userData.tourId = t.id;
-        this.root.add(t.mesh);
-      }
-      if (!this.dot) {
-        this.dot = new THREE.Group();
-        const ball = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14),
-                                    new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.4 }));
-        const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 8, 8),
-                                   new THREE.MeshBasicMaterial({ color: 0x1f2937 }));
-        pin.position.y = 4;
-        this.dot.add(ball, pin);
-        this.dot.visible = false;
-        this.root.add(this.dot);
-      }
-      this.dot.scale.setScalar(this.radius * 2.6);
       this.highlight();
+    },
+
+    buildDot() {
+      this.dot = new THREE.Group();
+      const ball = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14),
+                                  new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.4 }));
+      const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 6, 8),
+                                 new THREE.MeshBasicMaterial({ color: 0x1f2937 }));
+      pin.position.y = 3;
+      this.dot.add(ball, pin);
+      this.dot.visible = false;
+      this.root.add(this.dot);
     },
 
     // the chosen tour stands out, the others step back
     highlight() {
       for (const t of this.tourData) {
-        if (!t.mesh) continue;
+        if (!t.line) continue;
         const on = !this.current || this.current.id === t.id;
-        t.mesh.material.transparent = !on;
-        t.mesh.material.opacity = on ? 1 : 0.45;
-        t.mesh.scale.setScalar(1);
+        t.line.material.opacity = on ? 1 : 0.45;
+        t.line.material.linewidth = this.current && on ? LINE_PX + 2 : on ? LINE_PX : LINE_PX - 1;
+        t.line.renderOrder = this.current && on ? 2 : 1;
       }
     },
 
+    // ------------------------------------------------------------------ placement
+
     // the model on screen: centred, the camera looking at it from the south, a bit above
     placeForScreen() {
-      const s = MODEL_SIZE / Math.max(this.frameGeo.width, this.frameGeo.depth);
-      this.baseScale = s;
-      this.root.scale.setScalar(s);
+      this.baseScale = MODEL_SIZE / this.size;
+      this.root.scale.setScalar(this.baseScale);
       this.root.position.set(0, 0, 0);
       this.root.rotation.set(0, 0, 0);
+      this.root.visible = true;
       const k = Math.max(1, 1.4 / this.camera.aspect); // narrow (phone upright): further back
       this.camera.position.set(0, 0.75 * k, 1.05 * k);
       this.controls.target.set(0, 0.05, 0);
@@ -396,27 +542,79 @@ export default {
 
     // in the headset: in front of the user at table height
     placeForXR() {
-      const s = MODEL_SIZE / Math.max(this.frameGeo.width, this.frameGeo.depth);
-      this.baseScale = s;
-      this.root.scale.setScalar(s);
+      this.baseScale = MODEL_SIZE / this.size;
+      this.root.scale.setScalar(this.baseScale);
       this.root.position.set(0, TABLE.y, TABLE.z);
       this.root.rotation.set(0, 0, 0);
+      this.root.visible = true;
+    },
+
+    // phone AR: on the surface under the ring (or in front of the phone), facing the user
+    placeOnDesk() {
+      const cam = this.renderer.xr.getCamera();
+      const head = new THREE.Vector3().setFromMatrixPosition(cam.matrixWorld);
+      const target = new THREE.Vector3();
+      if (this.reticle.visible) {
+        target.setFromMatrixPosition(this.reticle.matrix);
+      } else {
+        const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(new THREE.Quaternion().setFromRotationMatrix(cam.matrixWorld));
+        target.copy(head).addScaledVector(dir, 0.6).add(new THREE.Vector3(0, -0.25, 0));
+      }
+      this.baseScale = DESK_SIZE / this.size;
+      this.root.scale.setScalar(this.baseScale);
+      this.root.position.copy(target).add(new THREE.Vector3(0, -this.bottom * this.baseScale, 0));
+      this.root.rotation.set(0, this.yawOf(cam), 0);
+      this.root.visible = true;
+      this.placing = false;
     },
 
     resetView() {
-      if (this.renderer.xr.isPresenting) this.placeForXR();
+      if (this.arPhone) this.placing = true;
+      else if (this.renderer.xr.isPresenting) this.placeForXR();
       else this.placeForScreen();
     },
 
+    scaleModel(k) {
+      const s = Math.max(this.baseScale * 0.2, Math.min(1, this.root.scale.x * k));
+      this.root.scale.setScalar(s);
+    },
+
+    turnModel(a) {
+      this.root.rotation.y += a;
+    },
+
     async enter(mode) {
+      const ui = this.$refs.ui;
       try {
         const session = await navigator.xr.requestSession(mode, {
-          requiredFeatures: ["local-floor"], optionalFeatures: ["bounded-floor"],
+          optionalFeatures: ["local-floor", "bounded-floor", "hit-test", "dom-overlay"],
+          domOverlay: { root: ui },
         });
+        const floor = !session.enabledFeatures || session.enabledFeatures.includes("local-floor");
+        this.renderer.xr.setReferenceSpaceType(floor ? "local-floor" : "local");
         await this.renderer.xr.setSession(session);
+        this.xrMode = mode;
+        // a phone shows our page over the camera image (DOM overlay): taps instead of controllers
+        this.arPhone = mode === "immersive-ar" && !!session.domOverlayState;
         this.scene.background = mode === "immersive-ar" ? null : new THREE.Color(SKY);
-        this.placeForXR();
+        if (this.arPhone) {
+          this.root.visible = false;
+          this.placing = true;
+        } else {
+          this.placeForXR();
+        }
+        if (mode === "immersive-ar" && session.requestHitTestSource) {
+          session.requestReferenceSpace("viewer")
+            .then((space) => session.requestHitTestSource({ space }))
+            .then((src) => { this.hitSource = src; })
+            .catch(() => {});
+        }
         session.addEventListener("end", () => {
+          this.xrMode = null;
+          this.arPhone = false;
+          this.placing = false;
+          this.hitSource = null;
+          this.reticle.visible = false;
           this.scene.background = new THREE.Color(SKY);
           this.placeForScreen();
           this.onResize();
@@ -426,15 +624,27 @@ export default {
       }
     },
 
+    // ------------------------------------------------------------------ the simulation
+
     selectTour(id, fromStart) {
       const t = this.tourData.find((x) => x.id === id);
       if (!t) return;
+      const changed = this.tour !== t;
       this.current = Object.freeze({ id: t.id, name: t.name, date: t.date });
       this.tour = t;
       if (fromStart) this.simT = 0;
+      if (changed) {
+        this.speed = speedFor(t.tl.duration);
+        this.metricOptions = METRICS.filter((m) => t.streams[m.key]?.some((v) => v != null))
+          .map((m) => ({ value: m.key, label: m.label }));
+        if (!this.metricOptions.some((o) => o.value === this.metric)) {
+          this.metric = this.metricOptions[0]?.value ?? "ele";
+        }
+        this.buildProfile();
+      }
       this.dot.visible = true;
       this.highlight();
-      this.updateDot();
+      this.updateDot(true);
     },
 
     nextTour() {
@@ -449,55 +659,140 @@ export default {
       this.playing = !this.playing;
     },
 
+    nextSpeed() {
+      const k = SPEEDS.indexOf(this.speed);
+      this.speed = SPEEDS[(k + 1) % SPEEDS.length];
+    },
+
+    nextMetric() {
+      const opts = this.metricOptions.map((o) => o.value);
+      if (opts.length) this.metric = opts[(opts.indexOf(this.metric) + 1) % opts.length];
+    },
+
+    // only y changes: terrain heights and line points from stored ground values (fast)
     nextExaggeration() {
       const k = EXAGGERATIONS.indexOf(this.exaggeration);
       this.exaggeration = EXAGGERATIONS[(k + 1) % EXAGGERATIONS.length];
       this.applyHeights();
-      this.buildTubes();
-      this.updateDot();
+      for (const t of this.tourData) if (t.line) t.line.geometry.setPositions(this.linePositions(t));
+      this.updateDot(true);
     },
 
-    updateDot() {
+    // the running profile of the selected tour (as in the simulation in the details)
+    buildProfile() {
+      const t = this.tour, m = METRICS.find((x) => x.key === this.metric);
+      if (!t || !m) { this.profile = null; return; }
+      const values = t.streams[m.key] || [];
+      const prof = profilePaths(t.tl, values, PROFILE_W, PROFILE_H);
+      if (!prof) { this.profile = null; return; }
+      const r = prof.range, total = t.tl.dist[t.tl.n - 1] || 1;
+      const fmtV = (v) => (m.key === "speed" ? num(v, 1) : String(Math.round(v)));
+      this.profile = Object.freeze({
+        w: PROFILE_W, h: PROFILE_H, line: prof.line, area: prof.area, pts: prof.pts, filled: !!m.filled,
+        stroke: m.stroke, unit: m.unit, hi: fmtV(r.max), lo: fmtV(r.min), total: `${num(total / 1000, 1)} km`,
+      });
+    },
+
+    updateDot(now = false) {
       const t = this.tour;
       if (!t) return;
       const st = stateAt(t.tl, this.simT);
       if (st.lon == null || st.lat == null) return;
-      this.dot.position.copy(this.pointAt(st.lon, st.lat, this.radius * 2.6));
-      const km = ((st.dist ?? 0) / 1000).toFixed(1).replace(".", ",");
-      this.nowLabel = `${t.name} · ${km} km · ${fmtClock(st.tReal)}`;
-      this.panelText = [t.name, t.date, `${km} km · ${fmtClock(st.tReal)}`
-        + (st.ele != null ? ` · ${Math.round(st.ele)} m` : "")];
-    },
-
-    // clicks on screen: pick a tour under the pointer
-    pickAt(e) {
-      const rect = this.renderer.domElement.getBoundingClientRect();
-      const ndc = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1,
-                                    -((e.clientY - rect.top) / rect.height) * 2 + 1);
-      const ray = new THREE.Raycaster();
-      ray.setFromCamera(ndc, this.camera);
-      this.pickWith(ray);
-    },
-
-    pickWith(ray) {
-      const meshes = this.tourData.map((t) => t.mesh).filter(Boolean);
-      const hit = ray.intersectObjects(meshes, false)[0];
-      if (!hit) return false;
-      const t = this.tourData.find((x) => x.id === hit.object.userData.tourId);
-      // start the dot where the ray hit the tour
-      const local = this.root.worldToLocal(hit.point.clone());
-      const s = t.streams;
-      let best = 0, bestD = Infinity;
-      for (let i = 0; i < s.lat.length; i += Math.max(1, Math.floor(s.lat.length / 2000))) {
-        if (s.lat[i] == null) continue;
-        const p = this.pointAt(s.lon[i], s.lat[i], 0);
-        const d = (p.x - local.x) ** 2 + (p.z - local.z) ** 2;
-        if (d < bestD) { bestD = d; best = i; }
+      this.dot.position.copy(this.pointAt(st.lon, st.lat, this.lift));
+      this.state = st;
+      const ts = performance.now();
+      if (now || ts - (this.uiAt || 0) > 200) { // the overlay: a few updates a second suffice
+        this.uiAt = ts;
+        this.rows = simRows(t.tl, t.streams, st, { pace: t.pace, ranges: t.ranges });
+        this.cursorX = ((st.dist / (t.tl.dist[t.tl.n - 1] || 1)) * PROFILE_W).toFixed(1);
       }
+    },
+
+    // ------------------------------------------------------------------ picking
+
+    pickAt(clientX, clientY, camera) {
+      const rect = this.renderer.domElement.getBoundingClientRect();
+      const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1,
+                                    -((clientY - rect.top) / rect.height) * 2 + 1);
+      const ray = new THREE.Raycaster();
+      ray.setFromCamera(ndc, camera);
+      return this.pickRay(ray.ray);
+    },
+
+    // the tour point closest to the ray (by angle, so it works at any distance and scale)
+    pickRay(ray) {
+      this.root.updateMatrixWorld();
+      const p = new THREE.Vector3(), to = new THREE.Vector3();
+      let best = null, bestA = 0.03; // ~1.7°
+      for (const t of this.tourData) {
+        const step = Math.max(1, Math.floor(t.x.length / 600));
+        for (let k = 0; k < t.x.length; k += step) {
+          p.set(t.x[k], this.y(t.ground[k]) + this.lift, t.z[k]).applyMatrix4(this.root.matrixWorld);
+          to.subVectors(p, ray.origin);
+          const along = to.dot(ray.direction);
+          if (along <= 0) continue;
+          const a = ray.distanceToPoint(p) / along;
+          if (a < bestA) { bestA = a; best = [t, k]; }
+        }
+      }
+      if (!best) return false;
+      const [t, k] = best;
       this.selectTour(t.id, false);
-      this.simT = t.tl.tPlay[best] ?? 0;
-      this.updateDot();
+      this.simT = t.tl.tPlay[t.idx[k]] ?? 0; // the dot starts where you pointed
+      this.updateDot(true);
       return true;
+    },
+
+    // ------------------------------------------------------------------ phone AR gestures
+
+    gDown(e) {
+      this.touches ??= new Map();
+      this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      e.target.setPointerCapture?.(e.pointerId);
+      this.gesture = this.gestureStart();
+    },
+
+    gestureStart() {
+      const pts = [...this.touches.values()];
+      const g = { n: pts.length, scale: this.root.scale.x, rot: this.root.rotation.y, moved: 0, t0: performance.now() };
+      if (pts.length >= 2) {
+        g.d = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        g.a = Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x);
+      } else if (pts.length === 1) {
+        g.x = pts[0].x;
+        g.y = pts[0].y;
+      }
+      return g;
+    },
+
+    gMove(e) {
+      const p = this.touches?.get(e.pointerId);
+      if (!p) return;
+      p.x = e.clientX;
+      p.y = e.clientY;
+      const pts = [...this.touches.values()], g = this.gesture;
+      if (pts.length >= 2 && g.n >= 2) {
+        const d = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        const a = Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x);
+        this.root.scale.setScalar(Math.max(this.baseScale * 0.2, Math.min(1, g.scale * (d / Math.max(10, g.d)))));
+        this.root.rotation.y = g.rot - (a - g.a);
+        g.moved = 99;
+      } else if (pts.length === 1 && g.n === 1) {
+        const dx = p.x - g.x;
+        g.moved = Math.max(g.moved, Math.hypot(dx, p.y - g.y));
+        if (g.moved > 8) this.root.rotation.y = g.rot + dx * 0.01;
+      }
+    },
+
+    gUp(e) {
+      if (!this.touches?.has(e.pointerId)) return;
+      const g = this.gesture;
+      this.touches.delete(e.pointerId);
+      const tap = g && g.n === 1 && g.moved <= 8 && performance.now() - g.t0 < 500;
+      this.gesture = this.gestureStart();
+      if (!tap) return;
+      if (this.placing || !this.root.visible) this.placeOnDesk();
+      else this.pickAt(e.clientX, e.clientY, this.renderer.xr.getCamera().cameras?.[0] ?? this.camera);
     },
 
     // ------------------------------------------------------------------ headset input
@@ -505,13 +800,21 @@ export default {
     setupControllers() {
       this.hands = [];
       const r = this.renderer;
+      const models = new XRControllerModelFactory();
+      models.path = "/static/vendor/webxr-profiles"; // Quest controllers, served by us
       for (let i = 0; i < 2; i++) {
         const c = r.xr.getController(i);
         c.userData = { pressed: [], grab: null };
+        const grip = r.xr.getControllerGrip(i);
+        grip.add(models.createControllerModel(grip));
+        this.scene.add(grip);
         c.addEventListener("connected", (e) => {
           c.userData.source = e.data;
           c.userData.hand = e.data.handedness;
-          if (c.userData.hand === "left") this.attachPanel(c);
+          c.userData.screen = e.data.targetRayMode === "screen";
+          if (e.data.targetRayMode !== "tracked-pointer") return;
+          if (c.userData.hand === "left") this.attachTablet(grip);
+          else this.attachLegend(grip);
         });
         c.addEventListener("disconnected", () => { c.userData.source = null; });
         c.addEventListener("selectstart", () => this.onTrigger(c));
@@ -521,18 +824,24 @@ export default {
           new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -1)]),
           new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.6 }));
         ray.scale.z = 3;
+        ray.visible = false;
+        c.userData.ray = ray;
         c.add(ray);
+        c.addEventListener("connected", (e) => { ray.visible = e.data.targetRayMode === "tracked-pointer"; });
         this.scene.add(c);
         this.hands.push(c);
       }
     },
 
     onTrigger(c) {
-      const ray = new THREE.Raycaster();
-      const m = new THREE.Matrix4().extractRotation(c.matrixWorld);
-      ray.ray.origin.setFromMatrixPosition(c.matrixWorld);
-      ray.ray.direction.set(0, 0, -1).applyMatrix4(m);
-      if (this.pickWith(ray) && !this.playing) this.togglePlay();
+      if (c.userData.screen) { // a phone without DOM overlay: taps arrive as XR "select"
+        if (this.placing || !this.root.visible) this.placeOnDesk();
+        return;
+      }
+      const ray = new THREE.Ray();
+      ray.origin.setFromMatrixPosition(c.matrixWorld);
+      ray.direction.set(0, 0, -1).applyMatrix4(new THREE.Matrix4().extractRotation(c.matrixWorld));
+      if (this.pickRay(ray) && !this.playing) this.togglePlay();
     },
 
     // grip: the model follows the hand (position and turn); both grips: scale with the distance
@@ -542,15 +851,15 @@ export default {
       const both = this.hands.filter((h) => h.userData.grab);
       if (both.length === 2) {
         const [a, b] = both.map((h) => new THREE.Vector3().setFromMatrixPosition(h.matrixWorld));
-        this.twoHand = { d: a.distanceTo(b), scale: this.root.scale.x };
+        this.twoHand = { d: a.distanceTo(b), scale: this.root.scale.x, mid: a.clone().add(b).multiplyScalar(0.5),
+                         pos: this.root.position.clone() };
       }
     },
 
     grabEnd(c) {
       c.userData.grab = null;
       this.twoHand = null;
-      // the other hand continues from here
-      for (const h of this.hands) if (h.userData.grab) this.grabStart(h);
+      for (const h of this.hands) if (h.userData.grab) this.grabStart(h); // the other hand goes on
     },
 
     yawOf(obj) {
@@ -563,37 +872,66 @@ export default {
       const both = this.hands.filter((h) => h.userData.grab);
       if (both.length === 2 && this.twoHand) {
         const [a, b] = both.map((h) => new THREE.Vector3().setFromMatrixPosition(h.matrixWorld));
-        const k = a.distanceTo(b) / Math.max(1e-3, this.twoHand.d);
-        this.root.scale.setScalar(Math.max(this.baseScale * 0.2, Math.min(this.baseScale * 60, this.twoHand.scale * k)));
+        const g = this.twoHand;
+        const s = Math.max(this.baseScale * 0.2, Math.min(1, g.scale * (a.distanceTo(b) / Math.max(1e-3, g.d))));
+        // scale around the point between the hands
+        this.root.position.copy(g.pos).sub(g.mid).multiplyScalar(s / g.scale).add(g.mid);
+        this.root.scale.setScalar(s);
         return;
       }
       if (both.length !== 1) return;
       const c = both[0], g = c.userData.grab;
       const p = new THREE.Vector3().setFromMatrixPosition(c.matrixWorld);
       const dyaw = this.yawOf(c) - g.yaw;
-      // turn around the hand, then follow it
-      const off = g.pos.clone().sub(g.p).applyAxisAngle(new THREE.Vector3(0, 1, 0), dyaw);
+      const off = g.pos.clone().sub(g.p).applyAxisAngle(Y_AXIS, dyaw); // turn around the hand
       this.root.position.copy(p).add(off);
       this.root.rotation.y = g.rot + dyaw;
     },
 
-    // thumbsticks and buttons (Quest Touch: axes 2/3, A/X = 4, B/Y = 5)
+    // the head's height above the model surface below it (room metres): sets the flying speed
+    heightAboveGround(head) {
+      const local = this.root.worldToLocal(head.clone());
+      const [px, py] = this.frameGeo.toPx(local.x, local.z);
+      const ground = new THREE.Vector3(local.x, this.y(this.hf.at(px, py)), local.z);
+      return head.y - this.root.localToWorld(ground).y;
+    },
+
+    // Google Earth VR style: the left stick flies where you look (forward/back, sideways), the
+    // right stick turns around you and zooms (the world gets bigger/smaller around your head).
+    // Buttons (Quest Touch): right A play/pause, B next tour, stick press tempo;
+    // left X exaggeration, Y reset, stick press diagram metric.
     updateSticks(dt) {
-      const head = this.renderer.xr.getCamera();
-      const yaw = this.yawOf(head);
+      const cam = this.renderer.xr.getCamera();
+      const head = new THREE.Vector3().setFromMatrixPosition(cam.matrixWorld);
+      const q = new THREE.Quaternion().setFromRotationMatrix(cam.matrixWorld);
+      const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
+      const right = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
+      right.y = 0;
+      right.normalize();
+      const dead = (v) => (Math.abs(v) < 0.15 ? 0 : (v - Math.sign(v) * 0.15) / 0.85);
       for (const c of this.hands) {
         const gp = c.userData.source?.gamepad;
-        if (!gp) continue;
-        const ax = gp.axes[2] ?? 0, ay = gp.axes[3] ?? 0;
-        const dead = (v) => (Math.abs(v) < 0.15 ? 0 : v);
-        if (c.userData.hand === "right") {
-          this.root.rotation.y -= dead(ax) * dt * 1.2;
-          const k = Math.exp(-dead(ay) * dt * 1.2);
-          this.root.scale.setScalar(Math.max(this.baseScale * 0.2, Math.min(this.baseScale * 60, this.root.scale.x * k)));
+        if (!gp || c.userData.screen) continue;
+        const ax = dead(gp.axes[2] ?? 0), ay = dead(gp.axes[3] ?? 0);
+        if (c.userData.hand === "left") {
+          if (ax || ay) {
+            // faster high above the ground, slow close to it
+            const speed = Math.min(400, Math.max(0.15, Math.abs(this.heightAboveGround(head)) * 1.2));
+            const move = forward.clone().multiplyScalar(-ay).addScaledVector(right, ax).multiplyScalar(speed * dt);
+            this.root.position.sub(move); // flying = the world moving the other way
+          }
         } else {
-          // move the model like moving oneself: forward brings the far part closer
-          const v = new THREE.Vector3(-dead(ax), 0, -dead(ay)).applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
-          this.root.position.addScaledVector(v, dt * 0.6);
+          if (ax) { // turn yourself: the world turns the other way around your head
+            const a = ax * dt * 1.4;
+            this.root.position.sub(head).applyAxisAngle(Y_AXIS, a).add(head);
+            this.root.rotation.y += a;
+          }
+          if (ay) { // stick forward: zoom in (the world grows around you)
+            const s0 = this.root.scale.x;
+            const s = Math.max(this.baseScale * 0.2, Math.min(1, s0 * Math.exp(-ay * dt * 1.5)));
+            this.root.position.sub(head).multiplyScalar(s / s0).add(head);
+            this.root.scale.setScalar(s);
+          }
         }
         const was = c.userData.pressed;
         const now = gp.buttons.map((b) => b.pressed);
@@ -601,74 +939,175 @@ export default {
         if (c.userData.hand === "right") {
           if (hit(4)) this.togglePlay();
           if (hit(5)) this.nextTour();
+          if (hit(3)) this.nextSpeed();
         } else {
           if (hit(4)) this.nextExaggeration();
           if (hit(5)) this.resetView();
+          if (hit(3)) this.nextMetric();
         }
         c.userData.pressed = now;
       }
     },
 
-    // a small panel on the left controller: the tour and where the dot is
-    attachPanel(c) {
-      if (this.panel) return;
-      const canvas = document.createElement("canvas");
-      canvas.width = 512;
-      canvas.height = 192;
-      const tex = new THREE.CanvasTexture(canvas);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.06),
-                                  new THREE.MeshBasicMaterial({ map: tex, transparent: true }));
-      mesh.position.set(0, 0.06, -0.05);
-      mesh.rotation.x = -0.6;
-      c.add(mesh);
-      this.panel = { canvas, tex, last: "" };
+    // ------------------------------------------------------------------ panels in the headset
+
+    // left hand: like the simulation overlay - title, values, running profile, button hints
+    attachTablet(grip) {
+      if (this.tablet) return;
+      this.tablet = canvasPlane(1024, 760, 0.22);
+      this.tablet.mesh.position.set(0, 0.12, 0.03);
+      this.tablet.mesh.rotation.x = -0.75;
+      grip.add(this.tablet.mesh);
     },
 
-    drawPanel() {
-      const p = this.panel;
+    // right hand: what its buttons do
+    attachLegend(grip) {
+      if (this.legend) return;
+      this.legend = canvasPlane(640, 260, 0.13);
+      this.legend.mesh.position.set(0, 0.07, 0.02);
+      this.legend.mesh.rotation.x = -0.75;
+      grip.add(this.legend.mesh);
+    },
+
+    drawTablet() {
+      const p = this.tablet;
       if (!p) return;
-      const lines = this.panelText || ["Trigger auf eine Tour", "A: Start/Pause · B: nächste", "X: Überhöhung · Y: zurück"];
-      const key = lines.join("|");
+      const t = this.tour, rows = this.rows;
+      const key = [t?.id, this.speed, this.exaggeration, this.metric, this.playing,
+                   rows.map((r) => r.value).join(), this.cursorX].join("|");
+      if (key === p.last) return;
+      p.last = key;
+      const ctx = p.canvas.getContext("2d"), W = 1024;
+      ctx.clearRect(0, 0, W, 760);
+      roundBox(ctx, 0, 0, W, 760, 40);
+      ctx.textBaseline = "top";
+      ctx.fillStyle = "#1f2937";
+      ctx.font = "600 46px Inter, sans-serif";
+      ctx.fillText((t?.name || "Trigger auf eine Tour").slice(0, 34), 36, 30);
+      ctx.font = "32px Inter, sans-serif";
+      ctx.fillStyle = "#6E685E";
+      ctx.fillText(t ? `${t.date} · ${this.playing ? "läuft" : "Pause"} · ${this.speed}× · Überhöhung ${this.exaggerationLabel}` : "", 36, 88);
+      rows.forEach((r, j) => {
+        const x = 36 + (j % 3) * 320, y = 150 + Math.floor(j / 3) * 92;
+        ctx.fillStyle = r.color || "#6E685E";
+        ctx.font = '44px "Material Icons"';
+        ctx.fillText(r.icon, x, y + 10);
+        ctx.fillStyle = "#6E685E";
+        ctx.font = "24px Inter, sans-serif";
+        ctx.fillText(r.label.toUpperCase(), x + 58, y);
+        ctx.fillStyle = "#1f2937";
+        ctx.font = "600 38px Inter, sans-serif";
+        ctx.fillText(r.value, x + 58, y + 30);
+      });
+      const prof = this.profile;
+      if (prof) {
+        const x0 = 36, y0 = 360, w = W - 72, h = 210, sx = w / PROFILE_W, sy = h / PROFILE_H;
+        ctx.fillStyle = "rgba(110, 104, 94, 0.08)";
+        ctx.fillRect(x0, y0, w, h);
+        const path = () => {
+          ctx.beginPath();
+          prof.pts.forEach((q, j) => (j ? ctx.lineTo(x0 + q[0] * sx, y0 + q[1] * sy) : ctx.moveTo(x0 + q[0] * sx, y0 + q[1] * sy)));
+        };
+        if (prof.filled) {
+          path();
+          ctx.lineTo(x0 + prof.pts[prof.pts.length - 1][0] * sx, y0 + h);
+          ctx.lineTo(x0 + prof.pts[0][0] * sx, y0 + h);
+          ctx.closePath();
+          ctx.fillStyle = "rgba(110, 104, 94, 0.2)";
+          ctx.fill();
+        }
+        path();
+        ctx.strokeStyle = prof.stroke;
+        ctx.lineWidth = 5;
+        ctx.stroke();
+        const cx = x0 + this.cursorX * sx;
+        ctx.beginPath();
+        ctx.moveTo(cx, y0);
+        ctx.lineTo(cx, y0 + h);
+        ctx.strokeStyle = "#1f2937";
+        ctx.lineWidth = 4;
+        ctx.stroke();
+        ctx.fillStyle = "#1f2937";
+        ctx.font = "600 26px Inter, sans-serif";
+        ctx.fillText(prof.hi, x0 + 8, y0 + 6);
+        ctx.textBaseline = "bottom";
+        ctx.fillText(prof.lo, x0 + 8, y0 + h - 6);
+        ctx.textAlign = "right";
+        ctx.fillStyle = "#6E685E";
+        ctx.font = "26px Inter, sans-serif";
+        ctx.fillText(`${prof.unit} · ${prof.total}`, x0 + w - 8, y0 + h - 6);
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+      }
+      ctx.fillStyle = "#6E685E";
+      ctx.font = "28px Inter, sans-serif";
+      ctx.fillText("X Überhöhung · Y zurücksetzen · Stick: fliegen (wohin du schaust)", 36, 600);
+      ctx.fillText("Stick drücken: Diagramm wechseln · Griff: Modell packen", 36, 645);
+      ctx.fillText("Trigger auf eine Tour: wählen und dort starten", 36, 690);
+      p.tex.needsUpdate = true;
+    },
+
+    drawLegend() {
+      const p = this.legend;
+      if (!p) return;
+      const key = `${this.speed}|${this.playing}`;
       if (key === p.last) return;
       p.last = key;
       const ctx = p.canvas.getContext("2d");
-      ctx.clearRect(0, 0, 512, 192);
-      ctx.fillStyle = "rgba(255,255,255,0.92)";
-      ctx.beginPath();
-      ctx.roundRect(0, 0, 512, 192, 28);
-      ctx.fill();
+      ctx.clearRect(0, 0, 640, 260);
+      roundBox(ctx, 0, 0, 640, 260, 30);
+      ctx.textBaseline = "top";
       ctx.fillStyle = "#1f2937";
-      ctx.font = "600 40px Inter, sans-serif";
-      ctx.fillText(lines[0].slice(0, 24), 24, 60);
-      ctx.font = "32px Inter, sans-serif";
+      ctx.font = "600 34px Inter, sans-serif";
+      ctx.fillText(`A ${this.playing ? "Pause" : "Start"} · B nächste Tour`, 26, 22);
+      ctx.font = "30px Inter, sans-serif";
       ctx.fillStyle = "#6E685E";
-      lines.slice(1).forEach((l, i) => ctx.fillText(l.slice(0, 30), 24, 112 + i * 44));
+      ctx.fillText("Stick ↔ drehen · ↕ zoomen", 26, 82);
+      ctx.fillText(`Stick drücken: Tempo (${this.speed}×)`, 26, 132);
+      ctx.fillText("Trigger: Tour wählen · Griff: packen", 26, 182);
       p.tex.needsUpdate = true;
     },
 
     // ------------------------------------------------------------------ the loop
 
-    frame() {
+    frame(xrFrame) {
       const dt = Math.min(0.1, this.clock.getDelta());
-      if (this.renderer.xr.isPresenting) {
+      const r = this.renderer;
+      if (r.xr.isPresenting) {
         this.updateSticks(dt);
         this.updateGrab();
+        if (xrFrame && this.hitSource) { // phone AR: where a tap would put the model
+          const hits = xrFrame.getHitTestResults(this.hitSource);
+          const pose = hits[0]?.getPose(r.xr.getReferenceSpace());
+          this.reticle.visible = !!pose && (this.placing || !this.root.visible);
+          if (pose) this.reticle.matrix.fromArray(pose.transform.matrix);
+        }
       } else {
         this.controls.update();
       }
       if (this.playing && this.tour) {
         const tl = this.tour.tl;
-        this.simT = Math.min(tl.duration, this.simT + (dt * tl.duration) / SIM_SECONDS);
+        this.simT = Math.min(tl.duration, this.simT + dt * this.speed);
         if (this.simT >= tl.duration) this.playing = false;
         this.updateDot();
       }
-      this.panelTick = (this.panelTick || 0) + dt;
-      if (this.panelTick > 0.25) {
-        this.panelTick = 0;
-        this.drawPanel();
+      if (this.dot) this.dot.scale.setScalar(DOT_ROOM / this.root.scale.x); // same size at any zoom
+      // line widths in pixels need the size of what is drawn (one eye in the headset)
+      if (r.xr.isPresenting) {
+        const layer = r.xr.getSession()?.renderState.baseLayer;
+        const eyes = r.xr.getCamera().cameras?.length || 1;
+        if (layer) this.lineSize.set(layer.framebufferWidth / eyes, layer.framebufferHeight);
+      } else {
+        r.getDrawingBufferSize(this.lineSize);
       }
-      this.renderer.render(this.scene, this.camera);
+      for (const m of this.lineMaterials || []) m.resolution.copy(this.lineSize);
+      this.panelTick = (this.panelTick || 0) + dt;
+      if (this.panelTick > 0.2 && r.xr.isPresenting) {
+        this.panelTick = 0;
+        this.drawTablet();
+        this.drawLegend();
+      }
+      r.render(this.scene, this.camera);
     },
   },
 };
