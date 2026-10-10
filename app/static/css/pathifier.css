@@ -430,3 +430,14 @@ html:has(.pf-map-root), body:has(.pf-map-root) { overscroll-behavior-y: none; }
   .pf-vr-top { left: 8px; right: 8px; top: 8px; }
   .pf-vr-top .pf-vr-stats { align-self: stretch; grid-template-columns: repeat(3, auto); transform-origin: top center; }
 }
+
+/* "only show this" on the overview map: what is shown and the way back */
+.pf-focus-chip { position: absolute; top: 64px; left: 50%; transform: translateX(-50%); z-index: 6;
+  display: flex; align-items: center; gap: 6px; max-width: min(520px, calc(100% - 24px)); padding: 4px 6px 4px 12px;
+  border-radius: 999px; background: var(--pf-accent); color: #fff; box-shadow: 0 2px 8px rgba(0,0,0,.2);
+  font-size: .85rem; }
+.pf-focus-chip .ellipsis { min-width: 0; }
+.pf-focus-clear { background: rgba(255,255,255,.18); border-radius: 999px; color: #fff; flex: none; }
+@media (max-width: 599px) { .pf-focus-chip { top: 60px; } }
+.pf-vr-scrub { padding: 0 4px; }
+.pf-vr-clock { font-size: .75rem; color: var(--pf-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }

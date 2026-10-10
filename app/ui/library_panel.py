@@ -367,12 +367,34 @@ class LibraryPanel:
         if target and target.item_id is not None:
             self.map.fly_to(target.item_id)
         elif target is not None:  # a folder or a file with several items: show all of it
-            node = e.value
-            ids = [i for i, anc in self.data.ancestors.items() if node in anc]
-            if target.kind == "folder" and target.owner_id == self.user.id:
-                ids += [t.item_id for t in self.data.targets.values()
-                        if t.kind == "link" and under(target.rel_path, t.rel_path)]  # fmt: skip
-            self.map.fit_items(ids)
+            self.map.fit_items(self._node_items(e.value))
+
+    def _node_items(self, node: str) -> list[int]:
+        """The items a tree node stands for: itself, or everything below it (incl. links)."""
+        target = self.data.targets.get(node)
+        if target is None:
+            return []
+        if target.item_id is not None:
+            return [target.item_id]
+        ids = [i for i, anc in self.data.ancestors.items() if node in anc]
+        if target.kind == "folder" and target.owner_id == self.user.id:
+            ids += [t.item_id for t in self.data.targets.values()
+                    if t.kind == "link" and t.item_id is not None
+                    and under(target.rel_path, t.rel_path)]  # fmt: skip
+        return ids
+
+    def focus_selection(self, selection: list[tuple[str, NodeTarget]]) -> None:
+        """Only the selected tours/folders on the map ("Alle zeigen" on the map goes back)."""
+        ids = list(dict.fromkeys(i for node, _ in selection for i in self._node_items(node)))
+        if not ids:
+            ui.notify("Darin ist nichts, das die Karte zeigen kann.", type="warning")
+            return
+        if len(selection) == 1:
+            node = self.nodes_by_id.get(selection[0][0], {})
+            label = node.get("display") or node.get("label") or "Auswahl"
+        else:
+            label = f"{len(selection)} ausgewählt"
+        self.map.focus(ids, label)
 
     def on_tick(self, _: events.ValueChangeEventArguments) -> None:
         ticked = [
@@ -486,6 +508,8 @@ class LibraryPanel:
                 lambda: self.set_hidden(targets, not hidden),
                 "action-hide",
             )
+            _icon_button("filter_center_focus", "Nur das auf der Karte zeigen",
+                         lambda: self.focus_selection(selection), "action-focus")  # fmt: skip
             if single and writable:
                 _icon_button("palette", "Stil", lambda: self.style_dialog(single), "action-style")
             if single and single.kind == "link":
@@ -743,6 +767,9 @@ class LibraryPanel:
                     ):
                         ui.menu_item("Auf der Karte zeigen",
                                      lambda g=gid: self.map.run_method("fitGroup", g))  # fmt: skip
+                        ui.menu_item("Nur diese Gruppe zeigen",
+                                     lambda g=gid, n=g.name: self.map.focus_group(g, n)
+                                     ).mark(f"group-focus-{gid}")  # fmt: skip
                         ui.menu_item(
                             "Umbenennen", lambda g=gid, n=g.name: self._rename_group(g, n)
                         ).mark(f"group-rename-{gid}")

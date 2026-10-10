@@ -87,6 +87,12 @@ an den Besitzer von `./data` anpassen, wichtig bei NFS).
 
 In der Seitenleiste liegen **Bibliothek** und **Garmin** als Reiter nebeneinander; Smart Folders sowie Gruppen & Abschnitte stehen darunter (sie umfassen beide). Wählt die Karte eine Tour, wechselt der Reiter zu ihrer Quelle; zieht man eine Garmin-Aktivität über den Reiter „Bibliothek“, öffnet er sich zum Ablegen.
 
+**Nur das zeigen** (⌖): eine Tour (Karte der Auswahl oder Klick-Popup), eine Gruppe („Nur Gruppe“ im
+Popup, „Nur diese Gruppe zeigen“ im Gruppen-Menü) oder alles, was im Baum ausgewählt ist (Ordner,
+Dateien, Garmin-Jahr/-Monat/-Serie), steht allein auf der Karte – alle Filter treten so lange zurück.
+Der grüne Hinweis oben zeigt, was gerade allein steht; **Alle zeigen** (oder Esc) holt alles zurück,
+samt dem Kartenausschnitt von vorher.
+
 Pro Benutzer liegt die Bibliothek unter `$PATHIFIER_DATA_DIR/users/<benutzer>/library/` – beliebig
 verschachtelte Ordner mit GPX, KML, KMZ und GeoJSON. Befüllen per Upload/ZIP in der WebUI, per
 Syncthing oder direkt im Dateisystem; Änderungen erkennt der Watcher bzw. der Rescan.
@@ -387,7 +393,7 @@ kommen aus denselben Quellen wie die 3D-Karte (online oder lokale PMTiles), die 
 Linien gleicher Bildschirmbreite auf dem Gelände (auch bei großen Gebieten und beim Hineinzoomen).
 Wie bei der Simulation in den Details zeigt die Ansicht Zeit, Distanz, Höhe, Aufstieg, Steigung,
 Tempo und Puls sowie das mitlaufende Profil (Höhe/Puls/Tempo); das Tempo der Wiedergabe ist
-umschaltbar (10–300×).
+umschaltbar (10–300×), ein Regler springt an jede Stelle, ⌖ zeigt nur die gewählte Tour.
 
 - **Am Bildschirm:** ziehen dreht, scrollen/zwei Finger zoomen, Klick auf eine Tour wählt sie (der
   Punkt startet dort).

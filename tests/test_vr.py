@@ -53,3 +53,26 @@ async def test_vr_page_only_shows_own_or_shared_tracks(user: User, library: Path
     await user.should_see(marker="vr")
     await user.open("/vr?ids=999999")
     await user.should_see("Keine Tour mit Strecke ausgewählt.")
+
+
+async def test_focus_from_the_sidebar(user: User, library: Path, monkeypatch) -> None:  # noqa: F811
+    """ "Nur das zeigen" in the tree action bar sends the ids of everything in the folder."""
+    from nicegui import ElementFilter, ui
+
+    from app.ui.components.map import OverviewMap
+
+    sent: list[tuple] = []
+    monkeypatch.setattr(OverviewMap, "focus", lambda self, ids, label: sent.append((ids, label)))
+    await logged_in(user)
+    await scan()
+    with user:
+        [tree] = list(ElementFilter(kind=ui.tree, marker="library-tree"))
+    folder = next(n for n in tree._props["nodes"] if n.get("folder"))
+    tree._props["selected"] = folder["id"]
+    user.find(marker="library-tree").trigger("update:selected", folder["id"])
+    user.find("action-focus").click()
+    with get_db().connect() as conn:
+        expected = {r[0] for r in conn.execute(
+            "SELECT i.id FROM items i JOIN files f ON f.id = i.file_id "
+            "WHERE f.rel_path LIKE ?", (folder["label"] + "/%",))}  # fmt: skip
+    assert sent and set(sent[-1][0]) == expected and sent[-1][1] == folder["label"]
