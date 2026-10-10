@@ -60,6 +60,14 @@ class OverviewMap(ui.element, component=JS_DIR / "pathifier_map.js"):
         if item_ids:
             self.run_method("fitItems", item_ids)
 
+    def focus(self, item_ids: list[int], label: str) -> None:
+        """Only these on the map until "Alle zeigen" (ids only over the websocket)."""
+        if item_ids:
+            self.run_method("focusOn", item_ids, label)
+
+    def focus_group(self, group_id: int, label: str) -> None:
+        self.run_method("focusGroup", group_id, label)
+
     def refresh(self) -> None:
         self.run_method("refresh")
 

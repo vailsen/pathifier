@@ -13,7 +13,7 @@ import { LineGeometry } from "/static/vendor/three/jsm/lines/LineGeometry.js";
 import { LineMaterial } from "/static/vendor/three/jsm/lines/LineMaterial.js";
 import { loadScript } from "/static/js/pathifier_style.js";
 import {
-  SPEEDS, profilePaths, simRows, speedFor, stateAt, timeline, valueRange,
+  SPEEDS, fmtClock, profilePaths, simRows, speedFor, stateAt, timeline, valueRange,
 } from "/static/js/pathifier_sim.js";
 import {
   EXAGGERATIONS, HeightField, TILE, decodeHeights, imageZoom, localFrame, lonLatToPx, pickGrid,
@@ -164,8 +164,17 @@ export default {
             <q-btn flat dense no-caps size="sm" icon="height" :label="exaggerationLabel" @click="nextExaggeration"
                    class="pf-vr-exag"><q-tooltip>Überhöhung</q-tooltip></q-btn>
             <q-btn flat round dense size="sm" icon="center_focus_strong" @click="resetView" aria-label="Ansicht zurücksetzen" />
+            <q-btn v-if="tours.length > 1" flat round dense size="sm" icon="filter_center_focus"
+                   :color="solo ? 'primary' : undefined" @click="toggleSolo" class="pf-vr-solo"
+                   :aria-label="solo ? 'Alle Touren zeigen' : 'Nur diese Tour zeigen'">
+              <q-tooltip>{{ solo ? 'Alle Touren zeigen' : 'Nur diese Tour zeigen' }}</q-tooltip></q-btn>
             <q-btn v-if="!arPhone" flat round dense size="sm" :icon="listOpen ? 'expand_more' : 'list'"
                    @click="listOpen = !listOpen" :aria-label="listOpen ? 'Liste einklappen' : 'Touren'" />
+          </div>
+          <div v-if="current" class="row items-center no-wrap q-gutter-x-sm pf-vr-scrub">
+            <q-slider :model-value="simShown" :min="0" :max="simDuration || 1" :step="0" dense color="primary"
+                      @update:model-value="seek" class="col" aria-label="Position" />
+            <span class="pf-vr-clock">{{ clockLabel }}</span>
           </div>
           <div v-if="!arPhone && listOpen" class="pf-vr-list">
             <div v-for="t in tours" :key="t.id" class="pf-vr-tour" :class="{ 'pf-vr-tour--on': current && current.id === t.id }"
@@ -219,6 +228,7 @@ export default {
       xrMode: null, arPhone: false, placing: false, metricOptions: [],
       listOpen: window.innerWidth >= 600, // phones: the model first, the list on request
       narrow: window.innerWidth < 600, hintOn: false, layout: loadLayout(),
+      simShown: 0, simDuration: 0, clockLabel: "", solo: false,
     };
   },
 
@@ -594,6 +604,7 @@ export default {
         t.line.material.opacity = on ? 1 : 0.45;
         t.line.material.linewidth = this.current && on ? LINE_PX + 2 : on ? LINE_PX : LINE_PX - 1;
         t.line.renderOrder = this.current && on ? 2 : 1;
+        t.line.visible = !this.solo || !this.current || on;
       }
     },
 
@@ -724,6 +735,7 @@ export default {
       if (fromStart) this.simT = 0;
       if (changed) {
         this.speed = speedFor(t.tl.duration);
+        this.simDuration = t.tl.duration;
         this.metricOptions = METRICS.filter((m) => t.streams[m.key]?.some((v) => v != null))
           .map((m) => ({ value: m.key, label: m.label }));
         if (!this.metricOptions.some((o) => o.value === this.metric)) {
@@ -734,6 +746,19 @@ export default {
       this.dot.visible = true;
       this.highlight();
       this.updateDot(true);
+    },
+
+    // the scrubber: jump to a moment of the tour (also while it plays)
+    seek(v) {
+      if (!this.tour) return;
+      this.simT = Math.max(0, Math.min(this.tour.tl.duration, v));
+      this.updateDot(true);
+    },
+
+    // only the selected tour on the model, or all again
+    toggleSolo() {
+      this.solo = !this.solo;
+      this.highlight();
     },
 
     nextTour() {
@@ -793,6 +818,8 @@ export default {
       if (now || ts - (this.uiAt || 0) > 200) { // the overlay: a few updates a second suffice
         this.uiAt = ts;
         this.rows = simRows(t.tl, t.streams, st, { pace: t.pace, ranges: t.ranges });
+        this.simShown = this.simT;
+        this.clockLabel = `${fmtClock(st.tReal)} / ${fmtClock(t.tl.tReal[t.tl.n - 1])}`;
         this.cursorX = ((st.dist / (t.tl.dist[t.tl.n - 1] || 1)) * PROFILE_W).toFixed(1);
       }
     },

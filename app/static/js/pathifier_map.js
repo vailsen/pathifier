@@ -262,6 +262,12 @@ export default {
       </div>
     </div>
 
+    <div v-if="focus" class="pf-focus-chip">
+      <q-icon name="filter_center_focus" size="18px" />
+      <span class="ellipsis">Nur: {{ focus.label }}</span>
+      <q-btn flat dense no-caps size="sm" icon="close" label="Alle zeigen" @click="clearFocus" class="pf-focus-clear" />
+    </div>
+
     <div v-if="selected" class="pf-info">
       <div class="pf-info-head">
         <q-icon :name="selected.icon" :style="{ color: selected.color }" size="22px" />
@@ -269,8 +275,13 @@ export default {
         <q-btn flat round dense icon="close" size="sm" @click="selectItem(null)" aria-label="Schließen" />
       </div>
       <div class="pf-info-meta">{{ selected.caption }}</div>
-      <q-btn color="primary" no-caps unelevated size="sm" icon="open_in_full" label="Details"
-             @click="$emit('open', { id: selected.id })" />
+      <div class="row no-wrap q-gutter-x-sm">
+        <q-btn color="primary" no-caps unelevated size="sm" icon="open_in_full" label="Details"
+               @click="$emit('open', { id: selected.id })" />
+        <q-btn v-if="!focus || focus.ids.length !== 1" outline color="primary" no-caps size="sm"
+               icon="filter_center_focus" label="Nur diese" @click="focusOn([selected.id], selected.name || 'Ohne Titel')"
+               class="pf-info-focus" />
+      </div>
     </div>
   </div>`,
 
@@ -323,6 +334,7 @@ export default {
       ascStep: 50,
       ascRange: { min: 0, max: 1000 },
       selectedId: null,
+      focus: null, // "only show this": {ids, label} - all filters step aside until "Alle zeigen"
       selected: null,
       showPhotos: false,
       showAllPhotos: false, // every located Immich photo, not only those of tours
@@ -401,6 +413,8 @@ export default {
   },
 
   async mounted() {
+    this.onFocusKey = (e) => { if (e.key === "Escape" && this.focus) this.clearFocus(); };
+    document.addEventListener("keydown", this.onFocusKey);
     // non-reactive stores: thousands of items must not become Vue proxies
     this.store = new OverviewStore(this.dataUrl, this.cacheKey); // shared with the dashboard
     this.items = this.store.items; // id -> {id, kind, type, start, dist, dur, moving, asc, name, geom, ...}
@@ -488,6 +502,7 @@ export default {
   },
 
   unmounted() {
+    document.removeEventListener("keydown", this.onFocusKey);
     WIDE.removeEventListener("change", this.onWide);
     this.resizeObserver?.disconnect();
     this.map?.remove();
@@ -933,10 +948,12 @@ export default {
         row.append(b);
       };
       button("Details", "pf-popup-details", () => this.$emit("open", { id }));
+      button("Nur diese", "pf-popup-group", () => this.focusOn([id], it.name || "Ohne Titel"));
       if (it.grp != null) {
         let n = 0;
         for (const other of this.items.values()) if (other.grp === it.grp) n++;
         button(`Gruppe · ${n} ähnliche`, "pf-popup-group", () => this.$emit("group", { id: it.grp, item: id }));
+        button("Nur Gruppe", "pf-popup-group", () => this.focusGroup(it.grp, `Gruppe von „${it.name || "Ohne Titel"}“`));
       }
       box.append(title, row);
       this.popup = new maplibregl.Popup({ closeButton: false, maxWidth: "260px", offset: 10 })
@@ -1291,9 +1308,14 @@ export default {
       if (f.ascMin != null) track.push([">=", ["get", "asc"], f.ascMin]);
       if (f.ascMax != null) track.push(["<=", ["get", "asc"], f.ascMax]);
       if (f.rec != null) track.push(["==", ["get", "plan"], f.rec === "planned" ? true : f.rec === "recorded" ? false : null]);
-      const poi = ["all", ["==", ["get", "kind"], "poi"], this.showPois];
+      let poi = ["all", ["==", ["get", "kind"], "poi"], this.showPois];
       if (f.text) poi.push(["in", f.text, ["get", "search"]]);
-      const trackFilter = ["all", ["==", ["get", "kind"], "track"], track];
+      let trackFilter = ["all", ["==", ["get", "kind"], "track"], track];
+      if (this.focus) { // only these, whatever the filters say
+        const only = ["in", ["get", "id"], ["literal", this.focus.ids]];
+        trackFilter = ["all", ["==", ["get", "kind"], "track"], only];
+        poi = ["all", ["==", ["get", "kind"], "poi"], only];
+      }
       for (const id of ["tracks-casing", "tracks-hover", "tracks-hit"]) this.map.setFilter(id, trackFilter);
       this.map.setFilter("tracks-planned", ["all", trackFilter, ["==", ["get", "plan"], true]]);
       for (const p of PATTERNS) {
@@ -1304,7 +1326,8 @@ export default {
       // same predicate for the list (the map evaluates its expression on the GPU side)
       const list = [];
       for (const it of this.items.values()) {
-        if (!this.isOff(it) && !it.dup && this.matches(it, f)) list.push(this.entries.get(it.id));
+        const ok = this.focusSet ? this.focusSet.has(it.id) : this.matches(it, f);
+        if (!this.isOff(it) && !it.dup && ok) list.push(this.entries.get(it.id));
       }
       list.sort((a, b) => (b.start ?? -Infinity) - (a.start ?? -Infinity));
       this.filteredList = Object.freeze(list);
@@ -1641,6 +1664,38 @@ export default {
       if (it && fly) this.flyToItem(id);
       if (it && window.innerWidth < 800 && fly) this.panelOpen = false;
       this.$emit("select", { id: it ? id : null });
+    },
+
+    // "only show this": a tour, a group, a folder ... alone on the map; "Alle zeigen" (or Esc)
+    // brings everything back and the view from before
+    focusOn(ids, label) {
+      const known = ids.filter((i) => this.items.has(i));
+      if (!known.length) return;
+      if (!this.focus) {
+        this.focusView = { center: this.map.getCenter(), zoom: this.map.getZoom(),
+                           bearing: this.map.getBearing(), pitch: this.map.getPitch() };
+      }
+      this.focus = Object.freeze({ ids: known, label });
+      this.focusSet = new Set(known);
+      this.popup?.remove();
+      this.applyFilter();
+      if (known.length === 1) this.flyToItem(known[0]);
+      else this.fitItems(known);
+    },
+
+    focusGroup(groupId, label) {
+      const ids = [];
+      for (const it of this.items.values()) if (it.grp === groupId) ids.push(it.id);
+      this.focusOn(ids, label);
+    },
+
+    clearFocus() {
+      if (!this.focus) return;
+      this.focus = null;
+      this.focusSet = null;
+      this.applyFilter();
+      if (this.focusView) this.map.easeTo({ ...this.focusView, duration: 600 });
+      this.focusView = null;
     },
 
     flyToItem(id) {

@@ -333,12 +333,17 @@ class GarminPanel:
             # a twin is drawn as its library copy
             self.map.fly_to(self.data.twins.get(item_id, item_id))
         elif self.selected and self.data is not None:  # a year, month, type or series
-            node = self.selected
-            self.map.fit_items([
-                self.data.twins.get(i, i) for i in self.data.by_id
-                if node in self.data.ancestors(i, self.mode)
-            ])  # fmt: skip
+            self.map.fit_items(self._node_items(self.selected))
         self._render_actions()
+
+    def _node_items(self, node: str) -> list[int]:
+        """The activities under a node (a twin is drawn as its library copy)."""
+        return [self.data.twins.get(i, i) for i in self.data.by_id
+                if node in self.data.ancestors(i, self.mode)]  # fmt: skip
+
+    def _focus(self, ids: list[int], label: str) -> None:
+        if ids:
+            self.map.focus(ids, label)
 
     def clear_selection(self) -> None:
         if self.selected is None:
@@ -432,15 +437,17 @@ class GarminPanel:
     def _render_actions(self) -> None:
         self.actions.clear()
         item_id, series_id = self._selected_item(), self._selected_series()
-        self.actions.set_visibility(
-            item_id is not None or series_id is not None or bool(self.ticked)
-        )
+        self.actions.set_visibility(self.selected is not None or bool(self.ticked))
         if self.data is None:
             return
         with self.actions:
             if self.ticked:
                 ticked = list(self.ticked)
                 ui.label(f"{len(ticked)} ausgewählt").classes("text-xs pf-muted flex-1 min-w-0")
+                _button("filter_center_focus", "Nur diese auf der Karte zeigen",
+                        lambda: self._focus([self.data.twins.get(i, i) for i in ticked],
+                                            f"{len(ticked)} Aktivitäten"),
+                        "garmin-focus-ticked")  # fmt: skip
                 _button("link", "In einen Ordner der Bibliothek verknüpfen",
                         lambda: self.link_dialog(ticked), "garmin-link")  # fmt: skip
                 _button("visibility_off", "Ausblenden",
@@ -451,6 +458,9 @@ class GarminPanel:
                 a = self.data.by_id[item_id]
                 ui.label(a.name).classes("text-xs pf-muted truncate flex-1 min-w-0")
                 _button("open_in_full", "Details", lambda: self.on_open(item_id), "garmin-details")
+                _button("filter_center_focus", "Nur diese auf der Karte zeigen",
+                        lambda: self._focus([self.data.twins.get(item_id, item_id)], a.name),
+                        "garmin-focus")  # fmt: skip
                 _button("visibility" if a.hidden else "visibility_off",
                         "Einblenden" if a.hidden else "Ausblenden",
                         lambda: self._hide_item(a.item_id, not a.hidden),
@@ -473,6 +483,9 @@ class GarminPanel:
             elif series_id is not None and series_id in self.data.series:
                 s = self.data.series[series_id]
                 ui.label(s.name).classes("text-xs pf-muted truncate flex-1 min-w-0")
+                _button("filter_center_focus", "Nur diese Serie auf der Karte zeigen",
+                        lambda: self._focus(self._node_items(self.selected or ""), s.name),
+                        "series-focus")  # fmt: skip
                 _button("visibility" if s.hidden else "visibility_off",
                         "Serie einblenden" if s.hidden else "Serie ausblenden",
                         lambda: self._series(series_id, hidden=not s.hidden),
@@ -483,6 +496,12 @@ class GarminPanel:
                         lambda: open_group(self.user, series_id, focus=None, on_open=self.on_open,
                                            on_changed=self.map.refresh),
                         "series-open")  # fmt: skip
+            elif self.selected:  # a year, month or type: everything below it
+                node = self.selected
+                ui.label("Auswahl").classes("text-xs pf-muted flex-1 min-w-0")
+                _button("filter_center_focus", "Nur das auf der Karte zeigen",
+                        lambda: self._focus(self._node_items(node), "Garmin-Auswahl"),
+                        "garmin-focus-node")  # fmt: skip
 
     # ------------------------------------------------------------ actions
 
