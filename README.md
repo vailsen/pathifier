@@ -364,7 +364,8 @@ Aktionsleiste im Baum oder die Seitenleiste („Gruppen & Abschnitte“):
 ## Simulation (Nachfahren)
 
 Im Detaildialog startet **▶** (Kartenwerkzeuge) die Simulation einer Tour: Die Kamera folgt der
-Position von hinten, in 3D, wenn ein Höhenmodell verfügbar ist.
+Position von hinten, in 3D, wenn ein Höhenmodell verfügbar ist. Sie beginnt immer mit Luftbild
+(falls konfiguriert) und 2× Überhöhung; beim Beenden kehrt die vorherige Ansicht zurück.
 
 - Unten: Abspielen/Pause, Spulen, Tempo (Standard 30×, antippen = schneller), 🎥 **Kamera**
   (Neigung 0–80°, Abstand, in 3D die **Überhöhung** 1–3×; auch per Mausrad/zwei Finger = Abstand,
