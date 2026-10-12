@@ -247,8 +247,11 @@ export default {
           <q-range v-model="ascRange" :min="0" :max="ascMax" :step="ascStep" dense color="primary" class="pf-range" />
         </div>
 
-        <q-virtual-scroll class="pf-list" :items="filteredList" :virtual-scroll-item-size="52" separator v-slot="{ item }">
-          <q-item :key="item.id" clickable dense :active="item.id === selectedId" active-class="pf-list-active"
+        <q-virtual-scroll class="pf-list" :items="listRows" :virtual-scroll-item-size="52" separator v-slot="{ item }">
+          <div v-if="item.header" :key="item.key" class="pf-list-head">
+            <q-icon :name="item.icon" size="16px" /> {{ item.label }}
+          </div>
+          <q-item v-else :key="item.id" clickable dense :active="item.id === selectedId" active-class="pf-list-active"
                   @click="selectItem(item.id, true)" @dblclick="$emit('open', { id: item.id })">
             <q-item-section avatar class="pf-list-avatar">
               <q-icon :name="item.icon" :style="{ color: item.color }" size="20px" />
@@ -311,6 +314,7 @@ export default {
       hiddenCount: 0,
       filteredCount: 0,
       filteredList: [],
+      listRows: [], // the list as shown: "Touren" first, "POIs" below, each with a heading
       types: [],
       presentTypes: [],
       activeTypes: [],
@@ -1347,7 +1351,17 @@ export default {
         if (!this.isOff(it) && !it.dup && ok) list.push(this.entries.get(it.id));
       }
       list.sort((a, b) => (b.start ?? -Infinity) - (a.start ?? -Infinity));
-      this.filteredList = Object.freeze(list);
+      // tours first (they matter most), POIs below - each under its own heading
+      const tours = list.filter((e) => this.items.get(e.id)?.kind !== "poi");
+      const pois = list.filter((e) => this.items.get(e.id)?.kind === "poi")
+        .sort((a, b) => (a.name || "").localeCompare(b.name || "", "de"));
+      const rows = [];
+      if (tours.length) rows.push({ header: true, key: "h-tours", icon: "route", label: `Touren · ${tours.length}` });
+      rows.push(...tours);
+      if (pois.length) rows.push({ header: true, key: "h-pois", icon: "place", label: `POIs · ${pois.length}` });
+      rows.push(...pois);
+      this.listRows = Object.freeze(rows);
+      this.filteredList = Object.freeze([...tours, ...pois]);
       this.filteredCount = list.length;
       this.visibleIds = new Set(list.map((e) => e.id));
       this.updatePoiNames();

@@ -21,7 +21,6 @@ from app.library.service import get_library_service
 from app.ui import format as fmt
 from app.ui.components.map import OverviewMap
 from app.ui.export_dialog import download_dialog
-from app.ui.group import open_group
 from app.ui.library_panel import DRAG_TYPE
 
 # activities (not their twins) can be dragged onto library folders: that links them there
@@ -267,8 +266,6 @@ class GarminPanel:
         self.mode_row.set_visibility(has)
         if not has:
             self.empty.text = ""
-        elif self.mode == "series" and not nodes:
-            self.empty.text = "Noch keine wiederkehrenden Strecken erkannt (ab 3 gleichen Touren)."
         else:
             self.empty.text = ""
         self._render_actions()
@@ -319,11 +316,6 @@ class GarminPanel:
     def _selected_item(self) -> int | None:
         if self.selected and self.selected.startswith("gi:"):
             return int(self.selected[3:])
-        return None
-
-    def _selected_series(self) -> int | None:
-        if self.selected and self.selected.startswith("g:s:"):
-            return int(self.selected[4:])
         return None
 
     def _on_select(self, e: events.ValueChangeEventArguments) -> None:
@@ -436,7 +428,7 @@ class GarminPanel:
 
     def _render_actions(self) -> None:
         self.actions.clear()
-        item_id, series_id = self._selected_item(), self._selected_series()
+        item_id = self._selected_item()
         self.actions.set_visibility(self.selected is not None or bool(self.ticked))
         if self.data is None:
             return
@@ -480,22 +472,6 @@ class GarminPanel:
                     _button("cloud_sync", "Von Garmin neu laden (mit Änderungen aus Garmin "
                             "Connect, z. B. gekürzt)", lambda: self._refetch(a.file_id),
                             "garmin-refetch")  # fmt: skip
-            elif series_id is not None and series_id in self.data.series:
-                s = self.data.series[series_id]
-                ui.label(s.name).classes("text-xs pf-muted truncate flex-1 min-w-0")
-                _button("filter_center_focus", "Nur diese Serie auf der Karte zeigen",
-                        lambda: self._focus(self._node_items(self.selected or ""), s.name),
-                        "series-focus")  # fmt: skip
-                _button("visibility" if s.hidden else "visibility_off",
-                        "Serie einblenden" if s.hidden else "Serie ausblenden",
-                        lambda: self._series(series_id, hidden=not s.hidden),
-                        "series-hide")  # fmt: skip
-                _button("edit", "Umbenennen", lambda: self._rename_series(series_id, s.name),
-                        "series-rename")  # fmt: skip
-                _button("table_chart", "Gruppe vergleichen (Tabelle, Abschnitte)",
-                        lambda: open_group(self.user, series_id, focus=None, on_open=self.on_open,
-                                           on_changed=self.map.refresh),
-                        "series-open")  # fmt: skip
             elif self.selected:  # a year, month or type: everything below it
                 node = self.selected
                 ui.label("Auswahl").classes("text-xs pf-muted flex-1 min-w-0")
@@ -537,24 +513,6 @@ class GarminPanel:
             ui.notify(str(e), type="negative")
             return False
         return True
-
-    def _rename_series(self, series_id: int, current: str) -> None:
-        with (
-            self.dialog_host,
-            ui.dialog() as dialog,
-            ui.card().classes("w-full max-w-sm p-5 gap-4"),
-        ):
-            ui.label("Serie umbenennen").classes("text-lg font-medium")
-            name = ui.input("Name", value=current).props("autofocus").classes("w-full")
-
-            def ok() -> None:
-                if self._series(series_id, name=name.value):
-                    _dismiss(dialog)
-
-            with ui.row().classes("w-full justify-end gap-2"):
-                ui.button("Abbrechen", on_click=lambda: _dismiss(dialog)).props("flat")
-                ui.button("Umbenennen", on_click=ok)
-        dialog.open()
 
     async def sync(self) -> None:
         self.garmin.request_sync(self.user.id)

@@ -17,6 +17,16 @@ const SIM_METRICS = [
   { key: "speed", label: "Tempo", icon: "speed" },
 ];
 const PROFILE_W = 260, PROFILE_H = 54;
+// the simulation camera: lower and further away than before - steep terrain clipped the view
+const SIM_CAM = { pitch: 55, zoom: 14.8 };
+const SIM_CAM_KEY = "pf-sim-cam";
+function loadSimCam() {
+  try {
+    const v = JSON.parse(localStorage.getItem(SIM_CAM_KEY) || "null");
+    if (v && Number.isFinite(v.pitch) && Number.isFinite(v.zoom)) return { pitch: v.pitch, zoom: v.zoom };
+  } catch { /* private mode */ }
+  return { ...SIM_CAM };
+}
 
 const METRICS = [
   { key: "ele", label: "Höhe", unit: "m", color: "#6E685E", area: true },
@@ -110,13 +120,22 @@ export default {
           <div class="pf-rec-mark pf-rec-mark--end" :style="{ left: pct(recRange.max) + '%' }" @pointerdown.stop.prevent="dragMark('max', $event)">
             <q-tooltip>Video bis hier (ziehen)</q-tooltip></div>
         </div>
-        <q-btn-dropdown v-if="threeD" flat dense no-caps size="sm" icon="terrain" class="pf-sim-exag"
-                        :label="exaggeration.toFixed(1).replace('.', ',') + '×'">
-          <div class="q-px-md q-pt-sm q-pb-xs" style="width: 200px">
-            <div class="text-caption">Überhöhung</div>
-            <q-slider v-model="exaggeration" :min="1" :max="3" :step="0.1" dense color="primary"
-                      @update:model-value="setExaggeration" />
+        <q-btn-dropdown flat dense no-caps size="sm" icon="videocam" class="pf-sim-cam">
+          <div class="q-px-md q-pt-sm q-pb-xs" style="width: 220px">
+            <div class="text-caption">Neigung <span class="pf-muted">{{ simCam.pitch }}°</span></div>
+            <q-slider v-model="simCam.pitch" :min="0" :max="80" :step="1" dense color="primary"
+                      @update:model-value="camChanged" class="pf-sim-pitch" />
+            <div class="text-caption">Abstand</div>
+            <q-slider :model-value="18 - simCam.zoom" :min="1" :max="6" :step="0.1" dense color="primary"
+                      @update:model-value="(v) => { simCam.zoom = 18 - v; camChanged(); }" class="pf-sim-dist" />
+            <template v-if="threeD">
+              <div class="text-caption">Überhöhung <span class="pf-muted">{{ exaggeration.toFixed(1).replace('.', ',') }}×</span></div>
+              <q-slider v-model="exaggeration" :min="1" :max="3" :step="0.1" dense color="primary"
+                        @update:model-value="setExaggeration" />
+            </template>
+            <q-btn flat dense no-caps size="sm" label="Standard" icon="restart_alt" @click="resetCam" />
           </div>
+          <q-tooltip>Kamera: Neigung, Abstand{{ threeD ? ", Überhöhung" : "" }} – auch Mausrad, rechte Maustaste ziehen, zwei Finger</q-tooltip>
         </q-btn-dropdown>
         <q-btn flat round dense size="sm" icon="fiber_manual_record" class="text-negative pf-sim-rec"
                @click="startRecording" :disable="!!exporting" aria-label="Video aufnehmen">
@@ -170,7 +189,7 @@ export default {
 
   data() {
     return { metrics: [], metric: "ele", segment: "", error: "", hasDem: false, threeD: false,
-      canSim: false, sim: null, speeds: SPEEDS, exaggeration: 1.5,
+      canSim: false, sim: null, speeds: SPEEDS, exaggeration: 1.5, simCam: loadSimCam(),
       simMetric: "ele", simMetricOptions: [], simProfile: null, exporting: null, recNote: null,
       recRange: { min: 0, max: 1 },
       offer: { satellite: false, dem: false }, layers: { ...LAYERS_DEFAULT } };
@@ -312,6 +331,74 @@ export default {
     // Light on purpose (phones): the dot is a DOM marker (no GeoJSON re-tiling per frame),
     // the trail is a gradient on the existing track line (GPU only), and the Vue overlay
     // (slider, stats) is updated a few times a second, not every frame.
+    // the simulation camera: tilt and distance, kept in this browser; wheel/pinch and tilting
+    // gestures on the map change it too
+    camChanged() {
+      try { localStorage.setItem(SIM_CAM_KEY, JSON.stringify(this.simCam)); } catch { /* private mode */ }
+      if (this.sim && !this.sim.playing) this.drawSim(true);
+    },
+
+    resetCam() {
+      this.simCam = { ...SIM_CAM };
+      this.camChanged();
+    },
+
+
+    // during the simulation the camera follows the dot every frame (MapLibre's own wheel/pinch
+    // would be cancelled by that): our own gestures set distance and tilt instead -
+    // wheel or pinch = distance, right-drag or two fingers up/down = tilt
+    camGestures(on) {
+      const el = this.map.getCanvasContainer();
+      const handlers = [this.map.scrollZoom, this.map.touchZoomRotate, this.map.touchPitch];
+      if (!on) {
+        for (const [type, fn] of this.camHandlers || []) el.removeEventListener(type, fn);
+        this.camHandlers = null;
+        handlers.forEach((h) => h.enable());
+        return;
+      }
+      handlers.forEach((h) => h.disable());
+      const clamp = () => {
+        this.simCam.zoom = Math.round(Math.max(12, Math.min(17, this.simCam.zoom)) * 100) / 100;
+        this.simCam.pitch = Math.round(Math.max(0, Math.min(80, this.simCam.pitch)));
+        if (this.sim && !this.sim.playing) this.drawSim(true);
+        clearTimeout(this.camSaveTimer);
+        this.camSaveTimer = setTimeout(() => this.camChanged(), 400);
+      };
+      let touch = null;
+      const two = (e) => {
+        const [a, b] = [e.touches[0], e.touches[1]];
+        return { d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), y: (a.clientY + b.clientY) / 2 };
+      };
+      const list = [
+        ["wheel", (e) => { e.preventDefault(); this.simCam.zoom -= e.deltaY * 0.0025; clamp(); }],
+        ["touchstart", (e) => { if (e.touches.length === 2) touch = { ...two(e), zoom: this.simCam.zoom, pitch: this.simCam.pitch }; }],
+        ["touchmove", (e) => {
+          if (!touch || e.touches.length !== 2) return;
+          e.preventDefault();
+          const now = two(e);
+          this.simCam.zoom = touch.zoom + Math.log2(now.d / Math.max(1, touch.d));
+          this.simCam.pitch = touch.pitch - (now.y - touch.y) * 0.4;
+          clamp();
+        }],
+        ["touchend", () => { touch = null; }],
+        ["contextmenu", (e) => e.preventDefault()],
+        ["mousedown", (e) => {
+          if (e.button !== 2) return;
+          // the moves of a drag go to the document (the map captures the pointer)
+          const doc = e.target.ownerDocument, y0 = e.clientY, p0 = this.simCam.pitch;
+          const move = (ev) => { this.simCam.pitch = p0 - (ev.clientY - y0) * 0.4; clamp(); };
+          const up = () => {
+            doc.removeEventListener("mousemove", move);
+            doc.removeEventListener("mouseup", up);
+          };
+          doc.addEventListener("mousemove", move);
+          doc.addEventListener("mouseup", up);
+        }],
+      ];
+      for (const [type, fn] of list) el.addEventListener(type, fn, { passive: false });
+      this.camHandlers = list;
+    },
+
     startSim() {
       this.tl ??= timeline(this.streams);
       if (!this.tl.n) return;
@@ -319,6 +406,7 @@ export default {
       this.sim = { playing: true, t: 0, speed: 30, duration: this.tl.duration, rows: [], x: 0 };
       this.simWas3d = this.threeD;
       if (this.hasDem && !this.threeD) this.toggle3d();
+      this.camGestures(true);
       if (!this.map.getLayer("track-sim-trail")) {
         this.map.addLayer({ id: "track-sim-trail", type: "line", source: "track",
           layout: { "line-cap": "round", "line-join": "round" },
@@ -451,7 +539,7 @@ export default {
       this.simBearing = jump ? target : turnTowards(this.simBearing, target, Math.min(1, dt * 1.5));
       const h = this.$refs.map.clientHeight;
       this.map.jumpTo({
-        center: pos, bearing: this.simBearing, pitch: this.threeD ? 62 : 50, zoom: 15.4,
+        center: pos, bearing: this.simBearing, pitch: this.simCam.pitch, zoom: this.simCam.zoom,
         padding: { top: Math.round(h * 0.35), bottom: 0, left: 0, right: 0 },
       });
       if (jump || ts - this.simStatsAt > 200) {
@@ -775,6 +863,7 @@ export default {
     },
 
     stopSim() {
+      this.camGestures(false);
       if (this.rec) this.finishRecording(); // what was recorded so far is saved
       if (this.simFrame) cancelAnimationFrame(this.simFrame);
       this.simFrame = null;
