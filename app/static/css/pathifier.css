@@ -444,3 +444,13 @@ html:has(.pf-map-root), body:has(.pf-map-root) { overscroll-behavior-y: none; }
 @media (max-width: 599px) { .pf-focus-chip { top: 60px; } }
 .pf-vr-scrub { padding: 0 4px; }
 .pf-vr-clock { font-size: .75rem; color: var(--pf-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* the navigation drawer on phones/tablets (overlay): never the full width - a strip of the map
+   stays visible (tap or swipe it closes the menu) - plus a close button top right */
+.q-drawer--mobile { max-width: calc(100vw - 52px) !important; }
+.pf-drawer-close { position: absolute; top: 6px; right: 6px; z-index: 2; background: var(--pf-surface); }
+.q-drawer--mobile .pf-source-tabs { margin-right: 34px; }
+/* headings in the filter's result list: tours first, POIs below */
+.pf-list-head { display: flex; align-items: center; gap: 6px; padding: 10px 16px 4px; font-size: .7rem;
+  font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--pf-muted);
+  background: var(--pf-surface); }

@@ -11,7 +11,8 @@ from datetime import datetime
 from app.config import local_tz
 from app.library.styles import Resolver, load_links, load_styles, load_visibility
 
-MODES = {"time": "Zeit", "type": "Typ", "series": "Serien"}
+# (groups of similar tours have their own section under the tabs - no "series" mode here)
+MODES = {"time": "Zeit", "type": "Typ"}
 MONTHS = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September",
           "Oktober", "November", "Dezember"]  # fmt: skip
 PLACEHOLDER = "|…"

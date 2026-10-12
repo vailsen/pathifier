@@ -81,6 +81,10 @@ def _nav_drawer(user: User) -> tuple[ui.left_drawer, ui.column]:
         width = prefs.drawer_width(conn, user.id)
     with ui.left_drawer(value=None).props("bordered").classes("p-3 gap-5") as drawer:
         drawer._props["width"] = width  # a number, as Quasar expects
+        # phones/tablets (overlay drawer): a clear way out; the map strip on the right closes too
+        ui.button(icon="close", on_click=drawer.hide).props("flat round dense").classes(
+            "pf-drawer-close lt-md text-grey-8"
+        ).tooltip("Menü schließen").mark("drawer-close")
         slot = ui.column().classes("w-full gap-2")
         _, low, high = prefs.DRAWER_WIDTH
         ui.element("div").classes("pf-drawer-handle").props(

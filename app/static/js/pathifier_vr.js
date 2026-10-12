@@ -352,6 +352,11 @@ export default {
       this.camera = new THREE.PerspectiveCamera(50, el.clientWidth / el.clientHeight, 0.01, 20000);
       this.controls = new OrbitControls(this.camera, r.domElement);
       this.controls.enableDamping = true;
+      // never under the model: the camera stays above the horizon, panning keeps the height
+      this.controls.maxPolarAngle = Math.PI / 2 - 0.12;
+      this.controls.screenSpacePanning = false;
+      this.controls.minDistance = 0.12;
+      this.controls.maxDistance = 8;
       this.root = new THREE.Group(); // the model: scaled, moved and turned as a whole
       scene.add(this.root);
       this.reticle = new THREE.Group(); // where a tap puts the model: green ring, white rim, centre dot
