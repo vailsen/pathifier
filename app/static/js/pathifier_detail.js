@@ -404,7 +404,10 @@ export default {
       if (!this.tl.n) return;
       this.simT = 0;
       this.sim = { playing: true, t: 0, speed: 30, duration: this.tl.duration, rows: [], x: 0 };
-      this.simWas3d = this.threeD;
+      // always with aerial imagery and 2x exaggeration; stopSim restores the previous view
+      this.simWas = { threeD: this.threeD, base: this.layers.base, exaggeration: this.exaggeration };
+      if (this.offer.satellite && this.layers.base !== "satellite") this.setLayer("base", "satellite");
+      this.setExaggeration(2);
       if (this.hasDem && !this.threeD) this.toggle3d();
       this.camGestures(true);
       if (!this.map.getLayer("track-sim-trail")) {
@@ -873,7 +876,13 @@ export default {
       this.simProfile = null;
       if (this.map.getLayer("track-sim-dot")) this.map.removeLayer("track-sim-dot");
       if (this.map.getSource("sim-dot")) this.map.removeSource("sim-dot");
-      if (this.threeD && !this.simWas3d) this.toggle3d();
+      const was = this.simWas;
+      if (was) {
+        if (this.layers.base !== was.base) this.setLayer("base", was.base);
+        this.setExaggeration(was.exaggeration);
+        if (this.threeD && !was.threeD) this.toggle3d();
+        this.simWas = null;
+      }
       this.chart?.dispatchAction({ type: "hideTip" });
       const b = new maplibregl.LngLatBounds(this.coords[0], this.coords[0]);
       for (const c of this.coords) b.extend(c);
