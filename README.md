@@ -115,6 +115,13 @@ sich der Schlüssel, muss neu verbunden werden. Die Aktivitäten landen als FIT 
 `$PATHIFIER_DATA_DIR/users/<benutzer>/garmin/` und sind privat. `garminconnect` ist inoffiziell und
 kann bei Änderungen durch Garmin jederzeit brechen; der Rest der App läuft dann unverändert weiter.
 
+**Änderungen in Garmin Connect** (Titel, Typ, gekürzte Aktivität) kommen mit dem Sync: Ein Sync,
+den man selbst startet (Knopf in der Seitenleiste oder im Statistik-Menü), liest Garmins ganze
+Aktivitätsliste und übernimmt so auch Änderungen an älteren Aktivitäten; der automatische Sync tut
+das einmal am Tag, sonst liest er nur bis zur ersten Seite ohne Neues. Das kostet eine Anfrage pro
+100 Aktivitäten; die Statuszeile meldet „… Titel/Typen aus Garmin übernommen“. Einzelne Aktivitäten
+lassen sich weiterhin sofort über „Von Garmin neu laden“ aktualisieren.
+
 **Garmin-Export importieren** (Symbol mit Pfeil im Abschnitt „Garmin“): Den Export von Garmin
 (*Konto → Datenverwaltung → Daten exportieren*, kommt per Mail als ZIP) hochladen – so, wie er ist.
 Sehr große Exporte lieber auf den Server legen, nach `$PATHIFIER_DATA_DIR/users/<benutzer>/garmin-import/`
@@ -243,7 +250,9 @@ den ohnehin geladenen Kartendaten – die Seite kostet kaum Server-Upload. Ein K
 (ein Typ in einem Jahr/Monat) öffnet dessen Touren als Liste mit Karte und Verlaufsdiagramm.
 
 **Gesundheit (Garmin):** Mit verbundenem Garmin-Konto hat die Statistik zwei Reiter, **Touren** und
-**Gesundheit**. Dort zeigen Widgets den Verlauf von **Ruhepuls**, **Gewicht**, **VO2max**
+**Gesundheit**. Dort zeigen Widgets den Verlauf von **Ruhepuls**, **HRV** (Herzfrequenzvariabilität
+in der Nacht mit 7-Tage-Mittel und persönlichem Normalbereich – nur Uhren mit HRV-Status, etwa ab
+Forerunner 255/955 und Fenix 7; ohne Werte erscheint das Widget gar nicht), **Gewicht**, **VO2max**
 (allgemein/Laufen und Rad), **Schlaf-Score**, **Blutdruck** und **Schritten** (mit Tagesziel) –
 jeweils mit aktuellem Wert und Durchschnitt bzw. Veränderung im Zeitraum (30 Tage, 90 Tage, 1 Jahr,
 alles; lange Zeiträume als Wochen- bzw. Monatsmittel). Unter **Optionen** lässt sich ein

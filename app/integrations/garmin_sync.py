@@ -50,6 +50,9 @@ log = logging.getLogger(__name__)
 LOGIN_TTL_S = 600
 INDEX_EVERY = 25  # downloads between progressive index runs
 REFETCH_PER_SYNC = 20  # edited activities fetched again per sync (the rest next time)
+# the whole activity list (to see renamed/re-typed/edited older activities): on every sync the
+# user starts, else at most this often - it costs one request per 100 activities
+FULL_LIST_EVERY_S = 24 * 3600
 IMPORT_BATCH = 25  # export files analysed per worker call
 
 
@@ -185,23 +188,25 @@ class GarminService:
 
     # ------------------------------------------------------------ sync
 
-    def request_sync(self, user_id: int) -> None:
-        background_tasks.create(self.sync(user_id), name=f"garmin-sync-{user_id}")
+    def request_sync(self, user_id: int, full: bool = True) -> None:
+        """A sync the user asked for (button, new connection): reads the whole activity list,
+        so changes made in Garmin Connect to older activities arrive, too."""
+        background_tasks.create(self.sync(user_id, full=full), name=f"garmin-sync-{user_id}")
 
-    async def sync(self, user_id: int) -> None:
+    async def sync(self, user_id: int, full: bool = False) -> None:
         lock = self._locks.setdefault(user_id, asyncio.Lock())
         if lock.locked():
             return  # a sync is running; it picks up everything new anyway
         async with lock:
             with jobs.track("garmin", "Garmin-Sync", user_id) as job:
-                await self._sync_guarded(user_id)
+                await self._sync_guarded(user_id, full)
                 s = self.status(user_id)
                 job.ok, job.message = s.state not in ("error", "auth_error"), s.message
 
-    async def _sync_guarded(self, user_id: int) -> None:
+    async def _sync_guarded(self, user_id: int, full: bool = False) -> None:
         """Every failure ends up in garmin_state, never as an exception."""
         try:
-            await self._sync(user_id)
+            await self._sync(user_id, full)
         except GarminAuthError as e:
             self._set_state(user_id, state="auth_error", message=str(e))
         except GarminRateLimited as e:
@@ -212,7 +217,7 @@ class GarminService:
             log.exception("Garmin sync for user %s failed", user_id)
             self._set_state(user_id, state="error", message="Sync fehlgeschlagen (siehe Log).")
 
-    async def _sync(self, user_id: int) -> None:
+    async def _sync(self, user_id: int, full: bool = False) -> None:
         user = get_user(self.db, user_id)
         tokens = secrets.load(self.db, user_id, "garmin")
         if user is None or tokens is None:
@@ -221,7 +226,9 @@ class GarminService:
         client: GarminClient = await run.io_bound(self.backend.from_tokens, tokens)
         status = self.status(user_id)
 
-        # 1. list: all pages on the first sync, otherwise until a page brings nothing new
+        # 1. list: all pages on the first sync, when asked for and once a day (renamed or
+        # edited older activities); otherwise until a page brings nothing new
+        full = full or not status.initial_done or self._full_list_due(user_id)
         with self.db.connect() as conn:
             known = {
                 r[0]
@@ -240,10 +247,12 @@ class GarminService:
             page = await run.io_bound(client.list_activities, start, PAGE_SIZE)
             listed.extend(page)
             fresh = [a for a in page if a.id not in known]
-            if len(page) < PAGE_SIZE or (status.initial_done and not fresh):
+            if len(page) < PAGE_SIZE or (not full and not fresh):
                 break
             start += PAGE_SIZE
         self._save_metadata(user_id, listed)
+        if full:
+            self._set_state(user_id, full_list_at=time.time())
 
         # 2. download what is missing, oldest first (a broken-off initial sync resumes cleanly)
         folder = garmin_dir(self.settings, user.username)
@@ -298,12 +307,15 @@ class GarminService:
 
         # 3. index (the map first), health values for the dashboard, refreshed tokens back
         await self.library.scan(user_id)
-        await self._apply_titles(user_id)  # renamed/re-typed in Garmin Connect: no new file
+        # renamed/re-typed in Garmin Connect: no new file, only the listing knows
+        retitled = await self._apply_titles(user_id)
         wellness_note = await self._sync_wellness(user_id, client)
         secrets.store(self.db, user_id, "garmin", await run.io_bound(client.dump_tokens))
         message = f"{len(todo) - errors} neue Aktivitäten" if todo else "Alles aktuell"
         if updated:
             message += f", {updated} in Garmin bearbeitete aktualisiert"
+        if retitled:
+            message += f", {retitled} Titel/Typen aus Garmin übernommen"
         if errors:
             message += f", {errors} nicht ladbar (z. B. ohne GPS-Datei)"
         if wellness_note:
@@ -637,9 +649,17 @@ class GarminService:
         await self._apply_titles(user_id)
         return error
 
-    async def _apply_titles(self, user_id: int) -> None:
+    def _full_list_due(self, user_id: int) -> bool:
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT full_list_at FROM garmin_state WHERE user_id = ?", (user_id,)
+            ).fetchone()
+        return not row or row[0] is None or time.time() - row[0] > FULL_LIST_EVERY_S
+
+    async def _apply_titles(self, user_id: int) -> int:
         """Titles/types from ``garmin_activities`` onto the indexed items - also when the file
-        itself did not change (renamed or re-typed in Garmin Connect)."""
+        itself did not change (renamed or re-typed in Garmin Connect). Returns how many
+        items changed."""
         with self.db.transaction() as conn:
             rev = repo.get_revision(conn) + 1  # the revision only moves on real changes
             changed = refresh_garmin_titles(conn, user_id, rev)
@@ -647,6 +667,7 @@ class GarminService:
                 repo.bump_revision(conn, user_id)
         if changed:
             self.library.changed.emit(user_id, rev)
+        return changed
 
     # ------------------------------------------------------------ lifecycle
 

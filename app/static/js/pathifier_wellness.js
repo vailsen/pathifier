@@ -22,6 +22,9 @@ const TICK_MONTH = new Intl.DateTimeFormat("de-DE", { month: "short", year: "2-d
 const WIDGETS = [
   { key: "hr", label: "Ruhepuls", icon: "favorite", metrics: ["rhr"],
     empty: "Noch keine Pulswerte von Garmin." },
+  // only shown when there are values: HRV status needs a newer watch (2022 on)
+  { key: "hrv", label: "HRV (Herzfrequenzvariabilität)", icon: "show_chart", metrics: ["hrv"], optional: true,
+    empty: "Keine HRV-Werte im Zeitraum." },
   { key: "weight", label: "Gewicht", icon: "monitor_weight", metrics: ["weight"],
     empty: "Keine Gewichtswerte – sie kommen von einer Garmin-Waage oder aus Garmin Connect (manuell eingetragen)." },
   { key: "vo2max", label: "VO2max", icon: "speed", metrics: ["vo2max", "vo2max_bike"],
@@ -49,7 +52,7 @@ function loadEcharts() {
 
 // metric names for the "still loading" hint
 const METRIC_NAMES = {
-  rhr: "Ruhepuls", weight: "Gewicht", vo2max: "VO2max", vo2max_bike: "VO2max Rad",
+  rhr: "Ruhepuls", hrv: "HRV", weight: "Gewicht", vo2max: "VO2max", vo2max_bike: "VO2max Rad",
   sleep: "Schlaf-Score", bp_sys: "Blutdruck", steps: "Schritte",
 };
 
@@ -82,7 +85,7 @@ export default {
       <q-btn flat dense no-caps icon="dashboard_customize" label="Widgets" class="pf-well-pick">
         <q-menu anchor="bottom right" self="top right">
           <q-list dense style="min-width: 200px">
-            <q-item v-for="w in widgets" :key="w.key" tag="label" clickable>
+            <q-item v-for="w in available" :key="w.key" tag="label" clickable>
               <q-item-section avatar><q-checkbox dense :model-value="!hiddenKeys.includes(w.key)"
                 @update:model-value="toggle(w.key)" /></q-item-section>
               <q-item-section><q-item-label>{{ w.label }}</q-item-label></q-item-section>
@@ -156,7 +159,6 @@ export default {
       version: 0, // bumped when the values arrive (they live outside Vue's reactivity)
       range,
       ranges: RANGES.map((r) => ({ label: r.label, value: r.value })),
-      widgets: WIDGETS,
       hiddenKeys: [...this.hidden],
       smoothOn: !!this.smooth?.on,
       smoothMonths: SMOOTH_MONTHS.includes(this.smooth?.months) ? this.smooth.months : 3,
@@ -177,8 +179,15 @@ export default {
       this.version;
       return this.data?.days ? SHORT.format(this.dayMs(this.data.days - 1)) : "";
     },
+    // widgets that make sense for this user: optional ones (HRV) only with values at all
+    available() {
+      this.version;
+      const series = this.data?.series || {};
+      const days = this.data?.days || 0;
+      return WIDGETS.filter((w) => !w.optional || hasValues(series, w.metrics, 0, days - 1));
+    },
     shown() {
-      return WIDGETS.filter((w) => !this.hiddenKeys.includes(w.key));
+      return this.available.filter((w) => !this.hiddenKeys.includes(w.key));
     },
     cards() {
       this.version;
@@ -292,6 +301,18 @@ export default {
           kpi("Veränderung", signed(rhr && first ? rhr.v - first.v : null, 0), "bpm",
               first ? `seit ${when(first)}` : ""),
         ];
+      } else if (w.key === "hrv") {
+        const night = lastValue(s("hrv"), from, to), week = lastValue(s("hrv_week"), from, to);
+        const lo = week ? s("hrv_low")?.[week.i] : null, hi = week ? s("hrv_high")?.[week.i] : null;
+        const where = !week || lo == null || hi == null ? ""
+          : week.v < lo ? "unter dem Normalbereich" : week.v > hi ? "über dem Normalbereich" : "im Normalbereich";
+        kpis = [
+          kpi("Letzte Nacht", fmt(night?.v), "ms", when(night)),
+          kpi("7-Tage-Ø", fmt(week?.v), "ms", [where, lo != null && hi != null ? `${fmt(lo)}–${fmt(hi)} ms` : ""]
+            .filter(Boolean).join(" · ")),
+        ];
+        legend = [{ name: "Nacht", color: ORANGE }, { name: "7-Tage-Ø", color: GREEN },
+                  { name: "Normalbereich", color: "rgba(47, 107, 79, 0.25)" }];
       } else if (w.key === "weight") {
         const last = lastValue(s("weight"), from, to), first = firstValue(s("weight"), from, to);
         kpis = [
@@ -380,7 +401,7 @@ export default {
       const days = monthsToDays(this.smoothMonths);
       const out = [];
       for (const sr of series) {
-        if (sr.metric === "step_goal") {
+        if (!sr.metric || sr.noSmooth || sr.metric === "step_goal") {
           out.push(sr);
           continue;
         }
@@ -419,6 +440,21 @@ export default {
       let series = [], yAxis = { scale: true };
       if (w.key === "hr") {
         series = [line("Ruhepuls", "rhr", GREEN, "bpm")];
+      } else if (w.key === "hrv") {
+        // the personal normal range as a band: stacked lower edge (invisible) + width
+        const low = pts("hrv_low"), high = new Map(pts("hrv_high"));
+        const width = low.filter(([t]) => high.has(t)).map(([t, v]) => [t, high.get(t) - v]);
+        const base = low.filter(([t]) => high.has(t));
+        series = [
+          { name: "Normalbereich unten", type: "line", data: base, stack: "band", band: true,
+            symbol: "none", lineStyle: { opacity: 0 }, silent: true, emphasis: { disabled: true } },
+          { name: "Normalbereich", type: "line", data: width, stack: "band", band: true,
+            symbol: "none", lineStyle: { opacity: 0 }, silent: true, emphasis: { disabled: true },
+            areaStyle: { color: GREEN, opacity: 0.12 } },
+          { ...line("Nacht", "hrv", ORANGE, "ms"), lineStyle: { width: 1.5 } },
+          { ...line("7-Tage-Ø", "hrv_week", GREEN, "ms"), showSymbol: false, noSmooth: true },
+        ];
+        this.bandRange = { low: new Map(base), high };
       } else if (w.key === "weight") {
         series = [line("Gewicht", "weight", GREEN, "kg", 1)];
       } else if (w.key === "vo2max") {
@@ -463,12 +499,16 @@ export default {
           formatter: (params) => {
             if (!params.length) return "";
             const mean = grain === "day" ? "" : "Ø ";
-            const rows = params.map((p) => {
+            const rows = params.filter((p) => !series[p.seriesIndex].band).map((p) => {
               const sr = series[p.seriesIndex];
               const v = Array.isArray(p.value) ? p.value[1] : p.value;
               const prefix = sr.smooth ? "" : mean; // the moving average is already a mean
               return `${p.marker}${sr.name}: <b>${prefix}${fmt(v, sr.digits || 0)}</b> ${sr.unit || ""}`;
             });
+            if (w.key === "hrv") {
+              const t = params[0].value[0], lo = this.bandRange?.low.get(t), hi = this.bandRange?.high.get(t);
+              if (lo != null && hi != null) rows.push(`<span style="color:${MUTED}">Normalbereich: ${fmt(lo)}–${fmt(hi)} ms</span>`);
+            }
             return `${label(params[0].value[0])}<br>${rows.join("<br>")}`;
           },
         },

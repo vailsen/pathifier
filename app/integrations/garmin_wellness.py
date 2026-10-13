@@ -1,6 +1,9 @@
 """Garmin health values for the dashboard ("Gesundheit"): resting heart rate, weight, VO2max,
 sleep score, blood pressure and steps - one value per metric and day.
 
+HRV (heart rate variability at night, only newer watches) is fetched the same way; without
+data the dashboard hides its widget.
+
 Garmin has range endpoints for all of them (``KINDS``: days per request). The day's average
 pulse was dropped: it needs one request per day, Garmin answers days without data with an
 error, and it mostly says how much one trained that day.
@@ -28,6 +31,9 @@ CALLS_PER_SYNC = 150  # requests per sync for all sources together (28 days ... 
 RECENT_DAYS = 7  # refreshed on every sync
 HISTORY_MIN_DAYS = 365  # at least this far back, else back to the first activity ...
 HISTORY_MAX_DAYS = 10 * 365  # ... but not further than this
+# Garmin's HRV status came with the 2022 watches (Forerunner 255/955, Fenix 7, ...): no use
+# asking for older nights - and a watch without it answers empty, so this bounds the cost
+HRV_SINCE = date(2022, 1, 1)
 
 Row = tuple[str, str, float]  # (day, metric, value)
 
@@ -123,6 +129,26 @@ def parse_weight(raw: Any) -> list[Row]:
     return [(day, "weight", kg) for day, (_, kg) in sorted(last.items())]
 
 
+def parse_hrv(raw: Any) -> list[Row]:
+    """HRV status per night: the night's mean, the 7-day mean and the personal normal range
+    ("balanced" baseline), all in ms."""
+    out: list[Row] = []
+    for r in _rows(raw, "hrvSummaries"):
+        day = _day(r.get("calendarDate"))
+        night = _num(r.get("lastNightAvg"), 1, 400)
+        if not day or night is None:
+            continue
+        out.append((day, "hrv", night))
+        week = _num(r.get("weeklyAvg"), 1, 400)
+        if week is not None:
+            out.append((day, "hrv_week", week))
+        base = r.get("baseline") if isinstance(r.get("baseline"), dict) else {}
+        low, high = _num(base.get("balancedLow"), 1, 400), _num(base.get("balancedUpper"), 1, 400)
+        if low is not None and high is not None and low < high:
+            out += [(day, "hrv_low", low), (day, "hrv_high", high)]
+    return out
+
+
 def parse_bp(raw: Any) -> list[Row]:
     """Mean of each day's measurements (systolic, diastolic, pulse)."""
     days: dict[str, list[tuple[float, float, float | None]]] = {}
@@ -159,6 +185,7 @@ KINDS: dict[str, Kind] = {
         Kind("vo2max", 28, ("vo2max", "vo2max_bike"), parse_vo2max),
         Kind("weight", 365, ("weight",), parse_weight),
         Kind("bp", 365, ("bp_sys", "bp_dia", "bp_pulse"), parse_bp),
+        Kind("hrv", 28, ("hrv", "hrv_week", "hrv_low", "hrv_high"), parse_hrv),
     )
 }
 METRICS = tuple(m for k in KINDS.values() for m in k.metrics)
@@ -170,9 +197,10 @@ DECIMALS = {"weight": 1, "vo2max": 1, "vo2max_bike": 1, "sleep_h": 1}  # others:
 
 def history_start(kind: str, today: date, first_activity: date | None) -> date:
     """How far back a source goes: back to the first Garmin activity, at least a year, at most
-    ten years."""
+    ten years; HRV not before it existed."""
     start = min(first_activity or today, today - timedelta(days=HISTORY_MIN_DAYS - 1))
-    return max(start, today - timedelta(days=HISTORY_MAX_DAYS - 1))
+    start = max(start, today - timedelta(days=HISTORY_MAX_DAYS - 1))
+    return max(start, min(HRV_SINCE, today)) if kind == "hrv" else start
 
 
 def requests(
