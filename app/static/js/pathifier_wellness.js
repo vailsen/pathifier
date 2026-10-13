@@ -1,0 +1,390 @@
+// Dashboard widgets for Garmin health values: pulse (resting and the day's average), weight,
+// VO2max, sleep score, blood pressure, steps. The values come once per page view over HTTP
+// (/api/garmin/wellness, ETag); period changes and widget toggles stay in the browser. Which
+// widgets are hidden lives on the server (emit "widgets").
+import {
+  DAY_MS, RANGES, firstValue, goalShare, grainFor, hasValues, lastValue, mean, parseDay, points,
+  windowFor,
+} from "/static/js/pathifier_welldata.js";
+
+const GREEN = "#2F6B4F", ORANGE = "#E08A2E", GOAL = "#9A9388";
+const INK = "#26241F", MUTED = "#6E685E", GRID = "#EEE9E0", SURFACE = "#FFFFFF";
+const RANGE_KEY = "pf-wellness-range";
+
+const NUM = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 0 });
+const NUM1 = new Intl.NumberFormat("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const DAY = new Intl.DateTimeFormat("de-DE", { weekday: "short", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+const SHORT = new Intl.DateTimeFormat("de-DE", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+const MONTH = new Intl.DateTimeFormat("de-DE", { month: "long", year: "numeric", timeZone: "UTC" });
+const TICK_DAY = new Intl.DateTimeFormat("de-DE", { day: "numeric", month: "short", timeZone: "UTC" });
+const TICK_MONTH = new Intl.DateTimeFormat("de-DE", { month: "short", year: "2-digit", timeZone: "UTC" });
+
+const WIDGETS = [
+  { key: "hr", label: "Puls", icon: "favorite", metrics: ["rhr", "hr_avg"],
+    empty: "Noch keine Pulswerte von Garmin." },
+  { key: "weight", label: "Gewicht", icon: "monitor_weight", metrics: ["weight"],
+    empty: "Keine Gewichtswerte – sie kommen von einer Garmin-Waage oder aus Garmin Connect (manuell eingetragen)." },
+  { key: "vo2max", label: "VO2max", icon: "speed", metrics: ["vo2max", "vo2max_bike"],
+    empty: "Noch kein VO2max – die Uhr schätzt ihn nach Läufen oder Radfahrten mit Puls." },
+  { key: "sleep", label: "Schlaf-Score", icon: "bedtime", metrics: ["sleep"],
+    empty: "Keine Schlafwerte – dafür die Uhr nachts tragen." },
+  { key: "bp", label: "Blutdruck", icon: "monitor_heart", metrics: ["bp_sys", "bp_dia"],
+    empty: "Keine Blutdruckwerte – Garmin hat sie nur von Index BPM oder manuell eingetragen." },
+  { key: "steps", label: "Schritte", icon: "directions_walk", metrics: ["steps"],
+    empty: "Noch keine Schrittzahlen von Garmin." },
+];
+
+let echartsPromise = null;
+function loadEcharts() {
+  if (window.echarts) return Promise.resolve(window.echarts);
+  echartsPromise ??= new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = "/static/vendor/echarts/echarts.common.min.js";
+    s.onload = () => resolve(window.echarts);
+    s.onerror = reject;
+    document.head.appendChild(s);
+  });
+  return echartsPromise;
+}
+
+const fmt = (v, digits = 0) => (v == null ? "–" : (digits ? NUM1 : NUM).format(v));
+const signed = (v, digits = 1) => (v == null ? "–" : (v > 0 ? "+" : v < 0 ? "−" : "±") + fmt(Math.abs(v), digits));
+
+export default {
+  template: `
+  <div class="pf-stats pf-well">
+    <div class="pf-stats-filters">
+      <q-btn-toggle v-model="range" :options="ranges" no-caps unelevated dense rounded size="sm"
+                    toggle-color="primary" color="white" text-color="grey-8" class="pf-well-range" />
+      <span v-if="lastDay" class="pf-muted text-caption">Garmin · bis {{ lastDay }}</span>
+      <q-space />
+      <q-btn flat dense no-caps icon="dashboard_customize" label="Widgets" class="pf-well-pick">
+        <q-menu anchor="bottom right" self="top right">
+          <q-list dense style="min-width: 200px">
+            <q-item v-for="w in widgets" :key="w.key" tag="label" clickable>
+              <q-item-section avatar><q-checkbox dense :model-value="!hiddenKeys.includes(w.key)"
+                @update:model-value="toggle(w.key)" /></q-item-section>
+              <q-item-section><q-item-label>{{ w.label }}</q-item-label></q-item-section>
+              <q-item-section side><q-icon :name="w.icon" size="18px" /></q-item-section>
+            </q-item>
+            <q-separator />
+            <q-item clickable v-close-popup :disable="!hiddenKeys.length" @click="showAll">
+              <q-item-section>Alle zeigen</q-item-section>
+            </q-item>
+          </q-list>
+        </q-menu>
+      </q-btn>
+    </div>
+
+    <div v-if="loading" class="pf-muted q-pa-md"><q-spinner size="16px" color="primary" /> Lade Gesundheitswerte…</div>
+    <div v-else-if="error" class="pf-muted q-pa-md">{{ error }}</div>
+    <div v-else-if="!days" class="pf-card pf-muted">
+      Noch keine Gesundheitswerte. Sie kommen mit dem nächsten Garmin-Sync (Seitenleiste → Garmin →
+      Synchronisieren); ältere Werte folgen nach und nach mit jedem Sync.
+    </div>
+    <div v-else-if="!shown.length" class="pf-card pf-muted">
+      Alle Widgets sind ausgeblendet – über „Widgets“ wieder einblenden.
+    </div>
+    <div v-else class="pf-well-grid">
+      <section v-for="w in shown" :key="w.key" class="pf-card pf-well-card" :data-widget="w.key">
+        <div class="pf-card-head">
+          <q-icon :name="w.icon" size="18px" class="text-primary" />
+          <div class="pf-section-title">{{ w.label }}</div>
+          <q-space />
+          <q-btn flat dense round size="sm" icon="visibility_off" @click="toggle(w.key)" :aria-label="w.label + ' ausblenden'">
+            <q-tooltip>Widget ausblenden</q-tooltip>
+          </q-btn>
+        </div>
+        <div class="pf-well-kpis">
+          <div v-for="k in cards[w.key].kpis" :key="k.label" class="pf-well-kpi">
+            <div class="pf-kpi-label">{{ k.label }}</div>
+            <div class="pf-kpi-value">{{ k.value }} <span>{{ k.unit }}</span></div>
+            <div class="pf-kpi-sub">{{ k.sub }}</div>
+          </div>
+        </div>
+        <div v-if="cards[w.key].legend.length" class="pf-legend">
+          <span v-for="l in cards[w.key].legend" :key="l.name"><i :style="{ background: l.color }"></i>{{ l.name }}</span>
+        </div>
+        <div v-if="cards[w.key].empty" class="pf-muted pf-well-empty">{{ w.empty }}</div>
+        <div v-else :ref="(el) => setChartEl(w.key, el)" class="pf-well-chart"></div>
+      </section>
+    </div>
+  </div>`,
+
+  props: {
+    dataUrl: { type: String, default: "/api/garmin/wellness" },
+    hidden: { type: Array, default: () => [] },
+  },
+
+  emits: ["widgets"],
+
+  data() {
+    let range = "90";
+    try {
+      const saved = localStorage.getItem(RANGE_KEY);
+      if (RANGES.some((r) => r.value === saved)) range = saved;
+    } catch { /* private mode: the default */ }
+    return {
+      loading: true,
+      error: "",
+      version: 0, // bumped when the values arrive (they live outside Vue's reactivity)
+      range,
+      ranges: RANGES.map((r) => ({ label: r.label, value: r.value })),
+      widgets: WIDGETS,
+      hiddenKeys: [...this.hidden],
+    };
+  },
+
+  computed: {
+    days() {
+      this.version;
+      return this.data?.days ?? 0;
+    },
+    win() {
+      this.version;
+      return this.data ? windowFor(this.data, this.range) : { from: 0, to: -1 };
+    },
+    lastDay() {
+      this.version;
+      return this.data?.days ? SHORT.format(this.dayMs(this.data.days - 1)) : "";
+    },
+    shown() {
+      return WIDGETS.filter((w) => !this.hiddenKeys.includes(w.key));
+    },
+    cards() {
+      this.version;
+      const out = {};
+      for (const w of WIDGETS) out[w.key] = this.card(w);
+      return out;
+    },
+  },
+
+  watch: {
+    range(v) {
+      try { localStorage.setItem(RANGE_KEY, v); } catch { /* fine */ }
+      this.drawSoon();
+    },
+    hiddenKeys() {
+      this.drawSoon();
+    },
+  },
+
+  created() {
+    this.data = null; // the payload: not reactive (thousands of numbers)
+    this.charts = {}; // widget key -> echarts instance
+    this.chartEls = {};
+  },
+
+  async mounted() {
+    this.resizeObserver = new ResizeObserver(() => {
+      for (const c of Object.values(this.charts)) c.resize();
+    });
+    this.resizeObserver.observe(this.$el);
+    await this.refresh();
+  },
+
+  unmounted() {
+    this.resizeObserver?.disconnect();
+    for (const c of Object.values(this.charts)) c.dispose();
+  },
+
+  methods: {
+    async refresh() {
+      try {
+        const res = await fetch(this.dataUrl, { credentials: "same-origin" });
+        if (!res.ok) throw new Error(String(res.status));
+        this.data = await res.json();
+        this.startMs = this.data.start ? parseDay(this.data.start) : 0;
+        this.error = "";
+      } catch {
+        this.error = "Die Gesundheitswerte konnten nicht geladen werden.";
+      }
+      this.loading = false;
+      this.version++;
+      this.drawSoon();
+    },
+
+    dayMs(i) {
+      return this.startMs + i * DAY_MS;
+    },
+
+    series(metric) {
+      return this.data?.series?.[metric];
+    },
+
+    setChartEl(key, el) {
+      if (el) this.chartEls[key] = el;
+      else {
+        delete this.chartEls[key];
+        this.charts[key]?.dispose();
+        delete this.charts[key];
+      }
+    },
+
+    toggle(key) {
+      const set = new Set(this.hiddenKeys);
+      set.has(key) ? set.delete(key) : set.add(key);
+      this.hiddenKeys = WIDGETS.map((w) => w.key).filter((k) => set.has(k));
+      this.$emit("widgets", { hidden: this.hiddenKeys });
+    },
+
+    showAll() {
+      this.hiddenKeys = [];
+      this.$emit("widgets", { hidden: [] });
+    },
+
+    // key figures, legend and whether there is anything to draw
+    card(w) {
+      const { from, to } = this.win;
+      const empty = !this.data || !hasValues(this.data.series || {}, w.metrics, from, to);
+      const s = (m) => this.series(m);
+      const when = (hit) => (hit ? SHORT.format(this.dayMs(hit.i)) : "");
+      const kpi = (label, value, unit, sub = "") => ({ label, value, unit, sub });
+      const avgSub = (m, unit, digits = 0) => {
+        const v = mean(s(m), from, to);
+        return v == null ? "" : `Ø ${fmt(v, digits)} ${unit} im Zeitraum`;
+      };
+      let kpis = [], legend = [];
+      if (w.key === "hr") {
+        const rhr = lastValue(s("rhr"), from, to), avg = lastValue(s("hr_avg"), from, to);
+        kpis = [
+          kpi("Ruhepuls", fmt(rhr?.v), "bpm", avgSub("rhr", "bpm")),
+          kpi("Normalpuls (Ø Tag)", fmt(avg?.v), "bpm", avgSub("hr_avg", "bpm")),
+        ];
+        legend = [{ name: "Ruhepuls", color: GREEN }, { name: "Normalpuls (Tagesdurchschnitt)", color: ORANGE }];
+      } else if (w.key === "weight") {
+        const last = lastValue(s("weight"), from, to), first = firstValue(s("weight"), from, to);
+        kpis = [
+          kpi("Zuletzt", fmt(last?.v, 1), "kg", when(last)),
+          kpi("Veränderung", signed(last && first ? last.v - first.v : null), "kg",
+              first ? `seit ${when(first)}` : ""),
+        ];
+      } else if (w.key === "vo2max") {
+        const run = lastValue(s("vo2max"), from, to), bike = lastValue(s("vo2max_bike"), from, to);
+        const first = firstValue(s("vo2max"), from, to);
+        kpis = [kpi("Aktuell", fmt(run?.v, 1), "", when(run))];
+        if (bike) kpis.push(kpi("Rad", fmt(bike.v, 1), "", when(bike)));
+        else kpis.push(kpi("Veränderung", signed(run && first ? run.v - first.v : null), "",
+                           first ? `seit ${when(first)}` : ""));
+        if (bike) legend = [{ name: "Allgemein (Laufen)", color: GREEN }, { name: "Rad", color: ORANGE }];
+      } else if (w.key === "sleep") {
+        const last = lastValue(s("sleep"), from, to);
+        const hours = last ? s("sleep_h")?.[last.i] : null;
+        kpis = [
+          kpi("Letzte Nacht", fmt(last?.v), "", [when(last), hours != null ? `${fmt(hours, 1)} h` : ""].filter(Boolean).join(" · ")),
+          kpi("Durchschnitt", fmt(mean(s("sleep"), from, to)), "", avgSub("sleep_h", "h Schlaf", 1)),
+        ];
+      } else if (w.key === "bp") {
+        const sys = lastValue(s("bp_sys"), from, to);
+        const dia = sys ? s("bp_dia")?.[sys.i] : null, pulse = sys ? s("bp_pulse")?.[sys.i] : null;
+        const msys = mean(s("bp_sys"), from, to), mdia = mean(s("bp_dia"), from, to);
+        kpis = [
+          kpi("Zuletzt", sys ? `${fmt(sys.v)}/${fmt(dia)}` : "–", "mmHg",
+              [when(sys), pulse != null ? `Puls ${fmt(pulse)}` : ""].filter(Boolean).join(" · ")),
+          kpi("Durchschnitt", msys != null ? `${fmt(msys)}/${fmt(mdia)}` : "–", "mmHg", "im Zeitraum"),
+        ];
+        legend = [{ name: "Systolisch", color: ORANGE }, { name: "Diastolisch", color: GREEN }];
+      } else if (w.key === "steps") {
+        const last = lastValue(s("steps"), from, to);
+        const share = goalShare(s("steps"), s("step_goal"), from, to);
+        kpis = [
+          kpi("Ø pro Tag", fmt(mean(s("steps"), from, to)), "",
+              share != null ? `Ziel an ${fmt(share * 100)} % der Tage erreicht` : ""),
+          kpi("Zuletzt", fmt(last?.v), "", when(last)),
+        ];
+        legend = [{ name: "Schritte", color: GREEN }, { name: "Ziel", color: GOAL }];
+      }
+      return { kpis, legend: empty ? [] : legend, empty };
+    },
+
+    drawSoon() {
+      this.$nextTick(() => this.draw());
+    },
+
+    async draw() {
+      if (!this.data?.days) return;
+      const echarts = await loadEcharts();
+      for (const w of this.shown) {
+        const el = this.chartEls[w.key];
+        if (!el || this.cards[w.key].empty) continue;
+        let chart = this.charts[w.key];
+        if (!chart || chart.getDom() !== el) {
+          chart?.dispose();
+          chart = this.charts[w.key] = echarts.init(el, null, { renderer: "canvas" });
+        }
+        chart.setOption(this.option(w), true);
+      }
+    },
+
+    // one widget's chart: lines over time (bars for steps), weekly/monthly means for long periods
+    option(w) {
+      const { from, to } = this.win;
+      const grain = grainFor(to - from + 1);
+      const pts = (m) => points(this.series(m), this.startMs, from, to, grain);
+      const line = (name, metric, color, unit, digits = 0) => {
+        const data = pts(metric);
+        return {
+          name, type: "line", data, color, unit, digits, connectNulls: true,
+          showSymbol: data.length <= 40, symbolSize: 5, lineStyle: { width: 2 },
+          emphasis: { focus: "none" },
+        };
+      };
+      let series = [], yAxis = { scale: true };
+      if (w.key === "hr") {
+        series = [line("Ruhepuls", "rhr", GREEN, "bpm"), line("Normalpuls", "hr_avg", ORANGE, "bpm")];
+      } else if (w.key === "weight") {
+        series = [line("Gewicht", "weight", GREEN, "kg", 1)];
+      } else if (w.key === "vo2max") {
+        series = [line("VO2max", "vo2max", GREEN, "", 1), line("Rad", "vo2max_bike", ORANGE, "", 1)];
+      } else if (w.key === "sleep") {
+        series = [{ ...line("Schlaf-Score", "sleep", GREEN, ""), areaStyle: { color: GREEN, opacity: 0.08 } }];
+        yAxis = { min: 0, max: 100 };
+      } else if (w.key === "bp") {
+        series = [line("Systolisch", "bp_sys", ORANGE, "mmHg"), line("Diastolisch", "bp_dia", GREEN, "mmHg")];
+        for (const sr of series) sr.showSymbol = true;
+      } else if (w.key === "steps") {
+        series = [
+          { name: "Schritte", type: "bar", data: pts("steps"), color: GREEN,
+            unit: "", barMaxWidth: 14, itemStyle: { borderRadius: [3, 3, 0, 0] } },
+          { ...line("Ziel", "step_goal", GOAL, ""), showSymbol: false, step: "end",
+            lineStyle: { width: 1.5, type: "dashed" } },
+        ];
+        yAxis = { min: 0 };
+      }
+      series = series.filter((sr) => sr.data.length);
+      const label = (ms) => grain === "day" ? DAY.format(ms)
+        : grain === "week" ? `Woche ab ${SHORT.format(ms)}` : MONTH.format(ms);
+      return {
+        animation: false,
+        useUTC: true, // the points are calendar days at 00:00 UTC
+        grid: { left: 8, right: 12, top: 10, bottom: 4, containLabel: true },
+        xAxis: {
+          type: "time", min: this.dayMs(from), max: this.dayMs(to),
+          axisLine: { lineStyle: { color: GRID } }, axisTick: { show: false },
+          axisLabel: { color: MUTED, fontSize: 11, hideOverlap: true,
+                       formatter: (ms) => (grain === "day" ? TICK_DAY : TICK_MONTH).format(ms) },
+          splitLine: { show: false },
+        },
+        yAxis: {
+          type: "value", ...yAxis, splitLine: { lineStyle: { color: GRID } },
+          // close values (weight, VO2max): one decimal instead of "78, 78, 78"
+          axisLabel: { color: MUTED, fontSize: 11, formatter: (v) => (Number.isInteger(v) ? NUM : NUM1).format(v) },
+        },
+        tooltip: {
+          trigger: "axis", backgroundColor: SURFACE, borderColor: GRID, textStyle: { color: INK, fontSize: 12 },
+          formatter: (params) => {
+            if (!params.length) return "";
+            const mean = grain === "day" ? "" : "Ø ";
+            const rows = params.map((p) => {
+              const sr = series[p.seriesIndex];
+              const v = Array.isArray(p.value) ? p.value[1] : p.value;
+              return `${p.marker}${sr.name}: <b>${mean}${fmt(v, sr.digits || 0)}</b> ${sr.unit || ""}`;
+            });
+            return `${label(params[0].value[0])}<br>${rows.join("<br>")}`;
+          },
+        },
+        series,
+      };
+    },
+  },
+};

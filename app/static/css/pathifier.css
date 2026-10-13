@@ -454,3 +454,17 @@ html:has(.pf-map-root), body:has(.pf-map-root) { overscroll-behavior-y: none; }
 .pf-list-head { display: flex; align-items: center; gap: 6px; padding: 10px 16px 4px; font-size: .7rem;
   font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--pf-muted);
   background: var(--pf-surface); }
+
+/* dashboard: Garmin health widgets */
+.pf-stats-tabs { max-width: 1200px; margin: 0 auto; width: 100%; }
+.pf-stats-panels, .pf-stats-panels .q-tab-panel { background: transparent; padding: 0; }
+.pf-well-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr)); gap: 16px; }
+.pf-well-card { display: flex; flex-direction: column; min-width: 0; }
+.pf-well-kpis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 6px; }
+.pf-well-kpi .pf-kpi-value { font-size: 1.45rem; }
+.pf-well-chart { width: 100%; height: 220px; }
+.pf-well-empty { padding: 24px 0; font-size: .9rem; }
+@media (max-width: 799px) {
+  .pf-well-chart { height: 200px; }
+  .pf-well-kpi .pf-kpi-value { font-size: 1.25rem; }
+}

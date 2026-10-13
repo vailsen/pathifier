@@ -123,3 +123,33 @@ def set_pace(conn: sqlite3.Connection, user_id: int, type_key: str | None, pace:
     choices = dict(choices) if isinstance(choices, dict) else {}
     choices[type_key or "other"] = pace
     set_pref(conn, user_id, "pace", choices)
+
+
+# the health widgets of the dashboard (Garmin): all shown unless the user hid them
+WELLNESS_WIDGETS = ("hr", "weight", "vo2max", "sleep", "bp", "steps")
+
+
+def hidden_widgets(conn: sqlite3.Connection, user_id: int) -> list[str]:
+    data = _load(conn, user_id).get("hidden_widgets")
+    return [w for w in WELLNESS_WIDGETS if isinstance(data, list) and w in data]
+
+
+def set_hidden_widgets(conn: sqlite3.Connection, user_id: int, hidden: object) -> list[str]:
+    keys = set(hidden) if isinstance(hidden, list) else set()
+    result = [w for w in WELLNESS_WIDGETS if w in keys]
+    set_pref(conn, user_id, "hidden_widgets", result)
+    return result
+
+
+STATS_TABS = ("tours", "health")
+
+
+def stats_tab(conn: sqlite3.Connection, user_id: int) -> str:
+    """The tab of the statistics page the user looked at last."""
+    tab = _load(conn, user_id).get("stats_tab")
+    return tab if tab in STATS_TABS else STATS_TABS[0]
+
+
+def set_stats_tab(conn: sqlite3.Connection, user_id: int, tab: object) -> None:
+    if tab in STATS_TABS:
+        set_pref(conn, user_id, "stats_tab", tab)

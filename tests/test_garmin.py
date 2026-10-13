@@ -1,6 +1,7 @@
 import json
 import shutil
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,7 @@ from app.integrations.garmin import (
     Activity,
     GarminAuthError,
     GarminError,
+    GarminRateLimited,
     extract_fit,
 )
 from app.integrations.garmin_sync import GarminService
@@ -41,6 +43,11 @@ class FakeServer:
         self.downloads: list[int] = []
         self.pages: list[int] = []
         self.token_version = 0
+        # health values per day ('YYYY-MM-DD' -> {steps, rhr, sleep, weight, bp, hr, ...})
+        self.health: dict[str, dict] = {}
+        self.health_calls: list[tuple[str, date, date]] = []
+        self.health_failing: set[str] = set()  # sources that answer with an error
+        self.rate_limit_after: int | None = None  # health requests until Garmin says "slow down"
 
     def activities(self) -> list[Activity]:  # newest first, like Garmin Connect
         ids = sorted(self.fits, key=lambda i: self.starts[i], reverse=True)
@@ -71,6 +78,51 @@ class FakeClient:
         if activity_id not in self.server.gpx:
             raise GarminError("Kein GPX")
         return self.server.gpx[activity_id]
+
+    def wellness(self, kind: str, start: date, end: date) -> object:
+        """Garmin-shaped JSON for the days in [start, end] (as the real endpoints answer)."""
+        server = self.server
+        server.health_calls.append((kind, start, end))
+        limit = server.rate_limit_after
+        if limit is not None and len(server.health_calls) > limit:
+            raise GarminRateLimited("Garmin meldet zu viele Anfragen – später erneut versuchen.")
+        if kind in server.health_failing:
+            raise GarminError("Garmin ist nicht erreichbar oder hat die Anfrage abgelehnt.")
+        days = []
+        d = start
+        while d <= end:
+            if (v := server.health.get(d.isoformat())) is not None:
+                days.append((d.isoformat(), v))
+            d += timedelta(days=1)
+        if kind == "steps":
+            return [{"calendarDate": k, "totalSteps": v["steps"], "stepGoal": 8000,
+                     "totalDistance": 1} for k, v in days if "steps" in v]  # fmt: skip
+        if kind == "rhr":
+            return [{"calendarDate": k, "value": v["rhr"]} for k, v in days if "rhr" in v]
+        if kind == "sleep":
+            return [{"calendarDate": k, "values": {
+                "sleepScore": v["sleep"], "totalSleepTimeInSeconds": 27000,
+            }} for k, v in days if "sleep" in v]  # fmt: skip
+        if kind == "vo2max":
+            return [{"userId": 1, "generic": {"calendarDate": k, "vo2MaxPreciseValue": v["vo2"],
+                     "vo2MaxValue": round(v["vo2"])}, "cycling": None}
+                    for k, v in days if "vo2" in v]  # fmt: skip
+        if kind == "weight":
+            return {"startDate": start.isoformat(), "endDate": end.isoformat(), "dateWeightList": [
+                {"calendarDate": k, "date": i, "weight": v["weight"] * 1000, "bmi": 22.0}
+                for i, (k, v) in enumerate(days) if "weight" in v]}  # fmt: skip
+        if kind == "bp":
+            return {"measurementSummaries": [
+                {"startDate": k, "endDate": k, "numOfMeasurements": 1, "measurements": [
+                    {"systolic": v["bp"][0], "diastolic": v["bp"][1], "pulse": 60,
+                     "measurementTimestampLocal": f"{k}T08:00:00.0"}]}
+                for k, v in days if "bp" in v]}  # fmt: skip
+        if kind == "hr":
+            v = server.health.get(start.isoformat(), {})
+            return {"calendarDate": start.isoformat(), "restingHeartRate": v.get("rhr"),
+                    "minHeartRate": 45, "maxHeartRate": 150,
+                    "heartRateValues": [[0, b] for b in v.get("hr", [])] + [[1, None]]}  # fmt: skip
+        raise AssertionError(kind)
 
     def dump_tokens(self) -> str:
         self.server.token_version += 1

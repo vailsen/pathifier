@@ -2,10 +2,14 @@ from nicegui import ui
 from starlette.requests import Request
 from starlette.responses import RedirectResponse
 
+from app import prefs
 from app.auth import session
+from app.auth.users import User
 from app.db import get_db
+from app.integrations import garmin_wellness
 from app.library import organise
 from app.ui.components.stats import StatsView
+from app.ui.components.wellness import WellnessView
 from app.ui.detail import open_detail
 from app.ui.group import open_list
 from app.ui.layout import frame
@@ -20,24 +24,61 @@ def stats_page(request: Request) -> RedirectResponse | None:
         {"id": sf.id, "name": sf.name, "filter": sf.filter}
         for sf in organise.list_smart_folders(get_db(), user.id)
     ]
+    with get_db().connect() as conn:
+        health = garmin_wellness.available(conn, user.id)
+        tab = prefs.stats_tab(conn, user.id) if health else "tours"
+        hidden = prefs.hidden_widgets(conn, user.id)
     with frame(user, title="Statistik"):
-        # same cache key as the map: both read the same IndexedDB copy of the overview
-        view = StatsView(cache_key=f"u{user.id}", smart_folders=folders).classes("w-full")
-        view.mark("stats")
+        if not health:
+            _tours(user, folders)
+            return None
+        # with Garmin: tours and health values as tabs (Garmin's health data stays private)
+        with (
+            ui.tabs(value=tab)
+            .props("dense no-caps align=left inline-label")
+            .classes("pf-stats-tabs text-grey-8") as tabs
+        ):
+            ui.tab("tours", "Touren", icon="route").mark("stats-tab-tours")
+            ui.tab("health", "Gesundheit", icon="favorite").mark("stats-tab-health")
 
-        async def open_item(e) -> None:
-            await open_detail(user, e.args["id"], on_saved=view.refresh)
+        def save_tab(e) -> None:
+            with get_db().connect() as conn:
+                prefs.set_stats_tab(conn, user.id, e.value)
 
-        view.on("open", open_item)
+        tabs.on_value_change(save_tab)
+        # keep-alive: each tab loads its data once, switching back is instant
+        with ui.tab_panels(tabs, value=tab).props("keep-alive").classes("pf-stats-panels w-full"):
+            with ui.tab_panel("tours"):
+                _tours(user, folders)
+            with ui.tab_panel("health"):
+                view = WellnessView(hidden=hidden).classes("w-full")
+                view.mark("wellness")
 
-        async def open_bar(e) -> None:
-            # one bar of the chart: its tours in a list with a map (no segments, they differ)
-            async def open_one(item_id: int) -> None:
-                await open_detail(user, item_id, on_saved=view.refresh)
+                def save_widgets(e) -> None:
+                    with get_db().connect() as conn:
+                        prefs.set_hidden_widgets(conn, user.id, e.args.get("hidden"))
 
-            await open_list(user, [int(i) for i in e.args.get("ids", [])][:2000],
-                            str(e.args.get("title", "")), on_open=open_one,
-                            on_changed=view.refresh)  # fmt: skip
-
-        view.on("bar", open_bar)
+                view.on("widgets", save_widgets)
     return None
+
+
+def _tours(user: User, folders: list[dict]) -> None:
+    # same cache key as the map: both read the same IndexedDB copy of the overview
+    view = StatsView(cache_key=f"u{user.id}", smart_folders=folders).classes("w-full")
+    view.mark("stats")
+
+    async def open_item(e) -> None:
+        await open_detail(user, e.args["id"], on_saved=view.refresh)
+
+    view.on("open", open_item)
+
+    async def open_bar(e) -> None:
+        # one bar of the chart: its tours in a list with a map (no segments, they differ)
+        async def open_one(item_id: int) -> None:
+            await open_detail(user, item_id, on_saved=view.refresh)
+
+        await open_list(user, [int(i) for i in e.args.get("ids", [])][:2000],
+                        str(e.args.get("title", "")), on_open=open_one,
+                        on_changed=view.refresh)  # fmt: skip
+
+    view.on("bar", open_bar)

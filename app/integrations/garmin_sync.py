@@ -14,6 +14,7 @@ import shutil
 import time
 import uuid
 from dataclasses import dataclass
+from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 
@@ -21,9 +22,10 @@ from nicegui import Event, background_tasks, run
 
 from app.auth import secrets
 from app.auth.users import get_user
-from app.config import Settings, get_settings
+from app.config import Settings, get_settings, local_tz
 from app.db import Database, get_db
 from app.integrations import garmin_import as gi
+from app.integrations import garmin_wellness as gw
 from app.integrations.garmin import (
     PAGE_SIZE,
     Activity,
@@ -294,19 +296,61 @@ class GarminService:
                 self._set_fetched(user_id, activity)  # do not try again until it changes again
             await asyncio.sleep(self.settings.garmin_download_delay_s)
 
-        # 3. refreshed tokens back into storage, index, done
-        secrets.store(self.db, user_id, "garmin", await run.io_bound(client.dump_tokens))
+        # 3. index (the map first), health values for the dashboard, refreshed tokens back
         await self.library.scan(user_id)
         await self._apply_titles(user_id)  # renamed/re-typed in Garmin Connect: no new file
+        wellness_note = await self._sync_wellness(user_id, client)
+        secrets.store(self.db, user_id, "garmin", await run.io_bound(client.dump_tokens))
         message = f"{len(todo) - errors} neue Aktivitäten" if todo else "Alles aktuell"
         if updated:
             message += f", {updated} in Garmin bearbeitete aktualisiert"
         if errors:
             message += f", {errors} nicht ladbar (z. B. ohne GPS-Datei)"
+        if wellness_note:
+            message += f" · {wellness_note}"
         self._set_state(
             user_id, state="idle", message=message, initial_done=1,
             last_sync_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         )  # fmt: skip
+
+    async def _sync_wellness(self, user_id: int, client: GarminClient) -> str | None:
+        """Health values for the dashboard (``garmin_wellness``): the recent days, then a bit
+        more history, within a request budget shared round robin by the sources. A source that
+        fails is skipped until the next sync; nothing here fails the activity sync except an
+        expired login. Returns a note for the status message, if any."""
+        self._set_state(user_id, message="Lade Gesundheitswerte …")
+        today = datetime.now(local_tz()).date()
+        with self.db.connect() as conn:
+            first = gw.first_activity_day(conn, user_id, local_tz())
+            queues = {
+                key: gw.requests(kind, gw.fetched_range(conn, user_id, key), today,
+                                 gw.history_start(key, today, first))
+                for key, kind in gw.KINDS.items()
+            }  # fmt: skip
+        calls = 0
+        while queues and calls < gw.CALLS_PER_SYNC:
+            for key in list(queues):
+                span = next(queues[key], None) if calls < gw.CALLS_PER_SYNC else None
+                if span is None:
+                    queues.pop(key)
+                    continue
+                calls += 1
+                try:
+                    raw = await run.io_bound(client.wellness, key, *span)
+                except GarminAuthError:
+                    raise
+                except GarminRateLimited:
+                    return "Gesundheitswerte: Garmin bremst, Rest beim nächsten Sync"
+                except GarminError as e:
+                    log.info("Garmin wellness %s for user %s skipped: %s", key, user_id, e)
+                    queues.pop(key)
+                    continue
+                kind = gw.KINDS[key]
+                rows = kind.parse(raw)
+                with self.db.transaction() as conn:
+                    gw.store(conn, user_id, kind, *span, rows)
+                await asyncio.sleep(self.settings.garmin_download_delay_s)
+        return None
 
     # ------------------------------------------------------------ export import
 
