@@ -1269,7 +1269,9 @@ export default {
       this.presentTypes = this.types.filter((t) => presentTypes.has(t.key)).sort((a, b) => (a.ord ?? 99) - (b.ord ?? 99));
       const newlyPresent = this.presentTypes.map((t) => t.key).filter((k) => !oldPresent.has(k));
       this.activeTypes = [...this.activeTypes.filter((k) => presentTypes.has(k)), ...newlyPresent];
-      this.total = features.length;
+      // every item the list can show - not the map features: POIs on the same spot are drawn
+      // once, but each is its own item (and counts in "… von … sichtbar")
+      this.total = this.entries.size;
       this.hasItems = this.items.size > 0;
       this.hiddenCount = hidden;
       this.poiCount = pois;
