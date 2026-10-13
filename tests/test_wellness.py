@@ -70,9 +70,19 @@ def test_parse_sources() -> None:
     ]}]})  # fmt: skip
     assert bp == [("2024-05-01", "bp_sys", 125), ("2024-05-01", "bp_dia", 82),
                   ("2024-05-01", "bp_pulse", 60)]  # fmt: skip
+    # HRV status: night, 7-day mean and the personal normal range
+    assert gw.parse_hrv({"hrvSummaries": [
+        {"calendarDate": "2024-05-01", "lastNightAvg": 52, "weeklyAvg": 55, "status": "BALANCED",
+         "baseline": {"lowUpper": 40, "balancedLow": 46, "balancedUpper": 66}},
+        {"calendarDate": "2024-05-02", "lastNightAvg": None, "weeklyAvg": 54},
+        {"calendarDate": "2024-05-03", "lastNightAvg": 49, "baseline": None},
+    ]}) == [("2024-05-01", "hrv", 52), ("2024-05-01", "hrv_week", 55),
+            ("2024-05-01", "hrv_low", 46), ("2024-05-01", "hrv_high", 66),
+            ("2024-05-03", "hrv", 49)]  # fmt: skip
+    assert gw.parse_hrv({"hrvSummaries": [], "userProfilePk": 1}) == []  # watch without HRV
     # unknown shapes: no values, no exception
     for parse in (gw.parse_steps, gw.parse_sleep, gw.parse_vo2max, gw.parse_weight, gw.parse_bp,
-                  gw.parse_rhr):  # fmt: skip
+                  gw.parse_rhr, gw.parse_hrv):  # fmt: skip
         assert parse(None) == [] and parse({"x": 1}) == [] and parse("oops") == []
 
 
@@ -83,6 +93,9 @@ def test_what_to_fetch() -> None:
     assert start == today - timedelta(days=364)  # at least a year
     assert gw.history_start("steps", today, date(2010, 1, 1)) == today - timedelta(days=3649)
     assert "hr" not in gw.KINDS  # the day's average pulse is not fetched (a request per day)
+    # HRV status exists since 2022: no requests for older nights
+    assert gw.history_start("hrv", today, date(2010, 1, 1)) == gw.HRV_SINCE
+    assert gw.history_start("hrv", date(2026, 6, 30), None) == date(2025, 7, 1)
 
     # first time: the last week, then back in chunks, newest first, down to the start
     spans = list(gw.requests(steps, None, today, start))
@@ -143,7 +156,7 @@ def fill(server: FakeServer, days: int) -> None:
     for n in range(days):
         d = (today() - timedelta(days=n)).isoformat()
         server.health[d] = {"steps": 5000 + n, "rhr": 50 + n % 5, "sleep": 70 + n % 20,
-                            "vo2": 50.0 + n / 100}  # fmt: skip
+                            "vo2": 50.0 + n / 100, "hrv": 40 + n % 30}  # fmt: skip
     server.health[today().isoformat()] |= {"weight": 75.4, "bp": (128, 82)}
 
 
@@ -165,6 +178,8 @@ async def test_sync_fills_health_values_step_by_step(
     assert value(data, "sleep", t) == 70 and value(data, "sleep_h", t) == 7.5
     assert value(data, "weight", t) == 75.4 and value(data, "vo2max", t) == 50.0
     assert value(data, "bp_sys", t) == 128 and value(data, "bp_dia", t) == 82
+    assert value(data, "hrv", t) == 40 and value(data, "hrv_week", t) == 42
+    assert value(data, "hrv_low", t) == 45 and value(data, "hrv_high", t) == 70
     with db.connect() as conn:
         first = gw.fetched_range(conn, anna.id, "steps")  # 28 days per request
         rev = gw.revision(conn, anna.id)
@@ -188,7 +203,7 @@ async def test_sync_fills_health_values_step_by_step(
         rev = gw.revision(conn, anna.id)
     server.health_calls.clear()
     await garmin.sync(anna.id)
-    assert len(server.health_calls) == 6  # one request per source
+    assert len(server.health_calls) == 7  # one request per source
     with db.connect() as conn:
         assert gw.revision(conn, anna.id) == rev  # nothing changed: same ETag
 

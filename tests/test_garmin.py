@@ -11,6 +11,7 @@ from app.auth import secrets, users
 from app.config import get_settings
 from app.db import Database
 from app.ingest.fit import parse_fit
+from app.integrations import garmin_sync
 from app.integrations.garmin import (
     Activity,
     GarminAuthError,
@@ -117,6 +118,12 @@ class FakeClient:
                     {"systolic": v["bp"][0], "diastolic": v["bp"][1], "pulse": 60,
                      "measurementTimestampLocal": f"{k}T08:00:00.0"}]}
                 for k, v in days if "bp" in v]}  # fmt: skip
+        if kind == "hrv":
+            return {"hrvSummaries": [
+                {"calendarDate": k, "lastNightAvg": v["hrv"], "weeklyAvg": v["hrv"] + 2,
+                 "status": "BALANCED",
+                 "baseline": {"lowUpper": 40, "balancedLow": 45, "balancedUpper": 70}}
+                for k, v in days if "hrv" in v]}  # fmt: skip
         raise AssertionError(kind)
 
     def dump_tokens(self) -> str:
@@ -494,6 +501,47 @@ async def test_renamed_and_retyped_in_garmin(
     server.names[new], server.types[new] = "Abendlauf", "running"
     await garmin.sync(anna.id)
     assert (item(new)["name"], item(new)["type"]) == ("Abendlauf", "running")
+
+
+async def test_older_changes_arrive_with_full_listing(
+    db: Database, anna: users.User, services, server: FakeServer, monkeypatch
+) -> None:
+    """Older activities are not on the first list page: a sync the user starts reads the whole
+    list, the automatic one once a day; otherwise it stops at the first page without news."""
+    monkeypatch.setattr(garmin_sync, "PAGE_SIZE", 10)
+    garmin, _ = services
+    await connect(garmin, anna)
+    await garmin.sync(anna.id)
+    by_age = sorted(server.fits, key=lambda i: server.starts[i])
+
+    def name(aid: int) -> str:
+        with db.connect() as conn:
+            return conn.execute(
+                "SELECT i.name FROM items i JOIN files f ON f.id = i.file_id "
+                "WHERE f.garmin_activity_id = ?",
+                (aid,),
+            ).fetchone()[0]
+
+    # automatic sync, full listing done recently: only the first page - the old one waits
+    server.names[by_age[0]], server.types[by_age[0]] = "Trekking Rax", "hiking"
+    server.pages.clear()
+    await garmin.sync(anna.id)
+    assert server.pages == [0] and name(by_age[0]) != "Trekking Rax"
+    # the user's sync (button) reads every page and takes over title and type
+    await garmin.sync(anna.id, full=True)
+    assert name(by_age[0]) == "Trekking Rax"
+    assert "1 Titel/Typen aus Garmin übernommen" in (garmin.status(anna.id).message or "")
+    # without any further changes nothing is downloaded or edited again
+    downloads = len(server.downloads) + len(server.gpx_downloads)
+    await garmin.sync(anna.id, full=True)
+    assert len(server.downloads) + len(server.gpx_downloads) == downloads
+    assert garmin.status(anna.id).message == "Alles aktuell"
+    # the automatic sync does it once a day as well
+    server.names[by_age[1]] = "Trekking Schneeberg"
+    with db.connect() as conn:
+        conn.execute("UPDATE garmin_state SET full_list_at = full_list_at - 2 * 86400")
+    await garmin.sync(anna.id)
+    assert name(by_age[1]) == "Trekking Schneeberg"
 
 
 async def test_garmin_links_in_library_folders(

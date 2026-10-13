@@ -200,6 +200,7 @@ class _ConnectClient:
             "vo2max": lambda: g.get_max_metrics_range(s, e),
             "weight": lambda: g.get_body_composition(s, e),
             "bp": lambda: g.get_blood_pressure(s, e),
+            "hrv": lambda: g.get_hrv_data_range(s, e),
         }
         try:
             return calls[kind]()
