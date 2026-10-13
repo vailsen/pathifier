@@ -9,7 +9,7 @@ import io
 import logging
 import zipfile
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any, Protocol
 
 log = logging.getLogger(__name__)
@@ -50,6 +50,11 @@ class GarminClient(Protocol):
 
     def get_activity(self, activity_id: int) -> Activity | None:
         """The activity's current summary (title, type, times) as Garmin shows it now."""
+        ...
+
+    def wellness(self, kind: str, start: date, end: date) -> Any:
+        """Garmin's raw JSON for one health source (``garmin_wellness.KINDS``) and date range;
+        the per-day source ``hr`` takes ``start`` only."""
         ...
 
     def dump_tokens(self) -> str: ...
@@ -184,6 +189,22 @@ class _ConnectClient:
             return self.garmin.download_activity(
                 str(activity_id), dl_fmt=Garmin.ActivityDownloadFormat.GPX
             )
+        except Exception as e:
+            raise _translate(e) from e
+
+    def wellness(self, kind: str, start: date, end: date) -> Any:
+        g, s, e = self.garmin, start.isoformat(), end.isoformat()
+        calls = {
+            "steps": lambda: g.get_daily_steps(s, e),
+            "rhr": lambda: g.get_rhr_daily(s, e),
+            "sleep": lambda: g.get_sleep_daily(s, e),
+            "vo2max": lambda: g.get_max_metrics_range(s, e),
+            "weight": lambda: g.get_body_composition(s, e),
+            "bp": lambda: g.get_blood_pressure(s, e),
+            "hr": lambda: g.get_heart_rates(s),
+        }
+        try:
+            return calls[kind]()
         except Exception as e:
             raise _translate(e) from e
 

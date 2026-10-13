@@ -6,7 +6,7 @@ import sys
 from nicegui import app, core, ui
 
 from app import pwa
-from app.api import export, geocode, health, immich, items, overview, tiles
+from app.api import export, geocode, health, immich, items, overview, tiles, wellness
 from app.auth import routes as auth_routes
 from app.auth.bootstrap import bootstrap_admin
 from app.auth.forward import ForwardAuthMiddleware
@@ -83,6 +83,7 @@ def main() -> None:
     geocode.register(app)
     auth_routes.register(app)
     pwa.register(app)
+    wellness.register(app)
     app.add_middleware(ForwardAuthMiddleware)
     app.add_middleware(RevalidateCodeMiddleware)
     app.on_startup(_keep_pings_short)

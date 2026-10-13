@@ -242,6 +242,19 @@ Karte eingestellten Filter, Smart Folders lassen sich direkt anwenden. Berechnet
 den ohnehin geladenen Kartendaten – die Seite kostet kaum Server-Upload. Ein Klick auf einen Balken
 (ein Typ in einem Jahr/Monat) öffnet dessen Touren als Liste mit Karte und Verlaufsdiagramm.
 
+**Gesundheit (Garmin):** Mit verbundenem Garmin-Konto hat die Statistik zwei Reiter, **Touren** und
+**Gesundheit**. Dort zeigen Widgets den Verlauf von **Puls** (Ruhepuls und Normalpuls, d. h. der
+Tagesdurchschnitt aller Pulswerte), **Gewicht**, **VO2max** (allgemein/Laufen und Rad),
+**Schlaf-Score**, **Blutdruck** und **Schritten** (mit Tagesziel) – jeweils mit aktuellem Wert und
+Durchschnitt bzw. Veränderung im Zeitraum (30 Tage, 90 Tage, 1 Jahr, alles; lange Zeiträume als
+Wochen- bzw. Monatsmittel). Über **Widgets** (oder das Auge im Widget) lassen sich einzelne ausblenden;
+standardmäßig sind alle sichtbar, die Wahl gilt pro Benutzer auf allen Geräten. Die Werte holt der
+Garmin-Sync (gleiche Verbindung, nichts zusätzlich einzurichten): bei jedem Sync die letzten Tage neu,
+dazu ein Stück ältere Geschichte (zurück bis zur ersten Aktivität, mindestens ein Jahr, höchstens zehn;
+den Tages-Durchschnittspuls ein Jahr) – höchstens 60 Anfragen pro Sync, damit Garmin nicht bremst.
+Nach dem ersten Sync stehen also die letzten Wochen da, der Rest füllt sich mit den folgenden Syncs.
+Gesundheitswerte sind wie alle Garmin-Daten privat (keine Freigaben).
+
 **Tempo** zeigen Gruppen-, Listen- und Detaildialog wahlweise in km/h oder min/km; die Wahl gilt pro
 Aktivitätstyp und Benutzer (zu Fuß – Wandern, Spazieren, Laufen, Traillauf – startet mit min/km,
 alles andere mit km/h). **Herunterladen** (Detaildialog, Garmin-Aktionsleiste) bietet GPX (mit Puls,
