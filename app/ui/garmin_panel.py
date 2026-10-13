@@ -12,7 +12,12 @@ from app.config import get_settings
 from app.db import get_db
 from app.ingest.export import load_track, to_gpx
 from app.ingest.models import ParseError
-from app.integrations.garmin_sync import GarminService, garmin_dir, get_garmin_service
+from app.integrations.garmin_sync import (
+    GarminService,
+    GarminStatus,
+    garmin_dir,
+    get_garmin_service,
+)
 from app.library import groups, ops, organise
 from app.library.garmin_tree import MODES, PLACEHOLDER, GarminTree
 from app.library.organise import Forbidden, Target
@@ -72,6 +77,29 @@ def _dismiss(dialog: ui.dialog) -> None:
             dialog.delete()
 
     background_tasks.create(remove(), name="dismiss-dialog")
+
+
+def status_text(s: GarminStatus) -> str:
+    """One line about the Garmin connection and sync (sidebar of the map and the dashboard)."""
+    running = s.state == "running"
+    if running and not s.connected:  # e.g. an export import without a connection
+        text = s.message or "Importiere …"
+    elif not s.connected:
+        text = s.message or "Nicht verbunden."
+    elif running:
+        text = s.message or "Synchronisiere …"
+        if s.total and not text.startswith("Importiere"):
+            text = f"Lade Aktivitäten {s.done}/{s.total}"
+    elif s.state in ("error", "auth_error"):
+        text = f"⚠ {s.message}"
+    else:
+        last = fmt.stamp(s.last_sync_at)
+        text = (
+            f"{s.activities} Aktivitäten · zuletzt {last}" if last else "Noch nicht synchronisiert."
+        )
+        if s.message:
+            text += f" · {s.message}"
+    return text
 
 
 class GarminPanel:
@@ -179,25 +207,7 @@ class GarminPanel:
         self.progress.set_visibility(running and s.total > 0)
         if running and s.total:
             self.progress.value = s.done / s.total
-        if running and not s.connected:  # e.g. an export import without a connection
-            text = s.message or "Importiere …"
-        elif not s.connected:
-            text = s.message or "Nicht verbunden."
-        elif running:
-            text = s.message or "Synchronisiere …"
-            if s.total and not text.startswith("Importiere"):
-                text = f"Lade Aktivitäten {s.done}/{s.total}"
-        elif s.state in ("error", "auth_error"):
-            text = f"⚠ {s.message}"
-        else:
-            last = fmt.stamp(s.last_sync_at)
-            text = (
-                f"{s.activities} Aktivitäten · zuletzt {last}"
-                if last
-                else "Noch nicht synchronisiert."
-            )
-            if s.message:
-                text += f" · {s.message}"
+        text = status_text(s)
         self.status_label.text = text
         self.status_label.classes(
             replace="text-xs "

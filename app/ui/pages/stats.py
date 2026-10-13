@@ -13,6 +13,7 @@ from app.ui.components.wellness import WellnessView
 from app.ui.detail import open_detail
 from app.ui.group import open_list
 from app.ui.layout import frame
+from app.ui.stats_sidebar import StatsSidebar
 
 
 @ui.page("/stats", title="Statistik · Pathifier")
@@ -28,37 +29,43 @@ def stats_page(request: Request) -> RedirectResponse | None:
         health = garmin_wellness.available(conn, user.id)
         tab = prefs.stats_tab(conn, user.id) if health else "tours"
         hidden = prefs.hidden_widgets(conn, user.id)
-    with frame(user, title="Statistik"):
+    with frame(user, title="Statistik", nav=True) as drawer_slot:
+        tabs: ui.tabs | None = None
         if not health:
             _tours(user, folders)
-            return None
-        # with Garmin: tours and health values as tabs (Garmin's health data stays private)
-        with (
-            ui.tabs(value=tab)
-            .props("dense no-caps align=left inline-label")
-            .classes("pf-stats-tabs text-grey-8") as tabs
-        ):
-            ui.tab("tours", "Touren", icon="route").mark("stats-tab-tours")
-            ui.tab("health", "Gesundheit", icon="favorite").mark("stats-tab-health")
+        else:
+            # with Garmin: tours and health values as tabs (Garmin's health data stays private)
+            with (
+                ui.tabs(value=tab)
+                .props("dense no-caps align=left inline-label")
+                .classes("pf-stats-tabs text-grey-8") as tabs
+            ):
+                ui.tab("tours", "Touren", icon="route").mark("stats-tab-tours")
+                ui.tab("health", "Gesundheit", icon="favorite").mark("stats-tab-health")
 
-        def save_tab(e) -> None:
-            with get_db().connect() as conn:
-                prefs.set_stats_tab(conn, user.id, e.value)
+            def save_tab(e) -> None:
+                with get_db().connect() as conn:
+                    prefs.set_stats_tab(conn, user.id, e.value)
 
-        tabs.on_value_change(save_tab)
-        # keep-alive: each tab loads its data once, switching back is instant
-        with ui.tab_panels(tabs, value=tab).props("keep-alive").classes("pf-stats-panels w-full"):
-            with ui.tab_panel("tours"):
-                _tours(user, folders)
-            with ui.tab_panel("health"):
-                view = WellnessView(hidden=hidden).classes("w-full")
-                view.mark("wellness")
+            tabs.on_value_change(save_tab)
+            # keep-alive: each tab loads its data once, switching back is instant
+            with (
+                ui.tab_panels(tabs, value=tab).props("keep-alive").classes("pf-stats-panels w-full")
+            ):
+                with ui.tab_panel("tours"):
+                    _tours(user, folders)
+                with ui.tab_panel("health"):
+                    view = WellnessView(hidden=hidden).classes("w-full")
+                    view.mark("wellness")
 
-                def save_widgets(e) -> None:
-                    with get_db().connect() as conn:
-                        prefs.set_hidden_widgets(conn, user.id, e.args.get("hidden"))
+                    def save_widgets(e) -> None:
+                        with get_db().connect() as conn:
+                            prefs.set_hidden_widgets(conn, user.id, e.args.get("hidden"))
 
-                view.on("widgets", save_widgets)
+                    view.on("widgets", save_widgets)
+        assert drawer_slot is not None
+        with drawer_slot:
+            StatsSidebar(user, tabs, drawer_slot)
     return None
 
 
