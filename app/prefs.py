@@ -153,3 +153,29 @@ def stats_tab(conn: sqlite3.Connection, user_id: int) -> str:
 def set_stats_tab(conn: sqlite3.Connection, user_id: int, tab: object) -> None:
     if tab in STATS_TABS:
         set_pref(conn, user_id, "stats_tab", tab)
+
+
+# health charts: a moving average over this many months on top of the single values
+SMOOTH_MONTHS = (1, 2, 3, 6, 12)
+SMOOTH_DEFAULT = {"on": False, "months": 3}
+
+
+def wellness_smooth(conn: sqlite3.Connection, user_id: int) -> dict:
+    data = _load(conn, user_id).get("wellness_smooth")
+    data = data if isinstance(data, dict) else {}
+    months = data.get("months")
+    return {
+        "on": data.get("on") is True,
+        "months": months if months in SMOOTH_MONTHS else SMOOTH_DEFAULT["months"],
+    }
+
+
+def set_wellness_smooth(conn: sqlite3.Connection, user_id: int, value: object) -> dict:
+    value = value if isinstance(value, dict) else {}
+    months = value.get("months")
+    clean = {
+        "on": value.get("on") is True,
+        "months": months if months in SMOOTH_MONTHS else SMOOTH_DEFAULT["months"],
+    }
+    set_pref(conn, user_id, "wellness_smooth", clean)
+    return clean

@@ -70,23 +70,19 @@ def test_parse_sources() -> None:
     ]}]})  # fmt: skip
     assert bp == [("2024-05-01", "bp_sys", 125), ("2024-05-01", "bp_dia", 82),
                   ("2024-05-01", "bp_pulse", 60)]  # fmt: skip
-    hr = gw.parse_hr({"calendarDate": "2024-05-01", "minHeartRate": 44, "maxHeartRate": 151,
-                      "heartRateValues": [[0, 60], [1, None], [2, 80], [3, 0]]})  # fmt: skip
-    assert hr == [("2024-05-01", "hr_avg", 70), ("2024-05-01", "hr_min", 44),
-                  ("2024-05-01", "hr_max", 151)]  # fmt: skip
     # unknown shapes: no values, no exception
     for parse in (gw.parse_steps, gw.parse_sleep, gw.parse_vo2max, gw.parse_weight, gw.parse_bp,
-                  gw.parse_hr, gw.parse_rhr):  # fmt: skip
+                  gw.parse_rhr):  # fmt: skip
         assert parse(None) == [] and parse({"x": 1}) == [] and parse("oops") == []
 
 
 def test_what_to_fetch() -> None:
     today = date(2024, 6, 30)
-    steps, hr = gw.KINDS["steps"], gw.KINDS["hr"]
+    steps, weight = gw.KINDS["steps"], gw.KINDS["weight"]
     start = gw.history_start("steps", today, date(2024, 1, 1))
     assert start == today - timedelta(days=364)  # at least a year
     assert gw.history_start("steps", today, date(2010, 1, 1)) == today - timedelta(days=3649)
-    assert gw.history_start("hr", today, date(2010, 1, 1)) == today - timedelta(days=364)
+    assert "hr" not in gw.KINDS  # the day's average pulse is not fetched (a request per day)
 
     # first time: the last week, then back in chunks, newest first, down to the start
     spans = list(gw.requests(steps, None, today, start))
@@ -103,9 +99,12 @@ def test_what_to_fetch() -> None:
     # all done: only the recent refresh is left
     spans = list(gw.requests(steps, (start, today), today, start))
     assert spans == [(date(2024, 6, 24), today)]
-    # per-day source after a pause of a few days: day by day from the last fetched one
-    spans = list(gw.requests(hr, (date(2024, 1, 1), date(2024, 6, 25)), today, date(2024, 1, 1)))
-    assert spans == [(date(2024, 6, d), date(2024, 6, d)) for d in range(24, 31)]
+    # after a long pause the gap is closed from the last fetched day on, in whole chunks
+    spans = list(gw.requests(steps, (start, date(2024, 4, 1)), today, start))
+    assert spans[0] == (date(2024, 3, 26), date(2024, 4, 22)) and spans[-1][1] == today
+    # a year per request: one request for the recent days, then the rest of the year
+    spans = list(gw.requests(weight, None, today, start))
+    assert spans == [(date(2024, 6, 24), today), (start, date(2024, 6, 23))]
 
 
 # ------------------------------------------------------------------ sync
@@ -144,7 +143,7 @@ def fill(server: FakeServer, days: int) -> None:
     for n in range(days):
         d = (today() - timedelta(days=n)).isoformat()
         server.health[d] = {"steps": 5000 + n, "rhr": 50 + n % 5, "sleep": 70 + n % 20,
-                            "hr": [60, 70, 80], "vo2": 50.0 + n / 100}  # fmt: skip
+                            "vo2": 50.0 + n / 100}  # fmt: skip
     server.health[today().isoformat()] |= {"weight": 75.4, "bp": (128, 82)}
 
 
@@ -154,51 +153,42 @@ async def test_sync_fills_health_values_step_by_step(
     anna = users.create_user(db, "anna", "password-1234")
     fill(server, 400)
     await garmin.start_login(anna.id, "anna@example.org", "garmin-pass")
+    monkeypatch.setattr(gw, "CALLS_PER_SYNC", 20)  # a small budget: the history needs 3 syncs
     await garmin.sync(anna.id)
     assert garmin.status(anna.id).state == "idle"
-    # the range sources (months per request) are complete after the first sync; the day's
-    # average pulse (a request per day) has its own budget and goes on with the next syncs
-    per_day = [c for c in server.health_calls if c[0] == "hr"]
-    assert len(per_day) == gw.DAY_CALLS_PER_SYNC  # the budget holds
-    assert len(server.health_calls) - len(per_day) <= gw.CALLS_PER_SYNC
+    assert len(server.health_calls) == 20  # the budget holds
 
     data = payload(db, anna.id)
     t = today()
     assert value(data, "steps", t) == 5000 and value(data, "step_goal", t) == 8000
-    assert value(data, "rhr", t) == 50 and value(data, "hr_avg", t) == 70
+    assert value(data, "rhr", t) == 50
     assert value(data, "sleep", t) == 70 and value(data, "sleep_h", t) == 7.5
     assert value(data, "weight", t) == 75.4 and value(data, "vo2max", t) == 50.0
     assert value(data, "bp_sys", t) == 128 and value(data, "bp_dia", t) == 82
     with db.connect() as conn:
-        first = gw.fetched_range(conn, anna.id, "hr")  # one request per day: slowest
+        first = gw.fetched_range(conn, anna.id, "steps")  # 28 days per request
         rev = gw.revision(conn, anna.id)
         assert gw.available(conn, anna.id)
+        assert gw.pending(conn, anna.id, t)["steps"] == first[0].isoformat()
     assert first is not None and first[1] == t and rev > 0
-    with db.connect() as conn:
-        assert gw.fetched_range(conn, anna.id, "steps")[0] == t - timedelta(days=364)
-        # the dashboard says what is still being fetched
-        assert gw.pending(conn, anna.id, t) == dict.fromkeys(
-            ("hr_avg", "hr_min", "hr_max"), first[0].isoformat()
-        )
-    assert data["pending"]["hr_avg"] == first[0].isoformat()
+    assert data["pending"]["steps"] == first[0].isoformat()  # the dashboard says so
 
     # the next sync goes further back
     await garmin.sync(anna.id)
     with db.connect() as conn:
-        second = gw.fetched_range(conn, anna.id, "hr")
+        second = gw.fetched_range(conn, anna.id, "steps")
     assert second is not None and second[0] < first[0]
 
-    # with enough budget the history is complete; afterwards a sync only refreshes recent days
-    monkeypatch.setattr(gw, "DAY_CALLS_PER_SYNC", 10_000)
+    # with the normal budget the history is complete; afterwards only the recent days
+    monkeypatch.setattr(gw, "CALLS_PER_SYNC", 150)
     await garmin.sync(anna.id)
     with db.connect() as conn:
         assert gw.fetched_range(conn, anna.id, "steps")[0] == t - timedelta(days=364)
-        assert gw.fetched_range(conn, anna.id, "hr")[0] == t - timedelta(days=364)
         assert gw.pending(conn, anna.id, t) == {}
         rev = gw.revision(conn, anna.id)
     server.health_calls.clear()
     await garmin.sync(anna.id)
-    assert len(server.health_calls) == 6 + gw.RECENT_DAYS_PER_DAY  # 6 range sources + 2 days
+    assert len(server.health_calls) == 6  # one request per source
     with db.connect() as conn:
         assert gw.revision(conn, anna.id) == rev  # nothing changed: same ETag
 
@@ -278,16 +268,26 @@ async def test_health_tab_and_widget_choice(user: User) -> None:
     with user:
         [view] = list(ElementFilter(kind=WellnessView))
     assert view.props["hidden"] == []  # all widgets shown by default
+    assert view.props["smooth"] == {"on": False, "months": 3}  # moving average off
     user.find(kind=WellnessView).trigger("widgets", {"hidden": ["bp", "x", "steps"]})
+    user.find(kind=WellnessView).trigger("smooth", {"on": True, "months": 6})
     with get_db().connect() as conn:
         assert prefs.hidden_widgets(conn, admin.id) == ["bp", "steps"]
         assert prefs.stats_tab(conn, admin.id) == "health"
+        assert prefs.wellness_smooth(conn, admin.id) == {"on": True, "months": 6}
+        # junk is cleaned: unknown window sizes fall back to the default
+        assert prefs.set_wellness_smooth(conn, admin.id, {"on": "yes", "months": 7}) == {
+            "on": False,
+            "months": 3,
+        }
+        prefs.set_wellness_smooth(conn, admin.id, {"on": True, "months": 12})
     # the next visit opens the health tab with the widgets chosen before
     await user.open("/stats")
     await user.should_see("wellness", retries=30)
     with user:
         [view] = list(ElementFilter(kind=WellnessView))
     assert view.props["hidden"] == ["bp", "steps"]
+    assert view.props["smooth"] == {"on": True, "months": 12}
 
     # the menu: switch tabs, Garmin status and how far the health history has come
     await user.should_see("side-history")
@@ -303,5 +303,5 @@ async def test_health_tab_and_widget_choice(user: User) -> None:
 
 def test_history_text() -> None:
     assert history_text({}) == "Gesundheitsverlauf vollständig geladen."
-    text = history_text({"hr_avg": "2026-10-01", "hr_min": "2026-10-01", "steps": "2024-01-31"})
-    assert "Normalpuls ab 01.10.2026, Schritte ab 31.01.2024" in text
+    text = history_text({"rhr": "2026-10-01", "steps": "2024-01-31"})
+    assert "Ruhepuls ab 01.10.2026, Schritte ab 31.01.2024" in text

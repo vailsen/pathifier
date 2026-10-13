@@ -243,19 +243,22 @@ den ohnehin geladenen Kartendaten – die Seite kostet kaum Server-Upload. Ein K
 (ein Typ in einem Jahr/Monat) öffnet dessen Touren als Liste mit Karte und Verlaufsdiagramm.
 
 **Gesundheit (Garmin):** Mit verbundenem Garmin-Konto hat die Statistik zwei Reiter, **Touren** und
-**Gesundheit**. Dort zeigen Widgets den Verlauf von **Puls** (Ruhepuls und Normalpuls, d. h. der
-Tagesdurchschnitt aller Pulswerte; beim Zeigen auf einen Tag auch „Hoch“, der höchste Puls des Tages), **Gewicht**, **VO2max** (allgemein/Laufen und Rad),
-**Schlaf-Score**, **Blutdruck** und **Schritten** (mit Tagesziel) – jeweils mit aktuellem Wert und
-Durchschnitt bzw. Veränderung im Zeitraum (30 Tage, 90 Tage, 1 Jahr, alles; lange Zeiträume als
-Wochen- bzw. Monatsmittel). Über **Widgets** (oder das Auge im Widget) lassen sich einzelne ausblenden;
-standardmäßig sind alle sichtbar, die Wahl gilt pro Benutzer auf allen Geräten. Die Werte holt der
-Garmin-Sync (gleiche Verbindung, nichts zusätzlich einzurichten): bei jedem Sync die letzten Tage neu,
-dazu ein Stück ältere Geschichte (zurück bis zur ersten Aktivität, mindestens ein Jahr, höchstens zehn;
-den Tages-Durchschnittspuls ein Jahr) – höchstens 150 Anfragen pro Sync für die Werte, die Garmin
-für 28 Tage bis ein Jahr am Stück liefert (meist reicht der erste Sync für mehrere Jahre), und eigene
-120 für den Normalpuls, der eine Anfrage pro Tag braucht (ein Jahr also nach etwa drei Syncs). Was noch
-fehlt, steht unter dem Widget („Normalpuls bisher ab …“) und im Menü (☰) der Statistik: dort auch
-Karte, Touren/Gesundheit, der Garmin-Status und **Jetzt synchronisieren**.
+**Gesundheit**. Dort zeigen Widgets den Verlauf von **Ruhepuls**, **Gewicht**, **VO2max**
+(allgemein/Laufen und Rad), **Schlaf-Score**, **Blutdruck** und **Schritten** (mit Tagesziel) –
+jeweils mit aktuellem Wert und Durchschnitt bzw. Veränderung im Zeitraum (30 Tage, 90 Tage, 1 Jahr,
+alles; lange Zeiträume als Wochen- bzw. Monatsmittel). Unter **Optionen** lässt sich ein
+**gleitender Mittelwert** (1, 2, 3, 6 oder 12 Monate) einschalten: dann liegt über den blassen
+Einzelwerten je eine geglättete Linie (je Tag der Mittelwert der vorangehenden Monate) – gut für
+Trends über viele Jahre. Über **Widgets** (oder das Auge im Widget) lassen sich einzelne ausblenden;
+standardmäßig sind alle sichtbar. Beide Einstellungen gelten pro Benutzer auf allen Geräten. Die
+Werte holt der Garmin-Sync (gleiche Verbindung, nichts zusätzlich einzurichten): bei jedem Sync die
+letzten Tage neu, dazu ältere Geschichte (zurück bis zur ersten Aktivität, mindestens ein Jahr,
+höchstens zehn) – höchstens 150 Anfragen pro Sync; Garmin liefert 28 Tage bis ein Jahr am Stück, meist
+reicht also der erste Sync für mehrere Jahre. Was noch fehlt, steht unter dem Widget („… bisher ab …“)
+und im Menü (☰) der Statistik: dort auch Karte, Touren/Gesundheit, der Garmin-Status und **Jetzt
+synchronisieren**. (Einen Tagesdurchschnittspuls gibt es bewusst nicht: Garmin liefert ihn nur Tag
+für Tag, und er zeigt vor allem, wie viel man an dem Tag trainiert hat – der Ruhepuls ist der
+aussagekräftige Wert.)
 Gesundheitswerte sind wie alle Garmin-Daten privat (keine Freigaben).
 
 **Tempo** zeigen Gruppen-, Listen- und Detaildialog wahlweise in km/h oder min/km; die Wahl gilt pro

@@ -469,3 +469,5 @@ html:has(.pf-map-root), body:has(.pf-map-root) { overscroll-behavior-y: none; }
   .pf-well-kpi .pf-kpi-value { font-size: 1.25rem; }
 }
 .pf-well-pending { font-size: .8rem; margin-top: 4px; display: flex; gap: 4px; align-items: center; }
+.pf-well-optmenu { max-width: 280px; }
+.pf-well-months .q-btn { min-width: 40px; }

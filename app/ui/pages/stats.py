@@ -29,6 +29,7 @@ def stats_page(request: Request) -> RedirectResponse | None:
         health = garmin_wellness.available(conn, user.id)
         tab = prefs.stats_tab(conn, user.id) if health else "tours"
         hidden = prefs.hidden_widgets(conn, user.id)
+        smooth = prefs.wellness_smooth(conn, user.id)
     with frame(user, title="Statistik", nav=True) as drawer_slot:
         tabs: ui.tabs | None = None
         if not health:
@@ -55,7 +56,7 @@ def stats_page(request: Request) -> RedirectResponse | None:
                 with ui.tab_panel("tours"):
                     _tours(user, folders)
                 with ui.tab_panel("health"):
-                    view = WellnessView(hidden=hidden).classes("w-full")
+                    view = WellnessView(hidden=hidden, smooth=smooth).classes("w-full")
                     view.mark("wellness")
 
                     def save_widgets(e) -> None:
@@ -63,6 +64,12 @@ def stats_page(request: Request) -> RedirectResponse | None:
                             prefs.set_hidden_widgets(conn, user.id, e.args.get("hidden"))
 
                     view.on("widgets", save_widgets)
+
+                    def save_smooth(e) -> None:
+                        with get_db().connect() as conn:
+                            prefs.set_wellness_smooth(conn, user.id, e.args)
+
+                    view.on("smooth", save_smooth)
         assert drawer_slot is not None
         with drawer_slot:
             StatsSidebar(user, tabs, drawer_slot)

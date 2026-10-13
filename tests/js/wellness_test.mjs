@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import {
   DAY_MS, parseDay, isoDay, windowFor, grainFor, points, lastValue, firstValue, mean, goalShare,
-  hasValues,
+  hasValues, movingAverage, monthsToDays,
 } from "../../app/static/js/pathifier_welldata.js";
 
 const start = parseDay("2024-01-01"); // a Monday
@@ -38,4 +38,13 @@ assert.equal(goalShare(steps, goals, 0, 3), 0.5); // day 3 has no goal, day 2 no
 assert.equal(goalShare(steps, undefined, 0, 3), null);
 assert.ok(hasValues({ rhr: v }, ["hr_avg", "rhr"], 0, 9));
 assert.ok(!hasValues({ rhr: v }, ["rhr"], 3, 6));
+// moving average: trailing window, gaps skipped, only between the first and the last value
+assert.deepEqual(movingAverage([null, 2, 4, null, 6, null], 2), [null, 2, 3, 4, 6, null]);
+assert.deepEqual(movingAverage([1, null, null, null, 5], 2), [1, 1, null, null, 5]); // empty window: gap
+assert.deepEqual(movingAverage([null, null], 3), [null, null]);
+assert.deepEqual(movingAverage(undefined, 3), []);
+const ma = movingAverage(Array.from({ length: 10 }, (_, i) => i), 4);
+assert.equal(ma[9], 7.5); // (6 + 7 + 8 + 9) / 4
+assert.equal(ma[1], 0.5); // short window at the start
+assert.equal(monthsToDays(3), 91);
 console.log("ok");
