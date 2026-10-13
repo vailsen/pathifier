@@ -14,7 +14,7 @@ from app.ui.garmin_panel import status_text
 
 # the health history per widget, in the order of the widgets
 _HISTORY = (
-    ("Ruhepuls", "rhr"), ("Normalpuls", "hr_avg"), ("Gewicht", "weight"), ("VO2max", "vo2max"),
+    ("Ruhepuls", "rhr"), ("Gewicht", "weight"), ("VO2max", "vo2max"),
     ("Schlaf-Score", "sleep"), ("Blutdruck", "bp_sys"), ("Schritte", "steps"),
 )  # fmt: skip
 

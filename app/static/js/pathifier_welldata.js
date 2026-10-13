@@ -92,3 +92,31 @@ export function goalShare(steps, goals, from, to) {
 export function hasValues(series, metrics, from, to) {
   return metrics.some((m) => firstValue(series[m], from, to) != null);
 }
+
+// trailing moving average over `days` days: the mean of the values present in the window,
+// from the series' first to its last value (null elsewhere and where the window is empty)
+export function movingAverage(values, days) {
+  const n = values?.length ?? 0;
+  const out = new Array(n).fill(null);
+  let first = 0, last = n - 1;
+  while (first < n && values[first] == null) first++;
+  while (last >= first && values[last] == null) last--;
+  if (first > last) return out;
+  const sum = new Float64Array(n + 1), cnt = new Uint32Array(n + 1);
+  for (let i = 0; i < n; i++) {
+    const v = values[i];
+    sum[i + 1] = sum[i] + (v ?? 0);
+    cnt[i + 1] = cnt[i] + (v == null ? 0 : 1);
+  }
+  for (let i = first; i <= last; i++) {
+    const a = Math.max(0, i - days + 1), c = cnt[i + 1] - cnt[a];
+    if (c) out[i] = (sum[i + 1] - sum[a]) / c;
+  }
+  return out;
+}
+
+export const SMOOTH_MONTHS = [1, 2, 3, 6, 12];
+
+export function monthsToDays(months) {
+  return Math.round(months * 30.44);
+}

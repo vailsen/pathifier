@@ -117,11 +117,6 @@ class FakeClient:
                     {"systolic": v["bp"][0], "diastolic": v["bp"][1], "pulse": 60,
                      "measurementTimestampLocal": f"{k}T08:00:00.0"}]}
                 for k, v in days if "bp" in v]}  # fmt: skip
-        if kind == "hr":
-            v = server.health.get(start.isoformat(), {})
-            return {"calendarDate": start.isoformat(), "restingHeartRate": v.get("rhr"),
-                    "minHeartRate": 45, "maxHeartRate": 150,
-                    "heartRateValues": [[0, b] for b in v.get("hr", [])] + [[1, None]]}  # fmt: skip
         raise AssertionError(kind)
 
     def dump_tokens(self) -> str:

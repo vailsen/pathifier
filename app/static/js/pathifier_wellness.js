@@ -1,10 +1,10 @@
-// Dashboard widgets for Garmin health values: pulse (resting and the day's average), weight,
-// VO2max, sleep score, blood pressure, steps. The values come once per page view over HTTP
-// (/api/garmin/wellness, ETag); period changes and widget toggles stay in the browser. Which
-// widgets are hidden lives on the server (emit "widgets").
+// Dashboard widgets for Garmin health values: resting pulse, weight, VO2max, sleep score, blood
+// pressure, steps. The values come once per page view over HTTP (/api/garmin/wellness, ETag);
+// period changes, widget toggles and the moving average stay in the browser. Which widgets are
+// hidden and the moving average live on the server (emit "widgets", "smooth").
 import {
-  DAY_MS, RANGES, firstValue, goalShare, grainFor, hasValues, lastValue, mean, parseDay, points,
-  windowFor,
+  DAY_MS, RANGES, SMOOTH_MONTHS, firstValue, goalShare, grainFor, hasValues, lastValue, mean,
+  monthsToDays, movingAverage, parseDay, points, windowFor,
 } from "/static/js/pathifier_welldata.js";
 
 const GREEN = "#2F6B4F", ORANGE = "#E08A2E", GOAL = "#9A9388";
@@ -20,7 +20,7 @@ const TICK_DAY = new Intl.DateTimeFormat("de-DE", { day: "numeric", month: "shor
 const TICK_MONTH = new Intl.DateTimeFormat("de-DE", { month: "short", year: "2-digit", timeZone: "UTC" });
 
 const WIDGETS = [
-  { key: "hr", label: "Puls", icon: "favorite", metrics: ["rhr", "hr_avg"],
+  { key: "hr", label: "Ruhepuls", icon: "favorite", metrics: ["rhr"],
     empty: "Noch keine Pulswerte von Garmin." },
   { key: "weight", label: "Gewicht", icon: "monitor_weight", metrics: ["weight"],
     empty: "Keine Gewichtswerte – sie kommen von einer Garmin-Waage oder aus Garmin Connect (manuell eingetragen)." },
@@ -49,7 +49,7 @@ function loadEcharts() {
 
 // metric names for the "still loading" hint
 const METRIC_NAMES = {
-  rhr: "Ruhepuls", hr_avg: "Normalpuls", weight: "Gewicht", vo2max: "VO2max", vo2max_bike: "VO2max Rad",
+  rhr: "Ruhepuls", weight: "Gewicht", vo2max: "VO2max", vo2max_bike: "VO2max Rad",
   sleep: "Schlaf-Score", bp_sys: "Blutdruck", steps: "Schritte",
 };
 
@@ -64,6 +64,21 @@ export default {
                     toggle-color="primary" color="white" text-color="grey-8" class="pf-well-range" />
       <span v-if="lastDay" class="pf-muted text-caption">Garmin · bis {{ lastDay }}</span>
       <q-space />
+      <q-btn flat dense no-caps icon="tune" label="Optionen" class="pf-well-options">
+        <q-menu anchor="bottom right" self="top right">
+          <div class="q-pa-md pf-well-optmenu">
+            <q-toggle v-model="smoothOn" label="Gleitender Mittelwert" dense class="pf-well-smooth" />
+            <div class="pf-muted text-caption q-mt-xs">
+              Glättet die Verläufe: je Tag der Mittelwert der vorangehenden Monate. Die
+              Einzelwerte bleiben blass dahinter.
+            </div>
+            <div class="text-caption q-mt-sm">Zeitfenster (Monate)</div>
+            <q-btn-toggle v-model="smoothMonths" :options="monthOptions" :disable="!smoothOn"
+                          no-caps unelevated dense rounded size="sm" toggle-color="primary"
+                          color="white" text-color="grey-8" class="q-mt-xs pf-well-months" />
+          </div>
+        </q-menu>
+      </q-btn>
       <q-btn flat dense no-caps icon="dashboard_customize" label="Widgets" class="pf-well-pick">
         <q-menu anchor="bottom right" self="top right">
           <q-list dense style="min-width: 200px">
@@ -108,8 +123,9 @@ export default {
             <div class="pf-kpi-sub">{{ k.sub }}</div>
           </div>
         </div>
-        <div v-if="cards[w.key].legend.length" class="pf-legend">
+        <div v-if="cards[w.key].legend.length || (smoothOn && !cards[w.key].empty)" class="pf-legend">
           <span v-for="l in cards[w.key].legend" :key="l.name"><i :style="{ background: l.color }"></i>{{ l.name }}</span>
+          <span v-if="smoothOn && !cards[w.key].empty" class="pf-muted">Linie: gleitender Ø {{ smoothMonths }} {{ smoothMonths === 1 ? 'Monat' : 'Monate' }}</span>
         </div>
         <div v-if="cards[w.key].empty" class="pf-muted pf-well-empty">{{ w.empty }}</div>
         <div v-else :ref="(el) => setChartEl(w.key, el)" class="pf-well-chart"></div>
@@ -123,9 +139,10 @@ export default {
   props: {
     dataUrl: { type: String, default: "/api/garmin/wellness" },
     hidden: { type: Array, default: () => [] },
+    smooth: { type: Object, default: () => ({ on: false, months: 3 }) },
   },
 
-  emits: ["widgets"],
+  emits: ["widgets", "smooth"],
 
   data() {
     let range = "90";
@@ -141,6 +158,9 @@ export default {
       ranges: RANGES.map((r) => ({ label: r.label, value: r.value })),
       widgets: WIDGETS,
       hiddenKeys: [...this.hidden],
+      smoothOn: !!this.smooth?.on,
+      smoothMonths: SMOOTH_MONTHS.includes(this.smooth?.months) ? this.smooth.months : 3,
+      monthOptions: SMOOTH_MONTHS.map((m) => ({ label: String(m), value: m })),
     };
   },
 
@@ -175,6 +195,12 @@ export default {
     },
     hiddenKeys() {
       this.drawSoon();
+    },
+    smoothOn() {
+      this.smoothChanged();
+    },
+    smoothMonths() {
+      this.smoothChanged();
     },
   },
 
@@ -237,6 +263,11 @@ export default {
       this.$emit("widgets", { hidden: this.hiddenKeys });
     },
 
+    smoothChanged() {
+      this.$emit("smooth", { on: this.smoothOn, months: this.smoothMonths });
+      this.drawSoon();
+    },
+
     showAll() {
       this.hiddenKeys = [];
       this.$emit("widgets", { hidden: [] });
@@ -255,12 +286,12 @@ export default {
       };
       let kpis = [], legend = [];
       if (w.key === "hr") {
-        const rhr = lastValue(s("rhr"), from, to), avg = lastValue(s("hr_avg"), from, to);
+        const rhr = lastValue(s("rhr"), from, to), first = firstValue(s("rhr"), from, to);
         kpis = [
-          kpi("Ruhepuls", fmt(rhr?.v), "bpm", avgSub("rhr", "bpm")),
-          kpi("Normalpuls (Ø Tag)", fmt(avg?.v), "bpm", avgSub("hr_avg", "bpm")),
+          kpi("Zuletzt", fmt(rhr?.v), "bpm", [when(rhr), avgSub("rhr", "bpm")].filter(Boolean).join(" · ")),
+          kpi("Veränderung", signed(rhr && first ? rhr.v - first.v : null, 0), "bpm",
+              first ? `seit ${when(first)}` : ""),
         ];
-        legend = [{ name: "Ruhepuls", color: GREEN }, { name: "Normalpuls (Tagesdurchschnitt)", color: ORANGE }];
       } else if (w.key === "weight") {
         const last = lastValue(s("weight"), from, to), first = firstValue(s("weight"), from, to);
         kpis = [
@@ -342,6 +373,36 @@ export default {
       }
     },
 
+    // moving average on: the single values pale behind, a smooth line per value series on top
+    // (computed over the whole history, so the first days of the period have a full window)
+    smoothed(series, grain) {
+      const { from, to } = this.win;
+      const days = monthsToDays(this.smoothMonths);
+      const out = [];
+      for (const sr of series) {
+        if (sr.metric === "step_goal") {
+          out.push(sr);
+          continue;
+        }
+        const pale = sr.type === "bar"
+          ? { ...sr, itemStyle: { ...sr.itemStyle, opacity: 0.3 } }
+          : { ...sr, showSymbol: sr.showSymbol && grain === "day" && sr.data.length <= 40,
+              symbolSize: 3, lineStyle: { width: 1, opacity: 0.3 }, itemStyle: { opacity: 0.35 },
+              areaStyle: undefined };
+        out.push(pale);
+        const avg = movingAverage(this.series(sr.metric), days);
+        const data = points(avg, this.startMs, from, to, grain);
+        if (data.length) {
+          out.push({
+            name: `${sr.name} (Ø ${this.smoothMonths} M.)`, type: "line", data, color: sr.color,
+            unit: sr.unit, digits: sr.digits, smooth: true, showSymbol: false, // smooth: also the flag
+            connectNulls: true, lineStyle: { width: 2.5 }, z: 3, emphasis: { focus: "none" },
+          });
+        }
+      }
+      return out;
+    },
+
     // one widget's chart: lines over time (bars for steps), weekly/monthly means for long periods
     option(w) {
       const { from, to } = this.win;
@@ -350,17 +411,14 @@ export default {
       const line = (name, metric, color, unit, digits = 0) => {
         const data = pts(metric);
         return {
-          name, type: "line", data, color, unit, digits, connectNulls: true,
+          name, type: "line", data, color, unit, digits, metric, connectNulls: true,
           showSymbol: data.length <= 40, symbolSize: 5, lineStyle: { width: 2 },
           emphasis: { focus: "none" },
         };
       };
-      let series = [], yAxis = { scale: true }, extra = []; // extra: tooltip only
+      let series = [], yAxis = { scale: true };
       if (w.key === "hr") {
-        series = [line("Ruhepuls", "rhr", GREEN, "bpm"), line("Normalpuls", "hr_avg", ORANGE, "bpm")];
-        // the day's highest pulse (Garmin's "Hoch"): mostly the workout, so not drawn - it
-        // would squash the resting curve - but shown when pointing at a day
-        extra = [{ name: "Hoch", unit: "bpm", values: new Map(pts("hr_max")) }];
+        series = [line("Ruhepuls", "rhr", GREEN, "bpm")];
       } else if (w.key === "weight") {
         series = [line("Gewicht", "weight", GREEN, "kg", 1)];
       } else if (w.key === "vo2max") {
@@ -373,7 +431,7 @@ export default {
         for (const sr of series) sr.showSymbol = true;
       } else if (w.key === "steps") {
         series = [
-          { name: "Schritte", type: "bar", data: pts("steps"), color: GREEN,
+          { name: "Schritte", type: "bar", data: pts("steps"), color: GREEN, metric: "steps",
             unit: "", barMaxWidth: 14, itemStyle: { borderRadius: [3, 3, 0, 0] } },
           { ...line("Ziel", "step_goal", GOAL, ""), showSymbol: false, step: "end",
             lineStyle: { width: 1.5, type: "dashed" } },
@@ -381,6 +439,7 @@ export default {
         yAxis = { min: 0 };
       }
       series = series.filter((sr) => sr.data.length);
+      if (this.smoothOn) series = this.smoothed(series, grain);
       const label = (ms) => grain === "day" ? DAY.format(ms)
         : grain === "week" ? `Woche ab ${SHORT.format(ms)}` : MONTH.format(ms);
       return {
@@ -407,12 +466,9 @@ export default {
             const rows = params.map((p) => {
               const sr = series[p.seriesIndex];
               const v = Array.isArray(p.value) ? p.value[1] : p.value;
-              return `${p.marker}${sr.name}: <b>${mean}${fmt(v, sr.digits || 0)}</b> ${sr.unit || ""}`;
+              const prefix = sr.smooth ? "" : mean; // the moving average is already a mean
+              return `${p.marker}${sr.name}: <b>${prefix}${fmt(v, sr.digits || 0)}</b> ${sr.unit || ""}`;
             });
-            for (const x of extra) {
-              const v = x.values.get(params[0].value[0]);
-              if (v != null) rows.push(`<span style="color:${MUTED}">${x.name}: ${mean}${fmt(v)} ${x.unit}</span>`);
-            }
             return `${label(params[0].value[0])}<br>${rows.join("<br>")}`;
           },
         },

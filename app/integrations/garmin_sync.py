@@ -315,8 +315,8 @@ class GarminService:
 
     async def _sync_wellness(self, user_id: int, client: GarminClient) -> str | None:
         """Health values for the dashboard (``garmin_wellness``): the recent days, then a bit
-        more history, round robin within request budgets (range sources / per-day ones). A
-        source that fails is skipped until the next sync; nothing here fails the activity sync
+        more history, within a request budget shared round robin by the sources. A source that
+        fails is skipped until the next sync; nothing here fails the activity sync
         except an expired login. Returns a note for the status message, if any."""
         self._set_state(user_id, message="Lade Gesundheitswerte …")
         today = datetime.now(local_tz()).date()
@@ -327,16 +327,14 @@ class GarminService:
                                  gw.history_start(key, today, first))
                 for key, kind in gw.KINDS.items()
             }  # fmt: skip
-        # separate budgets: range sources (months per request) and per-day ones
-        budget = {False: gw.CALLS_PER_SYNC, True: gw.DAY_CALLS_PER_SYNC}
+        calls = 0
         while queues:
             for key in list(queues):
-                per_day = gw.KINDS[key].chunk == 1
-                span = next(queues[key], None) if budget[per_day] > 0 else None
+                span = next(queues[key], None) if calls < gw.CALLS_PER_SYNC else None
                 if span is None:
                     queues.pop(key)
                     continue
-                budget[per_day] -= 1
+                calls += 1
                 try:
                     raw = await run.io_bound(client.wellness, key, *span)
                 except GarminAuthError:

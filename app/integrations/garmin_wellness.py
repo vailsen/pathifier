@@ -1,11 +1,14 @@
-"""Garmin health values for the dashboard ("Gesundheit"): resting and average heart rate,
-weight, VO2max, sleep score, blood pressure and steps - one value per metric and day.
+"""Garmin health values for the dashboard ("Gesundheit"): resting heart rate, weight, VO2max,
+sleep score, blood pressure and steps - one value per metric and day.
 
-Garmin has range endpoints for most of them (``KINDS``: days per request); only the day's
-average heart rate needs one request per day. The history fills in step by step: every sync
-first refreshes the last days (today's steps grow, a weight can be entered later), then goes
-further back, all within a request budget shared round robin by the sources. So a first sync
-shows recent values at once and never hammers Garmin; the rest follows with the next syncs.
+Garmin has range endpoints for all of them (``KINDS``: days per request). The day's average
+pulse was dropped: it needs one request per day, Garmin answers days without data with an
+error, and it mostly says how much one trained that day.
+
+The history fills in step by step: every sync first refreshes the last days (today's steps
+grow, a weight can be entered later), then goes further back, all within a request budget
+shared round robin by the sources. So a first sync shows recent values at once and never
+hammers Garmin; the rest follows with the next syncs.
 
 Parsing is defensive: the endpoints are unofficial and their JSON may change. Unknown shapes
 yield no values, never an exception.
@@ -21,15 +24,10 @@ from typing import Any
 from app.config import local_tz
 
 PAYLOAD_VERSION = 1
-CALLS_PER_SYNC = 150  # requests per sync for the range sources together (28 days ... 1 year each)
-# the per-day source (the day's average pulse) has its own budget: with a shared one it would
-# get only a few days per sync while the range sources fetch months per request
-DAY_CALLS_PER_SYNC = 120
-RECENT_DAYS = 7  # refreshed on every sync (per-day sources: RECENT_DAYS_PER_DAY)
-RECENT_DAYS_PER_DAY = 2
+CALLS_PER_SYNC = 150  # requests per sync for all sources together (28 days ... 1 year each)
+RECENT_DAYS = 7  # refreshed on every sync
 HISTORY_MIN_DAYS = 365  # at least this far back, else back to the first activity ...
 HISTORY_MAX_DAYS = 10 * 365  # ... but not further than this
-HR_HISTORY_DAYS = 365  # the per-day average heart rate: one request per day
 
 Row = tuple[str, str, float]  # (day, metric, value)
 
@@ -144,28 +142,6 @@ def parse_bp(raw: Any) -> list[Row]:
     return out
 
 
-def parse_hr(raw: Any) -> list[Row]:
-    """One day's heart rate: the mean of all readings of the day ("Normalpuls"), min and max."""
-    if not isinstance(raw, dict):
-        return []
-    day = _day(raw.get("calendarDate"))
-    if not day:
-        return []
-    bpms = [
-        float(v[1])
-        for v in raw.get("heartRateValues") or []
-        if isinstance(v, list | tuple) and len(v) > 1 and _num(v[1], 15, 250) is not None
-    ]
-    out: list[Row] = []
-    if bpms:
-        out.append((day, "hr_avg", sum(bpms) / len(bpms)))
-    for key, metric in (("minHeartRate", "hr_min"), ("maxHeartRate", "hr_max")):
-        bpm = _num(raw.get(key), 15, 250)
-        if bpm is not None:
-            out.append((day, metric, bpm))
-    return out
-
-
 @dataclass(frozen=True)
 class Kind:
     key: str
@@ -183,7 +159,6 @@ KINDS: dict[str, Kind] = {
         Kind("vo2max", 28, ("vo2max", "vo2max_bike"), parse_vo2max),
         Kind("weight", 365, ("weight",), parse_weight),
         Kind("bp", 365, ("bp_sys", "bp_dia", "bp_pulse"), parse_bp),
-        Kind("hr", 1, ("hr_avg", "hr_min", "hr_max"), parse_hr),
     )
 }
 METRICS = tuple(m for k in KINDS.values() for m in k.metrics)
@@ -195,9 +170,7 @@ DECIMALS = {"weight": 1, "vo2max": 1, "vo2max_bike": 1, "sleep_h": 1}  # others:
 
 def history_start(kind: str, today: date, first_activity: date | None) -> date:
     """How far back a source goes: back to the first Garmin activity, at least a year, at most
-    ten years; the per-day heart rate only a year."""
-    if kind == "hr":
-        return today - timedelta(days=HR_HISTORY_DAYS - 1)
+    ten years."""
     start = min(first_activity or today, today - timedelta(days=HISTORY_MIN_DAYS - 1))
     return max(start, today - timedelta(days=HISTORY_MAX_DAYS - 1))
 
@@ -207,12 +180,11 @@ def requests(
 ) -> Iterator[tuple[date, date]]:
     """The date ranges to fetch for one source, in order: the recent days (oldest first, so
     an interrupted run leaves no hole), then the history going back (newest first)."""
-    recent = RECENT_DAYS_PER_DAY if kind.chunk == 1 else RECENT_DAYS
     if fetched is None:
-        lo, oldest = max(start, today - timedelta(days=min(kind.chunk, recent) - 1)), None
+        lo, oldest = max(start, today - timedelta(days=min(kind.chunk, RECENT_DAYS) - 1)), None
     else:
         oldest, newest = fetched
-        lo = max(oldest, min(newest, today) - timedelta(days=recent - 1))
+        lo = max(oldest, min(newest, today) - timedelta(days=RECENT_DAYS - 1))
     day = lo
     while day <= today:
         end = min(day + timedelta(days=kind.chunk - 1), today)
