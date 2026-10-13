@@ -18,8 +18,13 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
 
+from app.config import local_tz
+
 PAYLOAD_VERSION = 1
-CALLS_PER_SYNC = 60  # requests per sync for all sources together
+CALLS_PER_SYNC = 150  # requests per sync for the range sources together (28 days ... 1 year each)
+# the per-day source (the day's average pulse) has its own budget: with a shared one it would
+# get only a few days per sync while the range sources fetch months per request
+DAY_CALLS_PER_SYNC = 120
 RECENT_DAYS = 7  # refreshed on every sync (per-day sources: RECENT_DAYS_PER_DAY)
 RECENT_DAYS_PER_DAY = 2
 HISTORY_MIN_DAYS = 365  # at least this far back, else back to the first activity ...
@@ -234,8 +239,8 @@ def fetched_range(conn: sqlite3.Connection, user_id: int, kind: str) -> tuple[da
 def store(
     conn: sqlite3.Connection, user_id: int, kind: Kind, start: date, end: date, rows: list[Row]
 ) -> bool:
-    """Replace the source's values in [start, end] by ``rows``; True if anything changed.
-    Also records the range as fetched."""
+    """Replace the source's values in [start, end] by ``rows`` and record the range as
+    fetched. True (and a new revision) if the values changed or the history grew."""
     lo, hi = start.isoformat(), end.isoformat()
     marks = ",".join("?" for _ in kind.metrics)
     new = {(d, m): round(v, 3) for d, m, v in rows if lo <= d <= hi and m in kind.metrics}
@@ -247,8 +252,10 @@ def store(
             (user_id, *kind.metrics, lo, hi),
         )
     }
-    changed = new != old
-    if changed:
+    before = fetched_range(conn, user_id, kind.key)
+    # new values, or the history went further back (the "still loading" hint changes)
+    changed = new != old or before is None or start < before[0]
+    if new != old:
         conn.execute(
             f"DELETE FROM garmin_wellness WHERE user_id = ? AND metric IN ({marks}) "
             f"AND day BETWEEN ? AND ?",
@@ -258,6 +265,7 @@ def store(
             "INSERT INTO garmin_wellness (user_id, metric, day, value) VALUES (?, ?, ?, ?)",
             [(user_id, m, d, v) for (d, m), v in new.items()],
         )
+    if changed:
         conn.execute(
             "INSERT INTO garmin_state (user_id, wellness_rev) VALUES (?, 1) ON CONFLICT "
             "(user_id) DO UPDATE SET wellness_rev = wellness_rev + 1",
@@ -279,15 +287,28 @@ def revision(conn: sqlite3.Connection, user_id: int) -> int:
     return row[0] if row else 0
 
 
+def pending(conn: sqlite3.Connection, user_id: int, today: date) -> dict[str, str]:
+    """Metrics whose history is still being fetched: {metric: first day fetched so far}."""
+    first = first_activity_day(conn, user_id, local_tz())
+    out: dict[str, str] = {}
+    for key, kind in KINDS.items():
+        fetched = fetched_range(conn, user_id, key)
+        if fetched and fetched[0] > history_start(key, today, first):
+            out |= dict.fromkeys(kind.metrics, fetched[0].isoformat())
+    return out
+
+
 def payload(conn: sqlite3.Connection, user_id: int) -> bytes:
     """All of the user's values as one array per metric, index = days since ``start``
-    (null where there is none): {v, start, days, series: {metric: [...]}}."""
+    (null where there is none): {v, start, days, series: {metric: [...]}, pending}."""
+    waiting = pending(conn, user_id, datetime.now(local_tz()).date())
     rows = conn.execute(
         "SELECT metric, day, value FROM garmin_wellness WHERE user_id = ? ORDER BY day",
         (user_id,),
     ).fetchall()
     if not rows:
-        return json.dumps({"v": PAYLOAD_VERSION, "start": None, "days": 0, "series": {}}).encode()
+        empty = {"v": PAYLOAD_VERSION, "start": None, "days": 0, "series": {}, "pending": waiting}
+        return json.dumps(empty).encode()
     first = date.fromisoformat(rows[0][1])
     days = (date.fromisoformat(rows[-1][1]) - first).days + 1
     series: dict[str, list] = {}
@@ -299,7 +320,8 @@ def payload(conn: sqlite3.Connection, user_id: int) -> bytes:
         values[(date.fromisoformat(day) - first).days] = (
             round(value, digits) if digits else round(value)
         )
-    data = {"v": PAYLOAD_VERSION, "start": first.isoformat(), "days": days, "series": series}
+    data = {"v": PAYLOAD_VERSION, "start": first.isoformat(), "days": days, "series": series,
+            "pending": waiting}  # fmt: skip
     return json.dumps(data, separators=(",", ":")).encode()
 
 

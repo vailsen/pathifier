@@ -468,3 +468,4 @@ html:has(.pf-map-root), body:has(.pf-map-root) { overscroll-behavior-y: none; }
   .pf-well-chart { height: 200px; }
   .pf-well-kpi .pf-kpi-value { font-size: 1.25rem; }
 }
+.pf-well-pending { font-size: .8rem; margin-top: 4px; display: flex; gap: 4px; align-items: center; }

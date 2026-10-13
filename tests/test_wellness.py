@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from nicegui import ElementFilter
+from nicegui import ElementFilter, ui
 from nicegui.testing import User
 
 from app import prefs
@@ -17,6 +17,7 @@ from app.integrations import garmin_wellness as gw
 from app.integrations.garmin_sync import GarminService
 from app.library.service import LibraryService
 from app.ui.components.wellness import WellnessView
+from app.ui.stats_sidebar import history_text
 from tests.test_api import logged_in
 from tests.test_garmin import FakeBackend, FakeServer
 
@@ -155,7 +156,11 @@ async def test_sync_fills_health_values_step_by_step(
     await garmin.start_login(anna.id, "anna@example.org", "garmin-pass")
     await garmin.sync(anna.id)
     assert garmin.status(anna.id).state == "idle"
-    assert len(server.health_calls) == gw.CALLS_PER_SYNC  # the budget holds
+    # the range sources (months per request) are complete after the first sync; the day's
+    # average pulse (a request per day) has its own budget and goes on with the next syncs
+    per_day = [c for c in server.health_calls if c[0] == "hr"]
+    assert len(per_day) == gw.DAY_CALLS_PER_SYNC  # the budget holds
+    assert len(server.health_calls) - len(per_day) <= gw.CALLS_PER_SYNC
 
     data = payload(db, anna.id)
     t = today()
@@ -169,6 +174,13 @@ async def test_sync_fills_health_values_step_by_step(
         rev = gw.revision(conn, anna.id)
         assert gw.available(conn, anna.id)
     assert first is not None and first[1] == t and rev > 0
+    with db.connect() as conn:
+        assert gw.fetched_range(conn, anna.id, "steps")[0] == t - timedelta(days=364)
+        # the dashboard says what is still being fetched
+        assert gw.pending(conn, anna.id, t) == dict.fromkeys(
+            ("hr_avg", "hr_min", "hr_max"), first[0].isoformat()
+        )
+    assert data["pending"]["hr_avg"] == first[0].isoformat()
 
     # the next sync goes further back
     await garmin.sync(anna.id)
@@ -177,11 +189,12 @@ async def test_sync_fills_health_values_step_by_step(
     assert second is not None and second[0] < first[0]
 
     # with enough budget the history is complete; afterwards a sync only refreshes recent days
-    monkeypatch.setattr(gw, "CALLS_PER_SYNC", 10_000)
+    monkeypatch.setattr(gw, "DAY_CALLS_PER_SYNC", 10_000)
     await garmin.sync(anna.id)
     with db.connect() as conn:
         assert gw.fetched_range(conn, anna.id, "steps")[0] == t - timedelta(days=364)
         assert gw.fetched_range(conn, anna.id, "hr")[0] == t - timedelta(days=364)
+        assert gw.pending(conn, anna.id, t) == {}
         rev = gw.revision(conn, anna.id)
     server.health_calls.clear()
     await garmin.sync(anna.id)
@@ -243,7 +256,8 @@ async def test_wellness_api(user: User) -> None:
     _store_some(admin.id)
     r = await user.http_client.get("/api/garmin/wellness", headers={"Accept-Encoding": "gzip"})
     assert r.json() == {"v": 1, "start": "2024-05-01", "days": 3,
-                        "series": {"rhr": [52, None, 50]}}  # fmt: skip
+                        "series": {"rhr": [52, None, 50]},
+                        "pending": {}}  # long before the history start: complete  # fmt: skip
     etag = r.headers["etag"]
     again = await user.http_client.get("/api/garmin/wellness", headers={"If-None-Match": etag})
     assert again.status_code == 304
@@ -274,3 +288,20 @@ async def test_health_tab_and_widget_choice(user: User) -> None:
     with user:
         [view] = list(ElementFilter(kind=WellnessView))
     assert view.props["hidden"] == ["bp", "steps"]
+
+    # the menu: switch tabs, Garmin status and how far the health history has come
+    await user.should_see("side-history")
+    await user.should_see("Gesundheitsverlauf vollständig geladen.")
+    user.find("side-tours").click()
+    await user.should_see("stats")
+    with user:
+        [tabs] = list(ElementFilter(kind=ui.tabs))
+    assert tabs.value == "tours"
+    user.find("side-health").click()
+    assert tabs.value == "health"
+
+
+def test_history_text() -> None:
+    assert history_text({}) == "Gesundheitsverlauf vollständig geladen."
+    text = history_text({"hr_avg": "2026-10-01", "hr_min": "2026-10-01", "steps": "2024-01-31"})
+    assert "Normalpuls ab 01.10.2026, Schritte ab 31.01.2024" in text

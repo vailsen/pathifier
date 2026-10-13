@@ -47,6 +47,12 @@ function loadEcharts() {
   return echartsPromise;
 }
 
+// metric names for the "still loading" hint
+const METRIC_NAMES = {
+  rhr: "Ruhepuls", hr_avg: "Normalpuls", weight: "Gewicht", vo2max: "VO2max", vo2max_bike: "VO2max Rad",
+  sleep: "Schlaf-Score", bp_sys: "Blutdruck", steps: "Schritte",
+};
+
 const fmt = (v, digits = 0) => (v == null ? "–" : (digits ? NUM1 : NUM).format(v));
 const signed = (v, digits = 1) => (v == null ? "–" : (v > 0 ? "+" : v < 0 ? "−" : "±") + fmt(Math.abs(v), digits));
 
@@ -107,6 +113,9 @@ export default {
         </div>
         <div v-if="cards[w.key].empty" class="pf-muted pf-well-empty">{{ w.empty }}</div>
         <div v-else :ref="(el) => setChartEl(w.key, el)" class="pf-well-chart"></div>
+        <div v-if="cards[w.key].pending" class="pf-muted pf-well-pending">
+          <q-icon name="hourglass_top" size="14px" /> {{ cards[w.key].pending }}
+        </div>
       </section>
     </div>
   </div>`,
@@ -294,7 +303,24 @@ export default {
         ];
         legend = [{ name: "Schritte", color: GREEN }, { name: "Ziel", color: GOAL }];
       }
-      return { kpis, legend: empty ? [] : legend, empty };
+      return { kpis, legend: empty ? [] : legend, empty, pending: this.pendingNote(w) };
+    },
+
+    // older values of this widget still being fetched (the history fills in sync by sync)?
+    pendingNote(w) {
+      const waiting = this.data?.pending || {};
+      const { from } = this.win;
+      let day = null;
+      const names = [];
+      for (const m of w.metrics) {
+        if (!waiting[m] || !METRIC_NAMES[m]) continue;
+        const ms = parseDay(waiting[m]);
+        if (ms <= this.dayMs(from)) continue; // the period is complete
+        if (!names.includes(METRIC_NAMES[m])) names.push(METRIC_NAMES[m]);
+        day = day == null ? ms : Math.max(day, ms);
+      }
+      if (!names.length) return "";
+      return `${names.join(", ")} bisher ab ${SHORT.format(day)} – ältere Werte lädt jeder Garmin-Sync nach.`;
     },
 
     drawSoon() {
@@ -329,9 +355,12 @@ export default {
           emphasis: { focus: "none" },
         };
       };
-      let series = [], yAxis = { scale: true };
+      let series = [], yAxis = { scale: true }, extra = []; // extra: tooltip only
       if (w.key === "hr") {
         series = [line("Ruhepuls", "rhr", GREEN, "bpm"), line("Normalpuls", "hr_avg", ORANGE, "bpm")];
+        // the day's highest pulse (Garmin's "Hoch"): mostly the workout, so not drawn - it
+        // would squash the resting curve - but shown when pointing at a day
+        extra = [{ name: "Hoch", unit: "bpm", values: new Map(pts("hr_max")) }];
       } else if (w.key === "weight") {
         series = [line("Gewicht", "weight", GREEN, "kg", 1)];
       } else if (w.key === "vo2max") {
@@ -380,6 +409,10 @@ export default {
               const v = Array.isArray(p.value) ? p.value[1] : p.value;
               return `${p.marker}${sr.name}: <b>${mean}${fmt(v, sr.digits || 0)}</b> ${sr.unit || ""}`;
             });
+            for (const x of extra) {
+              const v = x.values.get(params[0].value[0]);
+              if (v != null) rows.push(`<span style="color:${MUTED}">${x.name}: ${mean}${fmt(v)} ${x.unit}</span>`);
+            }
             return `${label(params[0].value[0])}<br>${rows.join("<br>")}`;
           },
         },
