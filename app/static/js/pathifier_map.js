@@ -122,6 +122,15 @@ export default {
               <q-item-label caption lines="1">{{ p.detail }}</q-item-label></q-item-section>
           </q-item>
         </template>
+        <template v-if="photosUrl">
+          <div class="pf-search-group">Fotos (Immich)</div>
+          <q-item clickable dense :active="hitIndex === tourHits.length + placeHits.length"
+                  active-class="pf-list-active" @click="photoSearch(query)" class="pf-photo-search">
+            <q-item-section avatar class="pf-list-avatar"><q-icon name="image_search" color="grey-8" size="20px" /></q-item-section>
+            <q-item-section><q-item-label lines="1">„{{ query.trim() }}“ in deinen Fotos suchen</q-item-label>
+              <q-item-label caption lines="1">Touren mit solchen Fotos zeigen (Inhaltssuche von Immich)</q-item-label></q-item-section>
+          </q-item>
+        </template>
         <div v-if="searchNote" class="pf-search-note">{{ searchNote }}</div>
         <div v-if="placeHits.length" class="pf-search-note">Suche: {{ providerName }} · © OpenStreetMap-Mitwirkende</div>
       </div>
@@ -451,6 +460,7 @@ export default {
     this.entries = new Map(); // id -> list entry, built once per data change
     this.photos = null; // Map photo id -> {lon, lat, items: [item ids]}, loaded on demand
     this.allPhotos = null; // [[id, lon, lat, taken], ...]: every located photo ("Alle Fotos")
+    this.photoMatch = null; // photo search hits while its focus is on: [[id, lon, lat, taken, [tours]]]
     this.visibleIds = new Set();
     this.coords = new Map(); // track id -> [[lon, lat], ...] (the features' own arrays)
     this.heatSamples = new Map(); // track id -> [[lon, lat], ...] every heatSpacing metres
@@ -647,6 +657,7 @@ export default {
     submitSearch() {
       if (this.hitIndex >= 0) {
         const all = [...this.tourHits, ...this.placeHits];
+        if (this.hitIndex >= all.length) return this.photoSearch(this.query); // the photo entry
         const hit = all[this.hitIndex];
         if (this.hitIndex < this.tourHits.length) this.pickTour(hit);
         else this.pickPlace(hit);
@@ -683,10 +694,43 @@ export default {
     },
 
     moveHit(delta) {
-      const n = this.tourHits.length + this.placeHits.length;
+      const photo = this.photosUrl && (this.query || "").trim().length >= 2 ? 1 : 0;
+      const n = this.tourHits.length + this.placeHits.length + photo;
       if (!n) return;
       this.searchOpen = true;
       this.hitIndex = (this.hitIndex + delta + n + 1) % (n + 1) - 1; // -1 = back in the input
+    },
+
+    // Immich's content search (CLIP): the tours during which matching photos were taken, shown
+    // like "Nur das zeigen", with exactly those photos on the map
+    async photoSearch(raw) {
+      const q = (raw || "").trim();
+      if (q.length < 2 || !this.photosUrl) return;
+      this.searching = true;
+      this.searchNote = "";
+      try {
+        const url = this.photosUrl.replace(/\/photos$/, "/search");
+        const res = await fetch(`${url}?q=${encodeURIComponent(q)}`, { credentials: "same-origin" });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || `Fehler ${res.status}`);
+        const tours = (data.tours || []).filter((id) => this.items.has(id));
+        if (!tours.length) {
+          this.searchNote = data.total ? `${data.total} Fotos passen, aber keins wurde während einer Tour aufgenommen`
+            : "Keine passenden Fotos während deiner Touren";
+          this.searchOpen = true;
+          return;
+        }
+        this.searchOpen = false;
+        const n = data.photos.length;
+        this.focusOn(tours, `Fotos „${q}“ · ${n} ${n === 1 ? "Foto" : "Fotos"} in ${tours.length} ${tours.length === 1 ? "Tour" : "Touren"}`,
+                     data.photos);
+        if (window.innerWidth < 800) this.panelOpen = true; // the list of tours
+      } catch (e) {
+        this.searchNote = `Fotosuche nicht möglich: ${e.message}`;
+        this.searchOpen = true;
+      } finally {
+        this.searching = false;
+      }
     },
 
     placeIcon(p) {
@@ -901,8 +945,9 @@ export default {
     updatePhotos() {
       const source = this.map?.getSource("photos");
       if (!source) return;
-      const all = this.showAllPhotos && this.allPhotos;
-      const on = all || (this.showPhotos && this.photos);
+      const match = this.photoMatch;
+      const all = !match && this.showAllPhotos && this.allPhotos;
+      const on = match || all || (this.showPhotos && this.photos);
       for (const id of ["photos-cluster", "photos-point"]) {
         this.map.setLayoutProperty(id, "visibility", on ? "visible" : "none");
       }
@@ -911,7 +956,13 @@ export default {
         return;
       }
       const features = [];
-      if (all) {
+      if (match) { // photo search: its hits with a place, linked to their tour
+        for (const [id, lon, lat, taken, tours] of match) {
+          if (lon == null || lat == null) continue;
+          features.push({ type: "Feature", geometry: { type: "Point", coordinates: [lon, lat] },
+                          properties: { id, taken, item: tours[0] } });
+        }
+      } else if (all) {
         const { from, to } = this.currentFilter();
         for (const [id, lon, lat, taken] of this.allPhotos) {
           if (from != null && (taken < from || taken >= to)) continue;
@@ -1780,9 +1831,11 @@ export default {
 
     // "only show this": a tour, a group, a folder ... alone on the map; "Alle zeigen" (or Esc)
     // brings everything back and the view from before
-    focusOn(ids, label) {
+    focusOn(ids, label, photos = null) {
       const known = ids.filter((i) => this.items.has(i));
       if (!known.length) return;
+      // photo search: exactly its photos on the map ([id, lon, lat, taken, [tours]]); else none
+      this.photoMatch = photos;
       if (!this.focus) {
         this.focusView = { center: this.map.getCenter(), zoom: this.map.getZoom(),
                            bearing: this.map.getBearing(), pitch: this.map.getPitch() };
@@ -1790,7 +1843,7 @@ export default {
       this.focus = Object.freeze({ ids: known, label });
       this.focusSet = new Set(known);
       this.popup?.remove();
-      this.applyFilter();
+      this.applyFilter(); // also updates the photo layer
       if (known.length === 1) this.flyToItem(known[0]);
       else this.fitItems(known);
     },
@@ -1805,6 +1858,7 @@ export default {
       if (!this.focus) return;
       this.focus = null;
       this.focusSet = null;
+      this.photoMatch = null;
       this.applyFilter();
       if (this.focusView) this.map.easeTo({ ...this.focusView, duration: 600 });
       this.focusView = null;

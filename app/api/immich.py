@@ -83,6 +83,63 @@ def all_photos_layer(user_id: int, known_etags: str = "") -> tuple[str, bytes | 
     return etag, json.dumps({"v": PHOTOS_VERSION, "photos": photos}, separators=(",", ":")).encode()
 
 
+# smart search: Immich ranks every photo by similarity and has no cut-off, so only the best
+# this many count - enough for real matches, few enough that the tail stays out
+SEARCH_SIZE = 60
+
+
+def search_tours(user_id: int, asset_ids: list[str]) -> dict:
+    """Smart-search hits (Immich asset ids, best first) -> the viewer's tours during which they
+    were taken (own and shared tours, like the photo layer) and the photos on the map:
+    {tours: [item ids, best first], photos: [[id, lon, lat, taken, [item ids]]], total}."""
+    if not asset_ids:
+        return {"tours": [], "photos": [], "total": 0}
+    rank = {a: i for i, a in enumerate(asset_ids)}
+    with get_db().connect() as conn:
+        conn.execute("BEGIN")
+        try:
+            marks = ",".join("?" for _ in asset_ids)
+            assets = {
+                r[0]: r
+                for r in conn.execute(
+                    f"SELECT id, asset_id, lon, lat, taken_at FROM immich_assets "
+                    f"WHERE user_id = ? AND asset_id IN ({marks})",
+                    (user_id, *asset_ids),
+                )
+            }
+            where, params = visible_scope_sql(user_id, shares_for(conn, user_id))
+            ids = ",".join(str(i) for i in assets) or "0"
+            rows = conn.execute(
+                "SELECT a.id, i.id FROM items i JOIN files f ON f.id = i.file_id "
+                "JOIN immich_assets a ON a.user_id = ? AND a.taken_at "
+                "  BETWEEN i.start_time - ? "
+                "  AND COALESCE(i.end_time, i.start_time + COALESCE(i.duration_s, 0)) + ? "
+                f"WHERE {where} AND a.id IN ({ids}) AND i.kind = 'track' "
+                f"AND i.start_time IS NOT NULL AND {repo.RECORDED_SQL} = 1 "
+                "AND NOT EXISTS (SELECT 1 FROM items d WHERE d.duplicate_of = i.id)",
+                (user_id, MARGIN_S, MARGIN_S, *params),
+            ).fetchall()
+        finally:
+            conn.execute("ROLLBACK")
+    tours_of: dict[int, list[int]] = {}
+    for photo_id, item_id in rows:
+        tours_of.setdefault(photo_id, []).append(item_id)
+    hits = sorted(tours_of, key=lambda pid: rank[assets[pid]["asset_id"]])
+    tours: list[int] = []
+    for pid in hits:
+        tours += [t for t in tours_of[pid] if t not in tours]
+    photos = [
+        [pid, _round(assets[pid]["lon"]), _round(assets[pid]["lat"]), assets[pid]["taken_at"],
+         tours_of[pid]]
+        for pid in hits
+    ]  # fmt: skip
+    return {"tours": tours, "photos": photos, "total": len(hits)}
+
+
+def _round(v: float | None) -> float | None:
+    return None if v is None else round(v, 5)
+
+
 def _asset(user_id: int, photo_id: int) -> tuple[str, str, str, str | None]:
     """(url, key, asset uuid, file name) or HTTP 404."""
     service = get_immich_service()
@@ -143,6 +200,31 @@ def register(app: FastAPI) -> None:
             return Response(status_code=304, headers={"ETag": etag})
         br, gz = await loop.run_in_executor(None, compress, raw)
         return encoded_response(request, br=br, gz=gz, etag=etag)
+
+    @app.get("/api/immich/search", include_in_schema=False)
+    async def smart_search(q: str = "") -> Response:
+        """Free-text search in the viewer's Immich photos (CLIP) -> tours with such photos."""
+        user = require_user()
+        query = q.strip()[:200]
+        if len(query) < 2:
+            return Response(json.dumps(search_tours(user.id, [])), media_type="application/json")
+        service = get_immich_service()
+        try:
+            creds = service.credentials(user.id)
+        except SecretError as e:
+            raise HTTPException(status_code=409, detail=str(e)) from e
+        if creds is None:
+            raise HTTPException(status_code=404, detail="Immich ist nicht verbunden")
+        try:
+            asset_ids = await service.client.smart_search(*creds, query, SEARCH_SIZE)
+        except ImmichError as e:
+            raise HTTPException(status_code=502, detail=str(e)) from e
+        loop = asyncio.get_running_loop()
+        result = await loop.run_in_executor(None, search_tours, user.id, asset_ids)
+        return Response(
+            json.dumps(result, separators=(",", ":")), media_type="application/json",
+            headers={"Cache-Control": "private, no-store"},
+        )  # fmt: skip
 
     @app.get("/api/immich/photos", include_in_schema=False)
     async def photos(request: Request) -> Response:

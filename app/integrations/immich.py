@@ -1,8 +1,9 @@
 """Immich REST client (API key auth, ``x-api-key``).
 
 Used endpoints (Immich >= 1.118): ``GET /api/users/me`` (connection test),
-``POST /api/search/metadata`` (index), ``GET /api/assets/{id}/thumbnail`` and
-``GET /api/assets/{id}/original`` (proxied to the browser; the key stays on the server).
+``POST /api/search/metadata`` (index), ``POST /api/search/smart`` (CLIP search by text),
+``GET /api/assets/{id}/thumbnail`` and ``GET /api/assets/{id}/original`` (proxied to the
+browser; the key stays on the server).
 Needed API key permissions: ``user.read``, ``asset.read``, ``asset.view``, ``asset.download``.
 """
 
@@ -161,6 +162,27 @@ class ImmichClient:
                     yield item
             next_page = result.get("nextPage")
             page = int(next_page) if next_page and items else None
+
+    async def smart_search(self, url: str, key: str, query: str, size: int) -> list[str]:
+        """Asset ids for a free text ("Schnee", "Gipfelkreuz"), best match first - Immich's
+        semantic search (CLIP; needs its machine learning). It ranks, it does not filter: the
+        tail of the list fits less and less."""
+        body = {"query": query, "page": 1, "size": size, "withExif": False}
+        try:
+            response = await self._request("POST", url, key, "/api/search/smart", json=body)
+        except ImmichNotFound as e:
+            raise ImmichError("Diese Immich-Version kennt die Smart-Suche nicht.") from e
+        except ImmichError as e:
+            if "400" in str(e) or "500" in str(e):
+                raise ImmichError(
+                    "Immich kann gerade nicht nach Inhalten suchen (Machine Learning aus?)."
+                ) from e
+            raise
+        try:
+            items = response.json()["assets"]["items"]
+        except (ValueError, KeyError, TypeError) as e:
+            raise ImmichError("Unerwartete Antwort von Immich (Smart-Suche).") from e
+        return [i["id"] for i in items if isinstance(i, dict) and isinstance(i.get("id"), str)]
 
     async def image(self, url: str, key: str, asset_id: str, size: str) -> tuple[bytes, str]:
         """Thumbnail (``thumbnail``, ~250 px) or preview (``preview``, ~1440 px)."""

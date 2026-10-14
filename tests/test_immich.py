@@ -314,6 +314,59 @@ async def test_tour_photos_layer_and_proxy(
     assert (await user.http_client.get("/api/immich/mini/999999")).status_code == 404
 
 
+async def test_smart_search_finds_tours(
+    fake_immich: FakeImmich,
+    user: User,
+    library: Path,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Immich's content search (CLIP) -> the tours during which matching photos were taken."""
+    from app.api import immich as immich_api
+
+    fake = fake_immich
+    # the fixture track runs 2024-06-01 08:00–09:01 UTC
+    snow = fake.add(ts("2024-06-01T08:30:00"), 47.502, 11.0, tags=("schnee", "gipfel"))
+    fake.add(ts("2024-06-01T08:40:00"), 47.503, 11.0, tags=("wiese",))  # same tour, no snow
+    fake.add(ts("2023-01-05T10:00:00"), 47.5, 11.0, tags=("schnee",))  # snow, but no tour
+    await logged_in(user)
+    r = await user.http_client.get("/api/immich/search", params={"q": "Schnee"})
+    assert r.status_code == 404  # not connected yet
+    await scan()
+    await connect_admin(fake)
+    with get_db().connect() as conn:
+        track_id = conn.execute("SELECT id FROM items WHERE name = 'Rundweg & Gipfel'").fetchone()[
+            0
+        ]
+        snow_local = conn.execute(
+            "SELECT id FROM immich_assets WHERE asset_id = ?", (snow.id,)
+        ).fetchone()[0]
+
+    # CLIP ranks everything: only the best SEARCH_SIZE photos count
+    monkeypatch.setattr(immich_api, "SEARCH_SIZE", 2)
+    r = await user.http_client.get("/api/immich/search", params={"q": "Schnee"})
+    assert r.status_code == 200
+    data = r.json()
+    assert data["tours"] == [track_id] and data["total"] == 1
+    [[photo_id, _lon, lat, _taken, tours]] = data["photos"]
+    assert photo_id == snow_local and tours == [track_id] and lat == 47.502
+    assert fake.searches[-1] == {"smart": {"query": "Schnee", "page": 1, "size": 2,
+                                           "withExif": False}}  # fmt: skip
+    assert KEY not in r.text and snow.id not in r.text  # no Immich ids or key in the browser
+
+    # the best hit only; too short a query; Immich without machine learning
+    monkeypatch.setattr(immich_api, "SEARCH_SIZE", 1)
+    r = await user.http_client.get("/api/immich/search", params={"q": "Wiese"})
+    assert r.json()["tours"] == [track_id]
+    assert (await user.http_client.get("/api/immich/search", params={"q": "x"})).json() == {
+        "tours": [],
+        "photos": [],
+        "total": 0,
+    }
+    fake.smart_disabled = True
+    r = await user.http_client.get("/api/immich/search", params={"q": "Schnee"})
+    assert r.status_code == 502 and "Machine Learning" in r.json()["detail"]
+
+
 async def test_proxy_only_serves_own_photos(
     fake_immich: FakeImmich,
     user: User,
