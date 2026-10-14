@@ -85,6 +85,7 @@ function samplePoints(coords, spacing, out) {
 // ---------------------------------------------------------------- component
 
 const VR_MAX = 60; // tours in the 3D/VR view (as in app/ui/pages/vr.py)
+const PHOTO_QUICK = 10; // photo search: the best hits shown first, the full page follows
 
 export default {
   template: `
@@ -311,7 +312,8 @@ export default {
     <div v-if="focus" class="pf-focus-chip">
       <q-icon name="filter_center_focus" size="18px" />
       <span class="ellipsis">Nur: {{ focus.label }}</span>
-      <q-btn v-if="photoNext" flat dense no-caps size="sm" icon="add" label="Mehr" :loading="searching"
+      <q-spinner v-if="photoBusy && !searching" size="14px" color="white" class="pf-search-busy" />
+      <q-btn v-if="photoNext && !photoBusy" flat dense no-caps size="sm" icon="add" label="Mehr"
              @click="photoSearch(photoNext.q, photoNext.page)" class="pf-focus-clear pf-search-more">
         <q-tooltip>Die nächsten Treffer laden – Immich sortiert nach Ähnlichkeit, weiter hinten passt es immer weniger</q-tooltip></q-btn>
       <q-btn flat dense no-caps size="sm" icon="close" label="Alle zeigen" @click="clearFocus" class="pf-focus-clear" />
@@ -392,6 +394,7 @@ export default {
       selectedId: null,
       focus: null, // "only show this": {ids, label} - all filters step aside until "Alle zeigen"
       photoNext: null, // photo search with more hits: {q, page} of the next page
+      photoBusy: false, // photo search: more hits or places still loading
       selected: null,
       showPhotos: false,
       showAllPhotos: false, // every located Immich photo, not only those of tours
@@ -544,6 +547,8 @@ export default {
     this.bindSheetSwipe();
     // the icon font before the first POI images, so they are drawn complete right away
     await Promise.race([document.fonts.load('44px "Material Icons"', "place"), new Promise((r) => setTimeout(r, 1500))]).catch(() => {});
+    // a photo search loading in the background fits the map again only if nobody moved it
+    this.map.on("movestart", (e) => { if (e.originalEvent && this.photoFound) this.photoFound.moved = true; });
     this.map.on("moveend", () => {
       this.saveView();
       if (this.prefs.explore) this.updateExploreGrid();
@@ -763,7 +768,11 @@ export default {
     },
 
     // Immich's content search (CLIP): the matching photos on the map and the tours during which
-    // they were taken, shown like "Nur das zeigen"; page 2, 3, ... adds the next best hits
+    // they were taken, shown like "Nur das zeigen". It searches what the photo mode shows: with
+    // "Fotos" only photos of the filtered tours, with "Alle Fotos" those in the time range (with
+    // neither, "Alle Fotos" goes on - the results must be clickable). The best PHOTO_QUICK
+    // come first, the full page and the places of photos without GPS follow in the background;
+    // page 2, 3, ... ("Mehr") add the next best.
     async photoSearch(raw, page = 1) {
       const q = (raw || "").trim();
       if (q.length < 2 || !this.photosUrl) return;
@@ -774,36 +783,120 @@ export default {
       this.placeHits = [];
       this.searchOpen = false;
       document.activeElement?.blur?.();
-      this.searching = true;
       this.searchNote = "";
+      const token = (this.photoToken = (this.photoToken || 0) + 1); // a newer search wins
+      if (page === 1 || this.photoFound?.q !== q) {
+        page = 1;
+        if (!this.showPhotos && !this.showAllPhotos) this.showAllPhotos = true;
+        const f = this.currentFilter();
+        this.photoFound = {
+          q, photos: [], seen: new Set(), unlocated: 0, moved: false,
+          scope: this.showPhotos ? this.filterScope() : null, from: f.from, to: f.to,
+        };
+      }
+      const found = this.photoFound;
+      this.searching = true;
+      this.photoBusy = true;
       try {
-        const url = this.photosUrl.replace(/\/photos$/, "/search");
-        const res = await fetch(`${url}?q=${encodeURIComponent(q)}&page=${page}`, { credentials: "same-origin" });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.detail || `Fehler ${res.status}`);
-        const prev = page > 1 && this.photoFound?.q === q ? this.photoFound : null;
-        const photos = [...(prev?.photos || []), ...(data.photos || [])];
-        const tours = [...(prev?.tours || [])];
-        for (const id of data.tours || []) if (this.items.has(id) && !tours.includes(id)) tours.push(id);
-        const unlocated = (prev?.unlocated || 0) + (data.unlocated || 0);
-        if (!photos.length) {
-          this.searchNote = unlocated ? `${unlocated} Fotos passen, aber keins hat einen Ort` : "Keine passenden Fotos";
+        let shown = !!found.photos.length;
+        if (page === 1) {
+          await this.photoPage(q, 1, PHOTO_QUICK, token);
+          if (token !== this.photoToken) return;
+          if (found.photos.length) {
+            this.showPhotoHits(true);
+            shown = true;
+            this.searching = false; // the rest comes in the background (spinner in the chip)
+          }
+        }
+        const more = await this.photoPage(q, page, 0, token);
+        if (token !== this.photoToken) return;
+        if (!found.photos.length) {
+          this.searchNote = found.scope ? "Keine passenden Fotos während der gefilterten Touren"
+            : found.unlocated ? `${found.unlocated} Fotos passen, aber keins hat einen Ort` : "Keine passenden Fotos";
           this.searchOpen = true;
           return;
         }
-        this.photoFound = { q, photos, tours, unlocated };
-        const n = photos.length, k = tours.length;
-        const label = `Fotos „${q}“ · ${n} ${n === 1 ? "Foto" : "Fotos"}` +
-          (k ? `, ${k} ${k === 1 ? "Tour" : "Touren"}` : "");
-        // the results on the map (the filter sheet stays as it is)
-        this.focusOn(tours, label, photos);
-        this.photoNext = data.more ? { q, page: page + 1 } : null;
+        this.showPhotoHits(!shown || !found.moved); // fit again unless the map was moved meanwhile
+        this.photoNext = more ? { q, page: page + 1 } : null;
       } catch (e) {
+        if (token !== this.photoToken) return;
         this.searchNote = `Fotosuche nicht möglich: ${e.message}`;
         this.searchOpen = true;
       } finally {
-        this.searching = false;
+        if (token === this.photoToken) {
+          this.searching = false;
+          this.photoBusy = false;
+        }
       }
+    },
+
+    // one page of hits into photoFound (in scope, each photo once); photos without GPS are
+    // placed in the background. Returns whether Immich has more.
+    async photoPage(q, page, size, token) {
+      const url = this.photosUrl.replace(/\/photos$/, "/search");
+      const params = new URLSearchParams({ q, page: String(page) });
+      if (size) params.set("size", String(size));
+      const res = await fetch(`${url}?${params}`, { credentials: "same-origin" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || `Fehler ${res.status}`);
+      if (token !== this.photoToken) return false;
+      const found = this.photoFound;
+      const pending = new Set(data.pending || []);
+      const waiting = [];
+      for (const p of data.photos || []) {
+        if (found.seen.has(p[0])) continue;
+        let tours = p[4].filter((t) => this.items.has(t));
+        if (found.scope) { // "Fotos": only photos of the filtered tours
+          tours = tours.filter((t) => found.scope.has(t));
+          if (!tours.length) continue;
+        } else if (found.from != null && (p[3] < found.from || p[3] >= found.to)) {
+          continue; // "Alle Fotos": the time range
+        }
+        found.seen.add(p[0]);
+        found.photos.push([p[0], p[1], p[2], p[3], tours]);
+        if (pending.has(p[0])) waiting.push(p[0]);
+      }
+      if (!size) found.unlocated += data.unlocated || 0;
+      if (waiting.length) this.placePhotos(waiting, token);
+      return !!data.more;
+    },
+
+    // photos without GPS: their place on the track comes later (reading a FIT file takes time)
+    async placePhotos(ids, token) {
+      try {
+        const url = this.photosUrl.replace(/\/photos$/, "/search/place");
+        const res = await fetch(`${url}?ids=${ids.join(",")}`, { credentials: "same-origin" });
+        if (!res.ok || token !== this.photoToken) return;
+        const byId = new Map(this.photoFound.photos.map((p) => [p[0], p]));
+        for (const [id, lon, lat] of (await res.json()).placed) {
+          const p = byId.get(id);
+          if (p) { p[1] = lon; p[2] = lat; }
+        }
+        if (token === this.photoToken && this.photoMatch) this.updatePhotos();
+      } catch (e) {
+        /* they stay off the map */
+      }
+    },
+
+    showPhotoHits(fit) {
+      const found = this.photoFound;
+      const tours = [];
+      for (const p of found.photos) for (const t of p[4]) if (!tours.includes(t)) tours.push(t);
+      const n = found.photos.length, k = tours.length;
+      const label = `Fotos „${found.q}“ · ${n} ${n === 1 ? "Foto" : "Fotos"}` +
+        (k ? `, ${k} ${k === 1 ? "Tour" : "Touren"}` : "");
+      // the results on the map (the filter sheet stays as it is)
+      this.focusOn(tours, label, found.photos, fit);
+    },
+
+    // the tours the filter lets through (whatever is focused right now)
+    filterScope() {
+      const f = this.currentFilter();
+      const ids = new Set();
+      for (const it of this.items.values()) {
+        if (it.kind === "track" && !this.isOff(it) && !it.dup && this.matches(it, f)) ids.add(it.id);
+      }
+      return ids;
     },
 
     placeIcon(p) {
@@ -1961,7 +2054,7 @@ export default {
         return hits.find((h) => h.properties.kind === "poi") || hits[0];
       };
       const photoAt = (point) => {
-        if (!this.showPhotos && !this.showAllPhotos) return null;
+        if (!this.showPhotos && !this.showAllPhotos && !this.photoMatch) return null;
         const r = 10;
         const hits = this.map.queryRenderedFeatures([[point.x - r, point.y - r], [point.x + r, point.y + r]],
                                                     { layers: ["photos-cluster", "photos-point"] });
@@ -2038,7 +2131,7 @@ export default {
 
     // "only show this": a tour, a group, a folder ... alone on the map; "Alle zeigen" (or Esc)
     // brings everything back and the view from before
-    focusOn(ids, label, photos = null) {
+    focusOn(ids, label, photos = null, fit = true) {
       const known = ids.filter((i) => this.items.has(i));
       if (!known.length && !photos?.length) return;
       // photo search: exactly its photos on the map ([id, lon, lat, taken, [tours]]), also
@@ -2047,6 +2140,8 @@ export default {
       if (!photos) {
         this.photoNext = null;
         this.photoFound = null;
+        this.photoToken = (this.photoToken || 0) + 1; // a photo search still loading stops
+        this.photoBusy = false;
       }
       if (!this.focus) {
         this.focusView = { center: this.map.getCenter(), zoom: this.map.getZoom(),
@@ -2056,6 +2151,7 @@ export default {
       this.focusSet = new Set(known);
       this.popup?.remove();
       this.applyFilter(); // also updates the photo layer
+      if (!fit) return;
       if (photos) this.fitItems(known, photos.map(([, lon, lat]) => [lon, lat, lon, lat]));
       else if (known.length === 1) this.flyToItem(known[0]);
       else this.fitItems(known);
@@ -2074,6 +2170,8 @@ export default {
       this.photoMatch = null;
       this.photoNext = null;
       this.photoFound = null;
+      this.photoToken = (this.photoToken || 0) + 1;
+      this.photoBusy = false;
       this.applyFilter();
       if (this.focusView) this.map.easeTo({ ...this.focusView, duration: 600 });
       this.focusView = null;

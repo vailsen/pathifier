@@ -8,6 +8,7 @@ import asyncio
 import io
 import json
 import os
+import sqlite3
 import threading
 from pathlib import Path
 from urllib.parse import quote
@@ -23,12 +24,12 @@ from app.api.overview import visible_scope_sql
 from app.auth.secrets import SecretError
 from app.config import get_settings
 from app.db import get_db
-from app.ingest.export import load_track
-from app.ingest.models import ParseError
+from app.ingest.export import timed_points
 from app.integrations.immich import ImmichError, ImmichNotFound
 from app.integrations.immich_sync import MARGIN_S, get_immich_service
 from app.library import repo
 from app.library.access import scope_token, shares_for
+from app.library.service import get_library_service
 
 PHOTOS_VERSION = 1
 MINI_PX = 96  # map markers: a tiny square thumbnail (~3 KB instead of Immich's ~250 px)
@@ -96,17 +97,50 @@ SEARCH_PAGES = 10  # at most this many pages: the tail of the ranking fits less 
 NEAR_DEG = 0.01  # a located photo belongs to a tour within ~1 km of its bounding box
 
 
+def _match(conn, user_id: int, assets: dict[int, sqlite3.Row]) -> dict[int, list[int]]:
+    """Own photos (local id -> row) -> the viewer's visible tours during which each was taken.
+    A photo with a position counts for a tour only near its route (the time alone also matches
+    overlapping tours elsewhere, e.g. a shared one)."""
+    where, params = visible_scope_sql(user_id, shares_for(conn, user_id))
+    ids = ",".join(str(int(i)) for i in assets) or "0"
+    rows = conn.execute(
+        "SELECT a.id AS photo, i.id AS item, i.lat_min, i.lat_max, i.lon_min, i.lon_max "
+        "FROM items i JOIN files f ON f.id = i.file_id "
+        "JOIN immich_assets a ON a.user_id = ? AND a.taken_at "
+        "  BETWEEN i.start_time - ? "
+        "  AND COALESCE(i.end_time, i.start_time + COALESCE(i.duration_s, 0)) + ? "
+        f"WHERE {where} AND a.id IN ({ids}) AND i.kind = 'track' "
+        f"AND i.start_time IS NOT NULL AND {repo.RECORDED_SQL} = 1 "
+        "AND NOT EXISTS (SELECT 1 FROM items d WHERE d.duplicate_of = i.id)",
+        (user_id, MARGIN_S, MARGIN_S, *params),
+    ).fetchall()
+    tours_of: dict[int, list[int]] = {}
+    for r in rows:
+        a = assets[r["photo"]]
+        if a["lat"] is not None and a["lon"] is not None and r["lat_min"] is not None:
+            pad = NEAR_DEG
+            near = (
+                r["lat_min"] - pad <= a["lat"] <= r["lat_max"] + pad
+                and r["lon_min"] - 1.5 * pad <= a["lon"] <= r["lon_max"] + 1.5 * pad
+            )
+            if not near:
+                continue  # taken at that time, but somewhere else
+        tours_of.setdefault(r["photo"], []).append(r["item"])
+    return tours_of
+
+
 def search_tours(user_id: int, asset_ids: list[str]) -> dict:
     """Smart-search hits (Immich asset ids, best first) -> the photos on the map and the
     viewer's tours during which they were taken (own and shared tours, like the photo layer):
-    {tours: [item ids, best first], photos: [[id, lon, lat, taken, [item ids]]], total,
-    unlocated}. Every hit with a place is a photo on the map, with or without a tour.
+    {tours: [item ids, best first], photos: [[id, lon, lat, taken, [item ids]]], pending,
+    total, unlocated}. Every hit with a place is a photo on the map, with or without a tour.
 
-    A photo with a position counts for a tour only near its route (the time alone also matches
-    overlapping tours elsewhere, e.g. a shared one); a photo without a position is placed on
-    its tour's track at the time it was taken (without a tour it has no place: ``unlocated``)."""
+    A photo without a position is placed on its tour's track at the time it was taken - right
+    away if that track's times are cached, else its id is in ``pending`` (the browser asks
+    ``place_photos`` afterwards: reading a FIT file takes a while). Without a tour it has no
+    place (``unlocated``)."""
     if not asset_ids:
-        return {"tours": [], "photos": [], "total": 0, "unlocated": 0}
+        return {"tours": [], "photos": [], "pending": [], "total": 0, "unlocated": 0}
     rank = {a: i for i, a in enumerate(asset_ids)}
     with get_db().connect() as conn:
         conn.execute("BEGIN")
@@ -120,41 +154,22 @@ def search_tours(user_id: int, asset_ids: list[str]) -> dict:
                     (user_id, *asset_ids),
                 )
             }
-            where, params = visible_scope_sql(user_id, shares_for(conn, user_id))
-            ids = ",".join(str(i) for i in assets) or "0"
-            rows = conn.execute(
-                "SELECT a.id AS photo, i.id AS item, i.lat_min, i.lat_max, i.lon_min, i.lon_max "
-                "FROM items i JOIN files f ON f.id = i.file_id "
-                "JOIN immich_assets a ON a.user_id = ? AND a.taken_at "
-                "  BETWEEN i.start_time - ? "
-                "  AND COALESCE(i.end_time, i.start_time + COALESCE(i.duration_s, 0)) + ? "
-                f"WHERE {where} AND a.id IN ({ids}) AND i.kind = 'track' "
-                f"AND i.start_time IS NOT NULL AND {repo.RECORDED_SQL} = 1 "
-                "AND NOT EXISTS (SELECT 1 FROM items d WHERE d.duplicate_of = i.id)",
-                (user_id, MARGIN_S, MARGIN_S, *params),
-            ).fetchall()
-            tours_of: dict[int, list[int]] = {}
-            for r in rows:
-                a = assets[r["photo"]]
-                if a["lat"] is not None and a["lon"] is not None and r["lat_min"] is not None:
-                    pad = NEAR_DEG
-                    near = (
-                        r["lat_min"] - pad <= a["lat"] <= r["lat_max"] + pad
-                        and r["lon_min"] - 1.5 * pad <= a["lon"] <= r["lon_max"] + 1.5 * pad
-                    )
-                    if not near:
-                        continue  # taken at that time, but somewhere else
-                tours_of.setdefault(r["photo"], []).append(r["item"])
-            # photos without a position: their place on the tour at the time they were taken
-            placed: dict[int, tuple[float, float]] = {}
-            unplaced = [p for p in tours_of if assets[p]["lat"] is None or assets[p]["lon"] is None]
-            tracks: dict[int, tuple | None] = {}  # several photos of one tour: one file read
-            for pid in unplaced:
-                pos = _position_at(conn, tours_of[pid][0], assets[pid]["taken_at"], tracks)
-                if pos:
-                    placed[pid] = pos
+            tours_of = _match(conn, user_id, assets)
+            items = _items(conn, {t[0] for p, t in tours_of.items() if _unlocated(assets[p])})
         finally:
             conn.execute("ROLLBACK")
+    # photos without a position: on the track, if its times are cached
+    placed: dict[int, tuple[float, float]] = {}
+    pending: list[int] = []
+    for pid, tours in tours_of.items():
+        if not _unlocated(assets[pid]):
+            continue
+        item = items.get(tours[0])
+        pts = _cached_points(item) if item is not None else None
+        if pts is None and item is not None:
+            pending.append(pid)
+        elif pts is not None and len(pts):
+            placed[pid] = _position_at(pts, assets[pid]["taken_at"])
     hits = sorted(assets, key=lambda pid: rank[assets[pid]["asset_id"]])
     tours: list[int] = []
     for pid in hits:
@@ -168,38 +183,93 @@ def search_tours(user_id: int, asset_ids: list[str]) -> dict:
         [pid, _round(where_(pid)[0]), _round(where_(pid)[1]), assets[pid]["taken_at"],
          tours_of.get(pid, [])]
         for pid in hits
-        if where_(pid)[0] is not None and where_(pid)[1] is not None
+        if pid in pending or where_(pid)[0] is not None
     ]  # fmt: skip
-    return {"tours": tours, "photos": photos, "total": len(hits),
+    return {"tours": tours, "photos": photos, "pending": pending, "total": len(hits),
             "unlocated": len(hits) - len(photos)}  # fmt: skip
 
 
-def _position_at(
-    conn, item_id: int, taken: float, cache: dict[int, tuple | None]
-) -> tuple[float, float] | None:
-    """(lon, lat) of the tour at a moment, from its track file; None without times."""
-    if item_id not in cache:
-        cache[item_id] = _timed_track(conn, item_id)
-    if cache[item_id] is None:
-        return None
-    t, lat, lon = cache[item_id]
-    taken = min(max(taken, float(t[0])), float(t[-1]))  # photos just before/after: the ends
-    return float(np.interp(taken, t, lon)), float(np.interp(taken, t, lat))
+async def place_photos(user_id: int, photo_ids: list[int]) -> list[list]:
+    """[[id, lon, lat], ...] for own photos without GPS, on the track of their tour at the time
+    they were taken. Track times are read in the process pool and cached on disk."""
+    loop = asyncio.get_running_loop()
+
+    def load() -> tuple[dict, dict, dict]:
+        with get_db().connect() as conn:
+            conn.execute("BEGIN")
+            try:
+                marks = ",".join("?" for _ in photo_ids) or "NULL"
+                assets = {
+                    r[0]: r
+                    for r in conn.execute(
+                        f"SELECT id, asset_id, lon, lat, taken_at FROM immich_assets "
+                        f"WHERE user_id = ? AND id IN ({marks}) AND (lat IS NULL OR lon IS NULL)",
+                        (user_id, *photo_ids),
+                    )
+                }
+                tours_of = _match(conn, user_id, assets)
+                items = _items(conn, {t[0] for t in tours_of.values()})
+            finally:
+                conn.execute("ROLLBACK")
+        return assets, tours_of, items
+
+    assets, tours_of, items = await loop.run_in_executor(None, load)
+
+    async def points_of(item: sqlite3.Row) -> np.ndarray | None:
+        pts = await loop.run_in_executor(None, _cached_points, item)
+        if pts is None:  # several tours at once: the pool reads them in parallel
+            pts = await loop.run_in_executor(
+                get_library_service().pool, timed_points, str(item_file_path(item)),
+                item["idx_in_file"],
+            )  # fmt: skip
+            await loop.run_in_executor(None, _cache_points, item, pts)
+        return pts
+
+    found = await asyncio.gather(*(points_of(item) for item in items.values()))
+    points = dict(zip(items, found, strict=True))
+    out = []
+    for pid, tours in tours_of.items():
+        pts = points.get(tours[0])
+        if pts is not None and len(pts):
+            lon, lat = _position_at(pts, assets[pid]["taken_at"])
+            out.append([pid, _round(lon), _round(lat)])
+    return out
 
 
-def _timed_track(conn, item_id: int) -> tuple | None:
-    """(times, lats, lons) of the track's points with a time; None without (enough) times."""
-    item = repo.get_item(conn, item_id)
-    if item is None:
-        return None
+def _unlocated(asset: sqlite3.Row) -> bool:
+    return asset["lat"] is None or asset["lon"] is None
+
+
+def _items(conn, ids: set[int]) -> dict[int, sqlite3.Row]:
+    return {i: row for i in ids if (row := repo.get_item(conn, i)) is not None}
+
+
+def _points_path(item: sqlite3.Row) -> Path:
+    """Cache of a track's timed points: by content, so a changed file is read again."""
+    return get_settings().cache_dir / "timed" / f"{item['sha256']}-{item['idx_in_file']}.npy"
+
+
+def _cached_points(item: sqlite3.Row) -> np.ndarray | None:
+    """The cached points; None if not cached yet (an empty array: the track has no times)."""
     try:
-        track = load_track(item_file_path(item), item["idx_in_file"])
-    except (ParseError, OSError):
+        return np.load(_points_path(item), allow_pickle=False)
+    except (OSError, ValueError):
         return None
-    ok = ~np.isnan(track.time)
-    if ok.sum() < 2:
-        return None
-    return track.time[ok], track.lat[ok], track.lon[ok]
+
+
+def _cache_points(item: sqlite3.Row, pts: np.ndarray | None) -> None:
+    path = _points_path(item)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    buf = io.BytesIO()
+    np.save(buf, pts if pts is not None else np.empty((0, 3)), allow_pickle=False)
+    _write_atomic(path, buf.getvalue())
+
+
+def _position_at(pts: np.ndarray, taken: float) -> tuple[float, float]:
+    """(lon, lat) of the tour at a moment, from its timed points [[t, lat, lon], ...]."""
+    t = pts[:, 0]
+    taken = min(max(taken, float(t[0])), float(t[-1]))  # photos just before/after: the ends
+    return float(np.interp(taken, t, pts[:, 2])), float(np.interp(taken, t, pts[:, 1]))
 
 
 def _round(v: float | None) -> float | None:
@@ -268,12 +338,14 @@ def register(app: FastAPI) -> None:
         return encoded_response(request, br=br, gz=gz, etag=etag)
 
     @app.get("/api/immich/search", include_in_schema=False)
-    async def smart_search(q: str = "", page: int = 1) -> Response:
+    async def smart_search(q: str = "", page: int = 1, size: int = 0) -> Response:
         """Free-text search in the viewer's Immich photos (CLIP) -> the photos and the tours
-        with such photos; ``page`` 2, 3, ... the next best."""
+        with such photos; ``page`` 2, 3, ... the next best. A small ``size`` first shows the
+        best hits fast (the browser then asks for the full page)."""
         user = require_user()
         query = q.strip()[:200]
         page = min(max(page, 1), SEARCH_PAGES)
+        size = min(max(size, 1), SEARCH_SIZE) if size else SEARCH_SIZE
         if len(query) < 2:
             empty = {**search_tours(user.id, []), "more": False}
             return Response(json.dumps(empty), media_type="application/json")
@@ -285,7 +357,7 @@ def register(app: FastAPI) -> None:
         if creds is None:
             raise HTTPException(status_code=404, detail="Immich ist nicht verbunden")
         try:
-            asset_ids, more = await service.client.smart_search(*creds, query, SEARCH_SIZE, page)
+            asset_ids, more = await service.client.smart_search(*creds, query, size, page)
         except ImmichError as e:
             raise HTTPException(status_code=502, detail=str(e)) from e
         loop = asyncio.get_running_loop()
@@ -293,6 +365,20 @@ def register(app: FastAPI) -> None:
         result["more"] = more and page < SEARCH_PAGES
         return Response(
             json.dumps(result, separators=(",", ":")), media_type="application/json",
+            headers={"Cache-Control": "private, no-store"},
+        )  # fmt: skip
+
+    @app.get("/api/immich/search/place", include_in_schema=False)
+    async def place(ids: str = "") -> Response:
+        """Search hits without GPS (``pending``) -> their place on the tour's track."""
+        user = require_user()
+        try:
+            photo_ids = [int(i) for i in ids.split(",") if i][:SEARCH_SIZE]
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail="Ungültige IDs") from e
+        placed = await place_photos(user.id, photo_ids) if photo_ids else []
+        return Response(
+            json.dumps({"placed": placed}, separators=(",", ":")), media_type="application/json",
             headers={"Cache-Control": "private, no-store"},
         )  # fmt: skip
 
