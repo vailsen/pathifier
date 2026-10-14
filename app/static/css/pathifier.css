@@ -471,3 +471,16 @@ html:has(.pf-map-root), body:has(.pf-map-root) { overscroll-behavior-y: none; }
 .pf-well-pending { font-size: .8rem; margin-top: 4px; display: flex; gap: 4px; align-items: center; }
 .pf-well-optmenu { max-width: 280px; }
 .pf-well-months .q-btn { min-width: 40px; }
+
+/* explorer tiles: counts at the bottom of the map (on phones below the search) */
+.pf-explore-info {
+  position: absolute; bottom: 34px; right: 12px; z-index: 3;
+  display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px;
+  max-width: calc(100% - 32px); padding: 4px 12px; border-radius: 999px; font-size: .8rem;
+  background: rgba(255, 255, 255, .92); color: var(--pf-text);
+  box-shadow: 0 1px 4px rgba(38, 36, 31, .18);
+}
+.pf-explore-info .q-icon { color: var(--pf-accent); }
+@media (max-width: 799px) {
+  .pf-explore-info { top: 64px; bottom: auto; right: auto; left: 50%; transform: translateX(-50%); }
+}

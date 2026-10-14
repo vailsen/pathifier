@@ -289,6 +289,16 @@ Aktivitätstyp und Benutzer (zu Fuß – Wandern, Spazieren, Laufen, Traillauf �
 alles andere mit km/h). **Herunterladen** (Detaildialog, Garmin-Aktionsleiste) bietet GPX (mit Puls,
 Trittfrequenz, Leistung – auch aus Garmin-FIT) oder eine Garmin-Strecke (FIT-Course).
 
+## Entdeckte Kacheln
+
+Der Knopf **Kacheln** (Raster-Symbol rechts auf der Karte) legt ein Gitter der Zoomstufe 14 über die
+Karte (in Mitteleuropa ~1,6 km pro Kachel) und färbt jede Kachel, durch die eine der **gefilterten**
+Touren führt – wie bei VeloViewer oder Statshunters. Dunkler: der größte **Cluster** (besuchte
+Kacheln, deren vier Nachbarn ebenfalls besucht sind), orange umrandet: das größte vollständig besuchte
+**Quadrat**. Unten rechts stehen Anzahl, Quadrat und Cluster. Weil es dem Filter folgt, lässt sich
+z. B. nur Rad, nur ein Jahr oder nur eine Region ansehen. Gerechnet wird im Browser aus den ohnehin
+geladenen Touren (kein Server-Upload); Lücken in der Nähe zeigen, wo es noch Neues zu entdecken gibt.
+
 ## Wetter
 
 Jede aufgezeichnete Tour bekommt im Hintergrund ihr Wetter: stündliche Werte von
