@@ -56,6 +56,7 @@ class FakeAsset:
     updated_at: float = 0.0
     trashed: bool = False
     visibility: str = "timeline"
+    tags: tuple[str, ...] = ()  # what is "in" the photo, for the smart (CLIP) search
 
     def json(self) -> dict:
         return {
@@ -73,6 +74,7 @@ class FakeImmich:
     clock: float = 1_700_000_000.0
     searches: list[dict] = field(default_factory=list)
     page_size: int | None = None  # forces small pages in tests
+    smart_disabled: bool = False  # Immich without machine learning
 
     def add(self, taken_at: float, lat: float | None, lon: float | None, **kw: object) -> FakeAsset:
         self.clock += 1
@@ -98,6 +100,8 @@ class FakeImmich:
             return 200, "application/json", b'{"name":"Anna","email":"anna@example.org"}'
         if method == "POST" and path == "/api/search/metadata":
             return self._search(json.loads(body or b"{}"))
+        if method == "POST" and path == "/api/search/smart":
+            return self._smart(json.loads(body or b"{}"))
         parts = path.strip("/").split("/")
         if method == "GET" and len(parts) == 4 and parts[:2] == ["api", "assets"]:
             asset = self.assets.get(parts[2])
@@ -125,6 +129,19 @@ class FakeImmich:
         next_page = str(page + 1) if page * size < len(items) else None
         items_json = [a.json() for a in chunk]
         result = {"assets": {"count": len(chunk), "items": items_json, "nextPage": next_page}}
+        return 200, "application/json", json.dumps(result).encode()
+
+    def _smart(self, body: dict):
+        """Like CLIP: everything ranked, the photos showing the query first."""
+        self.searches.append({"smart": body})
+        if self.smart_disabled:
+            return 400, "application/json", b'{"message":"Smart search is not enabled"}'
+        words = str(body.get("query", "")).lower().split()
+        live = [a for a in self.assets.values() if not a.trashed]
+        ranked = sorted(live, key=lambda a: (not any(w in a.tags for w in words), -a.taken_at))
+        chunk = ranked[: int(body.get("size", 100))]
+        result = {"assets": {"count": len(chunk), "items": [a.json() for a in chunk],
+                             "nextPage": None}}  # fmt: skip
         return 200, "application/json", json.dumps(result).encode()
 
     def transport(self) -> httpx.MockTransport:
@@ -174,6 +191,7 @@ def photos_along_tracks(data_dir: str, username: str, seed: int = 1) -> FakeImmi
                 lat if located else None, lon if located else None,
                 type="VIDEO" if rnd.random() < 0.05 else "IMAGE",
                 name=f"IMG_{rnd.randint(1000, 9999)}.jpg",
+                tags=(rnd.choice(("schnee", "see", "gipfel", "wald", "hund", "sonnenuntergang")),),
             )  # fmt: skip
     return fake
 

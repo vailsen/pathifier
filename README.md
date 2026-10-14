@@ -190,7 +190,18 @@ geladen werden nur die gerade sichtbaren, höchstens vier gleichzeitig. Im Filte
 Schalter: **Fotos** zeigt die Fotos der gerade sichtbaren Touren, **Alle Fotos** jedes Immich-Foto mit
 Ort – auch ohne Tour; dann filtert nur der Zeitraum, und der Zeitraum-Regler reicht über alle Fotos
 (er bleibt auch, wenn alle Touren ausgeblendet sind) und zeigt die Fotodichte pro Monat als bernsteinfarbene Balken hinter den grünen Touren. Ein Klick auf ein Foto ohne Tour öffnet den Foto-Betrachter
-mit allen Fotos dieses Tages. Getestet gegen einen Fake-Server (`tests/immich_fake.py`,
+mit allen Fotos dieses Tages.
+
+**Fotos durchsuchen:** In der Suche oben auf der Karte steht bei verbundenem Immich der Eintrag
+„*… in deinen Fotos suchen*“ – etwa „Schnee“, „Gipfelkreuz“, „See“, „Sonnenuntergang“. Das nutzt
+Immichs Inhaltssuche (CLIP; in Immich muss *Machine Learning* laufen) und zeigt die Touren, während
+derer passende Fotos entstanden sind, wie bei „Nur das zeigen“ – mit genau diesen Fotos auf der
+Karte; „Alle zeigen“ (oder Esc) beendet die Suche. Immich sortiert dabei *alle* Fotos nach
+Ähnlichkeit und schneidet nichts ab; Pathifier nimmt deshalb nur die besten 60 Treffer – bei seltenen
+Motiven können darunter auch weniger passende sein. Gesucht wird nur in den eigenen Fotos, die
+Touren dürfen auch freigegebene sein.
+
+Getestet gegen einen Fake-Server (`tests/immich_fake.py`,
 lokal startbar mit `uv run python -m tests.immich_fake --data ./data`), noch nicht gegen ein echtes Immich.
 
 ## Suche
