@@ -13,23 +13,20 @@ import threading
 from pathlib import Path
 from urllib.parse import quote
 
-import numpy as np
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import Response, StreamingResponse
 from starlette.background import BackgroundTask
 
 from app.api.common import compress, encoded_response, not_modified, require_user
-from app.api.items import item_file_path
 from app.api.overview import visible_scope_sql
 from app.auth.secrets import SecretError
 from app.config import get_settings
 from app.db import get_db
-from app.ingest.export import timed_points
 from app.integrations.immich import ImmichError, ImmichNotFound
 from app.integrations.immich_sync import MARGIN_S, get_immich_service
+from app.integrations.track_points import cached_points, load_points, position_at
 from app.library import repo
 from app.library.access import scope_token, shares_for
-from app.library.service import get_library_service
 
 PHOTOS_VERSION = 1
 MINI_PX = 96  # map markers: a tiny square thumbnail (~3 KB instead of Immich's ~250 px)
@@ -165,11 +162,11 @@ def search_tours(user_id: int, asset_ids: list[str]) -> dict:
         if not _unlocated(assets[pid]):
             continue
         item = items.get(tours[0])
-        pts = _cached_points(item) if item is not None else None
+        pts = cached_points(item) if item is not None else None
         if pts is None and item is not None:
             pending.append(pid)
         elif pts is not None and len(pts):
-            placed[pid] = _position_at(pts, assets[pid]["taken_at"])
+            placed[pid] = position_at(pts, assets[pid]["taken_at"])
     hits = sorted(assets, key=lambda pid: rank[assets[pid]["asset_id"]])
     tours: list[int] = []
     for pid in hits:
@@ -215,23 +212,14 @@ async def place_photos(user_id: int, photo_ids: list[int]) -> list[list]:
 
     assets, tours_of, items = await loop.run_in_executor(None, load)
 
-    async def points_of(item: sqlite3.Row) -> np.ndarray | None:
-        pts = await loop.run_in_executor(None, _cached_points, item)
-        if pts is None:  # several tours at once: the pool reads them in parallel
-            pts = await loop.run_in_executor(
-                get_library_service().pool, timed_points, str(item_file_path(item)),
-                item["idx_in_file"],
-            )  # fmt: skip
-            await loop.run_in_executor(None, _cache_points, item, pts)
-        return pts
-
-    found = await asyncio.gather(*(points_of(item) for item in items.values()))
+    # several tours at once: the pool reads them in parallel
+    found = await asyncio.gather(*(load_points(item) for item in items.values()))
     points = dict(zip(items, found, strict=True))
     out = []
     for pid, tours in tours_of.items():
         pts = points.get(tours[0])
         if pts is not None and len(pts):
-            lon, lat = _position_at(pts, assets[pid]["taken_at"])
+            lon, lat = position_at(pts, assets[pid]["taken_at"])
             out.append([pid, _round(lon), _round(lat)])
     return out
 
@@ -242,34 +230,6 @@ def _unlocated(asset: sqlite3.Row) -> bool:
 
 def _items(conn, ids: set[int]) -> dict[int, sqlite3.Row]:
     return {i: row for i in ids if (row := repo.get_item(conn, i)) is not None}
-
-
-def _points_path(item: sqlite3.Row) -> Path:
-    """Cache of a track's timed points: by content, so a changed file is read again."""
-    return get_settings().cache_dir / "timed" / f"{item['sha256']}-{item['idx_in_file']}.npy"
-
-
-def _cached_points(item: sqlite3.Row) -> np.ndarray | None:
-    """The cached points; None if not cached yet (an empty array: the track has no times)."""
-    try:
-        return np.load(_points_path(item), allow_pickle=False)
-    except (OSError, ValueError):
-        return None
-
-
-def _cache_points(item: sqlite3.Row, pts: np.ndarray | None) -> None:
-    path = _points_path(item)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    buf = io.BytesIO()
-    np.save(buf, pts if pts is not None else np.empty((0, 3)), allow_pickle=False)
-    _write_atomic(path, buf.getvalue())
-
-
-def _position_at(pts: np.ndarray, taken: float) -> tuple[float, float]:
-    """(lon, lat) of the tour at a moment, from its timed points [[t, lat, lon], ...]."""
-    t = pts[:, 0]
-    taken = min(max(taken, float(t[0])), float(t[-1]))  # photos just before/after: the ends
-    return float(np.interp(taken, t, pts[:, 2])), float(np.interp(taken, t, pts[:, 1]))
 
 
 def _round(v: float | None) -> float | None:

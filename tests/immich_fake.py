@@ -75,6 +75,8 @@ class FakeImmich:
     searches: list[dict] = field(default_factory=list)
     page_size: int | None = None  # forces small pages in tests
     smart_disabled: bool = False  # Immich without machine learning
+    readonly: bool = False  # an API key without asset.update
+    updates: list[tuple[str, float, float]] = field(default_factory=list)  # (id, lat, lon) PUTs
 
     def add(self, taken_at: float, lat: float | None, lon: float | None, **kw: object) -> FakeAsset:
         self.clock += 1
@@ -103,6 +105,21 @@ class FakeImmich:
         if method == "POST" and path == "/api/search/smart":
             return self._smart(json.loads(body or b"{}"))
         parts = path.strip("/").split("/")
+        if len(parts) == 3 and parts[:2] == ["api", "assets"]:
+            asset = self.assets.get(parts[2])
+            if asset is None:
+                return 404, "application/json", b'{"message":"Not found"}'
+            if method == "PUT":
+                if self.readonly:
+                    return 403, "application/json", b'{"message":"Missing permission"}'
+                change = json.loads(body or b"{}")
+                lat, lon = change.get("latitude"), change.get("longitude")
+                if lat is not None and lon is not None:
+                    self.touch(asset, lat=lat, lon=lon)
+                    self.updates.append((asset.id, lat, lon))
+                return 200, "application/json", json.dumps(asset.json()).encode()
+            if method == "GET":
+                return 200, "application/json", json.dumps(asset.json()).encode()
         if method == "GET" and len(parts) == 4 and parts[:2] == ["api", "assets"]:
             asset = self.assets.get(parts[2])
             if asset is None:
@@ -184,6 +201,13 @@ def photos_along_tracks(data_dir: str, username: str, seed: int = 1) -> FakeImmi
         if rnd.random() < 0.3:
             continue
         points = decode_polyline(geom)
+        if rnd.random() < 0.15:  # camera photos located by hand: all at one spot near the start
+            spot_lat, spot_lon = points[0][0] + 0.003, points[0][1] - 0.002
+            for k in range(rnd.randint(2, 5)):
+                f = (k + 0.5) / 5
+                fake.add(start + f * max(0.0, (end or start) - start), spot_lat, spot_lon,
+                         name=f"DSC_{rnd.randint(1000, 9999)}.jpg",
+                         tags=(rnd.choice(("gipfel", "see", "wald")),))  # fmt: skip
         for _ in range(rnd.randint(2, 8)):
             f = rnd.random()
             lat, lon = points[min(len(points) - 1, int(f * len(points)))]
@@ -220,7 +244,7 @@ def main() -> None:
         )  # fmt: skip
         return Response(data, status_code=status, media_type=ctype)
 
-    app = Starlette(routes=[Route("/{path:path}", endpoint, methods=["GET", "POST"])])
+    app = Starlette(routes=[Route("/{path:path}", endpoint, methods=["GET", "POST", "PUT"])])
     uvicorn.run(app, host="127.0.0.1", port=args.port)
 
 

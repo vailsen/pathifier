@@ -224,9 +224,13 @@ class ImmichService:
     def request_sync(self, user_id: int, *, full: bool | None = None) -> None:
         background_tasks.create(self.sync(user_id, full=full), name=f"immich-sync-{user_id}")
 
-    async def sync(self, user_id: int, *, full: bool | None = None) -> None:
+    async def sync(self, user_id: int, *, full: bool | None = None, wait: bool = False) -> None:
+        """One sync; while one runs already, nothing (``wait``: until that one is done)."""
         lock = self._locks.setdefault(user_id, asyncio.Lock())
         if lock.locked():
+            if wait:
+                async with lock:
+                    pass
             return
         async with lock:
             label = "Immich-Abgleich" + (" (voll)" if full else "")

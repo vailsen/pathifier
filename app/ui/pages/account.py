@@ -6,7 +6,9 @@ from app.auth import session
 from app.auth import users as users_repo
 from app.auth.users import User, UserError
 from app.db import get_db
+from app.integrations.immich_sync import get_immich_service
 from app.ui.garmin_settings import GarminCard
+from app.ui.immich_geofix import GeofixCard
 from app.ui.immich_settings import ImmichCard
 from app.ui.layout import frame
 from app.ui.map_settings import map_card
@@ -68,4 +70,6 @@ def account_page(request: Request) -> RedirectResponse | None:
             map_card(user)
             GarminCard(user)
             ImmichCard(user)
+            if get_immich_service().status(user.id).connected:
+                GeofixCard(user)
     return None

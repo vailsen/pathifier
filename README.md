@@ -211,7 +211,23 @@ zwischengespeichert), ohne Tour haben sie keinen Ort. Immich sortiert dabei *all
 im Hinweis oben lädt die nächsten 100 (weiter hinten passt es immer weniger). Tipp: Immichs
 Standardmodell versteht Englisch am besten („wine“ statt „Wein“); mit einem mehrsprachigen
 CLIP-Modell in Immich klappt auch Deutsch. Gesucht wird nur in den eigenen Fotos, die Touren dürfen
-auch freigegebene sein.
+auch freigegebene sein. „Alle zeigen“ leert auch das Suchfeld.
+
+**Fotoorte korrigieren** (Konto, unter Immich): für Kamerafotos ohne GPS, denen du in Immich von
+Hand einen Ort gegeben hast – meist liegt dann ein ganzer Schwung auf exakt demselben Punkt. Der
+**Probelauf** gleicht zuerst mit Immich ab und sucht in deinen **eigenen** aufgezeichneten Touren
+Fotos, die zwischen Start und Ende aufgenommen wurden und zu mindestens zweit exakt denselben Ort
+in der Nähe der Tour (bis ~10 km) haben, über mindestens 2 Minuten verteilt (eine Serienaufnahme
+des Handys mit einem GPS-Wert bleibt so außen vor). Er listet jede Tour mit ihren Fotos (Vorschau,
+Uhrzeit, wie weit sie wandern würden) und einer Skizze: Strecke, rotes × = jetziger Ort, orange =
+neuer Ort zur Aufnahmezeit. Touren und einzelne Fotos lassen sich abwählen; Fotos, die schon
+weniger als 50 m neben der Strecke liegen, und Fotos während zweier Touren zugleich bleiben, wie
+sie sind. Erst **Speichern** (mit Rückfrage) schreibt in Immich – jedes Foto nur, wenn Immich noch
+den alten Ort hat. Pathifier merkt sich die alten Orte; unter *Bisherige Korrekturen* lässt sich
+jeder Lauf **rückgängig** machen. Dafür braucht der API-Schlüssel zusätzlich das Recht
+`asset.update`. Achtung: Die Zuordnung hängt an der Aufnahmezeit in Immich – geht die Kamera-Uhr
+falsch oder fehlt eine Zeitzone, landen die Fotos an der falschen Stelle der Strecke; die Skizze im
+Probelauf zeigt das.
 
 Getestet gegen einen Fake-Server (`tests/immich_fake.py`,
 lokal startbar mit `uv run python -m tests.immich_fake --data ./data`), noch nicht gegen ein echtes Immich.
