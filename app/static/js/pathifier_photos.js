@@ -105,11 +105,13 @@ function clusterImage(front, back, label, three) {
 // onReady({id, data}). Returns false if the id is not a photo marker or already there.
 export function ensurePhotoImage(map, id, onReady) {
   if (map.hasImage(id)) return false;
+  // the map may be gone when a thumbnail arrives (e.g. its dialog was closed): hasImage throws
+  const alive = () => { try { return map.hasImage(id); } catch (e) { return false; } };
   if (id.startsWith("pth-")) {
     const { image, pixelRatio } = photoImage(null);
     map.addImage(id, image, { pixelRatio });
     loadThumb(Number(id.slice(4))).then((bitmap) => {
-      if (bitmap && map.hasImage(id)) onReady({ id, data: photoImage(bitmap).image });
+      if (bitmap && alive()) onReady({ id, data: photoImage(bitmap).image });
     });
     return true;
   }
@@ -119,7 +121,7 @@ export function ensurePhotoImage(map, id, onReady) {
     const { image, pixelRatio } = clusterImage(null, null, label, three);
     map.addImage(id, image, { pixelRatio });
     Promise.all([loadThumb(Number(a)), loadThumb(Number(b))]).then(([front, back]) => {
-      if (map.hasImage(id)) onReady({ id, data: clusterImage(front, back, label, three).image });
+      if (alive()) onReady({ id, data: clusterImage(front, back, label, three).image });
     });
     return true;
   }

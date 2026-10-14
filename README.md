@@ -83,6 +83,9 @@ Healthcheck: `GET /healthz`. Im Nginx Proxy Manager Websocket-Support aktivieren
 „Zum Home-Bildschirm“. Voraussetzung ist HTTPS (über den Proxy). Der Service Worker speichert nichts
 zwischen – Karte und Daten kommen immer frisch vom Server. Eine App im Hintergrund behält ihre
 Ansicht bis zu 5 Minuten (Websocket-Keep-alive alle 25 s, passend zum Proxy-Timeout).
+Auf dem Handy verhält sich **Zurück** (Taste oder Wischgeste) wie in einer App: es schließt zuerst,
+was offen ist (Dialog, Menü, Suche, Filter, Auswahl, „Nur …“), und wo es Pathifier verlassen würde,
+erscheint „Zum Beenden erneut zurück“ – erst ein zweites Zurück binnen 2 s beendet.
 Der Container läuft als UID/GID 1000 (Build-Args `UID`/`GID` oder `user:` in `compose.yaml`
 an den Besitzer von `./data` anpassen, wichtig bei NFS).
 
@@ -194,14 +197,17 @@ mit allen Fotos dieses Tages.
 
 **Fotos durchsuchen:** In der Suche oben auf der Karte steht bei verbundenem Immich der Eintrag
 „*… in deinen Fotos suchen*“ – etwa „Schnee“, „Gipfelkreuz“, „See“, „Sonnenuntergang“. Das nutzt
-Immichs Inhaltssuche (CLIP; in Immich muss *Machine Learning* laufen) und zeigt die Touren, während
-derer passende Fotos entstanden sind, wie bei „Nur das zeigen“ – mit genau diesen Fotos auf der
-Karte; „Alle zeigen“ (oder Esc) beendet die Suche. Ein Foto mit Ort zählt nur für eine Tour, wenn es
-in ihrer Nähe aufgenommen wurde (die Zeit allein passt sonst auch zu gleichzeitigen Touren anderswo);
-Fotos ohne GPS (z. B. von der Kamera) setzt Pathifier anhand der Aufnahmezeit auf die Strecke. Immich sortiert dabei *alle* Fotos nach
-Ähnlichkeit und schneidet nichts ab; Pathifier nimmt deshalb nur die besten 60 Treffer – bei seltenen
-Motiven können darunter auch weniger passende sein. Gesucht wird nur in den eigenen Fotos, die
-Touren dürfen auch freigegebene sein.
+Immichs Inhaltssuche (CLIP; in Immich muss *Machine Learning* laufen) und zeigt die passenden Fotos
+auf der Karte – auch solche ohne Tour – und dazu die Touren, während derer sie entstanden sind, wie
+bei „Nur das zeigen“; „Alle zeigen“ (oder Esc, am Handy Zurück) beendet die Suche. Ein Foto mit Ort
+zählt nur für eine Tour, wenn es in ihrer Nähe aufgenommen wurde (die Zeit allein passt sonst auch zu
+gleichzeitigen Touren anderswo); Fotos ohne GPS (z. B. von der Kamera) setzt Pathifier anhand der
+Aufnahmezeit auf die Strecke, ohne Tour haben sie keinen Ort. Immich sortiert dabei *alle* Fotos nach
+Ähnlichkeit und schneidet nichts ab; Pathifier zeigt deshalb erst die besten 100 Treffer, **Mehr**
+im Hinweis oben lädt die nächsten 100 (weiter hinten passt es immer weniger). Tipp: Immichs
+Standardmodell versteht Englisch am besten („wine“ statt „Wein“); mit einem mehrsprachigen
+CLIP-Modell in Immich klappt auch Deutsch. Gesucht wird nur in den eigenen Fotos, die Touren dürfen
+auch freigegebene sein.
 
 Getestet gegen einen Fake-Server (`tests/immich_fake.py`,
 lokal startbar mit `uv run python -m tests.immich_fake --data ./data`), noch nicht gegen ein echtes Immich.
@@ -293,13 +299,17 @@ Trittfrequenz, Leistung – auch aus Garmin-FIT) oder eine Garmin-Strecke (FIT-C
 
 ## Entdeckte Kacheln
 
-Der Knopf **Kacheln** (Raster-Symbol rechts auf der Karte) legt ein Gitter der Zoomstufe 14 über die
-Karte (in Mitteleuropa ~1,6 km pro Kachel) und färbt jede Kachel, durch die eine der **gefilterten**
-Touren führt – wie bei VeloViewer oder Statshunters. Dunkler: der größte **Cluster** (besuchte
-Kacheln, deren vier Nachbarn ebenfalls besucht sind), orange umrandet: das größte vollständig besuchte
-**Quadrat**. Unten rechts stehen Anzahl, Quadrat und Cluster. Weil es dem Filter folgt, lässt sich
-z. B. nur Rad, nur ein Jahr oder nur eine Region ansehen. Gerechnet wird im Browser aus den ohnehin
-geladenen Touren (kein Server-Upload); Lücken in der Nähe zeigen, wo es noch Neues zu entdecken gibt.
+Der Knopf **Kacheln** (Raster-Symbol rechts auf der Karte) schaltet die Karte in eine Entdecker-Ansicht
+wie bei VeloViewer, Squadrats oder Statshunters: ein Gitter der Zoomstufe 14 (in Mitteleuropa ~1,6 km
+pro Kachel), jede Kachel, durch die eine der **gefilterten** Touren führt, kräftig grün, der größte
+**Cluster** (besuchte Kacheln, deren vier Nachbarn ebenfalls besucht sind) dunkelgrün. Die Touren
+werden dabei zu dünnen Linien, damit die Kacheln sichtbar bleiben; die leeren Gitterfelder (ab
+mittlerer Zoomstufe) sind die Lücken, wo es noch Neues zu entdecken gibt. Orange umrandet ist das
+größte vollständig besuchte **Quadrat**, orange gefüllt sind die Kacheln, die für das nächstgrößere
+fehlen – das nächste Ziel für eine Tour. Die Leiste unten rechts (am Handy oben) zeigt Anzahl,
+Quadrat, Cluster und „für 8×8 fehlen 3“; Antippen fliegt zum Quadrat. Weil alles dem Filter folgt,
+lässt sich z. B. nur Rad, nur ein Jahr oder nur eine Region ansehen. Gerechnet wird im Browser aus
+den ohnehin geladenen Touren (kein Server-Upload).
 
 ## Wetter
 

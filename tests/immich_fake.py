@@ -139,9 +139,11 @@ class FakeImmich:
         words = str(body.get("query", "")).lower().split()
         live = [a for a in self.assets.values() if not a.trashed]
         ranked = sorted(live, key=lambda a: (not any(w in a.tags for w in words), -a.taken_at))
-        chunk = ranked[: int(body.get("size", 100))]
+        size, page = int(body.get("size", 100)), int(body.get("page", 1))
+        chunk = ranked[(page - 1) * size : page * size]
+        next_page = str(page + 1) if page * size < len(ranked) else None
         result = {"assets": {"count": len(chunk), "items": [a.json() for a in chunk],
-                             "nextPage": None}}  # fmt: skip
+                             "nextPage": next_page}}  # fmt: skip
         return 200, "application/json", json.dumps(result).encode()
 
     def transport(self) -> httpx.MockTransport:

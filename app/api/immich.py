@@ -87,24 +87,26 @@ def all_photos_layer(user_id: int, known_etags: str = "") -> tuple[str, bytes | 
     return etag, json.dumps({"v": PHOTOS_VERSION, "photos": photos}, separators=(",", ":")).encode()
 
 
-# smart search: Immich ranks every photo by similarity and has no cut-off, so only the best
-# this many count - enough for real matches, few enough that the tail stays out
-SEARCH_SIZE = 60
+# smart search: Immich ranks every photo by similarity and has no cut-off, so a page holds only
+# the best this many (like Immich's own results page); "Mehr" fetches the next page
+SEARCH_SIZE = 100
+SEARCH_PAGES = 10  # at most this many pages: the tail of the ranking fits less and less
 
 
 NEAR_DEG = 0.01  # a located photo belongs to a tour within ~1 km of its bounding box
 
 
 def search_tours(user_id: int, asset_ids: list[str]) -> dict:
-    """Smart-search hits (Immich asset ids, best first) -> the viewer's tours during which they
-    were taken (own and shared tours, like the photo layer) and the photos on the map:
-    {tours: [item ids, best first], photos: [[id, lon, lat, taken, [item ids]]], total}.
+    """Smart-search hits (Immich asset ids, best first) -> the photos on the map and the
+    viewer's tours during which they were taken (own and shared tours, like the photo layer):
+    {tours: [item ids, best first], photos: [[id, lon, lat, taken, [item ids]]], total,
+    unlocated}. Every hit with a place is a photo on the map, with or without a tour.
 
     A photo with a position counts for a tour only near its route (the time alone also matches
     overlapping tours elsewhere, e.g. a shared one); a photo without a position is placed on
-    its tour's track at the time it was taken."""
+    its tour's track at the time it was taken (without a tour it has no place: ``unlocated``)."""
     if not asset_ids:
-        return {"tours": [], "photos": [], "total": 0}
+        return {"tours": [], "photos": [], "total": 0, "unlocated": 0}
     rank = {a: i for i, a in enumerate(asset_ids)}
     with get_db().connect() as conn:
         conn.execute("BEGIN")
@@ -146,16 +148,17 @@ def search_tours(user_id: int, asset_ids: list[str]) -> dict:
             # photos without a position: their place on the tour at the time they were taken
             placed: dict[int, tuple[float, float]] = {}
             unplaced = [p for p in tours_of if assets[p]["lat"] is None or assets[p]["lon"] is None]
+            tracks: dict[int, tuple | None] = {}  # several photos of one tour: one file read
             for pid in unplaced:
-                pos = _position_at(conn, tours_of[pid][0], assets[pid]["taken_at"])
+                pos = _position_at(conn, tours_of[pid][0], assets[pid]["taken_at"], tracks)
                 if pos:
                     placed[pid] = pos
         finally:
             conn.execute("ROLLBACK")
-    hits = sorted(tours_of, key=lambda pid: rank[assets[pid]["asset_id"]])
+    hits = sorted(assets, key=lambda pid: rank[assets[pid]["asset_id"]])
     tours: list[int] = []
     for pid in hits:
-        tours += [t for t in tours_of[pid] if t not in tours]
+        tours += [t for t in tours_of.get(pid, []) if t not in tours]
 
     def where_(pid: int) -> tuple[float | None, float | None]:
         a = assets[pid]
@@ -163,14 +166,29 @@ def search_tours(user_id: int, asset_ids: list[str]) -> dict:
 
     photos = [
         [pid, _round(where_(pid)[0]), _round(where_(pid)[1]), assets[pid]["taken_at"],
-         tours_of[pid]]
+         tours_of.get(pid, [])]
         for pid in hits
+        if where_(pid)[0] is not None and where_(pid)[1] is not None
     ]  # fmt: skip
-    return {"tours": tours, "photos": photos, "total": len(hits)}
+    return {"tours": tours, "photos": photos, "total": len(hits),
+            "unlocated": len(hits) - len(photos)}  # fmt: skip
 
 
-def _position_at(conn, item_id: int, taken: float) -> tuple[float, float] | None:
+def _position_at(
+    conn, item_id: int, taken: float, cache: dict[int, tuple | None]
+) -> tuple[float, float] | None:
     """(lon, lat) of the tour at a moment, from its track file; None without times."""
+    if item_id not in cache:
+        cache[item_id] = _timed_track(conn, item_id)
+    if cache[item_id] is None:
+        return None
+    t, lat, lon = cache[item_id]
+    taken = min(max(taken, float(t[0])), float(t[-1]))  # photos just before/after: the ends
+    return float(np.interp(taken, t, lon)), float(np.interp(taken, t, lat))
+
+
+def _timed_track(conn, item_id: int) -> tuple | None:
+    """(times, lats, lons) of the track's points with a time; None without (enough) times."""
     item = repo.get_item(conn, item_id)
     if item is None:
         return None
@@ -178,13 +196,10 @@ def _position_at(conn, item_id: int, taken: float) -> tuple[float, float] | None
         track = load_track(item_file_path(item), item["idx_in_file"])
     except (ParseError, OSError):
         return None
-    times = track.time
-    ok = ~np.isnan(times)
+    ok = ~np.isnan(track.time)
     if ok.sum() < 2:
         return None
-    t, lat, lon = times[ok], track.lat[ok], track.lon[ok]
-    taken = min(max(taken, float(t[0])), float(t[-1]))  # photos just before/after: the ends
-    return float(np.interp(taken, t, lon)), float(np.interp(taken, t, lat))
+    return track.time[ok], track.lat[ok], track.lon[ok]
 
 
 def _round(v: float | None) -> float | None:
@@ -253,12 +268,15 @@ def register(app: FastAPI) -> None:
         return encoded_response(request, br=br, gz=gz, etag=etag)
 
     @app.get("/api/immich/search", include_in_schema=False)
-    async def smart_search(q: str = "") -> Response:
-        """Free-text search in the viewer's Immich photos (CLIP) -> tours with such photos."""
+    async def smart_search(q: str = "", page: int = 1) -> Response:
+        """Free-text search in the viewer's Immich photos (CLIP) -> the photos and the tours
+        with such photos; ``page`` 2, 3, ... the next best."""
         user = require_user()
         query = q.strip()[:200]
+        page = min(max(page, 1), SEARCH_PAGES)
         if len(query) < 2:
-            return Response(json.dumps(search_tours(user.id, [])), media_type="application/json")
+            empty = {**search_tours(user.id, []), "more": False}
+            return Response(json.dumps(empty), media_type="application/json")
         service = get_immich_service()
         try:
             creds = service.credentials(user.id)
@@ -267,11 +285,12 @@ def register(app: FastAPI) -> None:
         if creds is None:
             raise HTTPException(status_code=404, detail="Immich ist nicht verbunden")
         try:
-            asset_ids = await service.client.smart_search(*creds, query, SEARCH_SIZE)
+            asset_ids, more = await service.client.smart_search(*creds, query, SEARCH_SIZE, page)
         except ImmichError as e:
             raise HTTPException(status_code=502, detail=str(e)) from e
         loop = asyncio.get_running_loop()
         result = await loop.run_in_executor(None, search_tours, user.id, asset_ids)
+        result["more"] = more and page < SEARCH_PAGES
         return Response(
             json.dumps(result, separators=(",", ":")), media_type="application/json",
             headers={"Cache-Control": "private, no-store"},

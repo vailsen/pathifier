@@ -1,7 +1,7 @@
 // Run by tests/test_stats.py: explorer tiles (grid traversal, max square, max cluster).
 import assert from "node:assert/strict";
 import {
-  tileKey, tileX, tileY, tileXY, tileBounds, lineTiles, maxSquare, maxCluster,
+  tileKey, tileX, tileY, tileXY, tileBounds, lineTiles, maxSquare, maxCluster, nextSquare, gridLines,
 } from "../../app/static/js/pathifier_explore.js";
 
 // Munich, Marienplatz: tile 8718/5685 at z14
@@ -39,4 +39,21 @@ const cluster = maxCluster(tiles);
 assert.equal(cluster.size, 4);
 assert.ok(cluster.has(tileKey(31, 41)) && cluster.has(tileKey(32, 42)));
 assert.equal(maxCluster(grid([[1, 1], [2, 1]])).size, 0);
+
+// next goal: a 3x3 square with two of the tiles for 4x4 below/right of it visited
+const three = grid([...block(0, 0, 3), [3, 0], [3, 1], [3, 2], [0, 3]]);
+const sq = maxSquare(three);
+assert.equal(sq.size, 3);
+const next = nextSquare(three, sq);
+assert.equal(next.size, 4);
+assert.deepEqual([next.x, next.y], [0, 0]); // right column done: 3 missing (bottom row)
+assert.deepEqual(next.missing.map((k) => [tileX(k), tileY(k)]).sort(), [[1, 3], [2, 3], [3, 3]]);
+assert.equal(nextSquare(three, null), null);
+
+// grid: vertical and horizontal lines on tile borders, none when too many
+const view = [lw + 0.001, s + 0.001, le - 0.001, n - 0.001]; // 5 tiles wide, 1 high
+const lines = gridLines(view);
+assert.equal(lines.length, 6 + 2);
+assert.ok(Math.abs(lines[0][0][0] - lw) < 1e-9);
+assert.equal(gridLines([-10, 40, 20, 60]), null);
 console.log("ok");

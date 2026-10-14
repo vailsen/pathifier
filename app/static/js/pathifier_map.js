@@ -12,7 +12,7 @@ import {
 } from "/static/js/pathifier_data.js";
 import { ensurePhotoImage } from "/static/js/pathifier_photos.js";
 import {
-  lineTiles, maxCluster, maxSquare, tileBounds, tileX, tileY,
+  gridLines, lineTiles, maxCluster, maxSquare, nextSquare, tileBounds, tileX, tileY,
 } from "/static/js/pathifier_explore.js";
 
 const ACCENT = "#2F6B4F";
@@ -94,14 +94,17 @@ export default {
     <div v-if="loading" class="pf-map-status"><q-spinner size="16px" color="primary" /> Lade Karte…</div>
     <div v-else-if="!hasItems" class="pf-map-status">Noch keine Tracks – Dateien über die Bibliothek hochladen.</div>
     <div v-if="basemapMissing" class="pf-map-note">Kartenhintergrund nicht erreichbar</div>
-    <div v-if="prefs.explore && exploreInfo" class="pf-explore-info">
+    <div v-if="prefs.explore && exploreInfo" class="pf-explore-info" @click="flyToSquare" role="button">
       <q-icon name="grid_on" size="16px" />
       <span><b>{{ fmtNum(exploreInfo.tiles) }}</b> Kacheln</span>
-      <span>· größtes Quadrat <b>{{ exploreInfo.square }}×{{ exploreInfo.square }}</b></span>
-      <span>· größter Cluster <b>{{ fmtNum(exploreInfo.cluster) }}</b></span>
-      <q-tooltip max-width="280px">Kacheln der Zoomstufe 14 (in Mitteleuropa ~1,6 km), durch die eine der gefilterten
-        Touren führt. Dunkler: der größte Cluster (Kacheln, deren vier Nachbarn auch besucht sind),
-        orange umrandet: das größte vollständig besuchte Quadrat.</q-tooltip>
+      <span>· Quadrat <b>{{ exploreInfo.square }}×{{ exploreInfo.square }}</b></span>
+      <span>· Cluster <b>{{ fmtNum(exploreInfo.cluster) }}</b></span>
+      <span v-if="exploreInfo.next" class="pf-explore-next">· für {{ exploreInfo.next }}×{{ exploreInfo.next }}
+        fehlen <b>{{ exploreInfo.missing }}</b></span>
+      <q-tooltip max-width="300px">Kacheln der Zoomstufe 14 (in Mitteleuropa ~1,6 km), durch die eine der gefilterten
+        Touren führt (grün; dunkler: der größte Cluster – Kacheln, deren vier Nachbarn auch besucht sind).
+        Orange umrandet: das größte vollständig besuchte Quadrat, orange gefüllt: die Kacheln, die für das
+        nächstgrößere fehlen. Antippen: zum Quadrat.</q-tooltip>
     </div>
 
     <div class="pf-search" :class="{ 'pf-search--beside': panelOpen }" @keydown.down.prevent="moveHit(1)"
@@ -109,7 +112,7 @@ export default {
       <q-input v-model="query" dense outlined rounded bg-color="white" class="pf-search-input"
                :placeholder="geocoder === 'off' ? 'Tour suchen' : 'Ort oder Tour suchen'"
                @update:model-value="onQuery" @keydown.enter.prevent="submitSearch"
-               @focus="searchOpen = true" @blur="closeSearchSoon" aria-label="Suche">
+               @focus="onSearchFocus" @blur="closeSearchSoon" aria-label="Suche">
         <template v-slot:prepend><q-icon name="search" /></template>
         <template v-slot:append>
           <q-spinner v-if="searching" size="16px" color="primary" />
@@ -141,7 +144,7 @@ export default {
                   active-class="pf-list-active" @click="photoSearch(query)" class="pf-photo-search">
             <q-item-section avatar class="pf-list-avatar"><q-icon name="image_search" color="grey-8" size="20px" /></q-item-section>
             <q-item-section><q-item-label lines="1">„{{ query.trim() }}“ in deinen Fotos suchen</q-item-label>
-              <q-item-label caption lines="1">Touren mit solchen Fotos zeigen (Inhaltssuche von Immich)</q-item-label></q-item-section>
+              <q-item-label caption lines="1">Passende Fotos und ihre Touren zeigen (Inhaltssuche von Immich)</q-item-label></q-item-section>
           </q-item>
         </template>
         <div v-if="searchNote" class="pf-search-note">{{ searchNote }}</div>
@@ -308,6 +311,9 @@ export default {
     <div v-if="focus" class="pf-focus-chip">
       <q-icon name="filter_center_focus" size="18px" />
       <span class="ellipsis">Nur: {{ focus.label }}</span>
+      <q-btn v-if="photoNext" flat dense no-caps size="sm" icon="add" label="Mehr" :loading="searching"
+             @click="photoSearch(photoNext.q, photoNext.page)" class="pf-focus-clear pf-search-more">
+        <q-tooltip>Die nächsten Treffer laden – Immich sortiert nach Ähnlichkeit, weiter hinten passt es immer weniger</q-tooltip></q-btn>
       <q-btn flat dense no-caps size="sm" icon="close" label="Alle zeigen" @click="clearFocus" class="pf-focus-clear" />
     </div>
 
@@ -385,6 +391,7 @@ export default {
       tempRange: { min: -10, max: 35 },
       selectedId: null,
       focus: null, // "only show this": {ids, label} - all filters step aside until "Alle zeigen"
+      photoNext: null, // photo search with more hits: {q, page} of the next page
       selected: null,
       showPhotos: false,
       showAllPhotos: false, // every located Immich photo, not only those of tours
@@ -475,6 +482,8 @@ export default {
   async mounted() {
     this.onFocusKey = (e) => { if (e.key === "Escape" && this.focus) this.clearFocus(); };
     document.addEventListener("keydown", this.onFocusKey);
+    this.onBack = (e) => { if (this.back()) e.preventDefault(); };
+    window.addEventListener("pf-back", this.onBack);
     // non-reactive stores: thousands of items must not become Vue proxies
     this.store = new OverviewStore(this.dataUrl, this.cacheKey); // shared with the dashboard
     this.items = this.store.items; // id -> {id, kind, type, start, dist, dur, moving, asc, name, geom, ...}
@@ -484,6 +493,7 @@ export default {
     this.photos = null; // Map photo id -> {lon, lat, items: [item ids]}, loaded on demand
     this.allPhotos = null; // [[id, lon, lat, taken], ...]: every located photo ("Alle Fotos")
     this.photoMatch = null; // photo search hits while its focus is on: [[id, lon, lat, taken, [tours]]]
+    this.photoFound = null; // the photo search behind it: {q, photos, tours, unlocated} (pages so far)
     this.visibleIds = new Set();
     this.coords = new Map(); // track id -> [[lon, lat], ...] (the features' own arrays)
     this.heatSamples = new Map(); // track id -> [[lon, lat], ...] every heatSpacing metres
@@ -534,7 +544,10 @@ export default {
     this.bindSheetSwipe();
     // the icon font before the first POI images, so they are drawn complete right away
     await Promise.race([document.fonts.load('44px "Material Icons"', "place"), new Promise((r) => setTimeout(r, 1500))]).catch(() => {});
-    this.map.on("moveend", () => this.saveView());
+    this.map.on("moveend", () => {
+      this.saveView();
+      if (this.prefs.explore) this.updateExploreGrid();
+    });
     this.resizeObserver = new ResizeObserver(() => this.map.resize());
     this.resizeObserver.observe(this.$el);
     await new Promise((resolve) => (this.map.loaded() ? resolve() : this.map.once("load", resolve)));
@@ -570,12 +583,35 @@ export default {
 
   unmounted() {
     document.removeEventListener("keydown", this.onFocusKey);
+    window.removeEventListener("pf-back", this.onBack);
     WIDE.removeEventListener("change", this.onWide);
     this.resizeObserver?.disconnect();
     this.map?.remove();
   },
 
   methods: {
+    // the phone's back button/gesture (pf-back from app/pwa.py): closes one thing at a time,
+    // like an app - search results, popup, filter sheet, selection, "Nur ..." - true if it did
+    back() {
+      if (this.searchOpen && (this.tourHits.length || this.placeHits.length || this.searchNote)) {
+        this.searchOpen = false;
+        document.activeElement?.blur?.();
+      } else if (this.popup?.isOpen()) {
+        this.popup.remove();
+      } else if (!WIDE.matches && this.panelOpen) {
+        this.panelOpen = false;
+      } else if (this.selected) {
+        this.selectItem(null);
+      } else if (this.focus) {
+        this.clearFocus();
+      } else if (this.placeMarker) {
+        this.clearSearch();
+      } else {
+        return false;
+      }
+      return true;
+    },
+
     // phone: the filter sheet is resized by dragging - down anywhere in it (as long as
     // nothing inside is scrolled, then it scrolls), up and down on the grip/head. It stays at
     // any height while open; only the last bit (below SHEET_CLOSE_PX) snaps it away, and it
@@ -726,9 +762,9 @@ export default {
       this.hitIndex = (this.hitIndex + delta + n + 1) % (n + 1) - 1; // -1 = back in the input
     },
 
-    // Immich's content search (CLIP): the tours during which matching photos were taken, shown
-    // like "Nur das zeigen", with exactly those photos on the map
-    async photoSearch(raw) {
+    // Immich's content search (CLIP): the matching photos on the map and the tours during which
+    // they were taken, shown like "Nur das zeigen"; page 2, 3, ... adds the next best hits
+    async photoSearch(raw, page = 1) {
       const q = (raw || "").trim();
       if (q.length < 2 || !this.photosUrl) return;
       // a photo search, not a place search: pending/arriving suggestions stay away
@@ -742,21 +778,26 @@ export default {
       this.searchNote = "";
       try {
         const url = this.photosUrl.replace(/\/photos$/, "/search");
-        const res = await fetch(`${url}?q=${encodeURIComponent(q)}`, { credentials: "same-origin" });
+        const res = await fetch(`${url}?q=${encodeURIComponent(q)}&page=${page}`, { credentials: "same-origin" });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.detail || `Fehler ${res.status}`);
-        const tours = (data.tours || []).filter((id) => this.items.has(id));
-        if (!tours.length) {
-          this.searchNote = data.total ? `${data.total} Fotos passen, aber keins wurde während einer Tour aufgenommen`
-            : "Keine passenden Fotos während deiner Touren";
+        const prev = page > 1 && this.photoFound?.q === q ? this.photoFound : null;
+        const photos = [...(prev?.photos || []), ...(data.photos || [])];
+        const tours = [...(prev?.tours || [])];
+        for (const id of data.tours || []) if (this.items.has(id) && !tours.includes(id)) tours.push(id);
+        const unlocated = (prev?.unlocated || 0) + (data.unlocated || 0);
+        if (!photos.length) {
+          this.searchNote = unlocated ? `${unlocated} Fotos passen, aber keins hat einen Ort` : "Keine passenden Fotos";
           this.searchOpen = true;
           return;
         }
-        this.searchOpen = false;
-        const n = data.photos.length;
-        this.focusOn(tours, `Fotos „${q}“ · ${n} ${n === 1 ? "Foto" : "Fotos"} in ${tours.length} ${tours.length === 1 ? "Tour" : "Touren"}`,
-                     data.photos);
-        if (window.innerWidth < 800) this.panelOpen = true; // the list of tours
+        this.photoFound = { q, photos, tours, unlocated };
+        const n = photos.length, k = tours.length;
+        const label = `Fotos „${q}“ · ${n} ${n === 1 ? "Foto" : "Fotos"}` +
+          (k ? `, ${k} ${k === 1 ? "Tour" : "Touren"}` : "");
+        // the results on the map (the filter sheet stays as it is)
+        this.focusOn(tours, label, photos);
+        this.photoNext = data.more ? { q, page: page + 1 } : null;
       } catch (e) {
         this.searchNote = `Fotosuche nicht möglich: ${e.message}`;
         this.searchOpen = true;
@@ -818,6 +859,12 @@ export default {
       this.hitIndex = -1;
       this.placeMarker?.remove();
       this.placeMarker = null;
+    },
+
+    // phone: the search takes the screen's top, the filter sheet steps aside
+    onSearchFocus() {
+      this.searchOpen = true;
+      if (!WIDE.matches) this.panelOpen = false;
     },
 
     closeSearchSoon() {
@@ -910,24 +957,76 @@ export default {
       }, "tracks-casing");
     },
 
-    // explorer tiles below the tracks: visited (light), the largest cluster (darker), the largest
-    // square (orange outline)
+    // explorer tiles below the tracks (which become thin lines then, like with the heatmap):
+    // visited (green), the largest cluster (darker), the grid of the view (the unvisited gaps),
+    // the largest square (orange outline) and the tiles missing for the next one (orange)
     addExploreLayers() {
-      this.map.addSource("explore", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+      const empty = { type: "FeatureCollection", features: [] };
+      this.map.addSource("explore", { type: "geojson", data: empty });
+      this.map.addSource("explore-grid", { type: "geojson", data: empty });
+      const below = "tracks-casing";
       this.map.addLayer({
         id: "explore-fill", type: "fill", source: "explore", filter: ["==", ["get", "k"], "tile"],
         layout: { visibility: "none" },
         paint: {
-          "fill-color": ["case", ["get", "c"], "#2F6B4F", "#5FA67E"],
-          "fill-opacity": ["case", ["get", "c"], 0.38, 0.22],
-          "fill-outline-color": "rgba(255, 255, 255, 0.6)",
+          "fill-color": ["case", ["get", "c"], "#1F5C3D", "#3F9A62"],
+          "fill-opacity": ["case", ["get", "c"], 0.62, 0.5],
         },
-      }, "tracks-casing");
+      }, below);
+      this.map.addLayer({
+        id: "explore-missing", type: "fill", source: "explore", filter: ["==", ["get", "k"], "missing"],
+        layout: { visibility: "none" },
+        paint: { "fill-color": "#E08A2E", "fill-opacity": 0.45 },
+      }, below);
+      this.map.addLayer({
+        id: "explore-grid", type: "line", source: "explore-grid", minzoom: 9,
+        layout: { visibility: "none" },
+        paint: {
+          "line-color": "#26241F",
+          "line-opacity": ["interpolate", ["linear"], ["zoom"], 9, 0.12, 12, 0.3],
+          "line-width": ["interpolate", ["linear"], ["zoom"], 9, 0.5, 14, 1],
+        },
+      }, below);
       this.map.addLayer({
         id: "explore-square", type: "line", source: "explore", filter: ["==", ["get", "k"], "square"],
         layout: { visibility: "none", "line-join": "round" },
-        paint: { "line-color": "#E08A2E", "line-width": 3 },
-      }, "tracks-casing");
+        paint: { "line-color": "#E08A2E", "line-width": ["interpolate", ["linear"], ["zoom"], 6, 2, 12, 4] },
+      }, below);
+      this.map.addLayer({
+        id: "explore-lines", type: "line", source: "items", filter: ["==", ["get", "kind"], "track"],
+        layout: { visibility: "none", "line-cap": "round", "line-join": "round" },
+        paint: {
+          "line-color": "#26241F",
+          "line-width": ["interpolate", ["linear"], ["zoom"], 8, 0.6, 15, 2],
+          "line-opacity": 0.55,
+        },
+      }, below);
+    },
+
+    // the tours as normal lines unless the heatmap or the explorer tiles draw them their way
+    applyTrackLayers() {
+      const plain = !this.prefs.heat && !this.prefs.explore;
+      for (const id of ["tracks-casing", "tracks-hover", ...PATTERNS.map((p) => `tracks-${p}`)]) {
+        this.map.setLayoutProperty(id, "visibility", plain ? "visible" : "none");
+      }
+      this.map.setLayoutProperty("explore-lines", "visibility", this.prefs.explore && !this.prefs.heat ? "visible" : "none");
+    },
+
+    updateExploreGrid() {
+      const b = this.map.getBounds();
+      const lines = this.map.getZoom() >= 9 ? gridLines([b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]) : null;
+      this.map.getSource("explore-grid")?.setData({
+        type: "FeatureCollection",
+        features: (lines || []).map((coordinates) => ({ type: "Feature", geometry: { type: "LineString", coordinates }, properties: {} })),
+      });
+    },
+
+    flyToSquare() {
+      const sq = this.exploreSquare;
+      if (!sq) return;
+      const [w, , , n] = tileBounds(sq.x - 1, sq.y - 1);
+      const [, s, e] = tileBounds(sq.x + sq.size, sq.y + sq.size);
+      this.map.fitBounds([[w, s], [e, n]], { padding: this.fitPadding(), maxZoom: 14 });
     },
 
     // explorer tiles of the tours that pass the current filter (computed here, from the
@@ -935,11 +1034,15 @@ export default {
     applyExplore() {
       if (!this.map?.getLayer("explore-fill")) return;
       const on = !!this.prefs.explore;
-      for (const id of ["explore-fill", "explore-square"]) this.map.setLayoutProperty(id, "visibility", on ? "visible" : "none");
+      for (const id of ["explore-fill", "explore-missing", "explore-grid", "explore-square"]) {
+        this.map.setLayoutProperty(id, "visibility", on ? "visible" : "none");
+      }
+      this.applyTrackLayers();
       if (!on) {
         this.exploreInfo = null;
         return;
       }
+      this.updateExploreGrid();
       const tiles = new Set();
       for (const id of this.visibleIds) {
         const coords = this.coords.get(id);
@@ -953,6 +1056,7 @@ export default {
       }
       const cluster = maxCluster(tiles);
       const square = maxSquare(tiles);
+      const next = nextSquare(tiles, square);
       const poly = ([w, s, e, n]) => [[[w, s], [e, s], [e, n], [w, n], [w, s]]];
       const features = [];
       for (const k of tiles) {
@@ -965,9 +1069,14 @@ export default {
         features.push({ type: "Feature", geometry: { type: "LineString", coordinates: poly([w, s, e, n])[0] },
                         properties: { k: "square" } });
       }
+      for (const k of next?.missing || []) {
+        features.push({ type: "Feature", geometry: { type: "Polygon", coordinates: poly(tileBounds(tileX(k), tileY(k))) },
+                        properties: { k: "missing" } });
+      }
       this.map.getSource("explore").setData({ type: "FeatureCollection", features });
       this.exploreSquare = square; // {size, x, y} of the largest square (non-reactive)
-      this.exploreInfo = { tiles: tiles.size, square: square?.size ?? 0, cluster: cluster.size };
+      this.exploreInfo = { tiles: tiles.size, square: square?.size ?? 0, cluster: cluster.size,
+                           next: next?.size ?? 0, missing: next?.missing.length ?? 0 };
     },
 
     // heat on: tracks give way to heatmap + glow lines; points follow the current filter
@@ -975,9 +1084,7 @@ export default {
       if (!this.map?.getLayer("heat")) return;
       const on = this.prefs.heat;
       for (const id of ["heat", "heat-lines"]) this.map.setLayoutProperty(id, "visibility", on ? "visible" : "none");
-      for (const id of ["tracks-casing", "tracks-hover", ...PATTERNS.map((p) => `tracks-${p}`)]) {
-        this.map.setLayoutProperty(id, "visibility", on ? "none" : "visible");
-      }
+      this.applyTrackLayers();
       if (!on) return;
       // one MultiPoint per track instead of a feature per point: little memory, and the
       // tiling worker can still skip tracks outside a tile by their bbox
@@ -1057,7 +1164,7 @@ export default {
         for (const [id, lon, lat, taken, tours] of match) {
           if (lon == null || lat == null) continue;
           features.push({ type: "Feature", geometry: { type: "Point", coordinates: [lon, lat] },
-                          properties: { id, taken, item: tours[0] } });
+                          properties: tours.length ? { id, taken, item: tours[0] } : { id, taken } });
         }
       } else if (all) {
         const { from, to } = this.currentFilter();
@@ -1260,8 +1367,8 @@ export default {
 
     // a folder or group selected in the sidebar: fit the map to where most of it is - the
     // middle 90 % of its items (by their centres), so one far-away tour does not zoom out
-    fitItems(ids) {
-      const boxes = ids.map((id) => this.bboxes.get(id)).filter(Boolean);
+    fitItems(ids, extra = []) {
+      const boxes = [...ids.map((id) => this.bboxes.get(id)).filter(Boolean), ...extra];
       if (!boxes.length) return;
       const centres = boxes.map((b) => [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]);
       const range = (k) => {
@@ -1589,6 +1696,7 @@ export default {
       if (this.months.length) saveLastFilter(this.cacheKey, this.filterState());
       this.updatePhotos(); // also when both photo modes are off: then it hides the layer
       this.map.setFilter("heat-lines", trackFilter);
+      this.map.setFilter("explore-lines", trackFilter);
       if (this.prefs.heat) this.applyHeat();
       if (this.prefs.explore) this.applyExplore();
     },
@@ -1932,9 +2040,14 @@ export default {
     // brings everything back and the view from before
     focusOn(ids, label, photos = null) {
       const known = ids.filter((i) => this.items.has(i));
-      if (!known.length) return;
-      // photo search: exactly its photos on the map ([id, lon, lat, taken, [tours]]); else none
+      if (!known.length && !photos?.length) return;
+      // photo search: exactly its photos on the map ([id, lon, lat, taken, [tours]]), also
+      // those without a tour; else none
       this.photoMatch = photos;
+      if (!photos) {
+        this.photoNext = null;
+        this.photoFound = null;
+      }
       if (!this.focus) {
         this.focusView = { center: this.map.getCenter(), zoom: this.map.getZoom(),
                            bearing: this.map.getBearing(), pitch: this.map.getPitch() };
@@ -1943,7 +2056,8 @@ export default {
       this.focusSet = new Set(known);
       this.popup?.remove();
       this.applyFilter(); // also updates the photo layer
-      if (known.length === 1) this.flyToItem(known[0]);
+      if (photos) this.fitItems(known, photos.map(([, lon, lat]) => [lon, lat, lon, lat]));
+      else if (known.length === 1) this.flyToItem(known[0]);
       else this.fitItems(known);
     },
 
@@ -1958,6 +2072,8 @@ export default {
       this.focus = null;
       this.focusSet = null;
       this.photoMatch = null;
+      this.photoNext = null;
+      this.photoFound = null;
       this.applyFilter();
       if (this.focusView) this.map.easeTo({ ...this.focusView, duration: 600 });
       this.focusView = null;
