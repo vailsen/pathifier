@@ -447,6 +447,12 @@ export default {
     activeWx() { this.scheduleFilter(); },
     tempRange() { this.scheduleFilter(); },
     hiddenSources() { if (this.store) this.rebuild(false); },
+    // the phone sheet keeps a dragged height while open; closed and reopened it is full again
+    panelOpen(open) {
+      if (open) return;
+      this.sheetHeight = null;
+      if (this.$refs.panel) this.$refs.panel.style.height = "";
+    },
     showPhotos(on) {
       if (on) this.showAllPhotos = false; // one photo mode at a time
       this.persistView();
@@ -572,7 +578,8 @@ export default {
   methods: {
     // phone: the filter sheet is resized by dragging - down anywhere in it (as long as
     // nothing inside is scrolled, then it scrolls), up and down on the grip/head. It stays at
-    // any height; only the last bit (below SHEET_CLOSE_PX) snaps it away. Horizontal drags
+    // any height while open; only the last bit (below SHEET_CLOSE_PX) snaps it away, and it
+    // reopens at full height. Horizontal drags
     // (sliders, chips) are left alone; preventDefault keeps pull-to-refresh from reloading.
     bindSheetSwipe() {
       const panel = this.$refs.panel;
@@ -612,9 +619,8 @@ export default {
           panel.style.transition = "transform .18s ease";
           panel.style.transform = `translateY(${h}px)`;
           setTimeout(() => {
-            this.panelOpen = false;
+            this.panelOpen = false; // the watcher drops the dragged height: reopens fully
             panel.style.transition = panel.style.transform = "";
-            panel.style.height = this.sheetHeight ? `${this.sheetHeight}px` : "";
           }, 180);
           return;
         }
@@ -725,6 +731,13 @@ export default {
     async photoSearch(raw) {
       const q = (raw || "").trim();
       if (q.length < 2 || !this.photosUrl) return;
+      // a photo search, not a place search: pending/arriving suggestions stay away
+      clearTimeout(this.searchTimer);
+      this.searchAbort?.abort();
+      this.tourHits = [];
+      this.placeHits = [];
+      this.searchOpen = false;
+      document.activeElement?.blur?.();
       this.searching = true;
       this.searchNote = "";
       try {

@@ -12,15 +12,19 @@ import threading
 from pathlib import Path
 from urllib.parse import quote
 
+import numpy as np
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import Response, StreamingResponse
 from starlette.background import BackgroundTask
 
 from app.api.common import compress, encoded_response, not_modified, require_user
+from app.api.items import item_file_path
 from app.api.overview import visible_scope_sql
 from app.auth.secrets import SecretError
 from app.config import get_settings
 from app.db import get_db
+from app.ingest.export import load_track
+from app.ingest.models import ParseError
 from app.integrations.immich import ImmichError, ImmichNotFound
 from app.integrations.immich_sync import MARGIN_S, get_immich_service
 from app.library import repo
@@ -88,10 +92,17 @@ def all_photos_layer(user_id: int, known_etags: str = "") -> tuple[str, bytes | 
 SEARCH_SIZE = 60
 
 
+NEAR_DEG = 0.01  # a located photo belongs to a tour within ~1 km of its bounding box
+
+
 def search_tours(user_id: int, asset_ids: list[str]) -> dict:
     """Smart-search hits (Immich asset ids, best first) -> the viewer's tours during which they
     were taken (own and shared tours, like the photo layer) and the photos on the map:
-    {tours: [item ids, best first], photos: [[id, lon, lat, taken, [item ids]]], total}."""
+    {tours: [item ids, best first], photos: [[id, lon, lat, taken, [item ids]]], total}.
+
+    A photo with a position counts for a tour only near its route (the time alone also matches
+    overlapping tours elsewhere, e.g. a shared one); a photo without a position is placed on
+    its tour's track at the time it was taken."""
     if not asset_ids:
         return {"tours": [], "photos": [], "total": 0}
     rank = {a: i for i, a in enumerate(asset_ids)}
@@ -110,7 +121,8 @@ def search_tours(user_id: int, asset_ids: list[str]) -> dict:
             where, params = visible_scope_sql(user_id, shares_for(conn, user_id))
             ids = ",".join(str(i) for i in assets) or "0"
             rows = conn.execute(
-                "SELECT a.id, i.id FROM items i JOIN files f ON f.id = i.file_id "
+                "SELECT a.id AS photo, i.id AS item, i.lat_min, i.lat_max, i.lon_min, i.lon_max "
+                "FROM items i JOIN files f ON f.id = i.file_id "
                 "JOIN immich_assets a ON a.user_id = ? AND a.taken_at "
                 "  BETWEEN i.start_time - ? "
                 "  AND COALESCE(i.end_time, i.start_time + COALESCE(i.duration_s, 0)) + ? "
@@ -119,21 +131,60 @@ def search_tours(user_id: int, asset_ids: list[str]) -> dict:
                 "AND NOT EXISTS (SELECT 1 FROM items d WHERE d.duplicate_of = i.id)",
                 (user_id, MARGIN_S, MARGIN_S, *params),
             ).fetchall()
+            tours_of: dict[int, list[int]] = {}
+            for r in rows:
+                a = assets[r["photo"]]
+                if a["lat"] is not None and a["lon"] is not None and r["lat_min"] is not None:
+                    pad = NEAR_DEG
+                    near = (
+                        r["lat_min"] - pad <= a["lat"] <= r["lat_max"] + pad
+                        and r["lon_min"] - 1.5 * pad <= a["lon"] <= r["lon_max"] + 1.5 * pad
+                    )
+                    if not near:
+                        continue  # taken at that time, but somewhere else
+                tours_of.setdefault(r["photo"], []).append(r["item"])
+            # photos without a position: their place on the tour at the time they were taken
+            placed: dict[int, tuple[float, float]] = {}
+            unplaced = [p for p in tours_of if assets[p]["lat"] is None or assets[p]["lon"] is None]
+            for pid in unplaced:
+                pos = _position_at(conn, tours_of[pid][0], assets[pid]["taken_at"])
+                if pos:
+                    placed[pid] = pos
         finally:
             conn.execute("ROLLBACK")
-    tours_of: dict[int, list[int]] = {}
-    for photo_id, item_id in rows:
-        tours_of.setdefault(photo_id, []).append(item_id)
     hits = sorted(tours_of, key=lambda pid: rank[assets[pid]["asset_id"]])
     tours: list[int] = []
     for pid in hits:
         tours += [t for t in tours_of[pid] if t not in tours]
+
+    def where_(pid: int) -> tuple[float | None, float | None]:
+        a = assets[pid]
+        return (a["lon"], a["lat"]) if pid not in placed else placed[pid]
+
     photos = [
-        [pid, _round(assets[pid]["lon"]), _round(assets[pid]["lat"]), assets[pid]["taken_at"],
+        [pid, _round(where_(pid)[0]), _round(where_(pid)[1]), assets[pid]["taken_at"],
          tours_of[pid]]
         for pid in hits
     ]  # fmt: skip
     return {"tours": tours, "photos": photos, "total": len(hits)}
+
+
+def _position_at(conn, item_id: int, taken: float) -> tuple[float, float] | None:
+    """(lon, lat) of the tour at a moment, from its track file; None without times."""
+    item = repo.get_item(conn, item_id)
+    if item is None:
+        return None
+    try:
+        track = load_track(item_file_path(item), item["idx_in_file"])
+    except (ParseError, OSError):
+        return None
+    times = track.time
+    ok = ~np.isnan(times)
+    if ok.sum() < 2:
+        return None
+    t, lat, lon = times[ok], track.lat[ok], track.lon[ok]
+    taken = min(max(taken, float(t[0])), float(t[-1]))  # photos just before/after: the ends
+    return float(np.interp(taken, t, lon)), float(np.interp(taken, t, lat))
 
 
 def _round(v: float | None) -> float | None:

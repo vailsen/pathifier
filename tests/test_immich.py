@@ -328,6 +328,10 @@ async def test_smart_search_finds_tours(
     snow = fake.add(ts("2024-06-01T08:30:00"), 47.502, 11.0, tags=("schnee", "gipfel"))
     fake.add(ts("2024-06-01T08:40:00"), 47.503, 11.0, tags=("wiese",))  # same tour, no snow
     fake.add(ts("2023-01-05T10:00:00"), 47.5, 11.0, tags=("schnee",))  # snow, but no tour
+    # at tour time, but 100 km away (e.g. someone else's shared tour at that time): not this tour
+    fake.add(ts("2024-06-01T08:35:00"), 48.4, 12.1, tags=("schnee",))
+    # wine without GPS (camera): placed on the track at the time it was taken
+    wine = fake.add(ts("2024-06-01T08:20:00"), None, None, tags=("wein",))
     await logged_in(user)
     r = await user.http_client.get("/api/immich/search", params={"q": "Schnee"})
     assert r.status_code == 404  # not connected yet
@@ -352,6 +356,12 @@ async def test_smart_search_finds_tours(
     assert fake.searches[-1] == {"smart": {"query": "Schnee", "page": 1, "size": 2,
                                            "withExif": False}}  # fmt: skip
     assert KEY not in r.text and snow.id not in r.text  # no Immich ids or key in the browser
+
+    # without GPS: on the track at its time (the fixture runs from 47.50 up to the summit)
+    r = await user.http_client.get("/api/immich/search", params={"q": "Wein"})
+    [[_, lon, lat, _, tours]] = [p for p in r.json()["photos"] if p[4]][:1]
+    assert tours == [track_id] and lon is not None and 47.49 < lat < 47.52
+    assert wine.id not in r.text
 
     # the best hit only; too short a query; Immich without machine learning
     monkeypatch.setattr(immich_api, "SEARCH_SIZE", 1)
