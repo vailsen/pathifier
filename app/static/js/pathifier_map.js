@@ -14,6 +14,7 @@ import { ensurePhotoImage } from "/static/js/pathifier_photos.js";
 
 const ACCENT = "#2F6B4F";
 const PATTERNS = ["solid", "dash", "dot"];
+const SHEET_CLOSE_PX = 110; // filter sheet (phone) dragged lower than this: it snaps away
 const WIDE = window.matchMedia("(min-width: 800px)"); // same breakpoint as the CSS
 const PHOTO_DATE = new Intl.DateTimeFormat("de-DE", { day: "2-digit", month: "long", year: "numeric",
                                                       hour: "2-digit", minute: "2-digit" });
@@ -466,7 +467,11 @@ export default {
     this.map.on("styleimagemissing", (e) => this.addPoiImage(e.id));
     // phone browsers may report a desktop width while the page loads: the filter panel follows
     // the real breakpoint, so on a phone it ends up closed with its button visible
-    this.onWide = (e) => { this.panelOpen = e.matches; };
+    this.onWide = (e) => {
+      this.panelOpen = e.matches;
+      // the sheet's dragged height is a phone thing; the side panel sizes itself
+      if (this.$refs.panel) this.$refs.panel.style.height = !e.matches && this.sheetHeight ? `${this.sheetHeight}px` : "";
+    };
     WIDE.addEventListener("change", this.onWide);
     if (!WIDE.matches) this.panelOpen = false;
     this.bindSheetSwipe();
@@ -513,25 +518,24 @@ export default {
   },
 
   methods: {
-    // phone: the filter sheet follows a downward swipe and closes past a threshold. The swipe
-    // starts anywhere in the sheet as long as nothing inside is scrolled (then it scrolls);
-    // horizontal drags (sliders, chips) are left alone. preventDefault also keeps the browser's
-    // pull-to-refresh from reloading the page.
+    // phone: the filter sheet is resized by dragging - down anywhere in it (as long as
+    // nothing inside is scrolled, then it scrolls), up and down on the grip/head. It stays at
+    // any height; only the last bit (below SHEET_CLOSE_PX) snaps it away. Horizontal drags
+    // (sliders, chips) are left alone; preventDefault keeps pull-to-refresh from reloading.
     bindSheetSwipe() {
       const panel = this.$refs.panel;
-      let start = null; // {x, y, t, drag: null | true | false}
+      let start = null; // {x, y, h, drag: null | true | false, head, height}
       const scrolled = (el) => {
         for (let n = el; n && n !== panel; n = n.parentElement) if (n.scrollTop > 0) return true;
         return false;
       };
-      const reset = (animate) => {
-        panel.style.transition = animate ? "transform .2s ease" : "";
-        panel.style.transform = "";
-      };
+      const maxHeight = () => (panel.parentElement?.clientHeight || window.innerHeight) - 56;
       panel.addEventListener("touchstart", (e) => {
         if (WIDE.matches || e.touches.length !== 1) return (start = null);
         const t = e.touches[0];
-        start = { x: t.clientX, y: t.clientY, t: e.timeStamp, drag: scrolled(e.target) || e.target.closest(".q-slider") ? false : null, dy: 0 };
+        const head = !!e.target.closest(".pf-panel-grip, .pf-panel-head");
+        const blocked = !head && (scrolled(e.target) || e.target.closest(".q-slider"));
+        start = { x: t.clientX, y: t.clientY, h: panel.offsetHeight, drag: blocked ? false : null, head };
       }, { passive: true });
       panel.addEventListener("touchmove", (e) => {
         if (!start || start.drag === false) return;
@@ -539,26 +543,35 @@ export default {
         const dx = t.clientX - start.x, dy = t.clientY - start.y;
         if (start.drag === null) {
           if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
-          start.drag = dy > 0 && Math.abs(dy) > Math.abs(dx);
+          // in the body only downwards (upwards it scrolls the list); on the head both ways
+          start.drag = Math.abs(dy) > Math.abs(dx) && (dy > 0 || start.head);
           if (!start.drag) return;
         }
         e.preventDefault();
-        start.dy = Math.max(0, dy);
+        start.height = Math.max(0, Math.min(maxHeight(), start.h - dy));
         panel.style.transition = "none";
-        panel.style.transform = `translateY(${start.dy}px)`;
+        panel.style.height = `${start.height}px`;
       }, { passive: false });
-      const end = (e) => {
+      const end = () => {
         if (!start?.drag) return (start = null);
-        const speed = start.dy / Math.max(1, e.timeStamp - start.t); // px per ms
-        const close = start.dy > Math.min(120, panel.offsetHeight / 4) || (speed > 0.6 && start.dy > 30);
+        const h = start.height ?? start.h;
         start = null;
-        if (!close) return reset(true);
-        panel.style.transition = "transform .18s ease";
-        panel.style.transform = `translateY(${panel.offsetHeight}px)`;
-        setTimeout(() => { this.panelOpen = false; reset(false); }, 180);
+        if (h < SHEET_CLOSE_PX) { // the last bit: snap away, reopen at the height it had before
+          panel.style.transition = "transform .18s ease";
+          panel.style.transform = `translateY(${h}px)`;
+          setTimeout(() => {
+            this.panelOpen = false;
+            panel.style.transition = panel.style.transform = "";
+            panel.style.height = this.sheetHeight ? `${this.sheetHeight}px` : "";
+          }, 180);
+          return;
+        }
+        // near the top: back to the natural height (as large as its content, up to the max)
+        this.sheetHeight = h > maxHeight() - 24 ? null : Math.round(h);
+        panel.style.height = this.sheetHeight ? `${this.sheetHeight}px` : "";
       };
       panel.addEventListener("touchend", end);
-      panel.addEventListener("touchcancel", () => { if (start?.drag) reset(true); start = null; });
+      panel.addEventListener("touchcancel", end);
     },
 
     // ------------------------------------------------------------ data
@@ -1368,7 +1381,7 @@ export default {
       this.visibleIds = new Set(list.map((e) => e.id));
       this.updatePoiNames();
       if (this.months.length) saveLastFilter(this.cacheKey, this.filterState());
-      if ((this.showPhotos && this.photos) || (this.showAllPhotos && this.allPhotos)) this.updatePhotos();
+      this.updatePhotos(); // also when both photo modes are off: then it hides the layer
       this.map.setFilter("heat-lines", trackFilter);
       if (this.prefs.heat) this.applyHeat();
     },
