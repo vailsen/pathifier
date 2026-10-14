@@ -8,7 +8,7 @@ import {
 import {
   OverviewStore, decodePolyline, formatDate, formatDuration, matchesFilter, monthIndex, monthLabel, niceMax,
   tourShade,
-  saveLastFilter, typeInfo,
+  saveLastFilter, typeInfo, WEATHER, weatherText,
 } from "/static/js/pathifier_data.js";
 import { ensurePhotoImage } from "/static/js/pathifier_photos.js";
 
@@ -248,6 +248,20 @@ export default {
           <q-range v-model="ascRange" :min="0" :max="ascMax" :step="ascStep" dense color="primary" class="pf-range" />
         </div>
 
+        <!-- weather during the tour (Open-Meteo): only once tours have it -->
+        <div v-if="presentWx.length" class="pf-filter-block pf-weather-filter">
+          <div class="pf-filter-label">Wetter</div>
+          <div class="pf-chips">
+            <q-chip v-for="w in presentWx" :key="w.key" clickable dense size="md"
+                    class="pf-type-chip" :class="{ 'pf-type-chip--off': !activeWx.includes(w.key) }"
+                    :aria-pressed="activeWx.includes(w.key)" @click="toggleWx(w.key)">
+              <q-icon :name="w.icon" size="16px" class="q-mr-xs" />{{ w.label }}
+            </q-chip>
+          </div>
+          <div class="pf-filter-label q-mt-xs">Temperatur <span>{{ tempRange.min }} bis {{ tempRange.max }} °C (Ø während der Tour)</span></div>
+          <q-range v-model="tempRange" :min="tempLo" :max="tempHi" :step="1" dense color="primary" class="pf-range" />
+        </div>
+
         <q-virtual-scroll class="pf-list" :items="listRows" :virtual-scroll-item-size="52" separator v-slot="{ item }">
           <div v-if="item.header" :key="item.key" class="pf-list-head">
             <q-icon :name="item.icon" size="16px" /> {{ item.label }}
@@ -338,6 +352,11 @@ export default {
       ascMax: 1000,
       ascStep: 50,
       ascRange: { min: 0, max: 1000 },
+      presentWx: [], // weather categories some tour has (WEATHER entries)
+      activeWx: [],
+      tempLo: -10,
+      tempHi: 35,
+      tempRange: { min: -10, max: 35 },
       selectedId: null,
       focus: null, // "only show this": {ids, label} - all filters step aside until "Alle zeigen"
       selected: null,
@@ -382,7 +401,9 @@ export default {
         this.dateRange.min > 0 || this.dateRange.max < this.months.length - 1 ||
         this.distRange.min > 0 || this.distRange.max < this.distMax ||
         this.durRange.min > 0 || this.durRange.max < this.durMax ||
-        this.ascRange.min > 0 || this.ascRange.max < this.ascMax
+        this.ascRange.min > 0 || this.ascRange.max < this.ascMax ||
+        this.activeWx.length !== this.presentWx.length ||
+        this.tempRange.min > this.tempLo || this.tempRange.max < this.tempHi
       );
     },
   },
@@ -397,6 +418,8 @@ export default {
     distRange() { this.scheduleFilter(); },
     durRange() { this.scheduleFilter(); },
     ascRange() { this.scheduleFilter(); },
+    activeWx() { this.scheduleFilter(); },
+    tempRange() { this.scheduleFilter(); },
     hiddenSources() { if (this.store) this.rebuild(false); },
     showPhotos(on) {
       if (on) this.showAllPhotos = false; // one photo mode at a time
@@ -1121,7 +1144,7 @@ export default {
         text: f.text || "", types: f.types, from: f.from, to: f.to,
         distMin: f.distMin, distMax: f.distMax, durMin: f.durMin, durMax: f.durMax,
         ascMin: f.ascMin, ascMax: f.ascMax, pois: this.showPois,
-        rec: f.rec,
+        rec: f.rec, wx: f.wx, tempMin: f.tempMin, tempMax: f.tempMax,
       };
     },
 
@@ -1150,6 +1173,11 @@ export default {
       this.distRange = { min: f.distMin ?? 0, max: Math.min(f.distMax ?? this.distMax, this.distMax) };
       this.durRange = { min: f.durMin ?? 0, max: Math.min(f.durMax ?? this.durMax, this.durMax) };
       this.ascRange = { min: f.ascMin ?? 0, max: Math.min(f.ascMax ?? this.ascMax, this.ascMax) };
+      this.activeWx = f.wx ? this.presentWx.map((w) => w.key).filter((k) => f.wx.includes(k))
+        : this.presentWx.map((w) => w.key);
+      this.tempRange = {
+        min: Math.max(this.tempLo, f.tempMin ?? this.tempLo), max: Math.min(this.tempHi, f.tempMax ?? this.tempHi),
+      };
       this.panelOpen = true;
       this.scheduleFilter();
     },
@@ -1163,6 +1191,8 @@ export default {
       const months = new Map();
       const presentTypes = new Set();
       let maxDist = 0, maxDur = 0, maxAsc = 0, pois = 0, hidden = 0, planned = 0, tracks = 0;
+      let tempLo = Infinity, tempHi = -Infinity;
+      const presentWx = new Set();
       const poiSpots = new Set();
       this.bboxes.clear();
       this.entries.clear();
@@ -1212,6 +1242,7 @@ export default {
             id: it.id, kind: "track", type: t.key, pattern: it.pattern || "solid",
             color: it.color || (this.prefs.vary !== false ? tourShade(t.color, it.id) : t.color),
             plan: !!it.plan, start: it.start ?? -1, dist: (it.dist ?? 0) / 1000, dur: (it.dur ?? -3600) / 3600, asc: it.asc ?? -1, search,
+            wx: it.wx?.[0] ?? "", temp: it.wx?.[1] ?? -999,
           },
         });
         if (it.start != null) {
@@ -1221,6 +1252,10 @@ export default {
         maxDist = Math.max(maxDist, (it.dist ?? 0) / 1000);
         maxDur = Math.max(maxDur, (it.dur ?? 0) / 3600);
         maxAsc = Math.max(maxAsc, it.asc ?? 0);
+        if (it.wx) {
+          presentWx.add(it.wx[0]);
+          if (it.wx[1] != null) { tempLo = Math.min(tempLo, it.wx[1]); tempHi = Math.max(tempHi, it.wx[1]); }
+        }
       }
       // POI images up front: one requested only via "styleimagemissing" is left out of the
       // first placement at icon zoom (invisible and not clickable until the next zoom step)
@@ -1277,6 +1312,20 @@ export default {
       this.ascMax = newAscMax;
       this.ascStep = newAscMax > 2000 ? 100 : newAscMax > 500 ? 50 : 10;
 
+      // weather: new categories start switched on; the temperature range follows the data
+      const oldWx = new Set(this.presentWx.map((w) => w.key));
+      this.presentWx = WEATHER.filter((w) => presentWx.has(w.key));
+      this.activeWx = [...this.activeWx.filter((k) => presentWx.has(k)),
+                       ...this.presentWx.map((w) => w.key).filter((k) => !oldWx.has(k))];
+      if (tempLo <= tempHi) {
+        const lo = Math.floor(tempLo), hi = Math.ceil(tempHi);
+        const full = this.tempRange.min <= this.tempLo && this.tempRange.max >= this.tempHi;
+        this.tempLo = lo;
+        this.tempHi = Math.max(hi, lo + 1);
+        this.tempRange = full ? { min: this.tempLo, max: this.tempHi }
+          : { min: Math.max(lo, this.tempRange.min), max: Math.min(this.tempHi, this.tempRange.max) };
+      }
+
       const oldPresent = new Set(this.presentTypes.map((t) => t.key));
       // chart order: the same fixed order as in the dashboard legend (colour follows the type)
       this.presentTypes = this.types.filter((t) => presentTypes.has(t.key)).sort((a, b) => (a.ord ?? 99) - (b.ord ?? 99));
@@ -1321,6 +1370,9 @@ export default {
         durMax: this.durRange.max < this.durMax ? this.durRange.max : null,
         ascMin: this.ascRange.min > 0 ? this.ascRange.min : null,
         ascMax: this.ascRange.max < this.ascMax ? this.ascRange.max : null,
+        wx: this.activeWx.length === this.presentWx.length ? null : this.activeWx,
+        tempMin: this.tempRange.min > this.tempLo ? this.tempRange.min : null,
+        tempMax: this.tempRange.max < this.tempHi ? this.tempRange.max : null,
         // recorded activities / planned routes: null = both
         rec: this.showRecorded && this.showPlanned ? null
           : this.showRecorded ? "recorded" : this.showPlanned ? "planned" : "none",
@@ -1343,6 +1395,11 @@ export default {
       if (f.ascMin != null || f.ascMax != null) track.push([">=", ["get", "asc"], 0]);
       if (f.ascMin != null) track.push([">=", ["get", "asc"], f.ascMin]);
       if (f.ascMax != null) track.push(["<=", ["get", "asc"], f.ascMax]);
+      // weather: tours without it drop out once it filters (same as matchesFilter)
+      if (f.wx) track.push(["in", ["get", "wx"], ["literal", f.wx]]);
+      if (f.tempMin != null || f.tempMax != null) track.push([">", ["get", "temp"], -900]);
+      if (f.tempMin != null) track.push([">=", ["get", "temp"], f.tempMin]);
+      if (f.tempMax != null) track.push(["<=", ["get", "temp"], f.tempMax]);
       if (f.rec != null) track.push(["==", ["get", "plan"], f.rec === "planned" ? true : f.rec === "recorded" ? false : null]);
       let poi = ["all", ["==", ["get", "kind"], "poi"], this.showPois];
       if (f.text) poi.push(["in", f.text, ["get", "search"]]);
@@ -1418,6 +1475,7 @@ export default {
       const parts = [it.plan ? "Geplant" : formatDate(it.start), `${((it.dist ?? 0) / 1000).toFixed(1)} km`];
       if (it.dur != null) parts.push(formatDuration(it.dur));
       if (it.asc) parts.push(`${it.asc} hm`);
+      if (it.wx) parts.push(weatherText(it.wx));
       return { id: it.id, name: it.name, start: it.start, icon: t.icon, color: it.color || t.color,
                caption: parts.join(" · ") + owner };
     },
@@ -1433,6 +1491,8 @@ export default {
       this.distRange = { min: 0, max: this.distMax };
       this.durRange = { min: 0, max: this.durMax };
       this.ascRange = { min: 0, max: this.ascMax };
+      this.activeWx = this.presentWx.map((w) => w.key);
+      this.tempRange = { min: this.tempLo, max: this.tempHi };
     },
 
     // Zoom the time axis so the selection takes ~3/4 of the slider (1/8 grey margin each side).
@@ -1459,6 +1519,12 @@ export default {
 
     zoomOutDates() {
       this.view = { min: 0, max: Math.max(0, this.months.length - 1) };
+    },
+
+    toggleWx(key) {
+      this.activeWx = this.activeWx.includes(key)
+        ? this.activeWx.filter((k) => k !== key)
+        : [...this.activeWx, key];
     },
 
     toggleType(key) {

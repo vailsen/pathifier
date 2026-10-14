@@ -2,7 +2,7 @@
 // requests), the filter predicate and formatting helpers. One source of truth for "which
 // items does this filter select", so map and statistics always agree.
 
-const CACHE_VERSION = 6; // 6: items carry "linked"
+const CACHE_VERSION = 7; // 7: items carry "wx" (weather)
 
 export const MONTHS = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
 
@@ -190,10 +190,42 @@ export class OverviewStore {
   }
 }
 
+// weather during a tour (item.wx = [category, °C mean, °C min, °C max, mm, cm snow, km/h wind,
+// km/h gusts] or null): categories in order of severity, with label and icon
+export const WEATHER = [
+  { key: "clear", label: "Sonnig", icon: "wb_sunny" },
+  { key: "cloudy", label: "Bewölkt", icon: "cloud" },
+  { key: "fog", label: "Nebel", icon: "blur_on" },
+  { key: "rain", label: "Regen", icon: "umbrella" },
+  { key: "snow", label: "Schnee", icon: "ac_unit" },
+  { key: "storm", label: "Gewitter", icon: "thunderstorm" },
+];
+
+export function weatherInfo(key) {
+  return WEATHER.find((w) => w.key === key) || null;
+}
+
+// "18 °C · Regen 4 mm" - short, for lists and popups
+export function weatherText(wx) {
+  if (!wx) return "";
+  const [cat, temp, , , rain, snow] = wx;
+  const parts = [];
+  if (temp != null) parts.push(`${Math.round(temp)} °C`);
+  const info = weatherInfo(cat);
+  if (info) {
+    let label = info.label;
+    if (cat === "rain" && rain) label += ` ${Math.round(rain)} mm`;
+    if (cat === "snow" && snow) label += ` ${Math.round(snow)} cm`;
+    parts.push(label);
+  }
+  return parts.join(" · ");
+}
+
 // The filter as the map serializes it (also stored in smart folders):
 // {text, types: [keys] | null, from, to (epoch s, month bounds) | null,
 //  distMin, distMax (km), durMin, durMax (h) | null, pois: bool,
-//  rec: "recorded" | "planned" | "none" | null (both)}
+//  rec: "recorded" | "planned" | "none" | null (both),
+//  wx: [weather categories] | null, tempMin, tempMax (°C, mean during the tour) | null}
 export function matchesFilter(it, f, typeKey) {
   const name = (it.name || "").toLowerCase();
   if (f.text && !name.includes(f.text.toLowerCase())) return false;
@@ -212,6 +244,12 @@ export function matchesFilter(it, f, typeKey) {
   if ((f.ascMin != null || f.ascMax != null) && asc < 0) return false;
   if (f.ascMin != null && asc < f.ascMin) return false;
   if (f.ascMax != null && asc > f.ascMax) return false;
+  // weather: tours without weather (planned, too old, not fetched yet) drop out once it filters
+  if (f.wx && !(it.wx && f.wx.includes(it.wx[0]))) return false;
+  const temp = it.wx?.[1];
+  if ((f.tempMin != null || f.tempMax != null) && temp == null) return false;
+  if (f.tempMin != null && temp < f.tempMin) return false;
+  if (f.tempMax != null && temp > f.tempMax) return false;
   return true;
 }
 

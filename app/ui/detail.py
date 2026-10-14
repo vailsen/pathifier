@@ -11,6 +11,7 @@ from app.api.items import item_file_path, load_item, thumbnail_path
 from app.auth.users import User
 from app.db import get_db
 from app.ingest.types import ACTIVITY_TYPES
+from app.integrations import weather
 from app.integrations.immich_sync import get_immich_service, photos_for_item
 from app.library import groups, ops, organise
 from app.library.access import can_write
@@ -215,6 +216,21 @@ async def open_detail(
                     ui.label(f"{owner}{item['rel_path']}").classes("truncate")
                 if perm == "r":
                     ui.badge("nur lesen").props("color=grey-6")
+            if is_track and not planned:
+                with db.connect() as conn:
+                    wx = conn.execute(
+                        "SELECT * FROM item_weather WHERE item_id = ? AND cat IS NOT NULL",
+                        (item_id,),
+                    ).fetchone()
+                if wx:  # historical weather of the tour's hours (Open-Meteo)
+                    wx_icon, wx_text = weather.describe(wx)
+                    with ui.row().classes("items-center gap-1 no-wrap text-sm -mt-3"):
+                        ui.icon(wx_icon, size="xs").classes("pf-muted")
+                        ui.label(wx_text).mark("detail-weather")
+                        ui.label("· Open-Meteo").classes("pf-muted text-xs").tooltip(
+                            "Stündliche Modellwerte während der Tour, Mitte der Strecke "
+                            "(~10-km-Raster)"
+                        )
             if item["owner_id"] == user.id and item["source"] == "library":
                 with db.connect() as conn:
                     copies = find_duplicates(conn, user.id).get(item_id, [])

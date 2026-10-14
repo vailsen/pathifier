@@ -517,7 +517,7 @@ export default {
         : this.presentTypes.map((t) => t.key);
       this.period = "all";
       const extra = {};
-      for (const k of ["from", "to", "distMin", "distMax", "durMin", "durMax", "ascMin", "ascMax"]) if (f[k] != null) extra[k] = f[k];
+      for (const k of ["from", "to", "distMin", "distMax", "durMin", "durMax", "ascMin", "ascMax", "wx", "tempMin", "tempMax"]) if (f[k] != null) extra[k] = f[k];
       this.extra = Object.keys(extra).length ? extra : null;
       this.extraLabel = this.extra ? name : "";
     },

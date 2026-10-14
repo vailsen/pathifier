@@ -17,6 +17,7 @@ from app.db import get_db
 from app.integrations.garmin_sync import get_garmin_service
 from app.integrations.geocode import get_geocoder
 from app.integrations.immich_sync import get_immich_service
+from app.integrations.weather_sync import get_weather_service
 from app.jobs import install_log_buffer
 from app.library.service import get_library_service
 from app.ui.pages import (  # noqa: F401  (registers pages)
@@ -52,15 +53,18 @@ def startup(settings: Settings) -> None:
     get_garmin_service().start()
     get_immich_service().start()
     get_backup_service().start()
+    get_weather_service().start()
 
 
 async def shutdown() -> None:
     get_backup_service().stop()
+    get_weather_service().stop()
     get_immich_service().stop()
     get_garmin_service().stop()
     get_library_service().stop()
     await get_immich_service().client.close()
     await get_geocoder().close()
+    await get_weather_service().client.close()
 
 
 def main() -> None:

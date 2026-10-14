@@ -88,6 +88,10 @@ class Settings:
     photon_url: str = "https://photon.komoot.io"
     nominatim_url: str = "https://nominatim.openstreetmap.org"
     geocoder_contact: str | None = None
+    # historical weather per tour (Open-Meteo; None = off); see app/integrations/weather.py
+    weather_url: str | None = "https://archive-api.open-meteo.com/v1/archive"
+    weather_recent_url: str | None = "https://api.open-meteo.com/v1/forecast"
+    weather_interval_s: int = 3600
     # consistent SQLite snapshots under backup_dir
     backup_interval_s: int = 24 * 3600
     backup_keep: int = 7
@@ -258,6 +262,14 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         photon_url=_url(env, "PATHIFIER_PHOTON_URL") or "https://photon.komoot.io",
         nominatim_url=_url(env, "PATHIFIER_NOMINATIM_URL") or "https://nominatim.openstreetmap.org",
         geocoder_contact=(env.get("PATHIFIER_GEOCODER_CONTACT") or "").strip() or None,
+        # empty string: no weather lookups (tour times and rough places go to Open-Meteo)
+        weather_url=_url(env, "PATHIFIER_WEATHER_URL")
+        if "PATHIFIER_WEATHER_URL" in env
+        else "https://archive-api.open-meteo.com/v1/archive",
+        weather_recent_url=_url(env, "PATHIFIER_WEATHER_RECENT_URL")
+        if "PATHIFIER_WEATHER_RECENT_URL" in env
+        else "https://api.open-meteo.com/v1/forecast",
+        weather_interval_s=_int(env, "PATHIFIER_WEATHER_INTERVAL", 3600),
         **_auth_settings(env),
     )
 
