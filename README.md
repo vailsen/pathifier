@@ -161,7 +161,15 @@ Aktivitäten erledigt das schon der nächste Sync. Ein in Pathifier selbst geset
 Liegt dieselbe Tour auch in der Bibliothek (Start ±3 min, ähnliche Dauer, gleicher Startpunkt),
 gewinnt die Bibliotheks-Kopie: Nur sie erscheint auf der Karte und zählt in der Statistik. Die
 Garmin-Aktivität bleibt im Garmin-Baum, markiert mit „in der Bibliothek“; im Detaildialog sind beide
-verlinkt.
+verlinkt. Löschen der Bibliotheks-Kopie ist ungefährlich: Die Garmin-Aktivität (Datei und Eintrag)
+bleibt, erscheint danach wieder selbst auf der Karte und lässt sich verknüpfen. Genau das erledigt
+im Garmin-Bereich **„Bibliothekskopie durch eine Verknüpfung ersetzen“** in einem Schritt (mit
+Rückfrage; nur bei Dateien, die allein diese Tour enthalten). Eine GPX-Kopie in die Bibliothek
+übernehmen gibt es nicht mehr – Verknüpfen ist der Weg.
+
+Im Detaildialog führt **„In Garmin Connect öffnen“** direkt zur Aktivität bei Garmin (eigene
+Aktivitäten und ihre Bibliotheks-Kopien). Beim Fahren mit der Maus über Karte oder Diagramm stehen
+im Tooltip neben Strecke und Werten auch die verstrichene Zeit und die **Uhrzeit** an dieser Stelle.
 
 **Elemente aus GPX-Dateien herauslösen:** Eine GPX-Datei mit mehreren Elementen (z. B. eine
 geplante Route mit Abbiege-Hinweisen als POIs) erscheint als aufklappbare Datei. Einzelne Elemente

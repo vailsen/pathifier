@@ -19,7 +19,7 @@ from app.integrations.garmin import (
     GarminRateLimited,
     extract_fit,
 )
-from app.integrations.garmin_sync import GarminService
+from app.integrations.garmin_sync import GarminService, garmin_dir
 from app.library import organise
 from app.library.garmin_tree import GarminTree
 from app.library.service import LibraryService
@@ -388,6 +388,17 @@ async def test_twins_update_incrementally_and_link(
     assert _twin(anna, lib[0]) == (fit_id, "Auch in Garmin Connect")
     twin = _twin(anna, fit[0])
     assert twin and twin[0] == lib_id and twin[1].startswith("In der Bibliothek: ")
+    # "In Garmin Connect öffnen": the activity's page, from both ends - the owner only
+    from app.ui.detail import _garmin_url
+
+    with db.connect() as conn:
+        aid = conn.execute(
+            "SELECT garmin_activity_id FROM files WHERE id = ?", (fit[0]["file_id"],)
+        ).fetchone()[0]
+    url = f"https://connect.garmin.com/modern/activity/{aid}"
+    assert aid and _garmin_url(anna, fit[0]) == url and _garmin_url(anna, lib[0]) == url
+    bob = users.create_user(db, "bob", PW)
+    assert _garmin_url(bob, fit[0]) is None and _garmin_url(bob, lib[0]) is None
 
     # a newly found link marks both ends changed: clients learn the Garmin side is now a dup
     with db.transaction() as conn:
@@ -669,3 +680,51 @@ async def test_garmin_links_in_library_folders(
     organise.link_garmin(db, anna, [solo], "")
     organise.unlink_garmin(db, anna, solo, "")
     assert not any(k.startswith("l:") for k in own_tree())
+
+
+async def test_deleting_a_library_copy_keeps_the_garmin_activity(
+    db: Database, anna: users.User, services, server: FakeServer
+) -> None:
+    """A GPX copy of a Garmin activity in the library (the old "In Library übernehmen"):
+    hidden or deleted there, the Garmin activity itself stays - its file, its item - and
+    shows again on its own; then it can be linked into the folder."""
+    from app.library import ops
+    from app.library.organise import Target, update_hidden
+
+    garmin, library = services
+    await connect(garmin, anna)
+    await garmin.sync(anna.id)
+    with db.connect() as conn:
+        lib_id, fit_id, lib_rel = conn.execute(
+            "SELECT i.id, i.duplicate_of, f.rel_path FROM items i JOIN files f "
+            "ON f.id = i.file_id WHERE i.duplicate_of IS NOT NULL ORDER BY i.id LIMIT 1"
+        ).fetchone()
+        fit_rel = conn.execute(
+            "SELECT f.rel_path FROM items i JOIN files f ON f.id = i.file_id WHERE i.id = ?",
+            (fit_id,),
+        ).fetchone()[0]
+    fit_path = garmin_dir(get_settings(), "anna") / fit_rel
+    assert fit_path.is_file()
+    # the copy wins on the map; hiding it hides the activity there (the twin is not drawn)
+    update_hidden(db, anna, Target(anna.id, "item", str(lib_id), lib_rel), True)
+    by_id = {r["id"]: r for r in rows(db, anna.id)}
+    assert by_id[lib_id]["hidden"] and by_id[fit_id]["dup"]
+
+    # "Kopie durch Verknüpfung ersetzen" finds exactly that file and its folder
+    folder = lib_rel.rpartition("/")[0]
+    assert organise.library_copy(db, anna, fit_id) == (lib_rel, folder)
+    assert organise.library_copy(db, anna, lib_id) is None  # not a Garmin activity
+    other = users.create_user(db, "bob", PW)
+    assert organise.library_copy(db, other, fit_id) is None  # not his
+
+    # delete the copy in the library, as the tree does
+    root = get_settings().users_dir / "anna" / "library"
+    ops.delete(root, [lib_rel])
+    await library.scan(anna.id)
+    assert fit_path.is_file()  # the Garmin file is untouched
+    by_id = {r["id"]: r for r in rows(db, anna.id)}
+    assert lib_id not in by_id
+    assert fit_id in by_id and not by_id[fit_id]["dup"] and not by_id[fit_id]["hidden"]
+    assert organise.library_copy(db, anna, fit_id) is None  # nothing left to replace
+    # and now it can be linked into the copy's folder (no copy needed)
+    assert organise.link_garmin(db, anna, [fit_id], folder) == (1, 0)

@@ -10,12 +10,9 @@ from nicegui import background_tasks, events, run, ui
 from app.auth.users import User
 from app.config import get_settings
 from app.db import get_db
-from app.ingest.export import load_track, to_gpx
-from app.ingest.models import ParseError
 from app.integrations.garmin_sync import (
     GarminService,
     GarminStatus,
-    garmin_dir,
     get_garmin_service,
 )
 from app.library import groups, ops, organise
@@ -471,11 +468,12 @@ class GarminPanel:
                     twin = self.data.twins[item_id]
                     _button("library_books", "Ist in der Bibliothek – dort öffnen",
                             lambda: self.on_open(twin), "garmin-twin")  # fmt: skip
+                    _button("swap_horiz", "Bibliothekskopie durch eine Verknüpfung ersetzen",
+                            lambda: self.replace_copy_dialog(item_id),
+                            "garmin-replace-copy")  # fmt: skip
                 else:
                     _button("link", "In einen Ordner der Bibliothek verknüpfen (keine Kopie)",
                             lambda: self.link_dialog([item_id]), "garmin-link")  # fmt: skip
-                    _button("drive_file_move", "In Library übernehmen (als GPX-Kopie)",
-                            lambda: self.adopt_dialog(item_id), "garmin-adopt")  # fmt: skip
                 _button("download", "Herunterladen (GPX oder Garmin-Strecke)",
                         lambda: download_dialog(item_id), "garmin-download")  # fmt: skip
                 if self.garmin.status(self.user.id).connected:
@@ -528,50 +526,56 @@ class GarminPanel:
         self.garmin.request_sync(self.user.id)
         ui.notify("Synchronisation gestartet.")
 
-    def adopt_dialog(self, item_id: int) -> None:
-        """Copy an activity into the library as GPX (folder styles and shares apply there)."""
+    def replace_copy_dialog(self, item_id: int) -> None:
+        """An activity copied into the library as GPX (the former "In Library übernehmen"):
+        delete that copy and link the activity into the copy's folder instead. The Garmin
+        activity itself is never touched."""
         assert self.data is not None
         activity = self.data.by_id[item_id]
-        with self.db.connect() as conn:
-            folders = sorted(r[0] for r in conn.execute(
-                "SELECT rel_path FROM folders WHERE owner_id = ?", (self.user.id,)))  # fmt: skip
-            rel = conn.execute(
-                "SELECT rel_path FROM files WHERE id = ?", (activity.file_id,)
-            ).fetchone()[0]
-        options = {"": "Bibliothek (oberste Ebene)", **{f: f for f in folders}}
+        copy = organise.library_copy(self.db, self.user, item_id)
+        if copy is None:
+            ui.notify(
+                "Die Bibliotheksdatei enthält noch andere Strecken (oder gehört nicht dir) – "
+                "bitte in der Bibliothek selbst aufräumen.",
+                type="warning",
+            )
+            return
+        rel, folder = copy
         with (
             self.dialog_host,
             ui.dialog() as dialog,
-            ui.card().classes("w-full max-w-md p-5 gap-4"),
+            ui.card().classes("w-full max-w-md p-5 gap-3"),
         ):
-            ui.label("In Library übernehmen").classes("text-lg font-medium")
+            ui.label("Kopie durch Verknüpfung ersetzen").classes("text-lg font-medium")
             ui.label(
-                f"„{activity.name}“ wird als GPX in die Bibliothek kopiert. Auf der Karte "
-                "erscheint sie trotzdem nur einmal (die Garmin-Aktivität bleibt maßgeblich); "
-                "geteilt wird die GPX."
-            ).classes("text-sm pf-muted -mt-2")
-            target = ui.select(options, value="", with_input=True, label="Ordner").classes("w-full")
-            target.mark("adopt-target")
+                f"Die Datei „{rel}“ wird aus der Bibliothek gelöscht (Notizen und Stil dieser "
+                f"Kopie gehen mit). „{activity.name}“ erscheint stattdessen als Verknüpfung im "
+                f"Ordner „{folder or 'Bibliothek'}“. Die Garmin-Aktivität selbst bleibt "
+                "unverändert."
+            ).classes("text-sm")
 
             async def ok() -> None:
-                user_dir = get_settings().users_dir / self.user.username
-                fit_path = garmin_dir(get_settings(), self.user.username) / rel
-                name = activity.name.strip() or "Aktivität"
+                root = get_settings().users_dir / self.user.username / "library"
                 try:
-                    track = await run.io_bound(load_track, fit_path, 0)
-                    data = to_gpx(track, name, activity.type_key)
-                    await run.io_bound(ops.save_upload, user_dir / "library", target.value or "",
-                                       f"{name}.gpx", data)  # fmt: skip
-                except (ParseError, ops.OpsError, PathError, OSError) as e:
-                    ui.notify(f"Übernehmen fehlgeschlagen: {e}", type="negative")
+                    await run.io_bound(ops.delete, root, [rel])
+                except (ops.OpsError, PathError, OSError) as e:
+                    ui.notify(f"Löschen fehlgeschlagen: {e}", type="negative")
                     return
                 await self.library.scan(self.user.id)
-                ui.notify("In die Bibliothek übernommen.", type="positive")
+                try:
+                    linked, _ = organise.link_garmin(self.db, self.user, [item_id], folder)
+                except Forbidden as e:
+                    ui.notify(str(e), type="negative")
+                    return
+                ui.notify("Kopie gelöscht, Aktivität verknüpft." if linked else
+                          "Kopie gelöscht.", type="positive")  # fmt: skip
                 _dismiss(dialog)
 
             with ui.row().classes("w-full justify-end gap-2"):
                 ui.button("Abbrechen", on_click=lambda: _dismiss(dialog)).props("flat")
-                ui.button("Übernehmen", on_click=ok).mark("adopt-ok")
+                ui.button("Ersetzen", on_click=ok).props("color=negative").mark(
+                    "garmin-replace-copy-ok"
+                )
         dialog.open()
 
     def import_dialog(self) -> None:

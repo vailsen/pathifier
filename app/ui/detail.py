@@ -131,6 +131,31 @@ async def _rename_with_title(item, new_title: str) -> str | None:
     return PurePosixPath(new_rel).stem
 
 
+GARMIN_ACTIVITY_URL = "https://connect.garmin.com/modern/activity/{}"
+
+
+def _garmin_url(user: User, item) -> str | None:
+    """Garmin Connect's page of the activity - own activities only (and a library copy of
+    one), never someone else's: Garmin data is private. None without a known activity id
+    (e.g. imported from an export without ids)."""
+    if item["owner_id"] != user.id:
+        return None
+    with get_db().connect() as conn:
+        if item["source"] == "garmin":
+            row = conn.execute(
+                "SELECT garmin_activity_id FROM files WHERE id = ?", (item["file_id"],)
+            ).fetchone()
+        elif item["duplicate_of"] is not None:
+            row = conn.execute(
+                "SELECT f.garmin_activity_id FROM items i JOIN files f ON f.id = i.file_id "
+                "WHERE i.id = ? AND i.owner_id = ? AND f.source = 'garmin'",
+                (item["duplicate_of"], user.id),
+            ).fetchone()
+        else:
+            return None
+    return GARMIN_ACTIVITY_URL.format(int(row[0])) if row and row[0] else None
+
+
 def _twin(user: User, item) -> tuple[int, str] | None:
     """The other half of a Garmin activity and its library copy (both the user's own)."""
     if item["owner_id"] != user.id:
@@ -216,6 +241,15 @@ async def open_detail(
                     ui.label(f"{owner}{item['rel_path']}").classes("truncate")
                 if perm == "r":
                     ui.badge("nur lesen").props("color=grey-6")
+                if garmin_url := _garmin_url(user, item):
+                    ui.label("·")
+                    with (
+                        ui.link(target=garmin_url, new_tab=True)
+                        .classes("text-primary no-underline flex items-center gap-1")
+                        .mark("detail-garmin-link")
+                    ):
+                        ui.icon("open_in_new", size="xs")
+                        ui.label("In Garmin Connect öffnen")
             if is_track and not planned:
                 with db.connect() as conn:
                     wx = conn.execute(

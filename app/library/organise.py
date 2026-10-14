@@ -527,6 +527,28 @@ def link_garmin(db: Database, user: User, item_ids: list[int], folder: str) -> t
     return linked, len(item_ids) - linked
 
 
+def library_copy(db: Database, user: User, garmin_item_id: int) -> tuple[str, str] | None:
+    """(file, folder) of the user's library copy of a Garmin activity (its twin), if that
+    file holds only this one track - the one that "Kopie durch Verknüpfung ersetzen" deletes.
+    None if there is no such copy (or it shares its file with other tracks: never delete)."""
+    with db.connect() as conn:
+        row = conn.execute(
+            "SELECT f.id, f.rel_path FROM items i JOIN files f ON f.id = i.file_id "
+            "JOIN items g ON g.id = i.duplicate_of "
+            "JOIN files gf ON gf.id = g.file_id AND gf.source = 'garmin' "
+            "WHERE i.duplicate_of = ? AND i.owner_id = ? AND g.owner_id = ? "
+            "AND f.source = 'library' ORDER BY i.id LIMIT 1",
+            (garmin_item_id, user.id, user.id),
+        ).fetchone()
+        if row is None:
+            return None
+        n = conn.execute("SELECT count(*) FROM items WHERE file_id = ?", (row[0],)).fetchone()[0]
+    if n != 1:
+        return None
+    rel = row[1]
+    return rel, rel.rpartition("/")[0]
+
+
 def unlink_garmin(db: Database, user: User, item_id: int, folder: str) -> None:
     with db.transaction() as conn:
         rev = repo.bump_revision(conn)
