@@ -192,8 +192,13 @@ erzeugt der Server einmal aus Immichs Vorschaubild und legt sie unter `cache/imm
 geladen werden nur die gerade sichtbaren, höchstens vier gleichzeitig. Im Filter gibt es zwei
 Schalter: **Fotos** zeigt die Fotos der gerade sichtbaren Touren, **Alle Fotos** jedes Immich-Foto mit
 Ort – auch ohne Tour; dann filtert nur der Zeitraum, und der Zeitraum-Regler reicht über alle Fotos
-(er bleibt auch, wenn alle Touren ausgeblendet sind) und zeigt die Fotodichte pro Monat als bernsteinfarbene Balken hinter den grünen Touren. Ein Klick auf ein Foto ohne Tour öffnet den Foto-Betrachter
-mit allen Fotos dieses Tages.
+(er bleibt auch, wenn alle Touren ausgeblendet sind) und zeigt die Fotodichte pro Monat als bernsteinfarbene Balken hinter den grünen Touren. Ein Klick auf ein Foto auf der Karte zeigt eine
+kleine Vorschau; „Ansehen“ (oder ein Klick aufs Bild) öffnet den Foto-Betrachter mit allen Fotos
+dieses Tages, „Tour öffnen“ die Tour dazu. Im Betrachter springt man über die Vorschaubilder am
+unteren Rand (oder ←/→), Videos spielen direkt (gestreamt über Immichs Wiedergabe-Fassung, erst
+beim Abspielen – nichts wird vorgeladen). Videos erscheinen wie Fotos auf der Karte, sofern Immich
+einen Ort für sie hat (Kameras speichern meist keinen); in der Tour-Galerie stehen alle aus dem
+Zeitraum. Wie viele Videos (mit Ort) im Index sind, steht unter *Konto → Immich*.
 
 **Fotos durchsuchen:** In der Suche oben auf der Karte steht bei verbundenem Immich der Eintrag
 „*… in deinen Fotos suchen*“ – etwa „Schnee“, „Gipfelkreuz“, „See“, „Sonnenuntergang“. Das nutzt

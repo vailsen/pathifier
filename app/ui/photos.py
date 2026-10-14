@@ -12,6 +12,8 @@ INITIAL = 40  # thumbnails in the strip before "show all"
 
 
 def open_viewer(photos: list[Photo], index: int, immich_url: str | None) -> None:
+    """Large preview (videos play, streamed from Immich only on "play") with a thumbnail strip
+    below for quick jumps; arrows/keys step through."""
     state = {"i": index}
     with ui.dialog().props("maximized transition-show=fade transition-hide=fade") as dialog:
         with ui.card().classes("w-full h-full p-0 gap-0 pf-viewer"):
@@ -27,6 +29,9 @@ def open_viewer(photos: list[Photo], index: int, immich_url: str | None) -> None
             with ui.element("div").classes("pf-viewer-stage"):
                 image = ui.image().props("fit=contain").classes("pf-viewer-image")
                 image.mark("viewer-image")
+                # no preload: a video only streams when it is played (upload budget)
+                video = ui.video("", autoplay=False).props('preload="none" playsinline')
+                video.classes("pf-viewer-image pf-viewer-video").mark("viewer-video")
                 prev_btn = ui.button(icon="chevron_left", on_click=lambda: step(-1))
                 prev_btn.props("round unelevated color=white text-color=grey-9").classes(
                     "pf-viewer-nav pf-viewer-prev"
@@ -36,25 +41,63 @@ def open_viewer(photos: list[Photo], index: int, immich_url: str | None) -> None
                 next_btn.props("round unelevated color=white text-color=grey-9").classes(
                     "pf-viewer-nav pf-viewer-next"
                 )
-            video_note = ui.label("Video – zum Abspielen das Original herunterladen.").classes(
-                "text-sm pf-muted px-3 pb-2"
-            )
+            thumbs: list[ui.element] = []
+            strip = None
+            if len(photos) > 1:
+                strip = ui.row().classes("pf-viewer-strip no-wrap gap-1").mark("viewer-strip")
+                strip.on("wheel", js_handler=_WHEEL)
+                with strip:
+                    for i, p in enumerate(photos):
+                        with (
+                            ui.element("div")
+                            .classes("pf-viewer-thumb")
+                            .on("click", lambda _, i=i: go(i))
+                            .mark(f"viewer-thumb-{i}") as thumb
+                        ):
+                            ui.element("img").props(
+                                f'src="/api/immich/thumb/{p.id}" loading="lazy" alt=""'
+                            )
+                            if p.kind == "video":
+                                ui.icon("play_circle", size="xs").classes("pf-photo-badge")
+                        thumbs.append(thumb)
 
         def show() -> None:
-            p = photos[state["i"]]
-            image.set_source(f"/api/immich/preview/{p.id}")
-            counter.text = f"{state['i'] + 1} / {len(photos)}"
+            i = state["i"]
+            p = photos[i]
+            is_video = p.kind == "video"
+            if is_video:
+                video.set_source(f"/api/immich/video/{p.id}")
+                video.props(f'poster="/api/immich/preview/{p.id}"')
+            else:
+                if video.visible:
+                    video.pause()
+                image.set_source(f"/api/immich/preview/{p.id}")
+            image.set_visibility(not is_video)
+            video.set_visibility(is_video)
+            counter.text = f"{i + 1} / {len(photos)}"
             caption.text = " · ".join(x for x in (fmt.date_time(p.taken_at), p.name) if x)
             open_link.set_visibility(bool(immich_url))
             if immich_url:
                 open_link.props(f'href="{immich_url}/photos/{p.asset_id}"')
-            video_note.set_visibility(p.kind == "video")
-            prev_btn.set_visibility(state["i"] > 0)
-            next_btn.set_visibility(state["i"] < len(photos) - 1)
+            prev_btn.set_visibility(i > 0)
+            next_btn.set_visibility(i < len(photos) - 1)
+            for k, t in enumerate(thumbs):
+                if k == i:
+                    t.classes(add="pf-viewer-thumb--on")
+                elif "pf-viewer-thumb--on" in t.classes:
+                    t.classes(remove="pf-viewer-thumb--on")
+            if thumbs:  # the current thumbnail in the middle of the strip
+                ui.run_javascript(
+                    f"document.getElementById('c{thumbs[i].id}')?.scrollIntoView("
+                    "{inline: 'center', block: 'nearest', behavior: 'smooth'})"
+                )
+
+        def go(i: int) -> None:
+            state["i"] = max(0, min(len(photos) - 1, i))
+            show()
 
         def step(delta: int) -> None:
-            state["i"] = max(0, min(len(photos) - 1, state["i"] + delta))
-            show()
+            go(state["i"] + delta)
 
         def download() -> None:
             ui.download.from_url(f"/api/immich/original/{photos[state['i']].id}")

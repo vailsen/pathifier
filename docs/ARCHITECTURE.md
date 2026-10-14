@@ -125,6 +125,7 @@ Thumbnails brauchen keine Tabelle: Der Dateiname enthält einen Hash der Übersi
 | GET | `/api/immich/photos` | Fotos mit Ort aus den Zeiträumen sichtbarer Touren: `[id, lon, lat, item]` (ETag) |
 | GET | `/api/immich/thumb/{id}`, `/preview/{id}` | Proxy auf Immich-Thumbnail (~250 px) bzw. Vorschau (~1440 px); `id` ist die lokale ID aus dem eigenen Index. Der Schlüssel bleibt serverseitig |
 | GET | `/api/immich/original/{id}` | Original, gestreamt, immer als Download |
+| GET | `/api/immich/video/{id}` | Video (nur `kind = 'video'`) über Immichs `/video/playback`, gestreamt mit Range (206, Spulen); der Player lädt nichts vor (`preload="none"`) |
 | GET | `/api/export/file/{file_id}` | Datei, wie sie auf der Platte liegt |
 | GET | `/api/export/folder?owner=&path=` | Ordner als ZIP mit Struktur |
 | GET | `/tiles/{name}.pmtiles` | Lokale Extrakte, HTTP-Range-Requests |

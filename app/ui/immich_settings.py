@@ -67,6 +67,11 @@ class ImmichCard:
                 f"{_count(s.photos)} Fotos und Videos, davon {_count(s.located)} mit Ort · "
                 f"zuletzt abgeglichen {last}"
             ).classes("text-sm").mark("immich-status")
+            # videos without a location (most cameras) appear only in the tours' galleries
+            ui.label(
+                f"Davon {_count(s.videos)} Videos, {_count(s.videos_located)} mit Ort (nur "
+                "Fotos und Videos mit Ort erscheinen auf der Karte, in den Tour-Galerien alle)."
+            ).classes("text-xs pf-muted").mark("immich-videos")
         with ui.row().classes("w-full justify-end gap-2"):
             ui.button("Link-Adresse", on_click=lambda: self._edit_link(s)).props(
                 "flat no-caps"

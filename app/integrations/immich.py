@@ -4,7 +4,7 @@ Used endpoints (Immich >= 1.118): ``GET /api/users/me`` (connection test),
 ``POST /api/search/metadata`` (index), ``POST /api/search/smart`` (CLIP search by text),
 ``GET /api/assets/{id}/thumbnail`` and ``GET /api/assets/{id}/original`` (proxied to the
 browser; the key stays on the server); for "Fotoorte korrigieren" ``GET /api/assets/{id}`` and
-``PUT /api/assets/{id}`` (location).
+``PUT /api/assets/{id}`` (location); videos play via ``GET /api/assets/{id}/video/playback``.
 Needed API key permissions: ``user.read``, ``asset.read``, ``asset.view``, ``asset.download``
 (and ``asset.update`` only to correct photo locations).
 """
@@ -224,6 +224,27 @@ class ImmichClient:
         if media_type not in IMAGE_TYPES:
             raise ImmichError("Immich lieferte kein Bild.")
         return response.content, media_type
+
+    async def playback(
+        self, url: str, key: str, asset_id: str, byte_range: str | None
+    ) -> httpx.Response:
+        """A video as Immich plays it (``/video/playback``, its web-friendly encoding), streamed
+        and range-aware so the browser can seek; the caller must close the response."""
+        headers = {"x-api-key": key}
+        if byte_range:
+            headers["Range"] = byte_range
+        request = self._http.build_request(
+            "GET", f"{url}/api/assets/{asset_id}/video/playback", headers=headers
+        )
+        try:
+            response = await self._http.send(request, stream=True)
+        except httpx.HTTPError as e:
+            raise ImmichError("Immich ist nicht erreichbar.") from e
+        if response.status_code not in (200, 206, 416):
+            await response.aclose()
+            _check(response)
+            raise ImmichError(f"Immich-Fehler {response.status_code}.")
+        return response
 
     async def original(
         self, url: str, key: str, asset_id: str
