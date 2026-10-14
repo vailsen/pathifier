@@ -100,4 +100,13 @@ async def test_detail_gallery_and_viewer(
     assert image.source == f"/api/immich/preview/{detail_marker}"
     user.find("viewer-next").click()
     await user.should_see("2 / 2")
-    await user.should_see("Video – zum Abspielen das Original herunterladen.")
+    # a video plays in the viewer (streamed, nothing preloaded); the strip jumps back
+    with user:
+        [video] = list(ElementFilter(kind=ui.video, marker="viewer-video"))
+        [strip] = list(ElementFilter(marker="viewer-strip"))
+    assert video.visible and not image.visible
+    assert video.source.startswith("/api/immich/video/") and video.props["preload"] == "none"
+    assert len(strip.default_slot.children) == 2
+    user.find("viewer-thumb-0").click()
+    await user.should_see("1 / 2")
+    assert image.visible and not video.visible

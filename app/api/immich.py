@@ -397,6 +397,38 @@ def register(app: FastAPI) -> None:
     async def preview(photo_id: int) -> Response:
         return await _image(photo_id, "preview")
 
+    @app.get("/api/immich/video/{photo_id}", include_in_schema=False)
+    async def video(request: Request, photo_id: int) -> Response:
+        """A video from the viewer's own index, streamed with Range support (seeking). Only
+        on demand - the viewer's player does not preload (upload budget)."""
+        user = require_user()
+        url, key, asset_id, _ = _asset(user.id, photo_id)
+        with get_db().connect() as conn:
+            kind = conn.execute(
+                "SELECT kind FROM immich_assets WHERE id = ? AND user_id = ?", (photo_id, user.id)
+            ).fetchone()[0]
+        if kind != "video":
+            raise HTTPException(status_code=404, detail="Kein Video")
+        try:
+            upstream = await get_immich_service().client.playback(
+                url, key, asset_id, request.headers.get("range")
+            )
+        except ImmichError as e:
+            raise _http_error(e) from e
+        media_type = upstream.headers.get("content-type", "").split(";")[0].strip()
+        if not media_type.startswith("video/"):
+            await upstream.aclose()
+            raise HTTPException(status_code=502, detail="Immich lieferte kein Video")
+        headers = {"Accept-Ranges": "bytes", "Cache-Control": "private, max-age=604800",
+                   "X-Content-Type-Options": "nosniff"}  # fmt: skip
+        for name in ("content-length", "content-range"):  # aiter_bytes decodes: lengths fit
+            if name in upstream.headers and "content-encoding" not in upstream.headers:
+                headers[name.title()] = upstream.headers[name]
+        return StreamingResponse(
+            upstream.aiter_bytes(), status_code=upstream.status_code, media_type=media_type,
+            headers=headers, background=BackgroundTask(upstream.aclose),
+        )  # fmt: skip
+
     @app.get("/api/immich/original/{photo_id}", include_in_schema=False)
     async def original(photo_id: int) -> Response:
         user = require_user()

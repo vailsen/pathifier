@@ -94,7 +94,7 @@ def home_page(request: Request) -> RedirectResponse | None:
         overview.on("save-place", lambda e: panel.save_place_dialog(e.args))
 
         def show_photo(e) -> None:
-            """A map photo without a tour: the photo viewer with all photos of that day."""
+            """A photo on the map: the photo viewer with all photos of that day."""
             with get_db().connect() as conn:
                 photos, index = photos_of_day(conn, user.id, int(e.args.get("id", 0)))
             if photos:

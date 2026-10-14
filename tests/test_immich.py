@@ -428,3 +428,30 @@ async def test_proxy_only_serves_own_photos(
     assert e.value.status_code == 404
     # nor see admin's tour photos (his layer matches only his own index)
     assert json.loads(photo_layer(bob.id)[1] or b"{}")["photos"] == []
+
+
+async def test_video_streams_with_ranges(
+    fake_immich: FakeImmich,
+    user: User,
+    library: Path,  # noqa: F811
+) -> None:
+    from tests.immich_fake import VIDEO
+
+    clip = fake_immich.add(ts("2024-06-01T08:30:00"), 47.5, 11.0, type="VIDEO")
+    fake_immich.add(ts("2024-06-01T08:31:00"), 47.5, 11.0)  # a photo: no video route
+    await logged_in(user)
+    await scan()
+    await connect_admin(fake_immich)
+    with get_db().connect() as conn:
+        ids = dict(conn.execute("SELECT kind, id FROM immich_assets").fetchall())
+    r = await user.http_client.get(f"/api/immich/video/{ids['video']}")
+    assert r.status_code == 200 and r.content == VIDEO and r.headers["content-type"] == "video/mp4"
+    assert r.headers["accept-ranges"] == "bytes" and clip.id not in r.text
+    # seeking: the browser asks for a range, Immich answers 206 and we pass it on
+    r = await user.http_client.get(f"/api/immich/video/{ids['video']}",
+                                   headers={"Range": "bytes=100-199"})  # fmt: skip
+    assert r.status_code == 206 and r.content == VIDEO[100:200]
+    assert r.headers["content-range"] == f"bytes 100-199/{len(VIDEO)}"
+    assert fake_immich.ranges == [(100, 199)]
+    assert (await user.http_client.get(f"/api/immich/video/{ids['image']}")).status_code == 404
+    assert (await user.http_client.get("/api/immich/video/999999")).status_code == 404

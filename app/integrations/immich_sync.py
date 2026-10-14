@@ -50,6 +50,8 @@ class ImmichStatus:
     last_sync_at: str | None = None
     photos: int = 0
     located: int = 0
+    videos: int = 0
+    videos_located: int = 0
 
 
 @dataclass(frozen=True)
@@ -120,8 +122,10 @@ class ImmichService:
             connected = conn.execute(
                 "SELECT 1 FROM credentials WHERE user_id = ? AND service = 'immich'", (user_id,)
             ).fetchone()
-            photos, located = conn.execute(
-                "SELECT count(*), count(lat) FROM immich_assets WHERE user_id = ?", (user_id,)
+            photos, located, videos, videos_located = conn.execute(
+                "SELECT count(*), count(lat), count(*) FILTER (WHERE kind = 'video'), "
+                "count(lat) FILTER (WHERE kind = 'video') FROM immich_assets WHERE user_id = ?",
+                (user_id,),
             ).fetchone()
         if row is None or not connected:
             return ImmichStatus(connected=False, url=row["url"] if row else None)
@@ -129,7 +133,7 @@ class ImmichService:
             connected=True, url=row["url"], link_url=self._link_url(row["url"], row["public_url"]),
             public_url=row["public_url"], account=row["account"], state=row["state"],
             message=row["message"], last_sync_at=row["last_sync_at"], photos=photos,
-            located=located,
+            located=located, videos=videos, videos_located=videos_located,
         )  # fmt: skip
 
     def _link_url(self, url: str, public_url: str | None) -> str:

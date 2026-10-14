@@ -1294,17 +1294,31 @@ export default {
       title.className = "pf-photo-popup-title";
       // a photo without a tour ("Alle Fotos"): its date, and the large preview on click
       title.textContent = it ? it.name || "Ohne Titel" : taken ? PHOTO_DATE.format(new Date(taken * 1000)) : "";
-      const button = document.createElement("button");
-      button.type = "button";
-      button.textContent = it ? "Tour öffnen" : "Groß ansehen";
-      const open = () => {
+      // the photo itself (viewer with that day's photos, Python opens it) and, with a tour,
+      // the tour's details
+      const view = () => {
         this.popup?.remove();
-        // without a tour: the same photo viewer as in the tour details (Python opens it)
-        this.$emit(it ? "open" : "photo", { id: it ? item : Number(id) });
+        this.$emit("photo", { id: Number(id) });
       };
-      img.addEventListener("click", open);
-      button.addEventListener("click", open);
-      box.append(img, title, button);
+      const row = document.createElement("div");
+      row.className = "pf-photo-popup-row";
+      const button = (label, handler) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.textContent = label;
+        b.addEventListener("click", handler);
+        row.append(b);
+      };
+      button(it ? "Ansehen" : "Groß ansehen", view);
+      if (it) {
+        button("Tour öffnen", () => {
+          this.popup?.remove();
+          this.$emit("open", { id: item });
+        });
+      }
+      img.addEventListener("click", view);
+      img.style.cursor = "zoom-in";
+      box.append(img, title, row);
       this.popup = new maplibregl.Popup({ closeButton: true, maxWidth: "220px", offset: 14 })
         .setLngLat(feature.geometry.coordinates)
         .setDOMContent(box)

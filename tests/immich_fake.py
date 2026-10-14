@@ -11,6 +11,7 @@ import argparse
 import colorsys
 import json
 import random
+import re
 import struct
 import uuid
 import zlib
@@ -39,6 +40,10 @@ def png(width: int, height: int, hue: float) -> bytes:
         b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
         + chunk(b"IDAT", zlib.compress(b"".join(rows), 6)) + chunk(b"IEND", b"")
     )  # fmt: skip
+
+
+PLAYBACK = ["video", "playback"]
+VIDEO = b"\x00\x00\x00\x18ftypmp42" + bytes(range(256)) * 4  # not a real film
 
 
 def iso(ts: float) -> str:
@@ -77,6 +82,7 @@ class FakeImmich:
     smart_disabled: bool = False  # Immich without machine learning
     readonly: bool = False  # an API key without asset.update
     updates: list[tuple[str, float, float]] = field(default_factory=list)  # (id, lat, lon) PUTs
+    ranges: list[tuple[int, int]] = field(default_factory=list)  # video byte ranges asked for
 
     def add(self, taken_at: float, lat: float | None, lon: float | None, **kw: object) -> FakeAsset:
         self.clock += 1
@@ -120,6 +126,18 @@ class FakeImmich:
                 return 200, "application/json", json.dumps(asset.json()).encode()
             if method == "GET":
                 return 200, "application/json", json.dumps(asset.json()).encode()
+        if method == "GET" and parts[:2] == ["api", "assets"] and parts[3:] == PLAYBACK:
+            asset = self.assets.get(parts[2])
+            if asset is None or asset.type != "VIDEO":
+                return 404, "application/json", b'{"message":"Not found"}'
+            if m := re.fullmatch(r"bytes=(\d+)-(\d*)", headers.get("range", "")):
+                first = int(m[1])
+                last = min(int(m[2]) if m[2] else len(VIDEO) - 1, len(VIDEO) - 1)
+                self.ranges.append((first, last))
+                return 206, "video/mp4", VIDEO[first : last + 1], {
+                    "content-range": f"bytes {first}-{last}/{len(VIDEO)}",
+                }  # fmt: skip
+            return 200, "video/mp4", VIDEO
         if method == "GET" and len(parts) == 4 and parts[:2] == ["api", "assets"]:
             asset = self.assets.get(parts[2])
             if asset is None:
@@ -165,11 +183,12 @@ class FakeImmich:
 
     def transport(self) -> httpx.MockTransport:
         def handler(request: httpx.Request) -> httpx.Response:
-            status, ctype, data = self.handle(
+            status, ctype, data, *extra = self.handle(
                 request.method, request.url.path, dict(request.url.params),
                 dict(request.headers), request.content,
             )  # fmt: skip
-            return httpx.Response(status, headers={"content-type": ctype}, content=data)
+            headers = {"content-type": ctype, **(extra[0] if extra else {})}
+            return httpx.Response(status, headers=headers, content=data)
 
         return httpx.MockTransport(handler)
 
@@ -238,11 +257,12 @@ def main() -> None:
     print(f"{len(fake.assets)} fake photos; key: {KEY}")
 
     async def endpoint(request: Request) -> Response:
-        status, ctype, data = fake.handle(
+        status, ctype, data, *extra = fake.handle(
             request.method, request.url.path, dict(request.query_params),
             dict(request.headers), await request.body(),
         )  # fmt: skip
-        return Response(data, status_code=status, media_type=ctype)
+        return Response(data, status_code=status, media_type=ctype,
+                        headers=extra[0] if extra else None)  # fmt: skip
 
     app = Starlette(routes=[Route("/{path:path}", endpoint, methods=["GET", "POST", "PUT"])])
     uvicorn.run(app, host="127.0.0.1", port=args.port)
