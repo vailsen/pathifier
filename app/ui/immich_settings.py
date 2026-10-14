@@ -94,7 +94,8 @@ class ImmichCard:
         key.classes("w-full").props("autocomplete=off").mark("immich-key")
         ui.markdown(
             "In Immich unter *Kontoeinstellungen → API-Schlüssel* anlegen. "
-            f"Benötigte Rechte: `{PERMISSIONS}`."
+            f"Benötigte Rechte: `{PERMISSIONS}` – zum Korrigieren von Fotoorten zusätzlich "
+            "`asset.update`."
         ).classes("text-xs pf-muted")
         result = ui.label().classes("text-sm").mark("immich-result")
 

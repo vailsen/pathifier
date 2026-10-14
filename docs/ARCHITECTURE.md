@@ -44,6 +44,8 @@ shares(owner_id, target_kind, target_ref, grantee_kind, grantee_id, perm)
 credentials(user_id, service, ciphertext, updated_at)      -- service: 'garmin' | 'immich'
 immich_state(user_id, url, account, state, message, last_sync_at, last_full_at, cursor, rev)
 immich_assets(id, user_id, asset_id, taken_at, lat, lon, kind, name)   -- Foto-Index, keine Bilder
+immich_geofix(id, user_id, batch, asset_id, item_id, taken_at, old_lat, old_lon, new_lat, new_lon, undone_at)
+                                              -- in Immich geschriebene Fotoorte (rückgängig machbar)
 
 files(id, owner_id, source, rel_path, sha256, size, mtime,
       format, garmin_activity_id, status, error)          -- source: 'library' | 'garmin'
@@ -183,6 +185,7 @@ echte Tracks (deutlich glatter), echte GPU statt Software-Rendering.
 ## 6c. Immich
 
 - **Verbindung** pro User: Adresse + API-Schlüssel (verschlüsselt in `credentials`), Test über `GET /api/users/me`. Ein anderer Server verwirft den Index.
+- **Fotoorte korrigieren** (`app/integrations/immich_geofix.py`, Karte `app/ui/immich_geofix.py`): `dry_run` synchronisiert erst (`sync(wait=True)`), dann `select` (rein, getestet): eigene aufgezeichnete Touren ohne Garmin-Zwilling, Fotos zwischen Start und Ende (ohne Rand), pro Tour ≥ `MIN_SHARED` Fotos auf exakt einem Ort nahe der Tour (`NEAR_DEG`), über ≥ `MIN_SPAN_S`; neue Position über die gecachten Tour-Zeiten (`app/integrations/track_points.py`), Verschiebungen < `MIN_MOVE_M` fallen weg. `apply` schreibt pro Foto `PUT /api/assets/{id}` {latitude, longitude} – nur wenn `GET /api/assets/{id}` noch den alten Ort liefert –, protokolliert in `immich_geofix`, aktualisiert `immich_assets` und `immich_state.rev`; `undo` setzt einen Lauf (`batch`) zurück, wieder nur, wo Immich noch den geschriebenen Ort hat. Fehlt das Recht `asset.update` (403), bricht der Lauf ab.
 - **Index** (`ImmichService`, `immich_assets`): `POST /api/search/metadata` seitenweise, inkl. Papierkorb (`withDeleted`), damit gelöschte Fotos herausfallen. Inkrementell über `updatedAfter` (größtes gesehenes `updatedAt`), einmal täglich voll (erkennt endgültig Gelöschtes). Ausgelassen: Papierkorb, `visibility` hidden (Bewegtteil von Live-Fotos) und locked. Die Revision in `immich_state.rev` steigt nur bei echten Änderungen (ETag des Layers).
 - **Zuordnung:** Foto gehört zur Tour, wenn `taken_at` zwischen Start − 10 min und Ende + 10 min liegt. Es zählen immer die Fotos des **Betrachters**, auch bei geteilten Touren.
 - **Detaildialog:** Thumbnail-Streifen (Lazy Loading, erst 40), Marker auf der Detailkarte (erst nach dem Kartenscreenshot gezeichnet), Viewer mit Vorschaugröße; Original nur auf Klick.

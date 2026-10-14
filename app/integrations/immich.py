@@ -3,8 +3,10 @@
 Used endpoints (Immich >= 1.118): ``GET /api/users/me`` (connection test),
 ``POST /api/search/metadata`` (index), ``POST /api/search/smart`` (CLIP search by text),
 ``GET /api/assets/{id}/thumbnail`` and ``GET /api/assets/{id}/original`` (proxied to the
-browser; the key stays on the server).
-Needed API key permissions: ``user.read``, ``asset.read``, ``asset.view``, ``asset.download``.
+browser; the key stays on the server); for "Fotoorte korrigieren" ``GET /api/assets/{id}`` and
+``PUT /api/assets/{id}`` (location).
+Needed API key permissions: ``user.read``, ``asset.read``, ``asset.view``, ``asset.download``
+(and ``asset.update`` only to correct photo locations).
 """
 
 import re
@@ -187,6 +189,31 @@ class ImmichClient:
             raise ImmichError("Unerwartete Antwort von Immich (Smart-Suche).") from e
         ids = [i["id"] for i in items if isinstance(i, dict) and isinstance(i.get("id"), str)]
         return ids, bool(assets.get("nextPage")) and len(items) >= size
+
+    async def location(self, url: str, key: str, asset_id: str) -> tuple[float, float] | None:
+        """The asset's current (lat, lon) in Immich, None without one."""
+        response = await self._request("GET", url, key, f"/api/assets/{asset_id}")
+        try:
+            exif = response.json().get("exifInfo") or {}
+        except (ValueError, AttributeError) as e:
+            raise ImmichError("Unerwartete Antwort von Immich (Foto).") from e
+        lat, lon = _coord(exif.get("latitude"), 90), _coord(exif.get("longitude"), 180)
+        return (lat, lon) if lat is not None and lon is not None else None
+
+    async def set_location(self, url: str, key: str, asset_id: str, lat: float, lon: float) -> None:
+        """Write a new location (Immich keeps it in its database and the XMP sidecar)."""
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            raise ImmichError("Ungültige Koordinaten.")
+        try:
+            await self._request(
+                "PUT", url, key, f"/api/assets/{asset_id}",
+                json={"latitude": lat, "longitude": lon},
+            )  # fmt: skip
+        except ImmichAuthError as e:
+            raise ImmichAuthError(
+                "Der API-Schlüssel darf keine Fotos ändern – in Immich das Recht "
+                "„asset.update“ ergänzen (oder einen neuen Schlüssel anlegen)."
+            ) from e
 
     async def image(self, url: str, key: str, asset_id: str, size: str) -> tuple[bytes, str]:
         """Thumbnail (``thumbnail``, ~250 px) or preview (``preview``, ~1440 px)."""

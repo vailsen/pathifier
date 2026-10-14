@@ -2165,6 +2165,7 @@ export default {
 
     clearFocus() {
       if (!this.focus) return;
+      if (this.photoMatch) this.clearSearch(); // the photo search ends: its words go, too
       this.focus = null;
       this.focusSet = null;
       this.photoMatch = null;
