@@ -196,7 +196,9 @@ mit allen Fotos dieses Tages.
 „*… in deinen Fotos suchen*“ – etwa „Schnee“, „Gipfelkreuz“, „See“, „Sonnenuntergang“. Das nutzt
 Immichs Inhaltssuche (CLIP; in Immich muss *Machine Learning* laufen) und zeigt die Touren, während
 derer passende Fotos entstanden sind, wie bei „Nur das zeigen“ – mit genau diesen Fotos auf der
-Karte; „Alle zeigen“ (oder Esc) beendet die Suche. Immich sortiert dabei *alle* Fotos nach
+Karte; „Alle zeigen“ (oder Esc) beendet die Suche. Ein Foto mit Ort zählt nur für eine Tour, wenn es
+in ihrer Nähe aufgenommen wurde (die Zeit allein passt sonst auch zu gleichzeitigen Touren anderswo);
+Fotos ohne GPS (z. B. von der Kamera) setzt Pathifier anhand der Aufnahmezeit auf die Strecke. Immich sortiert dabei *alle* Fotos nach
 Ähnlichkeit und schneidet nichts ab; Pathifier nimmt deshalb nur die besten 60 Treffer – bei seltenen
 Motiven können darunter auch weniger passende sein. Gesucht wird nur in den eigenen Fotos, die
 Touren dürfen auch freigegebene sein.
@@ -336,7 +338,7 @@ Browser lädt diese Kacheln direkt (`PATHIFIER_ROUTES_URL` mit `{kind}`, leer = 
 Überblick über alle Touren. Touren desselben Typs bekommen leicht abgestufte Helligkeiten ihrer
 Typfarbe („Farbe je Tour leicht abstufen“, abschaltbar) – der Typ bleibt erkennbar. Ein Klick auf
 eine Tour öffnet ein kleines Fenster mit **Details** und, falls sie zu einer Gruppe gehört,
-**Gruppe**; das klappt auch bei eingeschalteter Heatmap. Im Filter grenzen Regler Länge, Dauer und **Aufstieg** (Höhenmeter) ein; Touren ohne Höhendaten fallen beim Aufstiegs-Filter heraus. Auf dem Handy lässt sich das Filter-Panel am Griff kleiner oder größer ziehen und bleibt in jeder Höhe stehen (beim nächsten Öffnen wieder so); ganz nach unten gezogen schnappt es weg (ohne dass die Seite neu lädt). Der **Zeitraum**-Regler zoomt nach dem
+**Gruppe**; das klappt auch bei eingeschalteter Heatmap. Im Filter grenzen Regler Länge, Dauer und **Aufstieg** (Höhenmeter) ein; Touren ohne Höhendaten fallen beim Aufstiegs-Filter heraus. Auf dem Handy lässt sich das Filter-Panel am Griff kleiner oder größer ziehen und bleibt in jeder Höhe stehen; ganz nach unten gezogen schnappt es weg (ohne dass die Seite neu lädt) und öffnet beim nächsten Mal wieder in voller Höhe. Der **Zeitraum**-Regler zoomt nach dem
 Ziehen: Die Auswahl füllt dann drei Viertel der Breite, links und rechts bleibt ein grauer Rand –
 zieht man einen Griff hinein, zoomt er wieder heraus; das Symbol neben dem Zeitraum zeigt alles.
 Ein gesuchter Ort lässt sich über „Als POI speichern“ in eine neue oder vorhandene GPX-Datei eines
