@@ -98,3 +98,39 @@ export function maxCluster(tiles) {
   }
   return best;
 }
+
+// the next goal: of the four squares one size larger that contain the largest square, the one
+// with the fewest unvisited tiles - {size, x, y, missing: [tile keys]} or null
+export function nextSquare(tiles, square) {
+  if (!square) return null;
+  const size = square.size + 1;
+  let best = null;
+  for (const [x, y] of [[square.x - 1, square.y - 1], [square.x, square.y - 1], [square.x - 1, square.y], [square.x, square.y]]) {
+    const missing = [];
+    for (let i = x; i < x + size; i++) {
+      for (let j = y; j < y + size; j++) if (!tiles.has(tileKey(i, j))) missing.push(tileKey(i, j));
+    }
+    if (!best || missing.length < best.missing.length) best = { size, x, y, missing };
+  }
+  return best;
+}
+
+// grid lines of the tiles in a view ([west, south, east, north]) as [[lon, lat], [lon, lat]]
+// pairs; null when there would be more than `max` lines (zoomed out too far to be useful)
+export function gridLines([w, s, e, n], max = 400) {
+  const [x0, y0] = tileXY(w, n), [x1, y1] = tileXY(e, s);
+  const xa = Math.floor(x0), xb = Math.ceil(x1), ya = Math.floor(y0), yb = Math.ceil(y1);
+  if (xb - xa + yb - ya + 2 > max) return null;
+  const [west] = tileBounds(xa, ya), [, , , north] = tileBounds(xa, ya);
+  const [, south, east] = tileBounds(xb - 1, yb - 1);
+  const lines = [];
+  for (let x = xa; x <= xb; x++) {
+    const lon = tileBounds(x, ya)[0];
+    lines.push([[lon, south], [lon, north]]);
+  }
+  for (let y = ya; y <= yb; y++) {
+    const lat = tileBounds(xa, y)[3];
+    lines.push([[west, lat], [east, lat]]);
+  }
+  return lines;
+}

@@ -345,17 +345,25 @@ async def test_smart_search_finds_tours(
             "SELECT id FROM immich_assets WHERE asset_id = ?", (snow.id,)
         ).fetchone()[0]
 
-    # CLIP ranks everything: only the best SEARCH_SIZE photos count
+    # CLIP ranks everything: a page holds the best SEARCH_SIZE photos
     monkeypatch.setattr(immich_api, "SEARCH_SIZE", 2)
     r = await user.http_client.get("/api/immich/search", params={"q": "Schnee"})
     assert r.status_code == 200
     data = r.json()
-    assert data["tours"] == [track_id] and data["total"] == 1
-    [[photo_id, _lon, lat, _taken, tours]] = data["photos"]
+    assert data["tours"] == [track_id] and data["total"] == 2 and data["more"] is True
+    # best first (the fake ranks newer first): the far one has no tour, but is on the map
+    [far, near] = data["photos"]
+    assert far[2] == 48.4 and far[4] == []
+    [photo_id, _lon, lat, _taken, tours] = near
     assert photo_id == snow_local and tours == [track_id] and lat == 47.502
     assert fake.searches[-1] == {"smart": {"query": "Schnee", "page": 1, "size": 2,
                                            "withExif": False}}  # fmt: skip
     assert KEY not in r.text and snow.id not in r.text  # no Immich ids or key in the browser
+    # the next page: the snow without a tour (a photo on the map all the same)
+    r = await user.http_client.get("/api/immich/search", params={"q": "Schnee", "page": 2})
+    data = r.json()
+    assert data["photos"][0][3] == ts("2023-01-05T10:00:00") and data["photos"][0][4] == []
+    assert fake.searches[-1]["smart"]["page"] == 2
 
     # without GPS: on the track at its time (the fixture runs from 47.50 up to the summit)
     r = await user.http_client.get("/api/immich/search", params={"q": "Wein"})
@@ -371,6 +379,8 @@ async def test_smart_search_finds_tours(
         "tours": [],
         "photos": [],
         "total": 0,
+        "unlocated": 0,
+        "more": False,
     }
     fake.smart_disabled = True
     r = await user.http_client.get("/api/immich/search", params={"q": "Schnee"})

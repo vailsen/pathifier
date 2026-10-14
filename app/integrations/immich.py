@@ -163,11 +163,13 @@ class ImmichClient:
             next_page = result.get("nextPage")
             page = int(next_page) if next_page and items else None
 
-    async def smart_search(self, url: str, key: str, query: str, size: int) -> list[str]:
-        """Asset ids for a free text ("Schnee", "Gipfelkreuz"), best match first - Immich's
-        semantic search (CLIP; needs its machine learning). It ranks, it does not filter: the
-        tail of the list fits less and less."""
-        body = {"query": query, "page": 1, "size": size, "withExif": False}
+    async def smart_search(
+        self, url: str, key: str, query: str, size: int, page: int = 1
+    ) -> tuple[list[str], bool]:
+        """(asset ids, more pages) for a free text ("Schnee", "Gipfelkreuz"), best match first -
+        Immich's semantic search (CLIP; needs its machine learning). It ranks, it does not
+        filter: the tail of the list fits less and less."""
+        body = {"query": query, "page": page, "size": size, "withExif": False}
         try:
             response = await self._request("POST", url, key, "/api/search/smart", json=body)
         except ImmichNotFound as e:
@@ -179,10 +181,12 @@ class ImmichClient:
                 ) from e
             raise
         try:
-            items = response.json()["assets"]["items"]
+            assets = response.json()["assets"]
+            items = assets["items"]
         except (ValueError, KeyError, TypeError) as e:
             raise ImmichError("Unerwartete Antwort von Immich (Smart-Suche).") from e
-        return [i["id"] for i in items if isinstance(i, dict) and isinstance(i.get("id"), str)]
+        ids = [i["id"] for i in items if isinstance(i, dict) and isinstance(i.get("id"), str)]
+        return ids, bool(assets.get("nextPage")) and len(items) >= size
 
     async def image(self, url: str, key: str, asset_id: str, size: str) -> tuple[bytes, str]:
         """Thumbnail (``thumbnail``, ~250 px) or preview (``preview``, ~1440 px)."""

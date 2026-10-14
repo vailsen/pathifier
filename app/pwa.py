@@ -43,6 +43,55 @@ self.addEventListener("fetch", (event) => {
 });
 """
 
+# The phone's back button/gesture behaves like in an app: it first closes what is open (a dialog,
+# the navigation drawer, then whatever the page offers via the cancelable window event
+# "pf-back", e.g. the map's filter sheet or search), and where it would leave Pathifier it asks
+# for a second press ("Zum Beenden erneut zurück", 2 s) instead of closing right away. Done
+# with one extra history entry (the guard), pushed again after each handled press. Touch
+# devices only (desktop browsers have their own back button habits).
+BACK_JS = """
+(() => {
+  if (!window.matchMedia("(pointer: coarse)").matches || !history.pushState) return;
+  const KEY = "pfBack", WINDOW_MS = 2000;
+  let armed = null;
+  const guard = () => {
+    if (!history.state?.[KEY]) history.pushState({ ...(history.state || {}), [KEY]: 1 }, "");
+  };
+  const closeOne = () => {
+    const dialogs = document.querySelectorAll(".q-dialog .q-dialog__backdrop");
+    if (dialogs.length) { dialogs[dialogs.length - 1].click(); return true; }
+    const close = document.querySelector(".q-drawer--mobile .pf-drawer-close");
+    const drawer = close?.closest(".q-drawer");
+    if (drawer && drawer.getBoundingClientRect().right > 1) { close.click(); return true; }
+    return !window.dispatchEvent(new Event("pf-back", { cancelable: true }));
+  };
+  const toast = () => {
+    const el = document.createElement("div");
+    el.className = "pf-back-toast";
+    el.textContent = "Zum Beenden erneut zurück";
+    document.body.appendChild(el);
+    setTimeout(() => el.remove(), WINDOW_MS);
+  };
+  window.addEventListener("popstate", () => {
+    if (history.state?.[KEY]) return; // forward onto the guard again
+    if (closeOne()) { guard(); return; }
+    if (window.navigation?.canGoBack) { history.back(); return; } // an earlier Pathifier page
+    if (armed) return; // the second press: leave (this entry was the first)
+    toast();
+    armed = setTimeout(() => { armed = null; guard(); }, WINDOW_MS);
+  });
+  // after the first touch/key only: Chrome's back button skips entries a page added before
+  // the user ever interacted with it
+  const first = () => {
+    window.removeEventListener("pointerup", first, true);
+    window.removeEventListener("keydown", first, true);
+    guard();
+  };
+  window.addEventListener("pointerup", first, true);
+  window.addEventListener("keydown", first, true);
+})();
+"""
+
 HEAD = (
     f'<meta name="theme-color" content="{ACCENT}">'
     '<meta name="mobile-web-app-capable" content="yes">'
@@ -55,6 +104,7 @@ HEAD = (
     '<link rel="manifest" href="/manifest.json" crossorigin="use-credentials">'
     "<script>if ('serviceWorker' in navigator) window.addEventListener('load', () =>"
     " navigator.serviceWorker.register('/sw.js').catch(() => {}));</script>"
+    f"<script>{BACK_JS}</script>"
 )
 
 

@@ -481,6 +481,12 @@ html:has(.pf-map-root), body:has(.pf-map-root) { overscroll-behavior-y: none; }
   box-shadow: 0 1px 4px rgba(38, 36, 31, .18);
 }
 .pf-explore-info .q-icon { color: var(--pf-accent); }
+.pf-explore-info { cursor: pointer; }
+.pf-explore-next b { color: #B4641A; }
 @media (max-width: 799px) {
   .pf-explore-info { top: 64px; bottom: auto; right: auto; left: 50%; transform: translateX(-50%); }
 }
+/* "press back again to leave" (app/pwa.py) */
+.pf-back-toast { position: fixed; left: 50%; bottom: 72px; transform: translateX(-50%); z-index: 9999;
+  padding: 8px 16px; border-radius: 999px; background: rgba(33,33,33,.88); color: #fff; font-size: .9rem;
+  pointer-events: none; white-space: nowrap; }
