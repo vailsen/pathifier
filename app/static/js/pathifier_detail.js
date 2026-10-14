@@ -10,6 +10,7 @@ import {
   simRows, stateAt, timeline, turnTowards, valueRange,
 } from "/static/js/pathifier_sim.js";
 
+const CLOCK = new Intl.DateTimeFormat("de-DE", { hour: "2-digit", minute: "2-digit" });
 // what the simulation can colour the route by (and show in its running profile)
 const SIM_METRICS = [
   { key: "ele", label: "Höhe", icon: "landscape" },
@@ -995,7 +996,11 @@ export default {
           formatter: (p) => {
             const i = p[0].dataIndex, s = this.streams;
             const lines = [`<b>${this.x[i].toFixed(2)} km</b>`];
-            if (s.time[i] != null) lines.push(fmtDuration(s.time[i]));
+            if (s.time[i] != null) {
+              // elapsed and the time of day there (in the browser's zone, like all charts)
+              const clock = s.start != null ? ` · ${CLOCK.format((s.start + s.time[i]) * 1000)} Uhr` : "";
+              lines.push(fmtDuration(s.time[i]) + clock);
+            }
             for (const mm of METRICS) {
               if (s[mm.key]?.[i] == null) continue;
               if (mm.key === "speed" && this.pace) lines.push(`${mm.label}: ${fmtPace(toPace(s.speed[i]))}`);
