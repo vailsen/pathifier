@@ -1,6 +1,6 @@
 // Run by tests/test_stats.py: the filter predicate shared by map and dashboard.
 import assert from "node:assert/strict";
-import { matchesFilter, typeInfo, monthIndex, niceMax, tourShade } from "../../app/static/js/pathifier_data.js";
+import { matchesFilter, typeInfo, monthIndex, niceMax, tourShade, weatherText, weatherInfo } from "../../app/static/js/pathifier_data.js";
 
 const hike = { id: 1, kind: "track", type: "hiking", geom: "abc", name: "Rundweg & Gipfel",
                start: Date.UTC(2024, 5, 1) / 1000, dist: 12500, dur: 4 * 3600 };
@@ -46,4 +46,17 @@ assert.ok(shades.size >= 4);
 assert.equal(tourShade("#2A78D6", 7), tourShade("#2A78D6", 7)); // stable
 for (let i = 1; i < 30; i++) assert.ok(parseInt(tourShade("#EDA100", i).slice(1, 3), 16) <= 0xED);
 assert.equal(tourShade("nope", 3), "nope");
+// weather: category and mean temperature; tours without weather drop out once it filters
+const rainy = { ...hike, wx: ["rain", 12.4, 9, 15, 6.2, 0, 22, 41] };
+assert.ok(matchesFilter(rainy, { ...all, wx: ["rain", "snow"] }, "hiking"));
+assert.ok(!matchesFilter(rainy, { ...all, wx: ["clear"] }, "hiking"));
+assert.ok(!matchesFilter(hike, { ...all, wx: ["rain"] }, "hiking"));
+assert.ok(matchesFilter(rainy, { ...all, tempMin: 10, tempMax: 20 }, "hiking"));
+assert.ok(!matchesFilter(rainy, { ...all, tempMin: 15 }, "hiking"));
+assert.ok(!matchesFilter(hike, { ...all, tempMax: 30 }, "hiking"));
+assert.ok(matchesFilter(poi, { ...all, wx: ["rain"] }, "other")); // POIs have no weather filter
+assert.equal(weatherText(rainy.wx), "12 °C · Regen 6 mm");
+assert.equal(weatherText(["clear", -3.6, -5, -1, 0, 0, 5, 9]), "-4 °C · Sonnig");
+assert.equal(weatherText(null), "");
+assert.equal(weatherInfo("storm").icon, "thunderstorm");
 console.log("ok");

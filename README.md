@@ -49,6 +49,9 @@ uv run ruff check . && uv run ruff format .
 | `PATHIFIER_PHOTON_URL` | `https://photon.komoot.io` | Photon-Server (öffentlich oder selbst gehostet) |
 | `PATHIFIER_NOMINATIM_URL` | `https://nominatim.openstreetmap.org` | Nominatim-Server (Ausweichdienst) |
 | `PATHIFIER_GEOCODER_CONTACT` | – | Kontakt (E-Mail) für die Nominatim-Nutzungsrichtlinie, wird im User-Agent mitgeschickt |
+| `PATHIFIER_WEATHER_URL` | Open-Meteo-Archiv | Historisches Wetter je Tour (`…/v1/archive`); leer = kein Wetter (dann gehen auch keine Tourzeiten/-orte nach außen) |
+| `PATHIFIER_WEATHER_RECENT_URL` | Open-Meteo-Forecast | Für Touren der letzten Tage (das Archiv hängt ~5 Tage hinterher) |
+| `PATHIFIER_WEATHER_INTERVAL` | `3600` | Sekunden zwischen den Wetter-Läufen (0 = nie) |
 | `PATHIFIER_BACKUP_INTERVAL` | `86400` | Sekunden zwischen automatischen Datenbank-Sicherungen (`0` = aus), s. [`docs/BACKUP.md`](docs/BACKUP.md) |
 | `PATHIFIER_BACKUP_KEEP` | `7` | So viele Sicherungen bleiben erhalten |
 | `PATHIFIER_BACKUP_DIR` | `$PATHIFIER_DATA_DIR/backups` | Ziel der Sicherungen |
@@ -274,6 +277,29 @@ Gesundheitswerte sind wie alle Garmin-Daten privat (keine Freigaben).
 Aktivitätstyp und Benutzer (zu Fuß – Wandern, Spazieren, Laufen, Traillauf – startet mit min/km,
 alles andere mit km/h). **Herunterladen** (Detaildialog, Garmin-Aktionsleiste) bietet GPX (mit Puls,
 Trittfrequenz, Leistung – auch aus Garmin-FIT) oder eine Garmin-Strecke (FIT-Course).
+
+## Wetter
+
+Jede aufgezeichnete Tour bekommt im Hintergrund ihr Wetter: stündliche Werte von
+[Open-Meteo](https://open-meteo.com) (kostenlos, ohne Schlüssel) für die Stunden der Tour an der
+Mitte der Strecke – Kategorie (Sonnig, Bewölkt, Nebel, Regen, Schnee, Gewitter), Temperatur
+(Ø, min/max), Niederschlag, Schnee und Wind. Ältere Touren kommen aus dem Archiv (ERA5,
+~10-km-Raster, ab 1940), die der letzten Tage aus dem Forecast-Dienst. Pro Lauf höchstens 500
+Anfragen im Sekundentakt, neueste zuerst; Touren am selben Ort und Tag teilen sich eine Anfrage –
+beim ersten Mal dauert es also je nach Sammlung eine Weile (System-Seite: Job „Wetter zu Touren“).
+
+Zu sehen ist es in der **Ergebnisliste** („… · 18 °C · Regen 4 mm“) und in den **Details**; im
+**Filter** gibt es dafür Wetter-Chips und einen **Temperatur**-Regler (Ø während der Tour). Beides
+wirkt wie die anderen Filter auch in der Statistik und in Smart Folders; Touren ohne Wetter
+(geplante, noch nicht geholte) fallen heraus, sobald nach Wetter gefiltert wird.
+
+Warum nicht Garmins Wetter? Garmin hat es nur für Garmin-Aktivitäten (nicht für GPX aus der
+Bibliothek), nur als einen Wert am Start von einer oft weit entfernten Station, und es kostete
+eine Anfrage pro Aktivität an die inoffizielle Garmin-Schnittstelle. Open-Meteo liefert für alle
+Touren einheitlich den ganzen Verlauf.
+
+**Datenschutz:** An Open-Meteo gehen nur ein auf ~5 km gerundeter Ort und die Tage der Tour, keine
+Spuren und keine Namen. `PATHIFIER_WEATHER_URL=` (leer) schaltet es ab.
 
 ## Karten: Satellit, Höhenlinien, 3D, Heatmap, lokale PMTiles
 

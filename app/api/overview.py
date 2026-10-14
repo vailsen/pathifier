@@ -22,10 +22,12 @@ from app.library import repo
 from app.library.access import Share, scope_token, shared_links, shares_for
 from app.library.styles import Resolver, load_links, load_styles, load_visibility
 
-FORMAT_VERSION = 6  # 6: "linked" (a Garmin activity linked into the library)
+FORMAT_VERSION = 7  # 7: "wx" (weather during the tour)
 FIELDS = ["id", "kind", "type", "start", "dist", "dur", "moving", "asc", "name", "geom",
           "lon", "lat", "icon", "color", "pattern", "hidden", "owner", "dup", "src",
-          "plan", "grp", "linked"]  # fmt: skip
+          "plan", "grp", "linked", "wx"]  # fmt: skip
+# "wx": weather during the tour or null - [category, °C mean, °C min, °C max, mm, cm snow,
+# km/h wind max, km/h gusts] (see app/integrations/weather.py)
 
 # only full payloads are cached (a few MB each); deltas are small and cheap to rebuild
 _cache: OrderedDict[tuple[int, int, str], tuple[bytes, bytes]] = OrderedDict()
@@ -83,8 +85,11 @@ def build_payload(
         "i.geom_overview, i.lon, i.lat, i.icon, COALESCE(ro.recorded, i.recorded) AS recorded, "
         # the viewer's own group of similar tours (groups are private)
         "(SELECT m.series_id FROM merged_members m JOIN series s ON s.id = m.series_id "
-        " WHERE m.item_id = i.id AND s.owner_id = ?) AS grp "
+        " WHERE m.item_id = i.id AND s.owner_id = ?) AS grp, "
+        "w.cat AS wx_cat, w.temp_avg, w.temp_min, w.temp_max, w.precip, w.snow, w.wind_max, "
+        "w.gust_max "
         "FROM items i JOIN files f ON f.id = i.file_id JOIN users u ON u.id = i.owner_id "
+        "LEFT JOIN item_weather w ON w.item_id = i.id "
         "LEFT JOIN type_overrides o ON o.item_id = i.id "
         "LEFT JOIN recorded_overrides ro ON ro.item_id = i.id "
         "LEFT JOIN activity_types t ON t.id = COALESCE(o.type_id, i.type_id) "
@@ -159,6 +164,10 @@ def build_payload(
             r["grp"],
             # in both sections: the map hides it only when both sections are switched off
             r["id"] in links and owner == user_id,
+            None if plan or not r["wx_cat"] else [
+                r["wx_cat"], r["temp_avg"], r["temp_min"], r["temp_max"], r["precip"],
+                r["snow"], r["wind_max"], r["gust_max"],
+            ],
         ])  # fmt: skip
     payload = {
         "v": FORMAT_VERSION,
