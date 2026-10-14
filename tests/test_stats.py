@@ -47,6 +47,16 @@ def test_replay_timeline() -> None:
     assert result.stdout.strip() == "ok"
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_explorer_tiles() -> None:
+    """Explorer tiles on the map (pathifier_explore.js): grid traversal, max square/cluster."""
+    result = subprocess.run(
+        ["node", str(ROOT / "js" / "explore_test.mjs")], capture_output=True, text=True, timeout=60
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ok"
+
+
 async def test_stats_page(user: User, library: Path) -> None:  # noqa: F811
     await logged_in(user)
     await scan()

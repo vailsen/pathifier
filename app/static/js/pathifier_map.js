@@ -11,8 +11,12 @@ import {
   saveLastFilter, typeInfo, WEATHER, weatherText,
 } from "/static/js/pathifier_data.js";
 import { ensurePhotoImage } from "/static/js/pathifier_photos.js";
+import {
+  lineTiles, maxCluster, maxSquare, tileBounds, tileX, tileY,
+} from "/static/js/pathifier_explore.js";
 
 const ACCENT = "#2F6B4F";
+const NUM_DE = new Intl.NumberFormat("de-DE");
 const PATTERNS = ["solid", "dash", "dot"];
 const SHEET_CLOSE_PX = 110; // filter sheet (phone) dragged lower than this: it snaps away
 const WIDE = window.matchMedia("(min-width: 800px)"); // same breakpoint as the CSS
@@ -90,6 +94,15 @@ export default {
     <div v-if="loading" class="pf-map-status"><q-spinner size="16px" color="primary" /> Lade Karte…</div>
     <div v-else-if="!hasItems" class="pf-map-status">Noch keine Tracks – Dateien über die Bibliothek hochladen.</div>
     <div v-if="basemapMissing" class="pf-map-note">Kartenhintergrund nicht erreichbar</div>
+    <div v-if="prefs.explore && exploreInfo" class="pf-explore-info">
+      <q-icon name="grid_on" size="16px" />
+      <span><b>{{ fmtNum(exploreInfo.tiles) }}</b> Kacheln</span>
+      <span>· größtes Quadrat <b>{{ exploreInfo.square }}×{{ exploreInfo.square }}</b></span>
+      <span>· größter Cluster <b>{{ fmtNum(exploreInfo.cluster) }}</b></span>
+      <q-tooltip max-width="280px">Kacheln der Zoomstufe 14 (in Mitteleuropa ~1,6 km), durch die eine der gefilterten
+        Touren führt. Dunkler: der größte Cluster (Kacheln, deren vier Nachbarn auch besucht sind),
+        orange umrandet: das größte vollständig besuchte Quadrat.</q-tooltip>
+    </div>
 
     <div class="pf-search" :class="{ 'pf-search--beside': panelOpen }" @keydown.down.prevent="moveHit(1)"
          @keydown.up.prevent="moveHit(-1)" @keydown.esc="clearSearch">
@@ -144,6 +157,9 @@ export default {
       <q-btn round dense unelevated :color="prefs.heat ? 'primary' : 'white'"
              :text-color="prefs.heat ? 'white' : 'grey-9'" icon="local_fire_department" class="pf-tool-heat"
              @click="toggle('heat')" aria-label="Heatmap"><q-tooltip>Heatmap der gefilterten Touren</q-tooltip></q-btn>
+      <q-btn round dense unelevated :color="prefs.explore ? 'primary' : 'white'"
+             :text-color="prefs.explore ? 'white' : 'grey-9'" icon="grid_on" class="pf-tool-explore"
+             @click="toggle('explore')" aria-label="Entdeckte Kacheln"><q-tooltip>Entdeckte Kacheln (~1,6 km): wo du mit den gefilterten Touren schon warst</q-tooltip></q-btn>
       <q-btn round dense unelevated color="white" text-color="grey-9" icon="view_in_ar" class="pf-tool-vr"
              @click="openVr" aria-label="3D/VR"><q-tooltip>Touren im Kartenausschnitt als 3D-Modell – auch in VR/MR (Meta Quest)</q-tooltip></q-btn>
       <div v-if="prefs.threeD && hasDem" class="pf-exaggeration">
@@ -330,7 +346,8 @@ export default {
       basemapMissing: false,
       hasDem: false,
       offer: { satellite: false, dem: false },
-      prefs: { threeD: false, exaggeration: 1.5, heat: false, ...LAYERS_DEFAULT },
+      prefs: { threeD: false, exaggeration: 1.5, heat: false, explore: false, ...LAYERS_DEFAULT },
+      exploreInfo: null, // {tiles, square, cluster} while the explorer tiles are on
       panelOpen: WIDE.matches,
       total: 0,
       hasItems: false, // anything at all, hidden or not (the empty hint is only for no data)
@@ -464,6 +481,7 @@ export default {
     this.visibleIds = new Set();
     this.coords = new Map(); // track id -> [[lon, lat], ...] (the features' own arrays)
     this.heatSamples = new Map(); // track id -> [[lon, lat], ...] every heatSpacing metres
+    this.exploreTiles = new Map(); // track id -> [tile keys] (explorer tiles, zoom 14)
     this.heatSpacing = HEAT_MIN_SPACING_M;
     // data (IndexedDB + delta request) loads while the map and its style initialize
     const dataPromise = this.store.fetch();
@@ -517,6 +535,7 @@ export default {
     this.addLayers();
     this.addPhotoLayers();
     this.addHeatLayers();
+    this.addExploreLayers();
     this.bindEvents();
     this.offer = await setupOverlays(this.map, this.mapConfig, "tracks-casing");
     this.applyPoiNames();
@@ -826,6 +845,11 @@ export default {
       this.persistView();
       if (key === "threeD") setTerrain(this.map, this.prefs.threeD, this.prefs.exaggeration);
       else if (key === "heat") this.applyHeat();
+      else if (key === "explore") this.applyExplore();
+    },
+
+    fmtNum(v) {
+      return NUM_DE.format(v);
     },
 
     // base map (map/satellite) and elevation overlays (relief, contour lines)
@@ -871,6 +895,66 @@ export default {
           "line-blur": 0.5,
         },
       }, "tracks-casing");
+    },
+
+    // explorer tiles below the tracks: visited (light), the largest cluster (darker), the largest
+    // square (orange outline)
+    addExploreLayers() {
+      this.map.addSource("explore", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+      this.map.addLayer({
+        id: "explore-fill", type: "fill", source: "explore", filter: ["==", ["get", "k"], "tile"],
+        layout: { visibility: "none" },
+        paint: {
+          "fill-color": ["case", ["get", "c"], "#2F6B4F", "#5FA67E"],
+          "fill-opacity": ["case", ["get", "c"], 0.38, 0.22],
+          "fill-outline-color": "rgba(255, 255, 255, 0.6)",
+        },
+      }, "tracks-casing");
+      this.map.addLayer({
+        id: "explore-square", type: "line", source: "explore", filter: ["==", ["get", "k"], "square"],
+        layout: { visibility: "none", "line-join": "round" },
+        paint: { "line-color": "#E08A2E", "line-width": 3 },
+      }, "tracks-casing");
+    },
+
+    // explorer tiles of the tours that pass the current filter (computed here, from the
+    // overview geometry; cached per track until the data changes)
+    applyExplore() {
+      if (!this.map?.getLayer("explore-fill")) return;
+      const on = !!this.prefs.explore;
+      for (const id of ["explore-fill", "explore-square"]) this.map.setLayoutProperty(id, "visibility", on ? "visible" : "none");
+      if (!on) {
+        this.exploreInfo = null;
+        return;
+      }
+      const tiles = new Set();
+      for (const id of this.visibleIds) {
+        const coords = this.coords.get(id);
+        if (!coords) continue;
+        let keys = this.exploreTiles.get(id);
+        if (!keys) {
+          keys = [...lineTiles(coords)];
+          this.exploreTiles.set(id, keys);
+        }
+        for (const k of keys) tiles.add(k);
+      }
+      const cluster = maxCluster(tiles);
+      const square = maxSquare(tiles);
+      const poly = ([w, s, e, n]) => [[[w, s], [e, s], [e, n], [w, n], [w, s]]];
+      const features = [];
+      for (const k of tiles) {
+        features.push({ type: "Feature", geometry: { type: "Polygon", coordinates: poly(tileBounds(tileX(k), tileY(k))) },
+                        properties: { k: "tile", c: cluster.has(k) } });
+      }
+      if (square) {
+        const [w, , , n] = tileBounds(square.x, square.y);
+        const [, s, e] = tileBounds(square.x + square.size - 1, square.y + square.size - 1);
+        features.push({ type: "Feature", geometry: { type: "LineString", coordinates: poly([w, s, e, n])[0] },
+                        properties: { k: "square" } });
+      }
+      this.map.getSource("explore").setData({ type: "FeatureCollection", features });
+      this.exploreSquare = square; // {size, x, y} of the largest square (non-reactive)
+      this.exploreInfo = { tiles: tiles.size, square: square?.size ?? 0, cluster: cluster.size };
     },
 
     // heat on: tracks give way to heatmap + glow lines; points follow the current filter
@@ -1249,6 +1333,7 @@ export default {
       this.entries.clear();
       this.coords.clear();
       this.heatSamples.clear();
+      this.exploreTiles.clear();
       let totalM = 0;
       for (const it of this.items.values()) {
         if (it.dup) continue; // Garmin activity with a library twin: the library copy is shown
@@ -1492,6 +1577,7 @@ export default {
       this.updatePhotos(); // also when both photo modes are off: then it hides the layer
       this.map.setFilter("heat-lines", trackFilter);
       if (this.prefs.heat) this.applyHeat();
+      if (this.prefs.explore) this.applyExplore();
     },
 
     // the filtered tours in the current map view (newest first, at most VR_MAX) -> /vr
