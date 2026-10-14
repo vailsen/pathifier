@@ -289,7 +289,7 @@ Browser lädt diese Kacheln direkt (`PATHIFIER_ROUTES_URL` mit `{kind}`, leer = 
 Überblick über alle Touren. Touren desselben Typs bekommen leicht abgestufte Helligkeiten ihrer
 Typfarbe („Farbe je Tour leicht abstufen“, abschaltbar) – der Typ bleibt erkennbar. Ein Klick auf
 eine Tour öffnet ein kleines Fenster mit **Details** und, falls sie zu einer Gruppe gehört,
-**Gruppe**; das klappt auch bei eingeschalteter Heatmap. Im Filter grenzen Regler Länge, Dauer und **Aufstieg** (Höhenmeter) ein; Touren ohne Höhendaten fallen beim Aufstiegs-Filter heraus. Auf dem Handy lässt sich das Filter-Panel nach unten wegwischen (ohne dass die Seite neu lädt). Der **Zeitraum**-Regler zoomt nach dem
+**Gruppe**; das klappt auch bei eingeschalteter Heatmap. Im Filter grenzen Regler Länge, Dauer und **Aufstieg** (Höhenmeter) ein; Touren ohne Höhendaten fallen beim Aufstiegs-Filter heraus. Auf dem Handy lässt sich das Filter-Panel am Griff kleiner oder größer ziehen und bleibt in jeder Höhe stehen (beim nächsten Öffnen wieder so); ganz nach unten gezogen schnappt es weg (ohne dass die Seite neu lädt). Der **Zeitraum**-Regler zoomt nach dem
 Ziehen: Die Auswahl füllt dann drei Viertel der Breite, links und rechts bleibt ein grauer Rand –
 zieht man einen Griff hinein, zoomt er wieder heraus; das Symbol neben dem Zeitraum zeigt alles.
 Ein gesuchter Ort lässt sich über „Als POI speichern“ in eine neue oder vorhandene GPX-Datei eines
