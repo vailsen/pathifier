@@ -365,11 +365,27 @@ async def test_smart_search_finds_tours(
     assert data["photos"][0][3] == ts("2023-01-05T10:00:00") and data["photos"][0][4] == []
     assert fake.searches[-1]["smart"]["page"] == 2
 
-    # without GPS: on the track at its time (the fixture runs from 47.50 up to the summit)
-    r = await user.http_client.get("/api/immich/search", params={"q": "Wein"})
-    [[_, lon, lat, _, tours]] = [p for p in r.json()["photos"] if p[4]][:1]
-    assert tours == [track_id] and lon is not None and 47.49 < lat < 47.52
+    # without GPS: on the track at its time (the fixture runs from 47.50 up to the summit) -
+    # first "pending" (reading the track takes a while), placed by a second request ...
+    r = await user.http_client.get("/api/immich/search", params={"q": "Wein", "size": 1})
+    data = r.json()
+    [[wine_local, lon, lat, _, tours]] = data["photos"]
+    assert tours == [track_id] and lon is None and data["pending"] == [wine_local]
     assert wine.id not in r.text
+    r = await user.http_client.get("/api/immich/search/place", params={"ids": str(wine_local)})
+    [[pid, lon, lat]] = r.json()["placed"]
+    assert pid == wine_local and lon is not None and 47.49 < lat < 47.52
+    # ... and right away next time (the track's times are cached)
+    r = await user.http_client.get("/api/immich/search", params={"q": "Wein", "size": 1})
+    data = r.json()
+    assert data["pending"] == [] and data["photos"][0][1:3] == [lon, lat]
+    # only own photos without GPS are placed
+    assert (
+        await user.http_client.get("/api/immich/search/place", params={"ids": str(snow_local)})
+    ).json() == {"placed": []}
+    assert (
+        await user.http_client.get("/api/immich/search/place", params={"ids": "x"})
+    ).status_code == 400
 
     # the best hit only; too short a query; Immich without machine learning
     monkeypatch.setattr(immich_api, "SEARCH_SIZE", 1)
@@ -378,6 +394,7 @@ async def test_smart_search_finds_tours(
     assert (await user.http_client.get("/api/immich/search", params={"q": "x"})).json() == {
         "tours": [],
         "photos": [],
+        "pending": [],
         "total": 0,
         "unlocated": 0,
         "more": False,

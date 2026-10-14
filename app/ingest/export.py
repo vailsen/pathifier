@@ -38,6 +38,26 @@ def load_track(path: Path, idx: int) -> ParsedTrack:
     return track
 
 
+TIMED_MAX_POINTS = 4000  # enough to place a photo on the track to a few metres
+
+
+def timed_points(path: str, idx: int) -> np.ndarray | None:
+    """[[time, lat, lon], ...] of a track's points with a time (at most TIMED_MAX_POINTS),
+    or None without (enough) times - for placing photos without GPS. Runs in the process pool."""
+    try:
+        track = load_track(Path(path), idx)
+    except (ParseError, OSError):
+        return None
+    ok = ~np.isnan(track.time)
+    if ok.sum() < 2:
+        return None
+    pts = np.column_stack([track.time[ok], track.lat[ok], track.lon[ok]])
+    if len(pts) > TIMED_MAX_POINTS:
+        step = math.ceil(len(pts) / TIMED_MAX_POINTS)
+        pts = pts[np.unique(np.concatenate([np.arange(0, len(pts), step), [len(pts) - 1]]))]
+    return pts
+
+
 def to_course(track: ParsedTrack, name: str, type_key: str | None) -> bytes:
     lat, lon, ele, times = track.lat, track.lon, track.ele, track.time
     if len(lat) > MAX_COURSE_POINTS:

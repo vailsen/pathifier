@@ -199,10 +199,14 @@ mit allen Fotos dieses Tages.
 „*… in deinen Fotos suchen*“ – etwa „Schnee“, „Gipfelkreuz“, „See“, „Sonnenuntergang“. Das nutzt
 Immichs Inhaltssuche (CLIP; in Immich muss *Machine Learning* laufen) und zeigt die passenden Fotos
 auf der Karte – auch solche ohne Tour – und dazu die Touren, während derer sie entstanden sind, wie
-bei „Nur das zeigen“; „Alle zeigen“ (oder Esc, am Handy Zurück) beendet die Suche. Ein Foto mit Ort
+bei „Nur das zeigen“. Gesucht wird in dem, was der Foto-Schalter zeigt: mit **Fotos** nur Fotos der
+gerade gefilterten Touren, mit **Alle Fotos** alle im Zeitraum; ist keiner an, schaltet die Suche
+„Alle Fotos“ ein (sonst ließen sich die Treffer nicht antippen). Die besten 10 Treffer erscheinen
+sofort, der Rest (bis 100) und die Orte der Fotos ohne GPS kommen im Hintergrund nach; „Alle zeigen“ (oder Esc, am Handy Zurück) beendet die Suche. Ein Foto mit Ort
 zählt nur für eine Tour, wenn es in ihrer Nähe aufgenommen wurde (die Zeit allein passt sonst auch zu
 gleichzeitigen Touren anderswo); Fotos ohne GPS (z. B. von der Kamera) setzt Pathifier anhand der
-Aufnahmezeit auf die Strecke, ohne Tour haben sie keinen Ort. Immich sortiert dabei *alle* Fotos nach
+Aufnahmezeit auf die Strecke (die Zeiten der Strecke werden dafür einmal gelesen und
+zwischengespeichert), ohne Tour haben sie keinen Ort. Immich sortiert dabei *alle* Fotos nach
 Ähnlichkeit und schneidet nichts ab; Pathifier zeigt deshalb erst die besten 100 Treffer, **Mehr**
 im Hinweis oben lädt die nächsten 100 (weiter hinten passt es immer weniger). Tipp: Immichs
 Standardmodell versteht Englisch am besten („wine“ statt „Wein“); mit einem mehrsprachigen
