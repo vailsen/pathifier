@@ -3,13 +3,14 @@
 // period changes, widget toggles and the moving average stay in the browser. Which widgets are
 // hidden and the moving average live on the server (emit "widgets", "smooth").
 import {
-  DAY_MS, RANGES, SMOOTH_MONTHS, firstValue, goalShare, grainFor, hasValues, lastValue, mean,
+  DAY_MS, RANGES, clampSpan, isoDay, zoomView, SMOOTH_MONTHS, firstValue, goalShare, grainFor, hasValues, lastValue, mean,
   monthsToDays, movingAverage, parseDay, points, windowFor,
 } from "/static/js/pathifier_welldata.js";
 
 const GREEN = "#2F6B4F", ORANGE = "#E08A2E", GOAL = "#9A9388";
 const INK = "#26241F", MUTED = "#6E685E", GRID = "#EEE9E0", SURFACE = "#FFFFFF";
 const RANGE_KEY = "pf-wellness-range";
+const SPAN_KEY = "pf-wellness-span"; // the slider's own period: {from, to} as ISO days
 const BODY_KEY = "pf-wellness-body";
 // the weight widget's views: a smart scale also measures these (one at a time - 75 kg weight
 // and 3 kg bone mass on one axis would flatten both)
@@ -111,6 +112,24 @@ export default {
       </q-btn>
     </div>
 
+    <!-- the period like the map's time slider: drag freely, the buttons above are presets -->
+    <div v-if="days > 1" class="pf-well-scrub">
+      <div class="pf-well-scrub-dates">
+        <span>{{ scrubLabel.from }}</span>
+        <span class="pf-muted">{{ scrubLabel.span }}
+          <q-btn v-if="zoomed" flat round dense size="xs" icon="zoom_out_map" class="pf-well-zoomout"
+                 @click="view = { min: 0, max: days - 1 }" aria-label="Ganzen Zeitraum zeigen">
+            <q-tooltip>Ganze Geschichte auf dem Regler zeigen</q-tooltip></q-btn></span>
+        <span>{{ scrubLabel.to }}</span>
+      </div>
+      <!-- after a change the selection fills 3/4 of the slider (fine steps, handles apart); the
+           grey margins lead back out. Keyed by the view: Quasar keeps old handle ratios -->
+      <q-range :key="view.min + '-' + view.max" :model-value="scrubModel" @update:model-value="onScrub"
+               @change="commitScrub" :min="view.min" :max="view.max" :step="1" drag-range dense
+               color="primary" class="pf-well-scrubber pf-range" :class="{ 'pf-range--zoomed': zoomed }"
+               aria-label="Zeitraum" />
+    </div>
+
     <div v-if="loading" class="pf-muted q-pa-md"><q-spinner size="16px" color="primary" /> Lade Gesundheitswerte…</div>
     <div v-else-if="error" class="pf-muted q-pa-md">{{ error }}</div>
     <div v-else-if="!days" class="pf-card pf-muted">
@@ -163,10 +182,11 @@ export default {
   emits: ["widgets", "smooth"],
 
   data() {
-    let range = "90";
+    let range = "90", span = null;
     try {
       const saved = localStorage.getItem(RANGE_KEY);
-      if (RANGES.some((r) => r.value === saved)) range = saved;
+      span = JSON.parse(localStorage.getItem(SPAN_KEY) || "null");
+      if (RANGES.some((r) => r.value === saved) || (saved === "custom" && span?.from && span?.to)) range = saved;
     } catch { /* private mode: the default */ }
     let bodyView = "weight";
     try {
@@ -179,6 +199,9 @@ export default {
       error: "",
       version: 0, // bumped when the values arrive (they live outside Vue's reactivity)
       range,
+      span, // the slider's period (range "custom"): {from, to} as ISO days
+      scrub: null, // {min, max} while the slider is dragged (charts follow on release)
+      view: { min: 0, max: 0 }, // the part of the history the slider shows (zoom)
       ranges: RANGES.map((r) => ({ label: r.label, value: r.value })),
       hiddenKeys: [...this.hidden],
       smoothOn: !!this.smooth?.on,
@@ -194,7 +217,20 @@ export default {
     },
     win() {
       this.version;
-      return this.data ? windowFor(this.data, this.range) : { from: 0, to: -1 };
+      return this.data ? windowFor(this.data, this.range, this.span) : { from: 0, to: -1 };
+    },
+    zoomed() {
+      return this.days > 1 && (this.view.min > 0 || this.view.max < this.days - 1);
+    },
+    scrubModel() {
+      return this.scrub || { min: this.win.from, max: this.win.to };
+    },
+    scrubLabel() {
+      const { min, max } = this.scrubModel;
+      const n = max - min + 1;
+      const span = n >= 730 ? `${(n / 365.25).toFixed(1).replace(".", ",")} Jahre`
+        : n >= 60 ? `${Math.round(n / 30.4)} Monate` : `${n} Tage`;
+      return { from: SHORT.format(this.dayMs(min)), to: SHORT.format(this.dayMs(max)), span };
     },
     lastDay() {
       this.version;
@@ -233,6 +269,12 @@ export default {
   watch: {
     range(v) {
       try { localStorage.setItem(RANGE_KEY, v); } catch { /* fine */ }
+      this.fitScrub();
+      this.drawSoon();
+    },
+    span(v) {
+      try { localStorage.setItem(SPAN_KEY, JSON.stringify(v)); } catch { /* fine */ }
+      this.fitScrub();
       this.drawSoon();
     },
     bodyView(v) {
@@ -282,6 +324,7 @@ export default {
       }
       this.loading = false;
       this.version++;
+      this.fitScrub();
       this.drawSoon();
     },
 
@@ -291,6 +334,21 @@ export default {
 
     series(metric) {
       return this.data?.series?.[metric];
+    },
+
+    // the slider: its labels follow while dragging, the charts on release (many widgets)
+    onScrub(v) {
+      this.scrub = v;
+    },
+    fitScrub() {
+      const { from, to } = this.win;
+      this.view = this.days > 1 ? zoomView(from, to, this.days) : { min: 0, max: 0 };
+    },
+    commitScrub(v) {
+      this.scrub = null;
+      const w = clampSpan(v.min, v.max, this.days);
+      this.span = { from: isoDay(this.dayMs(w.from)), to: isoDay(this.dayMs(w.to)) };
+      this.range = "custom"; // no preset button lit
     },
 
     setChartEl(key, el) {

@@ -315,8 +315,10 @@ Forerunner 255/955 und Fenix 7; ohne Werte erscheint das Widget gar nicht), **Ge
 (Gewicht und – von einer Körperanalyse-Waage wie der Index S2 – **Körperfett**, **Muskel-** und
 **Knochenmasse**, **Körperwasser** und **BMI**, umschaltbar im Widget; sie kommen mit derselben Garmin-Abfrage wie das Gewicht), **VO2max**
 (allgemein/Laufen und Rad), **Schlaf-Score**, **Blutdruck** und **Schritten** (mit Tagesziel) –
-jeweils mit aktuellem Wert und Durchschnitt bzw. Veränderung im Zeitraum (30 Tage, 90 Tage, 1 Jahr,
-alles; lange Zeiträume als Wochen- bzw. Monatsmittel). Unter **Optionen** lässt sich ein
+jeweils mit aktuellem Wert und Durchschnitt bzw. Veränderung im Zeitraum. Den Zeitraum wählt ein
+**Regler** über die ganze Geschichte wie auf der Karte (beide Griffe oder den ganzen Bereich ziehen;
+danach füllt die Auswahl ¾ des Reglers, ⤢ zeigt wieder alles); 30 Tage, 90 Tage, 1 Jahr und Alles
+sind Voreinstellungen. Lange Zeiträume erscheinen als Wochen- bzw. Monatsmittel. Unter **Optionen** lässt sich ein
 **gleitender Mittelwert** (1, 2, 3, 6 oder 12 Monate) einschalten: dann liegt über den blassen
 Einzelwerten je eine geglättete Linie (je Tag der Mittelwert der vorangehenden Monate) – gut für
 Trends über viele Jahre. Über **Widgets** (oder das Auge im Widget) lassen sich einzelne ausblenden;

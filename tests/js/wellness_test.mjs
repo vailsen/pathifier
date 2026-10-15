@@ -1,7 +1,7 @@
 // Run by tests/test_wellness.py: windows, aggregation and key figures of the health widgets.
 import assert from "node:assert/strict";
 import {
-  DAY_MS, parseDay, isoDay, windowFor, grainFor, points, lastValue, firstValue, mean, goalShare,
+  DAY_MS, parseDay, isoDay, windowFor, clampSpan, zoomView, grainFor, points, lastValue, firstValue, mean, goalShare,
   hasValues, movingAverage, monthsToDays,
 } from "../../app/static/js/pathifier_welldata.js";
 
@@ -12,6 +12,18 @@ const data = { start: "2024-01-01", days: 100, series: {} };
 assert.deepEqual(windowFor(data, "30"), { from: 70, to: 99 });
 assert.deepEqual(windowFor(data, "365"), { from: 0, to: 99 }); // shorter history: all of it
 assert.deepEqual(windowFor(data, "all"), { from: 0, to: 99 });
+// the slider: a span of ISO days, clamped to the data and at least a week
+const day = (i) => isoDay(parseDay(data.start) + i * DAY_MS);
+assert.deepEqual(windowFor(data, "custom", { from: day(10), to: day(40) }), { from: 10, to: 40 });
+assert.deepEqual(windowFor(data, "custom", { from: day(-50), to: day(500) }), { from: 0, to: 99 });
+assert.deepEqual(windowFor(data, "custom", { from: day(50), to: day(51) }), { from: 47, to: 53 });
+assert.deepEqual(windowFor(data, "custom", { from: day(98), to: day(99) }), { from: 93, to: 99 });
+assert.deepEqual(windowFor(data, "custom", null), windowFor(data, "90")); // no span yet
+assert.deepEqual(clampSpan(5, 2, 4), { from: 0, to: 3 }); // shorter history than a week
+// the slider zooms in: 90 of 3000 days fill 3/4 of a 120-day view, at the end of the data
+assert.deepEqual(zoomView(2910, 2999, 3000), { min: 2880, max: 2999 });
+assert.deepEqual(zoomView(1000, 1009, 3000), { min: 975, max: 1034 }); // at least 60 days
+assert.deepEqual(zoomView(0, 2500, 3000), { min: 0, max: 2999 }); // most of it: everything
 assert.equal(grainFor(90), "day");
 assert.equal(grainFor(365), "week");
 assert.equal(grainFor(2000), "month");
