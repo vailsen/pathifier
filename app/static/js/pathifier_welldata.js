@@ -20,11 +20,44 @@ export const RANGES = [
   { value: "all", label: "Alles", days: Infinity },
 ];
 
-// indices [from, to] of the period ending with the last day of data
-export function windowFor(data, range) {
-  const to = data.days - 1;
+export const MIN_SPAN_DAYS = 7; // the slider never narrows below a week
+
+// indices [from, to] of the period: a preset ends with the last day of data; "custom" is the
+// slider's span ({from, to} as ISO days, so it stays put when new days arrive), clamped to the
+// data and at least MIN_SPAN_DAYS long
+export function windowFor(data, range, span = null) {
+  const last = data.days - 1;
+  if (range === "custom" && span && data.start) {
+    const start = parseDay(data.start);
+    const idx = (iso) => Math.round((parseDay(iso) - start) / DAY_MS);
+    return clampSpan(idx(span.from), idx(span.to), data.days);
+  }
   const n = RANGES.find((r) => r.value === range)?.days ?? 90;
-  return { from: Math.max(0, n === Infinity ? 0 : to - n + 1), to };
+  return { from: Math.max(0, n === Infinity ? 0 : last - n + 1), to: last };
+}
+
+// the part of the history the slider shows (like the map's time slider): the selection fills
+// about 3/4 of it, so short periods get fine steps and handles that do not sit on each other;
+// the margins lead back out. At least minView days, never beyond the data.
+export function zoomView(from, to, days, minView = 60) {
+  const sel = to - from + 1;
+  if (sel >= days * 0.75) return { min: 0, max: days - 1 };
+  const width = Math.min(days, Math.max(minView, Math.ceil(sel / 0.75)));
+  let lo = from - Math.floor((width - sel) / 2), hi = lo + width - 1;
+  if (lo < 0) { hi -= lo; lo = 0; }
+  if (hi > days - 1) { lo -= hi - (days - 1); hi = days - 1; }
+  return { min: Math.max(0, lo), max: hi };
+}
+
+export function clampSpan(from, to, days) {
+  const last = days - 1;
+  let a = Math.max(0, Math.min(from, to)), b = Math.min(last, Math.max(from, to));
+  if (b - a + 1 < MIN_SPAN_DAYS) { // widen around the middle, within the data
+    const want = Math.min(MIN_SPAN_DAYS, days);
+    a = Math.max(0, Math.min(last - want + 1, Math.round((a + b) / 2 - want / 2)));
+    b = a + want - 1;
+  }
+  return { from: a, to: b };
 }
 
 // day points for short periods, weekly / monthly means for long ones (fewer, calmer points)

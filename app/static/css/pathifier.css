@@ -506,3 +506,7 @@ html:has(.pf-map-root), body:has(.pf-map-root) { overscroll-behavior-y: none; }
 /* weight widget: weight / body fat / muscle / bone mass */
 .pf-well-bodysel { margin: -2px 0 6px; overflow-x: auto; }
 .pf-well-body .q-btn { padding: 0 10px; }
+/* health: the period slider under the presets */
+.pf-well-scrub { margin: 4px 6px 8px; }
+.pf-well-scrub-dates { display: flex; justify-content: space-between; gap: 8px; font-size: .78rem;
+  color: var(--pf-text); font-variant-numeric: tabular-nums; }
