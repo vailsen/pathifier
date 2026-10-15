@@ -92,6 +92,9 @@ class Settings:
     weather_url: str | None = "https://archive-api.open-meteo.com/v1/archive"
     weather_recent_url: str | None = "https://api.open-meteo.com/v1/forecast"
     weather_interval_s: int = 3600
+    # how long the server keeps a page whose connection dropped (phone locked, app in the
+    # background): coming back within it continues the page, after it the page reloads
+    reconnect_timeout_s: int = 6 * 3600
     # consistent SQLite snapshots under backup_dir
     backup_interval_s: int = 24 * 3600
     backup_keep: int = 7
@@ -270,6 +273,7 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         if "PATHIFIER_WEATHER_RECENT_URL" in env
         else "https://api.open-meteo.com/v1/forecast",
         weather_interval_s=_int(env, "PATHIFIER_WEATHER_INTERVAL", 3600),
+        reconnect_timeout_s=_int(env, "PATHIFIER_RECONNECT_TIMEOUT", 6 * 3600, minimum=60),
         **_auth_settings(env),
     )
 

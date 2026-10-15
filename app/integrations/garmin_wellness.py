@@ -122,6 +122,8 @@ BODY = {
     "body_fat": ("bodyFat", 1, 80, 1.0),  # %
     "muscle": ("muscleMass", 5000, 150000, 0.001),  # grams -> kg
     "bone": ("boneMass", 500, 10000, 0.001),  # grams -> kg
+    "bmi": ("bmi", 10, 70, 1.0),
+    "body_water": ("bodyWater", 20, 85, 1.0),  # %
 }
 
 
@@ -198,7 +200,12 @@ KINDS: dict[str, Kind] = {
         Kind("rhr", 180, ("rhr",), parse_rhr),
         Kind("sleep", 28, ("sleep", "sleep_h"), parse_sleep),
         Kind("vo2max", 28, ("vo2max", "vo2max_bike"), parse_vo2max),
-        Kind("weight", 365, ("weight", "body_fat", "muscle", "bone"), parse_weight),
+        Kind(
+            "weight",
+            365,
+            ("weight", "body_fat", "muscle", "bone", "bmi", "body_water"),
+            parse_weight,
+        ),
         Kind("bp", 365, ("bp_sys", "bp_dia", "bp_pulse"), parse_bp),
         Kind("hrv", 28, ("hrv", "hrv_week", "hrv_low", "hrv_high"), parse_hrv),
     )
@@ -208,6 +215,8 @@ DECIMALS = {
     "weight": 1,
     "body_fat": 1,
     "muscle": 1,
+    "bmi": 1,
+    "body_water": 1,
     "bone": 1,
     "vo2max": 1,
     "vo2max_bike": 1,
