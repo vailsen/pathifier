@@ -5,7 +5,7 @@ import sys
 
 from nicegui import app, core, ui
 
-from app import pwa
+from app import lifecycle, pwa
 from app.api import export, geocode, health, immich, items, overview, tiles, wellness
 from app.auth import routes as auth_routes
 from app.auth.bootstrap import bootstrap_admin
@@ -87,6 +87,7 @@ def main() -> None:
     geocode.register(app)
     auth_routes.register(app)
     pwa.register(app)
+    lifecycle.register(app, settings)
     wellness.register(app)
     app.add_middleware(ForwardAuthMiddleware)
     app.add_middleware(RevalidateCodeMiddleware)
@@ -104,9 +105,10 @@ def main() -> None:
         show=False,
         show_welcome_message=False,
         # a phone switching apps (or the installed app in the background) would otherwise
-        # come back to a reloaded page and lose its client-side filters; the keep-alive is
-        # pinned short separately (_keep_pings_short), else proxies cut idle sockets
-        reconnect_timeout=300,
+        # come back to a reloaded page; pages really left are freed at once (app/lifecycle.py).
+        # The keep-alive is pinned short separately (_keep_pings_short), else proxies cut
+        # idle sockets
+        reconnect_timeout=settings.reconnect_timeout_s,
     )
 
 

@@ -52,6 +52,7 @@ uv run ruff check . && uv run ruff format .
 | `PATHIFIER_WEATHER_URL` | Open-Meteo-Archiv | Historisches Wetter je Tour (`…/v1/archive`); leer = kein Wetter (dann gehen auch keine Tourzeiten/-orte nach außen) |
 | `PATHIFIER_WEATHER_RECENT_URL` | Open-Meteo-Forecast | Für Touren der letzten Tage (das Archiv hängt ~5 Tage hinterher) |
 | `PATHIFIER_WEATHER_INTERVAL` | `3600` | Sekunden zwischen den Wetter-Läufen (0 = nie) |
+| `PATHIFIER_RECONNECT_TIMEOUT` | `21600` | Sekunden, die der Server eine Seite nach Verbindungsverlust (Handy gesperrt, App im Hintergrund) aufhebt; innerhalb davon geht es ohne Neuladen weiter |
 | `PATHIFIER_BACKUP_INTERVAL` | `86400` | Sekunden zwischen automatischen Datenbank-Sicherungen (`0` = aus), s. [`docs/BACKUP.md`](docs/BACKUP.md) |
 | `PATHIFIER_BACKUP_KEEP` | `7` | So viele Sicherungen bleiben erhalten |
 | `PATHIFIER_BACKUP_DIR` | `$PATHIFIER_DATA_DIR/backups` | Ziel der Sicherungen |
@@ -81,8 +82,11 @@ Healthcheck: `GET /healthz`. Im Nginx Proxy Manager Websocket-Support aktivieren
 **Als App installieren (PWA):** Pathifier bringt Manifest, Icons und Service Worker mit
 (`/manifest.json`, `/sw.js`). Im Chrome/Edge-Menü „App installieren“, auf dem iPhone in Safari
 „Zum Home-Bildschirm“. Voraussetzung ist HTTPS (über den Proxy). Der Service Worker speichert nichts
-zwischen – Karte und Daten kommen immer frisch vom Server. Eine App im Hintergrund behält ihre
-Ansicht bis zu 5 Minuten (Websocket-Keep-alive alle 25 s, passend zum Proxy-Timeout).
+zwischen – Karte und Daten kommen immer frisch vom Server. Eine App im Hintergrund (Handy gesperrt, App gewechselt) macht beim Zurückkommen
+dort weiter, wo sie war – bis 6 Stunden lang (`PATHIFIER_RECONNECT_TIMEOUT`): Sie verbindet sich
+sofort neu (ein dünner „Verbinde …“-Schleier fängt Tipper ab, bis die Verbindung steht); war sie
+länger weg, lädt sie sofort neu statt erst nach ein paar Sekunden. Seiten, die man wirklich
+verlässt, gibt der Server gleich frei (Websocket-Keep-alive alle 25 s, passend zum Proxy-Timeout).
 Auf dem Handy verhält sich **Zurück** (Taste oder Wischgeste) wie in einer App: es schließt zuerst,
 was offen ist (Dialog, Menü, Suche, Filter, Auswahl, „Nur …“), und wo es Pathifier verlassen würde,
 erscheint „Zum Beenden erneut zurück“ – erst ein zweites Zurück binnen 2 s beendet.
@@ -309,7 +313,7 @@ den ohnehin geladenen Kartendaten – die Seite kostet kaum Server-Upload. Ein K
 in der Nacht mit 7-Tage-Mittel und persönlichem Normalbereich – nur Uhren mit HRV-Status, etwa ab
 Forerunner 255/955 und Fenix 7; ohne Werte erscheint das Widget gar nicht), **Gewicht & Körper**
 (Gewicht und – von einer Körperanalyse-Waage wie der Index S2 – **Körperfett**, **Muskel-** und
-**Knochenmasse**, umschaltbar im Widget; sie kommen mit derselben Garmin-Abfrage wie das Gewicht), **VO2max**
+**Knochenmasse**, **Körperwasser** und **BMI**, umschaltbar im Widget; sie kommen mit derselben Garmin-Abfrage wie das Gewicht), **VO2max**
 (allgemein/Laufen und Rad), **Schlaf-Score**, **Blutdruck** und **Schritten** (mit Tagesziel) –
 jeweils mit aktuellem Wert und Durchschnitt bzw. Veränderung im Zeitraum (30 Tage, 90 Tage, 1 Jahr,
 alles; lange Zeiträume als Wochen- bzw. Monatsmittel). Unter **Optionen** lässt sich ein

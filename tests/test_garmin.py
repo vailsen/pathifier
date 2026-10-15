@@ -118,7 +118,8 @@ class FakeClient:
                  # a smart scale: body fat %, muscle and bone mass in grams (else null)
                  "bodyFat": v.get("body", (None,) * 3)[0],
                  "muscleMass": _grams(v.get("body", (None,) * 3)[1]),
-                 "boneMass": _grams(v.get("body", (None,) * 3)[2])}
+                 "boneMass": _grams(v.get("body", (None,) * 3)[2]),
+                 "bodyWater": 57.5 if "body" in v else None}
                 for i, (k, v) in enumerate(days) if "weight" in v]}  # fmt: skip
         if kind == "bp":
             return {"measurementSummaries": [

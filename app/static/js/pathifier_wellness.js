@@ -18,6 +18,8 @@ const BODY = [
   { value: "body_fat", label: "Körperfett", name: "Körperfett", unit: "%" },
   { value: "muscle", label: "Muskeln", name: "Muskelmasse", unit: "kg" },
   { value: "bone", label: "Knochen", name: "Knochenmasse", unit: "kg" },
+  { value: "body_water", label: "Wasser", name: "Körperwasser", unit: "%" },
+  { value: "bmi", label: "BMI", name: "BMI", unit: "" },
 ];
 
 const NUM = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 0 });
@@ -34,7 +36,7 @@ const WIDGETS = [
   // only shown when there are values: HRV status needs a newer watch (2022 on)
   { key: "hrv", label: "HRV (Herzfrequenzvariabilität)", icon: "show_chart", metrics: ["hrv"], optional: true,
     empty: "Keine HRV-Werte im Zeitraum." },
-  { key: "weight", label: "Gewicht & Körper", icon: "monitor_weight", metrics: ["weight", "body_fat", "muscle", "bone"],
+  { key: "weight", label: "Gewicht & Körper", icon: "monitor_weight", metrics: BODY.map((b) => b.value),
     empty: "Keine Gewichtswerte – sie kommen von einer Garmin-Waage oder aus Garmin Connect (manuell eingetragen)." },
   { key: "vo2max", label: "VO2max", icon: "speed", metrics: ["vo2max", "vo2max_bike"],
     empty: "Noch kein VO2max – die Uhr schätzt ihn nach Läufen oder Radfahrten mit Puls." },

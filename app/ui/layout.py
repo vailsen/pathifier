@@ -8,7 +8,7 @@ from contextlib import contextmanager
 
 from nicegui import events, ui
 
-from app import prefs
+from app import lifecycle, prefs
 from app.auth import session
 from app.auth.users import User
 from app.config import get_settings
@@ -107,6 +107,7 @@ def frame(user: User, *, title: str | None = None, nav: bool = False) -> Iterato
     """Standard page chrome. ``nav=True`` adds the collapsible navigation drawer and yields
     the slot at its top (for the library tree)."""
     apply_colors()
+    lifecycle.track(user.id)
     drawer, slot = _nav_drawer(user) if nav else (None, None)
     with ui.header().classes("pf-header items-center gap-1 px-2 py-1"):
         if drawer is not None:

@@ -66,12 +66,13 @@ def test_parse_sources() -> None:
     # it (a later manual weight entry does not wipe the morning's body composition)
     assert gw.parse_weight({"dateWeightList": [
         {"calendarDate": "2024-05-03", "date": 1, "weight": 75800.0, "bodyFat": 18.4,
-         "muscleMass": 34100.0, "boneMass": 3200.0},
+         "muscleMass": 34100.0, "boneMass": 3200.0, "bmi": 23.4, "bodyWater": 58.2},
         {"calendarDate": "2024-05-03", "date": 2, "weight": 75500.0, "bodyFat": None,
          "muscleMass": None, "boneMass": None},
         {"calendarDate": "2024-05-04", "date": 3, "weight": 75400.0, "bodyFat": 95.0,
          "muscleMass": 0.0, "boneMass": "x"},  # nonsense: left out
-    ]}) == [("2024-05-03", "body_fat", 18.4), ("2024-05-03", "bone", 3.2),
+    ]}) == [("2024-05-03", "bmi", 23.4), ("2024-05-03", "body_fat", 18.4),
+            ("2024-05-03", "body_water", 58.2), ("2024-05-03", "bone", 3.2),
             ("2024-05-03", "muscle", 34.1), ("2024-05-03", "weight", 75.5),
             ("2024-05-04", "weight", 75.4)]  # fmt: skip
     # blood pressure: the day's mean, by the measurement's local time
@@ -192,6 +193,7 @@ async def test_sync_fills_health_values_step_by_step(
     assert value(data, "weight", t) == 75.4 and value(data, "vo2max", t) == 50.0
     assert (value(data, "body_fat", t), value(data, "muscle", t), value(data, "bone", t)) == (
         18.2, 34.5, 3.1)  # fmt: skip
+    assert value(data, "bmi", t) == 22.0 and value(data, "body_water", t) == 57.5
     assert value(data, "bp_sys", t) == 128 and value(data, "bp_dia", t) == 82
     assert value(data, "hrv", t) == 40 and value(data, "hrv_week", t) == 42
     assert value(data, "hrv_low", t) == 45 and value(data, "hrv_high", t) == 70
