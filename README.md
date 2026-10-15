@@ -307,7 +307,9 @@ den ohnehin geladenen Kartendaten – die Seite kostet kaum Server-Upload. Ein K
 **Gesundheit (Garmin):** Mit verbundenem Garmin-Konto hat die Statistik zwei Reiter, **Touren** und
 **Gesundheit**. Dort zeigen Widgets den Verlauf von **Ruhepuls**, **HRV** (Herzfrequenzvariabilität
 in der Nacht mit 7-Tage-Mittel und persönlichem Normalbereich – nur Uhren mit HRV-Status, etwa ab
-Forerunner 255/955 und Fenix 7; ohne Werte erscheint das Widget gar nicht), **Gewicht**, **VO2max**
+Forerunner 255/955 und Fenix 7; ohne Werte erscheint das Widget gar nicht), **Gewicht & Körper**
+(Gewicht und – von einer Körperanalyse-Waage wie der Index S2 – **Körperfett**, **Muskel-** und
+**Knochenmasse**, umschaltbar im Widget; sie kommen mit derselben Garmin-Abfrage wie das Gewicht), **VO2max**
 (allgemein/Laufen und Rad), **Schlaf-Score**, **Blutdruck** und **Schritten** (mit Tagesziel) –
 jeweils mit aktuellem Wert und Durchschnitt bzw. Veränderung im Zeitraum (30 Tage, 90 Tage, 1 Jahr,
 alles; lange Zeiträume als Wochen- bzw. Monatsmittel). Unter **Optionen** lässt sich ein

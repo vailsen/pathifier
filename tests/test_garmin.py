@@ -57,6 +57,10 @@ class FakeServer:
                          self.durations.get(i)) for i in ids]  # fmt: skip
 
 
+def _grams(kg: float | None) -> float | None:
+    return None if kg is None else kg * 1000
+
+
 class FakeClient:
     def __init__(self, server: FakeServer) -> None:
         self.server = server
@@ -110,7 +114,11 @@ class FakeClient:
                     for k, v in days if "vo2" in v]  # fmt: skip
         if kind == "weight":
             return {"startDate": start.isoformat(), "endDate": end.isoformat(), "dateWeightList": [
-                {"calendarDate": k, "date": i, "weight": v["weight"] * 1000, "bmi": 22.0}
+                {"calendarDate": k, "date": i, "weight": v["weight"] * 1000, "bmi": 22.0,
+                 # a smart scale: body fat %, muscle and bone mass in grams (else null)
+                 "bodyFat": v.get("body", (None,) * 3)[0],
+                 "muscleMass": _grams(v.get("body", (None,) * 3)[1]),
+                 "boneMass": _grams(v.get("body", (None,) * 3)[2])}
                 for i, (k, v) in enumerate(days) if "weight" in v]}  # fmt: skip
         if kind == "bp":
             return {"measurementSummaries": [
