@@ -508,5 +508,9 @@ html:has(.pf-map-root), body:has(.pf-map-root) { overscroll-behavior-y: none; }
 .pf-well-body .q-btn { padding: 0 10px; }
 /* health: the period slider under the presets */
 .pf-well-scrub { margin: 4px 6px 8px; }
+/* Quasar counts half the thumb's width as the handle: a wider (invisible) thumb box makes the
+   handles easy to hit with a finger, the drawn knob stays centred */
+.pf-well-scrubber .q-slider__thumb { box-sizing: content-box; padding: 0 14px; }
+.pf-well-scrubber .q-slider__thumb-shape { left: 14px; width: calc(100% - 28px); height: 100%; }
 .pf-well-scrub-dates { display: flex; justify-content: space-between; gap: 8px; font-size: .78rem;
   color: var(--pf-text); font-variant-numeric: tabular-nums; }

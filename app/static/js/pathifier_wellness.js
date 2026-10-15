@@ -125,7 +125,7 @@ export default {
       <!-- after a change the selection fills 3/4 of the slider (fine steps, handles apart); the
            grey margins lead back out. Keyed by the view: Quasar keeps old handle ratios -->
       <q-range :key="view.min + '-' + view.max" :model-value="scrubModel" @update:model-value="onScrub"
-               @change="commitScrub" :min="view.min" :max="view.max" :step="1" drag-range dense
+               @change="commitScrub" :min="view.min" :max="view.max" :step="1" :drag-range="rangeDrag" dense
                color="primary" class="pf-well-scrubber pf-range" :class="{ 'pf-range--zoomed': zoomed }"
                aria-label="Zeitraum" />
     </div>
@@ -218,6 +218,14 @@ export default {
     win() {
       this.version;
       return this.data ? windowFor(this.data, this.range, this.span) : { from: 0, to: -1 };
+    },
+    // dragging the whole span only while there is room to move it: Quasar treats every touch
+    // inside the span as a span drag (only half a thumb width around a handle counts as the
+    // handle, widened in CSS), so a span over (nearly) the whole slider would swallow a finger
+    // aimed at a handle; then the nearest handle moves instead
+    rangeDrag() {
+      const { min, max } = this.scrubModel;
+      return (max - min + 1) / Math.max(1, this.view.max - this.view.min + 1) < 0.9;
     },
     zoomed() {
       return this.days > 1 && (this.view.min > 0 || this.view.max < this.days - 1);
