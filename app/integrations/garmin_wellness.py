@@ -115,18 +115,33 @@ def parse_vo2max(raw: Any) -> list[Row]:
     return out
 
 
+# body composition from the same weighings (a smart scale; manual entries have only the weight):
+# metric -> (Garmin field, lowest, highest, factor to the stored unit)
+BODY = {
+    "weight": ("weight", 1000, 500000, 0.001),  # grams -> kg
+    "body_fat": ("bodyFat", 1, 80, 1.0),  # %
+    "muscle": ("muscleMass", 5000, 150000, 0.001),  # grams -> kg
+    "bone": ("boneMass", 500, 10000, 0.001),  # grams -> kg
+}
+
+
 def parse_weight(raw: Any) -> list[Row]:
-    """The last weighing of each day (Garmin stores grams)."""
-    last: dict[str, tuple[float, float]] = {}
+    """Weight and body composition: per day and value the day's last weighing that has it
+    (Garmin stores grams)."""
+    last: dict[tuple[str, str], tuple[float, float]] = {}
     for r in _rows(raw, "dateWeightList"):
         day = _day(r.get("calendarDate"))
-        grams = _num(r.get("weight"), 1000, 500000)
-        if not day or grams is None:
+        if not day:
             continue
         at = _num(r.get("date")) or _num(r.get("timestampGMT")) or 0
-        if day not in last or at >= last[day][0]:
-            last[day] = (at, grams / 1000)
-    return [(day, "weight", kg) for day, (_, kg) in sorted(last.items())]
+        for metric, (field, low, high, factor) in BODY.items():
+            v = _num(r.get(field), low, high)
+            if v is None:
+                continue
+            key = (day, metric)
+            if key not in last or at >= last[key][0]:
+                last[key] = (at, round(v * factor, 2))
+    return [(day, metric, v) for (day, metric), (_, v) in sorted(last.items())]
 
 
 def parse_hrv(raw: Any) -> list[Row]:
@@ -183,13 +198,21 @@ KINDS: dict[str, Kind] = {
         Kind("rhr", 180, ("rhr",), parse_rhr),
         Kind("sleep", 28, ("sleep", "sleep_h"), parse_sleep),
         Kind("vo2max", 28, ("vo2max", "vo2max_bike"), parse_vo2max),
-        Kind("weight", 365, ("weight",), parse_weight),
+        Kind("weight", 365, ("weight", "body_fat", "muscle", "bone"), parse_weight),
         Kind("bp", 365, ("bp_sys", "bp_dia", "bp_pulse"), parse_bp),
         Kind("hrv", 28, ("hrv", "hrv_week", "hrv_low", "hrv_high"), parse_hrv),
     )
 }
 METRICS = tuple(m for k in KINDS.values() for m in k.metrics)
-DECIMALS = {"weight": 1, "vo2max": 1, "vo2max_bike": 1, "sleep_h": 1}  # others: whole numbers
+DECIMALS = {
+    "weight": 1,
+    "body_fat": 1,
+    "muscle": 1,
+    "bone": 1,
+    "vo2max": 1,
+    "vo2max_bike": 1,
+    "sleep_h": 1,
+}  # others: whole numbers
 
 
 # ------------------------------------------------------------------ what to fetch

@@ -10,6 +10,15 @@ import {
 const GREEN = "#2F6B4F", ORANGE = "#E08A2E", GOAL = "#9A9388";
 const INK = "#26241F", MUTED = "#6E685E", GRID = "#EEE9E0", SURFACE = "#FFFFFF";
 const RANGE_KEY = "pf-wellness-range";
+const BODY_KEY = "pf-wellness-body";
+// the weight widget's views: a smart scale also measures these (one at a time - 75 kg weight
+// and 3 kg bone mass on one axis would flatten both)
+const BODY = [
+  { value: "weight", label: "Gewicht", name: "Gewicht", unit: "kg" },
+  { value: "body_fat", label: "Körperfett", name: "Körperfett", unit: "%" },
+  { value: "muscle", label: "Muskeln", name: "Muskelmasse", unit: "kg" },
+  { value: "bone", label: "Knochen", name: "Knochenmasse", unit: "kg" },
+];
 
 const NUM = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 0 });
 const NUM1 = new Intl.NumberFormat("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
@@ -25,7 +34,7 @@ const WIDGETS = [
   // only shown when there are values: HRV status needs a newer watch (2022 on)
   { key: "hrv", label: "HRV (Herzfrequenzvariabilität)", icon: "show_chart", metrics: ["hrv"], optional: true,
     empty: "Keine HRV-Werte im Zeitraum." },
-  { key: "weight", label: "Gewicht", icon: "monitor_weight", metrics: ["weight"],
+  { key: "weight", label: "Gewicht & Körper", icon: "monitor_weight", metrics: ["weight", "body_fat", "muscle", "bone"],
     empty: "Keine Gewichtswerte – sie kommen von einer Garmin-Waage oder aus Garmin Connect (manuell eingetragen)." },
   { key: "vo2max", label: "VO2max", icon: "speed", metrics: ["vo2max", "vo2max_bike"],
     empty: "Noch kein VO2max – die Uhr schätzt ihn nach Läufen oder Radfahrten mit Puls." },
@@ -126,6 +135,10 @@ export default {
             <div class="pf-kpi-sub">{{ k.sub }}</div>
           </div>
         </div>
+        <div v-if="w.key === 'weight' && bodyOptions.length > 1" class="pf-well-bodysel">
+          <q-btn-toggle v-model="bodyView" :options="bodyOptions" no-caps unelevated dense rounded size="sm"
+                        toggle-color="primary" color="white" text-color="grey-8" class="pf-well-body" />
+        </div>
         <div v-if="cards[w.key].legend.length || (smoothOn && !cards[w.key].empty)" class="pf-legend">
           <span v-for="l in cards[w.key].legend" :key="l.name"><i :style="{ background: l.color }"></i>{{ l.name }}</span>
           <span v-if="smoothOn && !cards[w.key].empty" class="pf-muted">Linie: gleitender Ø {{ smoothMonths }} {{ smoothMonths === 1 ? 'Monat' : 'Monate' }}</span>
@@ -153,7 +166,13 @@ export default {
       const saved = localStorage.getItem(RANGE_KEY);
       if (RANGES.some((r) => r.value === saved)) range = saved;
     } catch { /* private mode: the default */ }
+    let bodyView = "weight";
+    try {
+      const saved = localStorage.getItem(BODY_KEY);
+      if (BODY.some((b) => b.value === saved)) bodyView = saved;
+    } catch { /* private mode: the default */ }
     return {
+      bodyView,
       loading: true,
       error: "",
       version: 0, // bumped when the values arrive (they live outside Vue's reactivity)
@@ -189,6 +208,18 @@ export default {
     shown() {
       return this.available.filter((w) => !this.hiddenKeys.includes(w.key));
     },
+    // the weight widget: the views with values in the period, and the one shown
+    bodyOptions() {
+      this.version;
+      const { from, to } = this.win;
+      const series = this.data?.series || {};
+      return BODY.filter((b) => hasValues(series, [b.value], from, to))
+        .map((b) => ({ label: b.label, value: b.value }));
+    },
+    body() {
+      const ok = this.bodyOptions.some((o) => o.value === this.bodyView);
+      return BODY.find((b) => b.value === (ok ? this.bodyView : "weight"));
+    },
     cards() {
       this.version;
       const out = {};
@@ -200,6 +231,10 @@ export default {
   watch: {
     range(v) {
       try { localStorage.setItem(RANGE_KEY, v); } catch { /* fine */ }
+      this.drawSoon();
+    },
+    bodyView(v) {
+      try { localStorage.setItem(BODY_KEY, v); } catch { /* fine */ }
       this.drawSoon();
     },
     hiddenKeys() {
@@ -314,10 +349,11 @@ export default {
         legend = [{ name: "Nacht", color: ORANGE }, { name: "7-Tage-Ø", color: GREEN },
                   { name: "Normalbereich", color: "rgba(47, 107, 79, 0.25)" }];
       } else if (w.key === "weight") {
-        const last = lastValue(s("weight"), from, to), first = firstValue(s("weight"), from, to);
+        const b = this.body; // weight, body fat, muscle or bone mass
+        const last = lastValue(s(b.value), from, to), first = firstValue(s(b.value), from, to);
         kpis = [
-          kpi("Zuletzt", fmt(last?.v, 1), "kg", when(last)),
-          kpi("Veränderung", signed(last && first ? last.v - first.v : null), "kg",
+          kpi(b.value === "weight" ? "Zuletzt" : `${b.name} zuletzt`, fmt(last?.v, 1), b.unit, when(last)),
+          kpi("Veränderung", signed(last && first ? last.v - first.v : null), b.unit === "%" ? "%-Punkte" : b.unit,
               first ? `seit ${when(first)}` : ""),
         ];
       } else if (w.key === "vo2max") {
@@ -456,7 +492,8 @@ export default {
         ];
         this.bandRange = { low: new Map(base), high };
       } else if (w.key === "weight") {
-        series = [line("Gewicht", "weight", GREEN, "kg", 1)];
+        const b = this.body;
+        series = [line(b.name, b.value, GREEN, b.unit, 1)];
       } else if (w.key === "vo2max") {
         series = [line("VO2max", "vo2max", GREEN, "", 1), line("Rad", "vo2max_bike", ORANGE, "", 1)];
       } else if (w.key === "sleep") {

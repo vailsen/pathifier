@@ -62,6 +62,18 @@ def test_parse_sources() -> None:
         {"calendarDate": "2024-05-01", "date": 1, "weight": 77000.0},
         {"calendarDate": "2024-05-02", "date": 3, "weight": None},
     ]}) == [("2024-05-01", "weight", 76.1)]  # fmt: skip
+    # a smart scale brings body fat, muscle and bone mass; per value the day's last that has
+    # it (a later manual weight entry does not wipe the morning's body composition)
+    assert gw.parse_weight({"dateWeightList": [
+        {"calendarDate": "2024-05-03", "date": 1, "weight": 75800.0, "bodyFat": 18.4,
+         "muscleMass": 34100.0, "boneMass": 3200.0},
+        {"calendarDate": "2024-05-03", "date": 2, "weight": 75500.0, "bodyFat": None,
+         "muscleMass": None, "boneMass": None},
+        {"calendarDate": "2024-05-04", "date": 3, "weight": 75400.0, "bodyFat": 95.0,
+         "muscleMass": 0.0, "boneMass": "x"},  # nonsense: left out
+    ]}) == [("2024-05-03", "body_fat", 18.4), ("2024-05-03", "bone", 3.2),
+            ("2024-05-03", "muscle", 34.1), ("2024-05-03", "weight", 75.5),
+            ("2024-05-04", "weight", 75.4)]  # fmt: skip
     # blood pressure: the day's mean, by the measurement's local time
     bp = gw.parse_bp({"measurementSummaries": [{"startDate": "2024-05-01", "measurements": [
         {"systolic": 120, "diastolic": 80, "pulse": 60,
@@ -157,7 +169,8 @@ def fill(server: FakeServer, days: int) -> None:
         d = (today() - timedelta(days=n)).isoformat()
         server.health[d] = {"steps": 5000 + n, "rhr": 50 + n % 5, "sleep": 70 + n % 20,
                             "vo2": 50.0 + n / 100, "hrv": 40 + n % 30}  # fmt: skip
-    server.health[today().isoformat()] |= {"weight": 75.4, "bp": (128, 82)}
+    server.health[today().isoformat()] |= {"weight": 75.4, "bp": (128, 82),
+                                           "body": (18.2, 34.5, 3.1)}  # fmt: skip
 
 
 async def test_sync_fills_health_values_step_by_step(
@@ -177,6 +190,8 @@ async def test_sync_fills_health_values_step_by_step(
     assert value(data, "rhr", t) == 50
     assert value(data, "sleep", t) == 70 and value(data, "sleep_h", t) == 7.5
     assert value(data, "weight", t) == 75.4 and value(data, "vo2max", t) == 50.0
+    assert (value(data, "body_fat", t), value(data, "muscle", t), value(data, "bone", t)) == (
+        18.2, 34.5, 3.1)  # fmt: skip
     assert value(data, "bp_sys", t) == 128 and value(data, "bp_dia", t) == 82
     assert value(data, "hrv", t) == 40 and value(data, "hrv_week", t) == 42
     assert value(data, "hrv_low", t) == 45 and value(data, "hrv_high", t) == 70
