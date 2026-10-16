@@ -4,7 +4,7 @@ On narrow viewports Quasar turns the drawer into an overlay automatically.
 """
 
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 
 from nicegui import events, ui
 
@@ -75,12 +75,34 @@ document.addEventListener("pointerdown", (e) => {
 """
 
 
+def _patient_drawer_state(drawer: ui.left_drawer) -> None:
+    """A ``value=None`` drawer asks the browser on every (re)connect whether it is open, with
+    NiceGUI's 1 s limit. A phone just back from the background often answers later, and the
+    TimeoutError lands in the error log: same question, more time, a late answer is no error."""
+    client = drawer.client
+    client.connect_handlers[:] = [
+        h for h in client.connect_handlers if getattr(h, "__name__", "") != "_request_value"
+    ]
+
+    async def ask() -> None:
+        # too late is fine: the browser reports changes itself (update:model-value)
+        with suppress(TimeoutError):
+            drawer.value = await client.run_javascript(
+                f"!getHtmlElement({drawer.id}).parentElement.classList"
+                '.contains("q-layout--prevent-focus")',
+                timeout=10,
+            )
+
+    client.on_connect(ask)
+
+
 def _nav_drawer(user: User) -> tuple[ui.left_drawer, ui.column]:
     """Drawer with a slot for the library and Garmin panels; its width can be dragged."""
     with get_db().connect() as conn:
         width = prefs.drawer_width(conn, user.id)
     with ui.left_drawer(value=None).props("bordered").classes("p-3 gap-5") as drawer:
         drawer._props["width"] = width  # a number, as Quasar expects
+        _patient_drawer_state(drawer)
         # phones/tablets (overlay drawer): a clear way out; the map strip on the right closes too
         ui.button(icon="close", on_click=drawer.hide).props("flat round dense").classes(
             "pf-drawer-close lt-md text-grey-8"
