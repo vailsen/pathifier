@@ -125,3 +125,70 @@ def test_safe_next(target: str | None, expected: str) -> None:
     from app.auth.session import safe_next
 
     assert safe_next(target) == expected
+
+
+def test_recovery_code_resets_once(db: Database) -> None:
+    anna = users.create_user(db, "anna", PW)
+    assert not users.has_recovery_code(db, anna.id)
+    assert (
+        users.reset_with_recovery_code(db, "anna", "ABCDE-FGHJK-LMNPQ-RSTUV", "new-pass-123")
+        is None
+    )
+    code = users.new_recovery_code(db, anna.id)
+    assert len(code) == 23 and users.has_recovery_code(db, anna.id)
+    # wrong name or code: None, nothing changes
+    assert users.reset_with_recovery_code(db, "bob", code, "new-pass-123") is None
+    assert users.reset_with_recovery_code(db, "anna", code[:-1] + "2", "new-pass-123") is None
+    with pytest.raises(UserError):  # too short: the code is not used up
+        users.reset_with_recovery_code(db, "anna", code, "short")
+    # typed loosely (lower case, without dashes) still counts
+    loose = code.replace("-", " ").lower()
+    updated = users.reset_with_recovery_code(db, " Anna ", loose, "new-pass-123")
+    assert updated is not None and updated.session_version == anna.session_version + 1
+    assert users.authenticate(db, "anna", "new-pass-123") is not None
+    assert users.authenticate(db, "anna", PW) is None
+    # single use
+    assert not users.has_recovery_code(db, anna.id)
+    assert users.reset_with_recovery_code(db, "anna", code, "other-pass-123") is None
+    # a new code replaces the old one; deactivated accounts cannot reset
+    old = users.new_recovery_code(db, anna.id)
+    new = users.new_recovery_code(db, anna.id)
+    assert users.reset_with_recovery_code(db, "anna", old, "other-pass-123") is None
+    users.set_active(db, anna.id, False)
+    assert users.reset_with_recovery_code(db, "anna", new, "other-pass-123") is None
+
+
+def test_reset_link_is_one_time_and_expires(db: Database, monkeypatch) -> None:
+    anna = users.create_user(db, "anna", PW)
+    token = users.create_reset_link(db, anna.id)
+    assert users.reset_link_user(db, token) == anna
+    assert users.reset_link_user(db, "nope") is None
+    with pytest.raises(UserError):
+        users.reset_with_link(db, token, "short")
+    assert users.reset_with_link(db, token, "new-pass-123") is not None
+    assert users.authenticate(db, "anna", "new-pass-123") is not None
+    assert users.reset_link_user(db, token) is None  # used
+    assert users.reset_with_link(db, token, "other-pass-123") is None
+    # a newer link replaces the older one; setting a password drops open links
+    first = users.create_reset_link(db, anna.id)
+    second = users.create_reset_link(db, anna.id)
+    assert users.reset_link_user(db, first) is None and users.reset_link_user(db, second)
+    users.set_password(db, anna.id, "admin-set-pass-1")
+    assert users.reset_link_user(db, second) is None
+    # expired
+    late = users.create_reset_link(db, anna.id)
+    real = users.time.time
+    monkeypatch.setattr(users.time, "time", lambda: real() + users.RESET_LINK_TTL_S + 1)
+    assert users.reset_link_user(db, late) is None
+    assert users.reset_with_link(db, late, "other-pass-123") is None
+
+
+def test_no_reset_link_for_sso_accounts(db: Database) -> None:
+    with db.connect() as conn:
+        conn.execute(
+            "INSERT INTO users (username, pw_hash, auth_source) VALUES ('sso', ?, 'oidc')",
+            (users.NO_PASSWORD,),
+        )
+    sso = next(u for u in users.list_users(db) if u.username == "sso")
+    with pytest.raises(UserError):
+        users.create_reset_link(db, sso.id)

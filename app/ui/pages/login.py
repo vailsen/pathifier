@@ -69,4 +69,7 @@ def login_page(next: str | None = None, sso: str | None = None) -> RedirectRespo
                 button = ui.button("Anmelden", on_click=submit).classes("w-full")
                 if settings.auth_mode != "local":
                     button.props("outline")
+                ui.link("Passwort vergessen?", "/reset").classes(
+                    "text-sm self-center pf-muted"
+                ).mark("forgot-password")
     return None

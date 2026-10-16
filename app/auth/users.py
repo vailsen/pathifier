@@ -1,7 +1,10 @@
 """Local user accounts. Usernames double as directory names under ``/data/users/``."""
 
+import hashlib
 import re
+import secrets
 import sqlite3
+import time
 from dataclasses import dataclass
 
 from app.auth.passwords import burn_verification, hash_password, needs_rehash, verify_password
@@ -140,6 +143,7 @@ def set_password(db: Database, user_id: int, password: str) -> User:
             f"WHERE id = ? RETURNING {_COLUMNS}",
             (pw_hash, user_id),
         ).fetchone()
+        conn.execute("DELETE FROM password_resets WHERE user_id = ?", (user_id,))
     if row is None:
         raise UserError("Benutzer nicht gefunden.")
     return User.from_row(row)
@@ -189,3 +193,102 @@ def delete_user(db: Database, user_id: int) -> None:
         _ensure_other_active_admin(conn, user_id)
         if conn.execute("DELETE FROM users WHERE id = ?", (user_id,)).rowcount == 0:
             raise UserError("Benutzer nicht gefunden.")
+
+
+# ------------------------------------------------------------------ forgotten passwords
+# No e-mail in the app: a user resets with a recovery code created beforehand (account page),
+# or with a one-time link an admin creates and hands over.
+
+_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O, 1/I: read off a screen or paper
+RESET_LINK_TTL_S = 24 * 3600
+
+
+def _normalize_code(code: str) -> str:
+    return re.sub(r"[^A-Z0-9]", "", code.upper())
+
+
+def new_recovery_code(db: Database, user_id: int) -> str:
+    """A fresh recovery code (~100 bits, single use); replaces the previous one."""
+    raw = "".join(secrets.choice(_CODE_ALPHABET) for _ in range(20))
+    with db.connect() as conn:
+        conn.execute(
+            "UPDATE users SET recovery_hash = ? WHERE id = ?", (hash_password(raw), user_id)
+        )
+    return "-".join(raw[i : i + 5] for i in range(0, 20, 5))
+
+
+def has_recovery_code(db: Database, user_id: int) -> bool:
+    with db.connect() as conn:
+        row = conn.execute("SELECT recovery_hash FROM users WHERE id = ?", (user_id,)).fetchone()
+    return row is not None and row[0] is not None
+
+
+def reset_with_recovery_code(
+    db: Database, username: str, code: str, new_password: str
+) -> User | None:
+    """Set a new password with the recovery code (used up). None if name or code is wrong -
+    without saying which."""
+    check_password_policy(new_password)
+    code = _normalize_code(code)
+    with db.connect() as conn:
+        row = conn.execute(
+            "SELECT id, recovery_hash, is_active FROM users WHERE username = ?",
+            (username.strip().lower(),),
+        ).fetchone()
+    if row is None or row["recovery_hash"] is None:
+        burn_verification(code)  # same cost either way
+        return None
+    if not verify_password(row["recovery_hash"], code) or not row["is_active"]:
+        return None
+    with db.connect() as conn:  # single use; only one of two concurrent resets wins
+        if (
+            conn.execute(
+                "UPDATE users SET recovery_hash = NULL WHERE id = ? AND recovery_hash = ?",
+                (row["id"], row["recovery_hash"]),
+            ).rowcount
+            == 0
+        ):
+            return None
+    return set_password(db, row["id"], new_password)
+
+
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def create_reset_link(db: Database, user_id: int) -> str:
+    """A one-time token for /reset?token=… (valid RESET_LINK_TTL_S); replaces older ones."""
+    if not has_password(db, user_id):
+        raise UserError("Dieses Konto meldet sich über den Anmeldedienst an (kein Passwort).")
+    token = secrets.token_urlsafe(32)
+    with db.transaction() as conn:
+        conn.execute("DELETE FROM password_resets WHERE user_id = ?", (user_id,))
+        conn.execute(
+            "INSERT INTO password_resets (token_hash, user_id, expires_at) VALUES (?, ?, ?)",
+            (_token_hash(token), user_id, int(time.time()) + RESET_LINK_TTL_S),
+        )
+    return token
+
+
+def reset_link_user(db: Database, token: str) -> User | None:
+    """Whose valid, unused link this is (None: unknown, used or expired)."""
+    with db.connect() as conn:
+        row = conn.execute(
+            f"SELECT {', '.join('u.' + c for c in _COLUMNS.split(', '))} FROM password_resets r "
+            "JOIN users u ON u.id = r.user_id WHERE r.token_hash = ? AND r.expires_at > ? "
+            "AND u.is_active = 1",
+            (_token_hash(token), int(time.time())),
+        ).fetchone()
+    return User.from_row(row) if row else None
+
+
+def reset_with_link(db: Database, token: str, new_password: str) -> User | None:
+    check_password_policy(new_password)
+    with db.transaction() as conn:
+        row = conn.execute(
+            "DELETE FROM password_resets WHERE token_hash = ? AND expires_at > ? RETURNING user_id",
+            (_token_hash(token), int(time.time())),
+        ).fetchone()
+    if row is None or (user := get_user(db, row[0])) is None or not user.is_active:
+        return None
+    return set_password(db, user.id, new_password)
