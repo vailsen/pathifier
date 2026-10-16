@@ -14,9 +14,15 @@ it is shown again - meanwhile taps went to a page about to reload. So, on coming
 The long window costs server memory for pages that are not coming back. So a page that is
 really left (``pagehide`` without the back/forward cache) tells the server, and its state is
 dropped right away instead of after hours (``/api/client-gone``, only for its own user).
+
+Phones drop and resume connections all the time; engine.io logs the stale requests that
+follow (a poll for a session that is gone, an upgrade of a replaced socket) once as ERROR.
+They are no server fault, so they go to INFO (``_ConnectionChurn``) and stay off the system
+page.
 """
 
 import asyncio
+import logging
 
 from fastapi import FastAPI, Request
 from fastapi.responses import Response
@@ -89,10 +95,38 @@ async def _drop_later(client_id: str) -> None:
     await asyncio.sleep(GONE_GRACE_S)
     client = Client.instances.get(client_id)
     if client is not None and not client.has_socket_connection:
+        # NiceGUI's own deletion, armed at the disconnect, would delete it a second time when
+        # the reconnect window ends (KeyError in Client.delete)
+        for task in client._delete_tasks.values():
+            task.cancel()
+        client._delete_tasks.clear()
         client.delete()
 
 
+class _ConnectionChurn(logging.Filter):
+    """engine.io's "logged once as ERROR" messages about stale client requests -> INFO."""
+
+    MESSAGES = (  # KeyError texts keep their quotes
+        "Invalid websocket upgrade",
+        "Invalid transport",
+        "'Session is disconnected'",
+        "'Session not found'",
+    )
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.levelno >= logging.ERROR and str(record.msg).startswith(self.MESSAGES):
+            record.levelno, record.levelname = logging.INFO, "INFO"
+        return True
+
+
+def quiet_connection_churn() -> None:
+    logger = logging.getLogger("engineio.server")
+    if not any(isinstance(f, _ConnectionChurn) for f in logger.filters):
+        logger.addFilter(_ConnectionChurn())
+
+
 def register(app: FastAPI, settings: Settings) -> None:
+    quiet_connection_churn()
     ui.add_head_html(
         CSS + "<script>" + RESUME_JS % {"window": settings.reconnect_timeout_s, "brief": BRIEF_S}
         + "</script>",
