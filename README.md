@@ -298,6 +298,14 @@ legt man vorab einen Code an (einmal angezeigt, einmal gültig) und setzt damit 
 über „Passwort vergessen?“ selbst ein neues Passwort. Ohne Code erzeugt ein Admin in der
 Benutzerverwaltung (⋮ → „Link zum Zurücksetzen“) einen Einmal-Link, 24 Stunden gültig.
 
+### Benutzer löschen
+
+⋮ → „Löschen …“ entfernt den Benutzer **mit allen Daten**: Bibliotheksordner, Garmin-Daten,
+Immich-Verbindung und -Index (die Fotos in Immich bleiben), Notizen, Freigaben, Caches. Der Dialog
+zeigt vorher, was verschwindet, und verlangt den Benutzernamen. Achtung: Wird der Ordner per
+Syncthing synchronisiert, löscht das auch auf den anderen Geräten. In älteren Datenbank-Sicherungen
+bleiben die Index-Daten bis zu deren Ablauf.
+
 ## Sicherung und System
 
 Pathifier sichert `index.sqlite` täglich konsistent nach `data/backups/` (Details, PBS und

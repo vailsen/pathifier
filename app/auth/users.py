@@ -188,6 +188,12 @@ def set_active(db: Database, user_id: int, is_active: bool) -> User:
     return _update_flag(db, user_id, "is_active", is_active)
 
 
+def check_deletable(db: Database, user_id: int) -> None:
+    """Raises ``UserError`` if deleting would leave no active admin."""
+    with db.connect() as conn:
+        _ensure_other_active_admin(conn, user_id)
+
+
 def delete_user(db: Database, user_id: int) -> None:
     with db.transaction() as conn:
         _ensure_other_active_admin(conn, user_id)

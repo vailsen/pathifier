@@ -5,6 +5,7 @@ from nicegui import run, ui
 from starlette.requests import Request
 from starlette.responses import RedirectResponse
 
+from app import user_removal
 from app.auth import groups as groups_repo
 from app.auth import session
 from app.auth import users as users_repo
@@ -108,6 +109,73 @@ async def _reset_link_dialog(target: User) -> None:
     dialog.open()
 
 
+def _size(n: int) -> str:
+    return f"{n / 1e9:.1f} GB" if n >= 1e9 else f"{n / 1e6:.0f} MB" if n >= 1e6 else "< 1 MB"
+
+
+async def _delete_dialog(target: User, refresh: Callable[[], None]) -> None:
+    """Delete a user with all their data - after showing what goes and typing the name."""
+    db, settings = get_db(), get_settings()
+    try:
+        users_repo.check_deletable(db, target.id)
+    except UserError as e:
+        ui.notify(str(e), type="negative")
+        return
+    inv = await run.io_bound(user_removal.inventory, db, settings, target)
+    # under the layout, not inside the (closing) menu that opened it
+    with (
+        ui.context.client.layout,
+        ui.dialog() as dialog,
+        ui.card().classes("w-full max-w-md p-5 gap-3"),
+    ):
+        ui.label(f"„{target.username}“ und alle Daten löschen?").classes("text-lg font-medium")
+        with ui.column().classes("gap-1 text-sm"):
+            ui.label(f"• Bibliothek: {inv.library_files} Dateien")
+            ui.label(f"• Garmin: {inv.garmin_activities} Aktivitäten (und Gesundheitswerte)")
+            ui.label(f"• zusammen {_size(inv.disk_bytes)} auf der Festplatte")
+            if inv.immich:
+                ui.label("• Immich-Verbindung und Foto-Index (die Fotos in Immich bleiben)")
+            if inv.shares:
+                ui.label(f"• {inv.shares} Freigaben an andere")
+            ui.label("• Notizen, Stile, Gruppen, Einstellungen, Zugangsdaten")
+        ui.label(
+            "Das lässt sich nicht rückgängig machen (nur aus einer Sicherung). Wird der "
+            "Bibliotheksordner per Syncthing o. ä. synchronisiert, verschwinden die Dateien auch "
+            "auf den anderen Geräten."
+        ).classes("text-sm text-negative")
+        confirm = ui.input(f"Zum Bestätigen „{target.username}“ eingeben").classes("w-full")
+        confirm.props("autocomplete=off").mark("delete-confirm")
+
+        async def go() -> None:
+            if (confirm.value or "").strip().lower() != target.username:
+                ui.notify("Der Name stimmt nicht.", type="warning")
+                return
+            button.props("loading")
+            try:
+                result = await user_removal.remove_user(db, settings, target.id)
+            except UserError as e:
+                ui.notify(str(e), type="negative")
+                return
+            finally:
+                button.props(remove="loading")
+            dialog.close()
+            if result.problems:
+                ui.notify(
+                    f"Benutzer gelöscht; {len(result.problems)} Dateien ließen sich nicht "
+                    "entfernen (siehe System-Seite).", type="warning", timeout=10000,
+                )  # fmt: skip
+            else:
+                ui.notify("Benutzer und Daten gelöscht.", type="positive")
+            refresh()
+
+        with ui.row().classes("w-full justify-end gap-2"):
+            ui.button("Abbrechen", on_click=dialog.close).props("flat")
+            button = ui.button("Endgültig löschen", on_click=go).props("color=negative")
+            button.mark("delete-ok")
+    dialog.on("hide", dialog.delete)
+    dialog.open()
+
+
 def _create_dialog(refresh: Callable[[], None]) -> None:
     db = get_db()
     with ui.dialog() as dialog, ui.card().classes("p-5 gap-4 w-full max-w-sm"):
@@ -182,18 +250,9 @@ def _user_row(target: User, me: User, refresh: Callable[[], None]) -> None:
                             ),
                         )
                         ui.separator()
-                        ui.menu_item(
-                            "Löschen",
-                            lambda: _confirm(
-                                f"Benutzer „{target.username}“ wirklich löschen?",
-                                "Löschen",
-                                lambda: _run_action(
-                                    lambda: users_repo.delete_user(db, target.id),
-                                    "Benutzer gelöscht.",
-                                    refresh,
-                                ),
-                            ),
-                        ).classes("text-negative")
+                        ui.menu_item("Löschen …", lambda: _delete_dialog(target, refresh)).classes(
+                            "text-negative"
+                        ).mark(f"delete-{target.username}")
 
 
 @ui.page("/admin/users", title="Benutzer · Pathifier")
