@@ -291,6 +291,13 @@ Admin-Recht nach `PATHIFIER_AUTH_ADMIN_GROUP`. Deaktivierte Konten bleiben gespe
 Konten haben kein lokales Passwort. Getestet gegen einen Fake-Anbieter und per Header-Probe,
 noch nicht gegen ein echtes Authelia.
 
+### Passwort vergessen
+
+Ohne E-Mail-Versand gibt es zwei Wege (nur lokale Konten): Unter **Konto → Wiederherstellungscode**
+legt man vorab einen Code an (einmal angezeigt, einmal gültig) und setzt damit bei der Anmeldung
+über „Passwort vergessen?“ selbst ein neues Passwort. Ohne Code erzeugt ein Admin in der
+Benutzerverwaltung (⋮ → „Link zum Zurücksetzen“) einen Einmal-Link, 24 Stunden gültig.
+
 ## Sicherung und System
 
 Pathifier sichert `index.sqlite` täglich konsistent nach `data/backups/` (Details, PBS und

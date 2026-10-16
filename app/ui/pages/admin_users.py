@@ -1,3 +1,4 @@
+import contextlib
 from collections.abc import Callable
 
 from nicegui import run, ui
@@ -8,6 +9,7 @@ from app.auth import groups as groups_repo
 from app.auth import session
 from app.auth import users as users_repo
 from app.auth.users import User, UserError
+from app.config import get_settings
 from app.db import get_db
 from app.ui.layout import frame
 
@@ -73,6 +75,39 @@ def _password_dialog(target: User, refresh: Callable[[], None]) -> None:
     dialog.open()
 
 
+async def _reset_link_dialog(target: User) -> None:
+    """A one-time link the admin hands over (no e-mail in the app)."""
+    try:
+        token = users_repo.create_reset_link(get_db(), target.id)
+    except UserError as e:
+        ui.notify(str(e), type="negative")
+        return
+    # the address as the browser sees it (behind the proxy the server may not know it)
+    base = get_settings().public_url or ""
+    with contextlib.suppress(TimeoutError):
+        base = str(await ui.run_javascript("location.origin", timeout=5) or base)
+    url = f"{base.rstrip('/')}/reset?token={token}"
+    hours = users_repo.RESET_LINK_TTL_S // 3600
+    # under the layout, not inside the (closing) menu that opened it
+    with (
+        ui.context.client.layout,
+        ui.dialog() as dialog,
+        ui.card().classes("w-full max-w-md p-5 gap-3"),
+    ):
+        ui.label(f"Link zum Zurücksetzen für {target.username}").classes("text-lg font-medium")
+        ui.label(
+            f"Gilt {hours} Stunden und einmal. Gib ihn nur der Person selbst (z. B. per "
+            "Nachricht); damit setzt sie ein neues Passwort. Ein älterer Link gilt nicht mehr."
+        ).classes("text-sm pf-muted")
+        ui.input("Link", value=url).props("readonly").classes("w-full").mark("reset-link")
+        with ui.row().classes("w-full justify-end gap-2"):
+            ui.button("Kopieren", icon="content_copy",
+                      on_click=lambda: ui.clipboard.write(url)).props("flat")  # fmt: skip
+            ui.button("Fertig", on_click=dialog.close)
+    dialog.on("hide", dialog.delete)
+    dialog.open()
+
+
 def _create_dialog(refresh: Callable[[], None]) -> None:
     db = get_db()
     with ui.dialog() as dialog, ui.card().classes("p-5 gap-4 w-full max-w-sm"):
@@ -125,6 +160,10 @@ def _user_row(target: User, me: User, refresh: Callable[[], None]) -> None:
             with ui.button(icon="more_vert").props("flat round").classes("text-grey-8"):
                 with ui.menu():
                     ui.menu_item("Passwort setzen", lambda: _password_dialog(target, refresh))
+                    if not is_me and users_repo.has_password(db, target.id):
+                        ui.menu_item(
+                            "Link zum Zurücksetzen", lambda: _reset_link_dialog(target)
+                        ).mark(f"reset-link-{target.username}")
                     if not is_me:
                         ui.menu_item(
                             "Admin-Recht entziehen" if target.is_admin else "Zum Admin machen",

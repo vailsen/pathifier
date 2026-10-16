@@ -45,6 +45,46 @@ def _password_card(user: User) -> None:
         ui.button("Passwort ändern", on_click=change_password).classes("self-end")
 
 
+def _recovery_card(user: User) -> None:
+    """A recovery code for a forgotten password (shown once, single use)."""
+    db = get_db()
+    with ui.card().classes("w-full p-5 gap-3").props("flat bordered"):
+        ui.label("Wiederherstellungscode").classes("text-lg font-medium")
+        ui.label(
+            "Damit setzt du bei der Anmeldung („Passwort vergessen?“) selbst ein neues Passwort. "
+            "Er wird nur einmal angezeigt und gilt einmal – notiere ihn sicher (Passwort-Manager, "
+            "Papier)."
+        ).classes("text-sm pf-muted")
+        status = ui.label().classes("text-sm").mark("recovery-status")
+        shown = ui.column().classes("w-full gap-1")
+
+        def render_status() -> None:
+            has = users_repo.has_recovery_code(db, user.id)
+            status.text = "Ein Code ist eingerichtet." if has else "Noch kein Code eingerichtet."
+
+        async def create() -> None:
+            if not await run.io_bound(users_repo.verify_user_password, db, user.id, pw.value):
+                ui.notify("Das aktuelle Passwort ist falsch.", type="negative")
+                return
+            code = await run.io_bound(users_repo.new_recovery_code, db, user.id)
+            pw.value = ""
+            shown.clear()
+            with shown:
+                ui.label(code).classes("text-xl font-mono tracking-wider select-all").mark(
+                    "recovery-code"
+                )
+                ui.label("Ein älterer Code gilt nicht mehr.").classes("text-xs pf-muted")
+            render_status()
+
+        render_status()
+        # a hijacked session must not be enough to take over the account
+        pw = ui.input("Aktuelles Passwort", password=True)
+        pw.props("autocomplete=current-password").classes("w-full").mark("recovery-password")
+        ui.button("Neuen Code erzeugen", on_click=create).classes("self-end").mark(
+            "recovery-create"
+        )
+
+
 def _sso_card() -> None:
     with ui.card().classes("w-full p-5 gap-2").props("flat bordered"):
         ui.label("Anmeldung").classes("text-lg font-medium")
@@ -65,6 +105,7 @@ def account_page(request: Request) -> RedirectResponse | None:
             ui.label("Konto").classes("text-2xl font-semibold")
             if users_repo.has_password(get_db(), user.id):
                 _password_card(user)
+                _recovery_card(user)
             else:
                 _sso_card()
             map_card(user)
