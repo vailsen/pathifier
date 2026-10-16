@@ -19,7 +19,7 @@ from app.api.common import compress, encoded_response, require_user
 from app.db import get_db
 from app.ingest.symbols import SYMBOLS
 from app.library import repo
-from app.library.access import Share, scope_token, shared_links, shares_for
+from app.library.access import Share, direct_items, scope_token, shared_links, shares_for
 from app.library.styles import Resolver, load_links, load_styles, load_visibility
 
 FORMAT_VERSION = 7  # 7: "wx" (weather during the tour)
@@ -42,9 +42,16 @@ def _round(value: float | None, digits: int = 0) -> float | int | None:
 
 def visible_scope_sql(user_id: int, shares: list[Share]) -> tuple[str, list[object]]:
     """WHERE fragment (items i JOIN files f) for everything ``user_id`` may see. Shares cover
-    library files; Garmin data is private except activities linked into a shared folder."""
+    library files; Garmin data is private except activities linked into a shared folder or
+    shared directly."""
     parts, params = ["i.owner_id = ?"], [user_id]
+    direct = sorted(direct_items(shares))
+    if direct:  # Garmin activities shared one by one
+        parts.append(f"(f.source = 'garmin' AND i.id IN ({','.join('?' for _ in direct)}))")
+        params += direct
     for s in shares:
+        if s.kind == "garmin":
+            continue
         if s.kind == "file":
             parts.append("(i.owner_id = ? AND i.file_id = ? AND f.source = 'library')")
             params += [s.owner_id, s.file_id]
@@ -112,7 +119,7 @@ def build_payload(
     foreign = shared_links(conn, shares)  # others' activities linked into shared folders
     resolver = Resolver(
         load_styles(conn, {r["owner_id"] for r in rows}), load_visibility(conn, user_id),
-        links | foreign, viewer=user_id,
+        links | foreign, viewer=user_id, direct=direct_items(shares),
     )  # fmt: skip
     # someone else's activity with a library twin: the twin wins only if the viewer sees it
     twins = {
@@ -157,7 +164,7 @@ def build_payload(
             resolver.hidden(owner, rel, file_id, r["id"]) or bool(r["series_hidden"]),
             None if owner == user_id else r["username"],
             # a Garmin activity with a library twin: the library copy is shown and counted
-            r["id"] in twins if r["id"] in foreign else bool(r["has_twin"]),
+            r["id"] in twins if owner != user_id else bool(r["has_twin"]),
             # others' linked activities belong to the shared library folder for the viewer
             r["source"] if owner == user_id else "library",
             plan,

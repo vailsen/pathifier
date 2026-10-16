@@ -23,6 +23,7 @@ from app.library.service import get_library_service
 from app.ui import format as fmt
 from app.ui.components.map import OverviewMap
 from app.ui.export_dialog import download_dialog
+from app.ui.garmin_share import garmin_share_dialog
 from app.ui.library_panel import DRAG_TYPE
 
 # activities (not their twins) can be dragged onto library folders: that links them there
@@ -42,6 +43,9 @@ _HEADER = """
   </q-icon>
   <q-icon v-if="props.node.linked" name="link" size="14px" class="q-ml-xs pf-muted">
     <q-tooltip>verknüpft in: {{ props.node.linked }}</q-tooltip>
+  </q-icon>
+  <q-icon v-if="props.node.shared" name="group" size="14px" class="q-ml-xs pf-muted">
+    <q-tooltip>freigegeben (nur ansehen)</q-tooltip>
   </q-icon>
   <q-icon v-if="props.node.hidden" name="visibility_off" size="14px" class="q-ml-xs pf-muted" />
 </div>
@@ -452,6 +456,10 @@ class GarminPanel:
                 _button("visibility_off", "Ausblenden",
                         lambda: [self._hide_item(i, True) for i in ticked],
                         "garmin-hide-ticked")  # fmt: skip
+                _button("share", "Freigeben (nur ansehen)",
+                        lambda: garmin_share_dialog(self.db, self.user, ticked,
+                                                    f"{len(ticked)} Aktivitäten"),
+                        "garmin-share-ticked")  # fmt: skip
                 return
             if item_id is not None and item_id in self.data.by_id:
                 a = self.data.by_id[item_id]
@@ -474,6 +482,9 @@ class GarminPanel:
                 else:
                     _button("link", "In einen Ordner der Bibliothek verknüpfen (keine Kopie)",
                             lambda: self.link_dialog([item_id]), "garmin-link")  # fmt: skip
+                _button("share", "Freigeben (nur ansehen)",
+                        lambda: garmin_share_dialog(self.db, self.user, [item_id], a.name),
+                        "garmin-share")  # fmt: skip
                 _button("download", "Herunterladen (GPX oder Garmin-Strecke)",
                         lambda: download_dialog(item_id), "garmin-download")  # fmt: skip
                 if self.garmin.status(self.user.id).connected:
