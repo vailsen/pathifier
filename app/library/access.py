@@ -4,7 +4,8 @@ Every user has a private library. Owners share single files or folders (incl. ev
 below) with users or groups, read-only ('r') or read/write ('rw').
 
 Garmin data is private - except activities the owner linked into a shared library folder
-(``garmin_links``): those are shared with the folder, but only for reading.
+(``garmin_links``) or shared one by one (``garmin_shares``, kind ``garmin``): both only for
+reading.
 """
 
 import hashlib
@@ -20,12 +21,16 @@ _RANK = {"r": 1, "rw": 2, "owner": 3}
 class Share:
     owner_id: int
     owner_name: str
-    kind: Literal["folder", "file"]
+    kind: Literal["folder", "file", "garmin"]
     path: str  # folder path ('' = whole library) or the file's current path
     file_id: int | None
     perm: Perm
+    item_id: int | None = None  # kind 'garmin': the shared activity
 
     def covers(self, rel: str) -> bool:
+        """Library paths only - a shared Garmin activity never covers a library path."""
+        if self.kind == "garmin":
+            return False
         return rel == self.path if self.kind == "file" else under(self.path, rel)
 
 
@@ -60,20 +65,49 @@ def _rows_to_shares(rows: list[sqlite3.Row], perm: Perm | None = None) -> list[S
     return out
 
 
+_GARMIN_SQL = """
+SELECT DISTINCT s.owner_id, u.username, s.item_id, i.file_id, f.rel_path
+FROM garmin_shares s
+JOIN users u ON u.id = s.owner_id
+JOIN items i ON i.id = s.item_id JOIN files f ON f.id = i.file_id AND f.source = 'garmin'
+WHERE u.is_active = 1 AND {where}
+ORDER BY u.username, i.start_time
+"""
+
+_TO_ME = (
+    "s.owner_id != :me AND ((s.grantee_kind = 'user' AND s.grantee_id = :me) OR "
+    "(s.grantee_kind = 'group' AND s.grantee_id IN "
+    " (SELECT group_id FROM group_members WHERE user_id = :me)))"
+)
+
+
+def _garmin_shares(conn: sqlite3.Connection, where: str, me: int, perm: Perm) -> list[Share]:
+    return [
+        Share(
+            r["owner_id"], r["username"], "garmin", r["rel_path"], r["file_id"], perm, r["item_id"]
+        )
+        for r in conn.execute(_GARMIN_SQL.format(where=where), {"me": me})
+    ]
+
+
 def shares_for(conn: sqlite3.Connection, user_id: int) -> list[Share]:
-    """Files/folders of *other* users this user can access (best permission per target)."""
-    where = (
-        "s.owner_id != :me AND ((s.grantee_kind = 'user' AND s.grantee_id = :me) OR "
-        "(s.grantee_kind = 'group' AND s.grantee_id IN "
-        " (SELECT group_id FROM group_members WHERE user_id = :me)))"
-    )
-    return _rows_to_shares(conn.execute(_SHARE_SQL.format(where=where), {"me": user_id}).fetchall())
+    """Files/folders/Garmin activities of *other* users this user can access (best permission
+    per target)."""
+    rows = conn.execute(_SHARE_SQL.format(where=_TO_ME), {"me": user_id}).fetchall()
+    return _rows_to_shares(rows) + _garmin_shares(conn, _TO_ME, user_id, "r")
 
 
 def outgoing_shares(conn: sqlite3.Connection, owner_id: int) -> list[Share]:
     """Everything this user shares with others (perm 'owner' from their point of view)."""
     rows = conn.execute(_SHARE_SQL.format(where="s.owner_id = :me"), {"me": owner_id}).fetchall()
-    return _rows_to_shares(rows, perm="owner")
+    return _rows_to_shares(rows, perm="owner") + _garmin_shares(
+        conn, "s.owner_id = :me", owner_id, "owner"
+    )
+
+
+def direct_items(shares: list[Share]) -> set[int]:
+    """Garmin activities shared one by one (``garmin_shares``)."""
+    return {s.item_id for s in shares if s.kind == "garmin" and s.item_id is not None}
 
 
 def share_roots(shares: list[Share]) -> list[Share]:
@@ -81,7 +115,7 @@ def share_roots(shares: list[Share]) -> list[Share]:
     return [
         s
         for s in shares
-        if not any(
+        if s.kind == "garmin" or not any(
             o is not s and o.owner_id == s.owner_id and o.kind == "folder"
             and under(o.path, s.path) and (o.path != s.path or s.kind == "file")
             for o in shares
@@ -109,10 +143,14 @@ def can_write(perm: Perm | None) -> bool:
 def scope_token(shares: list[Share]) -> str:
     """Changes whenever the set of visible shares changes -> clients reload fully."""
     raw = "|".join(
-        f"{s.owner_id}:{s.kind}:{s.file_id if s.kind == 'file' else s.path}:{s.perm}"
+        f"{s.owner_id}:{s.kind}:{_ref(s)}:{s.perm}"
         for s in sorted(shares, key=lambda s: (s.owner_id, s.kind, s.path))
     )
     return hashlib.sha1(raw.encode()).hexdigest()[:12]
+
+
+def _ref(s: Share) -> object:
+    return {"file": s.file_id, "garmin": s.item_id}.get(s.kind, s.path)
 
 
 def linked_folders(conn: sqlite3.Connection, item_id: int) -> list[str]:
@@ -122,8 +160,8 @@ def linked_folders(conn: sqlite3.Connection, item_id: int) -> list[str]:
 
 def item_permission(conn: sqlite3.Connection, user_id: int, item_id: int) -> Perm | None:
     """The user's permission on an item: library items by their file's path, Garmin
-    activities only for their owner - or read-only through a share of a folder they are
-    linked into."""
+    activities only for their owner - or read-only when shared directly or through a share
+    of a folder they are linked into."""
     row = conn.execute(
         "SELECT i.owner_id, f.source, f.rel_path FROM items i JOIN files f ON f.id = i.file_id "
         "WHERE i.id = ?",
@@ -136,6 +174,8 @@ def item_permission(conn: sqlite3.Connection, user_id: int, item_id: int) -> Per
     if row["source"] == "library":
         return permission_for(conn, user_id, row["owner_id"], row["rel_path"])
     shares = shares_for(conn, user_id)
+    if item_id in direct_items(shares):
+        return "r"
     folders = linked_folders(conn, item_id)
     seen = any(permission(shares, user_id, row["owner_id"], f) for f in folders)
     return "r" if seen else None

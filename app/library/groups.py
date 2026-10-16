@@ -11,7 +11,7 @@ from app.auth.users import User
 from app.config import get_settings
 from app.db import Database
 from app.library import repo
-from app.library.access import shared_links, shares_for
+from app.library.access import direct_items, shared_links, shares_for
 from app.library.colors import tour_shade
 from app.library.organise import Forbidden, Target, update_hidden
 from app.library.segments import compute_efforts, near_on_overview, reference_length
@@ -139,6 +139,7 @@ def collection(conn: sqlite3.Connection, user_id: int, item_ids: list[int]) -> l
     resolver = Resolver(
         load_styles(conn, owners), load_visibility(conn, user_id),
         load_links(conn, {user_id}) | shared_links(conn, shares), viewer=user_id,
+        direct=direct_items(shares),
     )  # fmt: skip
     return [
         {

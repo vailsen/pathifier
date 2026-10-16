@@ -409,6 +409,68 @@ def set_share(
     _notify(user.id, rev)
 
 
+def list_garmin_shares(db: Database, owner_id: int, item_id: int) -> list[ShareEntry]:
+    """Who sees this Garmin activity (always read-only)."""
+    with db.connect() as conn:
+        rows = conn.execute(
+            "SELECT s.grantee_kind, s.grantee_id, "
+            "CASE s.grantee_kind WHEN 'user' THEN u.username ELSE g.name END AS name "
+            "FROM garmin_shares s "
+            "LEFT JOIN users u ON s.grantee_kind = 'user' AND u.id = s.grantee_id "
+            "LEFT JOIN groups g ON s.grantee_kind = 'group' AND g.id = s.grantee_id "
+            "WHERE s.owner_id = ? AND s.item_id = ? "
+            "ORDER BY s.grantee_kind DESC, name COLLATE NOCASE",
+            (owner_id, item_id),
+        ).fetchall()
+    return [ShareEntry(r["grantee_kind"], r["grantee_id"], r["name"] or "?", "r") for r in rows]
+
+
+def garmin_shared_items(db: Database, owner_id: int) -> set[int]:
+    """The owner's Garmin activities shared directly - to mark them in the Garmin tree."""
+    with db.connect() as conn:
+        return {
+            r[0]
+            for r in conn.execute(
+                "SELECT DISTINCT item_id FROM garmin_shares WHERE owner_id = ?", (owner_id,)
+            )
+        }
+
+
+def set_garmin_share(
+    db: Database, user: User, item_ids: list[int], grantee_kind: str, grantee_id: int, on: bool
+) -> None:
+    """Share the owner's Garmin activities with a user or group (read-only), or stop it."""
+    if grantee_kind not in ("user", "group"):
+        raise ValueError("Ungültige Freigabe.")
+    if grantee_kind == "user" and grantee_id == user.id:
+        raise ValueError("Mit sich selbst teilen ist nicht nötig.")
+    with db.transaction() as conn:
+        for item_id in item_ids:
+            row = conn.execute(
+                "SELECT i.owner_id, f.source FROM items i JOIN files f ON f.id = i.file_id "
+                "WHERE i.id = ?",
+                (item_id,),
+            ).fetchone()
+            if row is None or row["owner_id"] != user.id or row["source"] != "garmin":
+                raise Forbidden("Nur eigene Garmin-Aktivitäten können freigegeben werden.")
+        rev = repo.bump_revision(conn)
+        for item_id in item_ids:
+            if on:
+                conn.execute(
+                    "INSERT OR IGNORE INTO garmin_shares (owner_id, item_id, grantee_kind, "
+                    "grantee_id) VALUES (?, ?, ?, ?)",
+                    (user.id, item_id, grantee_kind, grantee_id),
+                )
+            else:
+                conn.execute(
+                    "DELETE FROM garmin_shares WHERE owner_id = ? AND item_id = ? "
+                    "AND grantee_kind = ? AND grantee_id = ?",
+                    (user.id, item_id, grantee_kind, grantee_id),
+                )
+            conn.execute("UPDATE items SET updated_rev = ? WHERE id = ?", (rev, item_id))
+    _notify(user.id, rev)
+
+
 # ------------------------------------------------------------------ series (Garmin, private)
 
 

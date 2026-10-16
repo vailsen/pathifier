@@ -32,6 +32,7 @@ from app.library.tree import (
 from app.ui.components.map import OverviewMap
 from app.ui.export_dialog import download_dialog
 from app.ui.format import km as fmt_km
+from app.ui.garmin_share import garmin_share_dialog
 from app.ui.group import open_group, open_segment
 
 ACCEPT = ".gpx,.kml,.kmz,.geojson,.json,.zip"
@@ -483,6 +484,8 @@ class LibraryPanel:
         writable = all(can_write(t.perm) for t in targets)
         same_owner = len({t.owner_id for t in targets}) == 1
         links = [t for t in targets if t.kind == "link"]
+        direct = [t for t in links if t.share_root]  # Garmin activities shared directly
+        links = [t for t in links if not t.share_root]
         paths = [t for t in targets if t.kind not in ("item", "link")]
         hidden = all(self.nodes_by_id.get(k, {}).get("hidden") for k, _ in selection)
         with self.actions:
@@ -526,6 +529,10 @@ class LibraryPanel:
             ):
                 _icon_button("link_off", "Verknüpfung entfernen (die Aktivität bleibt bei Garmin)",
                              lambda: self.unlink(links), "action-unlink")  # fmt: skip
+            if single and single in direct and single.perm == "owner":
+                _icon_button("share", "Freigabe ändern",
+                             lambda: garmin_share_dialog(self.db, self.user, [single.item_id or 0],
+                                                         label), "action-share")  # fmt: skip
             if single and single.kind in ("folder", "file") and single.perm == "owner":
                 _icon_button("share", "Freigeben", lambda: self.share_dialog(single),
                              "action-share")  # fmt: skip
@@ -571,6 +578,8 @@ class LibraryPanel:
         An item inside a multi-item file can be deleted from a GPX file (rewritten)."""
         writable = can_write(t.perm)
         if t.kind == "link":  # a linked Garmin activity: never renamed or deleted from here
+            if t.share_root:  # shared directly: nothing to unlink
+                return "hs" if t.owner_id == self.user.id else "h"
             return "hsu" if t.owner_id == self.user.id else "h"  # others': only via a share
         acts = "h" + ("s" if writable else "")
         if t.kind != "item" and writable and t.rel_path:

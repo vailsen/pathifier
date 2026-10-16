@@ -80,11 +80,13 @@ class Resolver:
         visibility: dict[tuple[int, str, str], bool],
         links: dict[int, list[str]] | None = None,
         viewer: int | None = None,
+        direct: set[int] | None = None,
     ):
         self.styles = styles
         self.visibility = visibility
         self.links = links or {}  # Garmin item id -> library folders it is linked into
         self.viewer = viewer  # who looks: another owner's activity is seen only via its links
+        self.direct = direct or set()  # ... or because it is shared directly (garmin_shares)
         self._folder_style: dict[tuple[int, str], Style] = {}
         self._folder_hidden: dict[tuple[int, str], bool] = {}
 
@@ -125,6 +127,8 @@ class Resolver:
         explicit = self.visibility.get((owner, "file", str(file_id)))
         if explicit is not None:
             return explicit
+        if self.viewer is not None and owner != self.viewer and item_id in self.direct:
+            return False  # shared directly: the owner's folders (or Garmin places) don't matter
         own_folder = self.folder_hidden(owner, parent_of(rel_path))
         linked = self.links.get(item_id, ()) if item_id is not None else ()
         if linked and self.viewer is not None and owner != self.viewer:

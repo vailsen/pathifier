@@ -57,6 +57,13 @@ class GarminTree:
             load_visibility(conn, owner_id),
             load_links(conn, {owner_id}),
         )
+        # activities shared directly (marked in the tree)
+        self.shared = {
+            r[0]
+            for r in conn.execute(
+                "SELECT DISTINCT item_id FROM garmin_shares WHERE owner_id = ?", (owner_id,)
+            )
+        }
         rows = conn.execute(
             "SELECT i.id, i.file_id, f.rel_path, i.name, i.start_time, t.key, t.name AS tname, "
             "t.icon, t.color, (SELECT m.series_id FROM merged_members m WHERE m.item_id = i.id "
@@ -214,5 +221,6 @@ class GarminTree:
             linked = ", ".join(f or "Bibliothek" for f in sorted(self.links.get(a.item_id, [])))
             nodes.append({"id": f"gi:{a.item_id}", "label": day + a.name, "icon": a.icon,
                           "iconColor": a.color, "hidden": self.is_hidden(a),
-                          "twin": a.twin, "linked": linked})  # fmt: skip
+                          "twin": a.twin, "linked": linked,
+                          "shared": a.item_id in self.shared})  # fmt: skip
         return nodes

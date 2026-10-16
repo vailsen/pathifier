@@ -18,6 +18,7 @@ from app.ingest.symbols import glyph
 from app.library.access import (
     Perm,
     Share,
+    direct_items,
     outgoing_shares,
     permission,
     share_roots,
@@ -53,7 +54,9 @@ _STATUS_NODES = {
 
 @dataclass(frozen=True)
 class NodeTarget:
-    kind: str  # 'folder' | 'file' | 'item' (in a multi-item file) | 'link' (Garmin, linked)
+    # 'folder' | 'file' | 'item' (in a multi-item file) | 'link' (Garmin: linked into a folder,
+    # or shared directly - then ``share_root`` and ``rel_path`` '')
+    kind: str
     owner_id: int
     rel_path: str  # folder path, or the path of the (item's) file
     item_id: int | None
@@ -129,6 +132,7 @@ class _Builder:
             load_visibility(conn, viewer_id),
             load_links(conn, {viewer_id}) | shared_links(conn, self.incoming),
             viewer=viewer_id,
+            direct=direct_items(self.incoming),
         )
         self.shared_folders = {s.path for s in self.outgoing if s.kind == "folder"}
         self.shared_files = {s.file_id for s in self.outgoing if s.kind == "file"}
@@ -371,6 +375,44 @@ class _Builder:
                 self.data.ancestors[r["id"]] = self._link_ancestors(owner_id, prefix, rel,
                                                                     id_prefix)  # fmt: skip
 
+    def add_garmin_share(self, s: Share) -> None:
+        """A Garmin activity shared directly: a node of its own in the shared section, read-only
+        for everyone but its owner (who can only change the share, not the activity)."""
+        r = self.conn.execute(
+            "SELECT i.id, i.file_id, i.name, i.start_time, i.distance_m, i.ascent_m, "
+            "f.rel_path, t.icon AS type_icon, t.color FROM items i "
+            "JOIN files f ON f.id = i.file_id "
+            "LEFT JOIN type_overrides o ON o.item_id = i.id "
+            "LEFT JOIN activity_types t ON t.id = COALESCE(o.type_id, i.type_id) "
+            "WHERE i.id = ? AND f.status = 'ok'",
+            (s.item_id,),
+        ).fetchone()
+        if r is None:
+            return
+        node_id = f"{SHARED_PREFIX}g:{r['id']}"
+        if node_id in self.data.targets:
+            return
+        day = (
+            datetime.fromtimestamp(r["start_time"], local_tz()).strftime("%d.%m.%y ")
+            if r["start_time"]
+            else ""
+        )
+        style = self.resolver.style(s.owner_id, r["rel_path"], r["file_id"], r["id"])
+        self.data.shared.append({
+            "id": node_id, "label": f"{day}{r['name'] or 'Aktivität'} · {s.owner_name}",
+            "icon": r["type_icon"] or "route", "iconColor": style.color or r["color"] or "#6B7280",
+            "hidden": self.resolver.hidden(s.owner_id, r["rel_path"], r["file_id"], r["id"]),
+            "link": True, "drag": False,
+        })  # fmt: skip
+        self.metrics[node_id] = _Metrics(r["start_time"], r["distance_m"], r["ascent_m"])
+        # like a link (the activity itself, never a file), but at the root of the shared section
+        self.data.targets[node_id] = NodeTarget(
+            "link", s.owner_id, "", r["id"], r["file_id"], s.perm, share_root=True
+        )
+        if r["id"] not in self.data.item_nodes:
+            self.data.item_nodes[r["id"]] = node_id
+            self.data.ancestors[r["id"]] = []
+
     def _link_ancestors(self, owner_id: int, prefix: str, rel: str, id_prefix: str) -> list[str]:
         if not id_prefix:
             return [f"d:{owner_id}:{a}" for a in _ancestors(rel)]
@@ -391,6 +433,9 @@ def build_tree(conn: sqlite3.Connection, viewer_id: int, sort: TreeSort | None =
     roots: list[Share] = share_roots(b.incoming) + share_roots(b.outgoing)
     for s in roots:
         suffix = f" · {s.owner_name}"
+        if s.kind == "garmin":
+            b.add_garmin_share(s)
+            continue
         if s.kind == "file":
             b.add(s.owner_id, b.data.shared, only_file=s.file_id, id_prefix=SHARED_PREFIX,
                   label_suffix=suffix)  # fmt: skip

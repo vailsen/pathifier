@@ -737,3 +737,106 @@ async def test_deleting_a_library_copy_keeps_the_garmin_activity(
     assert organise.library_copy(db, anna, fit_id) is None  # nothing left to replace
     # and now it can be linked into the copy's folder (no copy needed)
     assert organise.link_garmin(db, anna, [fit_id], folder) == (1, 0)
+
+
+async def test_garmin_activities_shared_directly(
+    db: Database, anna: users.User, services, server: FakeServer
+) -> None:
+    """A Garmin activity shared one by one: read-only for the grantee, the rest stays private;
+    no library folder needed."""
+    from app.api.items import load_item
+    from app.api.overview import view_scope
+    from app.auth import groups as user_groups
+    from app.library.organise import Forbidden, Target, update_hidden, update_note
+    from app.library.tree import build_tree
+
+    garmin, _ = services
+    await connect(garmin, anna)
+    await garmin.sync(anna.id)
+    bob = users.create_user(db, "bob", PW)
+    carl = users.create_user(db, "carl", PW)
+    with db.connect() as conn:
+        twin, solo, other = (
+            conn.execute(
+                "SELECT i.id FROM items i JOIN files f ON f.id = i.file_id WHERE "
+                f"f.source = 'garmin' AND {'' if has else 'NOT'} EXISTS "
+                "(SELECT 1 FROM items d WHERE d.duplicate_of = i.id) "
+                f"ORDER BY i.id LIMIT 1 OFFSET {skip}"
+            ).fetchone()[0]
+            for has, skip in ((True, 0), (False, 0), (False, 1))
+        )
+        library_item = conn.execute(
+            "SELECT i.id FROM items i JOIN files f ON f.id = i.file_id "
+            "WHERE f.source = 'library' AND i.owner_id = ? LIMIT 1",
+            (anna.id,),
+        ).fetchone()[0]
+
+    def seen(user_id: int) -> dict[int, dict]:
+        return {r["id"]: r for r in rows(db, user_id)}
+
+    def shared_nodes(user_id: int) -> dict:
+        with db.connect() as conn:
+            data = build_tree(conn, user_id)
+        return {n["id"]: (n, data.targets[n["id"]]) for n in data.shared}
+
+    with db.connect() as conn:
+        before = view_scope(conn, bob.id)[1]
+    assert not set(seen(bob.id))
+    organise.set_garmin_share(db, anna, [solo, twin], "user", bob.id, True)
+    with db.connect() as conn:
+        assert view_scope(conn, bob.id)[1] != before  # bob's map reloads fully
+    bobs = seen(bob.id)
+    assert set(bobs) == {solo, twin}  # nothing else of anna's
+    assert bobs[solo]["src"] == "library" and bobs[solo]["owner"] == "anna"
+    # anna's library copy of the twin is not shared: bob sees (and counts) the activity
+    assert not bobs[twin]["dup"] and not bobs[solo]["hidden"]
+    item, perm = load_item(bob, solo) or (None, None)
+    assert item is not None and perm == "r"
+    assert load_item(bob, other) is None and load_item(carl, solo) is None
+    with pytest.raises(Forbidden):
+        update_note(db, bob, solo, "von Bob")
+
+    # the shared section: the activity itself, for both (read-only for bob)
+    node, target = shared_nodes(bob.id)[f"s|g:{solo}"]
+    assert node["label"].endswith("· anna") and node["link"] and not node["drag"]
+    assert (target.kind, target.perm, target.share_root, target.item_id) == (
+        "link", "r", True, solo)  # fmt: skip
+    assert shared_nodes(anna.id)[f"s|g:{solo}"][1].perm == "owner"
+    with db.connect() as conn:  # marked in anna's Garmin tree
+        tree = GarminTree(conn, anna.id)
+    group_id = tree._leaf_group(tree.by_id[solo], "time")
+    leaves = {n["id"]: n for n in tree.leaf_nodes(group_id or "", "time")}
+    assert leaves[f"gi:{solo}"]["shared"] and not leaves.get(f"gi:{other}", {}).get("shared")
+
+    # hiding is per viewer; anna hiding her Garmin activity does not hide it for bob
+    update_hidden(db, bob, Target(anna.id, "item", str(solo), ""), True)
+    assert seen(bob.id)[solo]["hidden"] and not seen(anna.id)[solo]["hidden"]
+    update_hidden(db, bob, Target(anna.id, "item", str(solo), ""), None)
+    update_hidden(db, anna, Target(anna.id, "folder", "", ""), True)
+    assert not seen(bob.id)[solo]["hidden"]
+    update_hidden(db, anna, Target(anna.id, "folder", "", ""), None)
+
+    # only the owner shares, only Garmin activities, never with oneself
+    with pytest.raises(Forbidden):
+        organise.set_garmin_share(db, bob, [other], "user", carl.id, True)
+    with pytest.raises(Forbidden):
+        organise.set_garmin_share(db, anna, [library_item], "user", bob.id, True)
+    with pytest.raises(ValueError):
+        organise.set_garmin_share(db, anna, [other], "user", anna.id, True)
+
+    # through a group
+    team = user_groups.create_group(db, "Team")
+    user_groups.set_members(db, team, {carl.id})
+    organise.set_garmin_share(db, anna, [other], "group", team, True)
+    assert set(seen(carl.id)) == {other}
+    assert [s.name for s in organise.list_garmin_shares(db, anna.id, other)] == ["Team"]
+
+    # stopped: gone for bob, and its rows go with deleted users/groups
+    organise.set_garmin_share(db, anna, [solo, twin], "user", bob.id, False)
+    assert not set(seen(bob.id)) and load_item(bob, solo) is None
+    assert not shared_nodes(bob.id)
+    organise.set_garmin_share(db, anna, [solo], "user", bob.id, True)
+    users.delete_user(db, bob.id)
+    user_groups.delete_group(db, team)
+    with db.connect() as conn:
+        assert conn.execute("SELECT count(*) FROM garmin_shares").fetchone()[0] == 0

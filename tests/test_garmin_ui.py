@@ -132,3 +132,31 @@ async def test_connect_with_mfa_and_sync(fake_garmin: FakeServer, user: User) ->
     await user.should_see("Verknüpfung entfernt", retries=30)
     with get_db().connect() as conn:
         assert conn.execute("SELECT count(*) FROM garmin_links").fetchone()[0] == 0
+
+    # shared directly with another user (read-only): marked in the Garmin tree, listed under
+    # "Geteilt"; the owner changes the share from there
+    bob = users.create_user(get_db(), "bob", "password-1234")
+    user.find(kind=OverviewMap).trigger("select", {"id": solo})
+    await user.should_see(marker="garmin-share")
+    user.find(marker="garmin-share").click()
+    await user.should_see("Noch nicht freigegeben.")
+    user.find(marker="garmin-share-grantee").click()
+    user.find("bob").click()
+    await user.should_see("Freigegeben für bob.")
+    with get_db().connect() as conn:
+        rows = conn.execute("SELECT item_id, grantee_kind, grantee_id FROM garmin_shares")
+        assert [tuple(r) for r in rows] == [(solo, "user", bob.id)]
+    user.find(marker="garmin-share-done").click()
+    with user:
+        [shared] = list(ElementFilter(kind=ui.tree, marker="shared-tree", only_visible=False))
+    for _ in range(40):
+        if any(n["id"] == f"s|g:{solo}" for n in shared._props["nodes"]):
+            break
+        await asyncio.sleep(0.05)
+    node = next(n for n in shared._props["nodes"] if n["id"] == f"s|g:{solo}")
+    assert node["acts"] == "hs"  # nothing to unlink, rename or delete
+    user.find(marker="garmin-share").click()
+    user.find(marker="garmin-share-remove").click()
+    await user.should_see("Noch nicht freigegeben.")
+    with get_db().connect() as conn:
+        assert conn.execute("SELECT count(*) FROM garmin_shares").fetchone()[0] == 0
