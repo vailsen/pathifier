@@ -6,6 +6,16 @@
 import {
   MONTHS, OverviewStore, formatDate, formatDuration, loadLastFilter, matchesFilter, typeInfo,
 } from "/static/js/pathifier_data.js";
+import {
+  EFFECTS, ZONE_COLORS, acuteChronic, buckets, dailyLoads, effectOf, loadOf, monthStart, punchCard,
+  ratioStatus, weekStart,
+} from "/static/js/pathifier_load.js";
+
+const LOAD_VIEWS = [
+  { label: "Typ", value: "type" }, { label: "Effekt", value: "effect" },
+  { label: "Zonen", value: "zones" }, { label: "Kalorien", value: "kcal" },
+];
+const WEEKDAYS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
 
 const METRICS = [
   { value: "dist", label: "km", unit: "km", get: (it) => (it.dist ?? 0) / 1000 },
@@ -119,6 +129,33 @@ export default {
         </div>
       </section>
 
+      <section v-if="loadRows.length" class="pf-card" data-pf="load">
+        <div class="pf-card-head">
+          <div class="pf-section-title">{{ loadTitle }}</div>
+          <q-space />
+          <q-btn-toggle v-model="loadView" :options="loadViews" no-caps unelevated dense rounded size="sm"
+                        toggle-color="primary" color="white" text-color="grey-8" class="pf-metric-toggle" />
+          <q-btn-toggle v-model="loadGrain" @update:model-value="loadGrainTouched = true"
+                        :options="[{ label: 'Wochen', value: 'week' }, { label: 'Monate', value: 'month' }]"
+                        no-caps unelevated dense rounded size="sm" toggle-color="primary" color="white" text-color="grey-8" />
+        </div>
+        <div v-if="acwr" class="pf-acwr">
+          <span>Letzte 7 Tage <b>{{ fmt(acwr.acute) }}</b></span>
+          <span>Ø Woche (28 Tage) <b>{{ fmt(acwr.chronic) }}</b></span>
+          <span :class="'pf-acwr-' + acwr.status.key">Verhältnis <b>{{ acwr.ratio != null ? fmt1(acwr.ratio) : '–' }}</b>
+            · {{ acwr.status.text }}<q-tooltip max-width="320px">Belastung der letzten 7 Tage im Verhältnis zum
+            Wochenschnitt der letzten 28 Tage{{ acwr.until }}. Zwischen 0,8 und 1,3 passt die Steigerung, ab etwa 1,5
+            steigt die Belastung schneller, als der Körper sich anpasst.</q-tooltip></span>
+        </div>
+        <div class="pf-legend">
+          <span v-for="c in loadSeries.cats" :key="c.key"><i :style="{ background: c.color }"></i>{{ c.name }}
+            <q-tooltip v-if="c.hint">{{ c.hint }}</q-tooltip></span>
+          <span v-if="loadSeries.chronic"><i class="pf-legend-line"></i>Ø 4 Wochen</span>
+        </div>
+        <div ref="load" class="pf-stats-chart"></div>
+        <div class="pf-muted text-xs">{{ loadNote }}</div>
+      </section>
+
       <section class="pf-card">
         <div class="pf-card-head">
           <div class="pf-section-title">Kalender</div>
@@ -154,6 +191,25 @@ export default {
               <q-item-label caption>{{ it.caption }}</q-item-label></q-item-section>
           </q-item>
         </div>
+      </section>
+
+      <section v-if="punch.max" class="pf-card" data-pf="punch">
+        <div class="pf-card-head">
+          <div class="pf-section-title">Wann trainierst du?</div>
+          <q-space />
+          <span class="pf-muted text-xs">{{ punch.top }}</span>
+        </div>
+        <svg :viewBox="'0 0 ' + punch.width + ' ' + punch.height" class="pf-punch" role="img" aria-label="Wochentag und Uhrzeit">
+          <text v-for="h in [0, 6, 12, 18]" :key="'h' + h" :x="punch.left + h * punch.step + punch.step / 2" y="10"
+                class="pf-cal-label" text-anchor="middle">{{ h }} Uhr</text>
+          <text v-for="(d, i) in weekdays" :key="d" x="0" :y="punch.top0 + i * punch.step + punch.step / 2 + 4" class="pf-cal-label">{{ d }}</text>
+          <template v-for="(row, i) in punch.cells" :key="'r' + i">
+            <circle v-for="(c, h) in row" :key="h" :cx="punch.left + h * punch.step + punch.step / 2"
+                    :cy="punch.top0 + i * punch.step + punch.step / 2" :r="c.r" :fill="c.n ? '#357C56' : '#ECE8DF'">
+              <title>{{ weekdays[i] }} {{ h }}–{{ h + 1 }} Uhr: {{ c.n }} × · {{ fmt1(c.h) }} h</title>
+            </circle>
+          </template>
+        </svg>
       </section>
 
       <section class="pf-card">
@@ -213,6 +269,11 @@ export default {
       mapFilter: null,
       ramp: RAMP,
       activities: [], // Garmin's summaries (own activities, also without a track)
+      loadView: "type",
+      loadGrain: "month",
+      loadGrainTouched: false,
+      loadViews: LOAD_VIEWS,
+      weekdays: WEEKDAYS,
       metrics: METRICS.map((m) => ({ label: m.label, value: m.value })),
     };
   },
@@ -336,6 +397,110 @@ export default {
       });
       const label = (k) => (this.byMonth ? `${MONTHS[k % 12]} ${String(Math.floor(k / 12)).slice(2)}` : String(k));
       return { labels: rows.map((r) => label(r.key)), rows };
+    },
+    // Garmin's summaries that pass the filter apart from its time range (the acute/chronic
+    // load needs the weeks before the period); hidden activities stay out like on the map
+    loadAll() {
+      void this.version;
+      const f = { ...this.filter, from: null, to: null };
+      return this.activities.filter((a) => {
+        if (a.start == null) return false;
+        if (a.item > 0 && this.store?.items.get(a.item)?.hidden) return false;
+        return matchesFilter({ ...a, kind: "activity", geom: null }, f, typeInfo(this.types, a.type).key);
+      });
+    },
+    loadRows() {
+      const f = this.filter;
+      return this.loadAll.filter((a) => f.from == null || (a.start >= f.from && a.start < f.to));
+    },
+    loadTitle() {
+      const per = this.loadGrain === "week" ? "Woche" : "Monat";
+      return { type: "Belastung", effect: "Belastung nach Effekt", zones: "Stunden in Herzfrequenz-Zonen",
+               kcal: "Kalorien" }[this.loadView] + ` pro ${per}`;
+    },
+    loadSeries() {
+      const rows = this.loadRows;
+      const view = this.loadView;
+      if (!rows.length) return { labels: [], cats: [], values: [], chronic: null };
+      const now = Date.now() / 1000;
+      const f = this.filter;
+      const from = f.from ?? Math.min(...rows.map((a) => a.start));
+      const to = f.to != null ? Math.min(f.to - 1, now) : Math.max(now, ...rows.map((a) => a.start));
+      const week = this.loadGrain === "week";
+      const keys = buckets(from, to, this.loadGrain);
+      const index = new Map(keys.map((k, i) => [k, i]));
+      let cats;
+      if (view === "effect") {
+        const present = new Set(rows.filter((a) => loadOf(a) != null).map(effectOf));
+        cats = EFFECTS.filter((e) => present.has(e.key)).map((e) => ({ key: e.key, name: e.label, color: e.color, hint: e.hint }));
+      } else if (view === "zones") {
+        cats = ZONE_COLORS.map((color, i) => ({ key: i, name: `Zone ${i + 1}`, color }));
+      } else {
+        const present = new Set(rows.map((a) => typeInfo(this.types, a.type).key));
+        cats = this.presentTypes.filter((t) => present.has(t.key)).map((t) => ({ key: t.key, name: t.name, color: t.color }));
+      }
+      const ci = new Map(cats.map((c, i) => [c.key, i]));
+      const values = cats.map(() => new Array(keys.length).fill(0));
+      for (const a of rows) {
+        const b = index.get(week ? weekStart(a.start) : monthStart(a.start));
+        if (b == null) continue;
+        if (view === "zones") {
+          (a.zones || []).forEach((s, i) => { values[i][b] += (s || 0) / 3600; });
+          continue;
+        }
+        const v = view === "kcal" ? a.kcal : loadOf(a);
+        if (v == null) continue;
+        const k = view === "effect" ? effectOf(a) : typeInfo(this.types, a.type).key;
+        if (ci.has(k)) values[ci.get(k)][b] += v;
+      }
+      // only what has values in this period (types without load values, zone 5 never reached)
+      const keep = cats.map((_, i) => values[i].some((v) => v > 0));
+      cats = cats.filter((_, i) => keep[i]);
+      const kept = values.filter((_, i) => keep[i]);
+      // the chronic load (weekly average of 28 days) as a line over the weekly load bars
+      let chronic = null;
+      if (week && (view === "type" || view === "effect")) {
+        const days = dailyLoads(this.loadAll);
+        chronic = keys.map((k) => Math.round(acuteChronic(days, Math.min(k + 6 * 86400000, to * 1000)).chronic));
+      }
+      const labels = keys.map((k) => {
+        const d = new Date(k);
+        return week ? `${d.getDate()}.${d.getMonth() + 1}.` : `${MONTHS[d.getMonth()]} ${String(d.getFullYear()).slice(2)}`;
+      });
+      const titles = keys.map((k) => {
+        const d = new Date(k);
+        return week ? `Woche ab ${formatDate(k / 1000)}` : `${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+      });
+      return { labels, titles, cats, values: kept, chronic };
+    },
+    acwr() {
+      if (this.loadView === "zones" || this.loadView === "kcal") return null;
+      const days = dailyLoads(this.loadAll);
+      if (!days.size) return null;
+      const f = this.filter;
+      const now = Date.now();
+      const at = f.to != null ? Math.min(f.to * 1000 - 1, now) : now;
+      const r = acuteChronic(days, at);
+      return { ...r, status: ratioStatus(r.ratio), until: at < now - 86400000 ? ` (bis ${formatDate(at / 1000)})` : "" };
+    },
+    loadNote() {
+      if (this.loadView === "kcal") return "Kalorien laut Garmin (Gesamtverbrauch während der Aktivität).";
+      if (this.loadView === "zones") return "Zeit in Garmins Herzfrequenz-Zonen (nur Aktivitäten mit Pulsdaten).";
+      const missing = this.loadRows.filter((a) => loadOf(a) == null).length;
+      const base = "Belastung: Garmins Wert (EPOC), sonst aus der Zeit in den Herzfrequenz-Zonen geschätzt.";
+      return missing ? `${base} ${missing} Aktivitäten ohne Pulsdaten zählen nicht mit.` : base;
+    },
+    punch() {
+      const cells = punchCard(this.tracks);
+      const max = Math.max(0, ...cells.flat().map((c) => c.n));
+      const step = 26, left = 26, top0 = 16;
+      let best = null;
+      cells.forEach((row, i) => row.forEach((c, h) => { if (!best || c.n > best.n) best = { n: c.n, i, h }; }));
+      return {
+        max, step, left, top0, width: left + 24 * step, height: top0 + 7 * step,
+        cells: cells.map((row) => row.map((c) => ({ ...c, r: c.n ? 3 + (step / 2 - 4) * Math.sqrt(c.n / max) : 2 }))),
+        top: best && best.n ? `am häufigsten: ${WEEKDAYS[best.i]} ${best.h}–${best.h + 1} Uhr` : "",
+      };
     },
     tableRows() {
       return this.series.rows.map((r, i) => ({
@@ -467,6 +632,7 @@ export default {
 
   watch: {
     series() { this.renderChart(); },
+    loadSeries() { this.$nextTick(() => this.renderLoad()); },
     showTable(v) { if (!v) this.$nextTick(() => this.chart?.resize()); },
     calYears(ys) { this.calYearIndex = Math.max(0, ys.length - 1); },
     cal() { // narrow screens: show the latest weeks first
@@ -474,6 +640,7 @@ export default {
     },
     period(p) {
       if (!this.grainTouched) this.grain = p === "all" ? "year" : "month";
+      if (!this.loadGrainTouched) this.loadGrain = p === "all" ? "month" : "week";
     },
     grain() { this.grainTouched = true; },
     tracks() { this.picked = null; },
@@ -489,6 +656,7 @@ export default {
     this.grainTouched = false;
     this.resizeObserver = new ResizeObserver(() => {
       this.chart?.resize();
+      this.loadChart?.resize();
       this.calWidth = this.$refs.cal?.clientWidth || 0;
     });
     this.resizeObserver.observe(this.$el);
@@ -497,6 +665,7 @@ export default {
   unmounted() {
     this.resizeObserver?.disconnect();
     this.chart?.dispose();
+    this.loadChart?.dispose();
   },
 
   methods: {
@@ -514,6 +683,7 @@ export default {
       }
       await this.$nextTick();
       this.renderChart();
+      this.renderLoad();
     },
 
     // Garmin's summaries (ETag: the browser revalidates, unchanged data costs a 304)
@@ -612,6 +782,53 @@ export default {
                              it.kind === "activity" ? "ohne Strecke" : null].filter(Boolean).join(" · ") };
         }),
       };
+    },
+
+    async renderLoad() {
+      const el = this.$refs.load;
+      if (this.loading || !el || !this.loadRows.length) return;
+      const echarts = await loadEcharts();
+      if (!this.$refs.load) return;
+      if (!this.loadChart || this.loadChart.getDom() !== this.$refs.load) {
+        this.loadChart?.dispose();
+        this.loadChart = echarts.init(this.$refs.load, null, { renderer: "canvas" });
+      }
+      const { labels, titles, cats, values, chronic } = this.loadSeries;
+      const unit = { type: "", effect: "", zones: " h", kcal: " kcal" }[this.loadView];
+      const num = this.loadView === "zones" ? NUM1 : NUM;
+      const totals = labels.map((_, i) => values.reduce((s, v) => s + v[i], 0));
+      const series = cats.map((c, si) => ({
+        name: c.name, type: "bar", stack: "total", barMaxWidth: 28, barCategoryGap: "22%",
+        itemStyle: { color: c.color, borderColor: SURFACE, borderWidth: 1 },
+        emphasis: { focus: "none" },
+        data: values[si],
+      }));
+      if (chronic) {
+        series.push({ name: "Ø 4 Wochen", type: "line", data: chronic, symbol: "none", smooth: true, z: 5,
+                      lineStyle: { color: INK, width: 1.5, type: "dashed" }, itemStyle: { color: INK } });
+      }
+      this.loadChart.setOption({
+        animation: false,
+        grid: { left: 8, right: 8, top: 12, bottom: 4, containLabel: true },
+        textStyle: { fontFamily: "Inter, system-ui, sans-serif" },
+        xAxis: { type: "category", data: labels, axisTick: { show: false },
+                 axisLine: { lineStyle: { color: GRID } }, axisLabel: { color: MUTED, fontSize: 11 } },
+        yAxis: { type: "value", splitLine: { lineStyle: { color: GRID } },
+                 axisLabel: { color: MUTED, fontSize: 11, formatter: (v) => num.format(v) } },
+        tooltip: {
+          trigger: "axis", confine: true, backgroundColor: SURFACE, borderColor: GRID,
+          textStyle: { color: INK, fontSize: 12 }, axisPointer: { type: "shadow" },
+          formatter: (ps) => {
+            const i = ps[0].dataIndex;
+            const lines = ps.filter((p) => p.value).map((p) =>
+              `<span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${p.color};margin-right:6px"></span>` +
+              `${p.seriesName}: ${num.format(p.value)}${p.seriesType === "line" ? "" : unit}`);
+            return `<b>${titles[i]}</b><br>${lines.join("<br>")}` +
+              `<br><span style="color:${MUTED}">Summe: ${num.format(totals[i])}${unit}</span>`;
+          },
+        },
+        series,
+      }, true);
     },
 
     async renderChart() {

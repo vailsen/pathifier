@@ -18,8 +18,8 @@ from app.integrations import garmin_summary as gs
 from app.ui import format as fmt
 
 GARMIN_ACTIVITY_URL = "https://connect.garmin.com/modern/activity/{}"
-# heart rate zones 1-5: grey, then the type palette's blue, green, amber, red
-ZONE_COLORS = ["#9CA3AF", "#2A78D6", "#008300", "#EDA100", "#E34948"]
+# heart rate zones 1-5: an ordinal scale, the same as ZONE_COLORS in pathifier_load.js
+ZONE_COLORS = ["#D9D4CA", "#9DC3EC", "#2A78D6", "#F2A33A", "#B3261E"]
 
 
 def _stat(label: str, value: str) -> None:

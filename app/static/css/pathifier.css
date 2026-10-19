@@ -520,3 +520,12 @@ html:has(.pf-map-root), body:has(.pf-map-root) { overscroll-behavior-y: none; }
 .pf-zones > div { min-width: 2px; }
 .pf-zones > div + div { border-left: 1px solid #fff; }
 .pf-sets td, .pf-sets th { white-space: nowrap; }
+
+/* training load (pathifier_stats.js): acute vs chronic, punch card */
+.pf-acwr { display: flex; flex-wrap: wrap; gap: 4px 20px; font-size: .82rem; color: var(--pf-muted); margin: 2px 0 6px; }
+.pf-acwr b { color: var(--pf-text); font-variant-numeric: tabular-nums; }
+.pf-acwr-ok b { color: #2F6B4F; }
+.pf-acwr-high b { color: #9A5B00; }
+.pf-acwr-risk b { color: #B3261E; }
+.pf-legend-line { display: inline-block; width: 14px; height: 0; border-top: 2px dashed var(--pf-text); vertical-align: middle; margin-right: 4px; background: none !important; }
+.pf-punch { width: 100%; max-width: 760px; height: auto; display: block; }
