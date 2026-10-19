@@ -13,7 +13,7 @@ from typing import Any
 
 from app.ingest.types import map_activity_type
 
-PAYLOAD_VERSION = 1
+PAYLOAD_VERSION = 2  # 2: heart rate etc. from the indexed FIT where the summary lacks it
 ZONES = 5
 
 # Garmin's training effect labels ("primary benefit") -> German
@@ -126,34 +126,41 @@ def _round(v: float | None, digits: int = 0) -> float | int | None:
 
 def rows(conn: sqlite3.Connection, user_id: int) -> list[list[Any]]:
     """All of the user's Garmin activities with a start, newest first. ``item`` is the indexed
-    activity (its type follows overrides) or None for one without a track."""
+    activity (its type follows overrides) or None for one without a track. Values Garmin's
+    summary lacks (not read yet, older watches) come from the indexed FIT where it has them:
+    heart rate, calories, times - enough to estimate a load."""
     out = []
     for r in conn.execute(
-        "SELECT g.*, (SELECT i.id FROM files f JOIN items i ON i.file_id = f.id "
-        "  WHERE f.owner_id = g.user_id AND f.source = 'garmin' "
-        "  AND f.garmin_activity_id = g.activity_id ORDER BY i.idx_in_file LIMIT 1) AS item_id, "
+        "SELECT g.*, i.id AS item_id, t.key AS item_type, i.hr_avg AS i_hr, i.hr_max AS i_hrmax, "
+        "i.calories AS i_kcal, i.duration_s AS i_dur, i.moving_s AS i_moving, "
+        "i.ascent_m AS i_asc, "
         f"{HAS_TRACK_SQL} AS has_track "
-        "FROM garmin_activities g WHERE g.user_id = ? AND g.start_time IS NOT NULL "
-        "ORDER BY g.start_time DESC",
+        "FROM garmin_activities g "
+        "LEFT JOIN items i ON i.id = (SELECT i2.id FROM files f JOIN items i2 ON i2.file_id = f.id "
+        "  WHERE f.owner_id = g.user_id AND f.source = 'garmin' "
+        "  AND f.garmin_activity_id = g.activity_id ORDER BY i2.idx_in_file LIMIT 1) "
+        "LEFT JOIN type_overrides o ON o.item_id = i.id "
+        "LEFT JOIN activity_types t ON t.id = COALESCE(o.type_id, i.type_id) "
+        "WHERE g.user_id = ? AND g.start_time IS NOT NULL ORDER BY g.start_time DESC",
         (user_id,),
     ):
-        type_key = map_activity_type(r["type_key"])
-        if r["item_id"] is not None:  # the map's type (the user may have changed it)
-            t = conn.execute(
-                "SELECT t.key FROM items i LEFT JOIN type_overrides o ON o.item_id = i.id "
-                "JOIN activity_types t ON t.id = COALESCE(o.type_id, i.type_id) WHERE i.id = ?",
-                (r["item_id"],),
-            ).fetchone()
-            type_key = t[0] if t else type_key
+
+        def pick(own: str, fallback: str, r: sqlite3.Row = r) -> Any:
+            return r[own] if r[own] is not None else r[fallback]
+
         out.append([
             r["activity_id"],
             # no track: None; with a track, but indexed under another id (an imported file, a
             # library copy): 0 - then the map's item counts, this summary only adds its values
             r["item_id"] if r["item_id"] is not None else (0 if r["has_track"] else None),
-            type_key, _round(r["start_time"]), _round(r["duration_s"]), _round(r["moving_s"]),
-            _round(r["distance_m"]), _round(r["ascent_m"]), r["name"], _round(r["calories"]),
-            _round(r["avg_hr"]), _round(r["max_hr"]), _round(r["training_load"], 1),
-            _round(r["te_aerobic"], 1), _round(r["te_anaerobic"], 1), r["te_label"],
+            # the map's type (the user may have changed it), else Garmin's
+            r["item_type"] or map_activity_type(r["type_key"]),
+            _round(r["start_time"]), _round(pick("duration_s", "i_dur")),
+            _round(pick("moving_s", "i_moving")), _round(r["distance_m"]),
+            _round(pick("ascent_m", "i_asc")), r["name"], _round(pick("calories", "i_kcal")),
+            _round(pick("avg_hr", "i_hr")), _round(pick("max_hr", "i_hrmax")),
+            _round(r["training_load"], 1), _round(r["te_aerobic"], 1),
+            _round(r["te_anaerobic"], 1), r["te_label"],
             json.loads(r["hr_zones"]) if r["hr_zones"] else None,
             _round(r["intensity_moderate"]), _round(r["intensity_vigorous"]), r["sets"],
             r["reps"],

@@ -6,7 +6,7 @@ import {
   DAY_MS, RANGES, clampSpan, isoDay, zoomView, SMOOTH_MONTHS, firstValue, goalShare, grainFor, hasValues, lastValue, mean,
   monthsToDays, movingAverage, parseDay, points, windowFor,
 } from "/static/js/pathifier_welldata.js";
-import { EFFECTS, effectOf, loadOf, recovery } from "/static/js/pathifier_load.js";
+import { EFFECTS, effectOf, hrProfile, loadOf, recovery } from "/static/js/pathifier_load.js";
 
 const GREEN = "#2F6B4F", ORANGE = "#E08A2E", GOAL = "#9A9388";
 const INK = "#26241F", MUTED = "#6E685E", GRID = "#EEE9E0", SURFACE = "#FFFFFF";
@@ -297,8 +297,11 @@ export default {
       this.version;
       const out = new Map();
       if (!this.data?.days || !this.acts) return out;
+      // the estimate's resting pulse: the median of Garmin's resting pulse values
+      const rhr = (this.series("rhr") || []).filter((v) => v != null).sort((x, y) => x - y);
+      const prof = hrProfile(this.acts, rhr.length ? rhr[Math.floor(rhr.length / 2)] : null);
       for (const a of this.acts) {
-        const v = loadOf(a);
+        const v = loadOf(a, prof);
         if (a.start == null || v == null) continue;
         const d = new Date(a.start * 1000); // the local day of the activity
         const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;

@@ -7,8 +7,8 @@ import {
   MONTHS, OverviewStore, formatDate, formatDuration, loadLastFilter, matchesFilter, typeInfo,
 } from "/static/js/pathifier_data.js";
 import {
-  EFFECTS, ZONE_COLORS, acuteChronic, buckets, consistency, dailyLoads, effectOf, loadOf, monthStart,
-  polarClass, polarisation, punchCard, ratioStatus, trend, weekStart,
+  EFFECTS, ZONE_COLORS, acuteChronic, buckets, consistency, dailyLoads, effectOf, hrProfile, loadOf,
+  loadSource, monthStart, polarClass, polarisation, punchCard, ratioStatus, trend, weekStart,
 } from "/static/js/pathifier_load.js";
 
 // polarisation: easy / moderate / hard (zone colours 2, 3, 4); outdoor / indoor (blue/orange)
@@ -25,6 +25,7 @@ const LOAD_VIEWS = [
   { label: "Zonen", value: "zones" }, { label: "Kalorien", value: "kcal" },
 ];
 const WEEKDAYS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
+const edwardsOk = (a) => !!a.zones && a.zones.some((z) => z > 0);
 
 const METRICS = [
   { value: "dist", label: "km", unit: "km", get: (it) => (it.dist ?? 0) / 1000 },
@@ -72,8 +73,9 @@ export default {
   template: `
   <div class="pf-stats">
     <div class="pf-stats-filters">
-      <q-input v-model="text" dense outlined clearable placeholder="Titel suchen" debounce="150" class="pf-stats-search">
-        <template v-slot:prepend><q-icon name="search" /></template>
+      <q-input v-model="text" dense outlined clearable placeholder="Nach Titel filtern" debounce="150" class="pf-stats-search">
+        <template v-slot:prepend><q-icon name="filter_list" /></template>
+        <q-tooltip>Nur Aktivitäten zählen, deren Titel diesen Text enthält (z. B. „Hausrunde“)</q-tooltip>
       </q-input>
       <q-select v-model="period" :options="periodOptions" dense outlined emit-value map-options
                 options-dense class="pf-stats-period" aria-label="Zeitraum" />
@@ -161,7 +163,8 @@ export default {
             <q-tooltip v-if="c.hint">{{ c.hint }}</q-tooltip></span>
           <span v-if="loadSeries.chronic"><i class="pf-legend-line"></i>Ø 4 Wochen</span>
         </div>
-        <div ref="load" class="pf-stats-chart"></div>
+        <div v-if="loadSeries.empty" class="pf-muted q-pa-md pf-load-empty">{{ loadEmpty }}</div>
+        <div v-else ref="load" class="pf-stats-chart"></div>
         <div class="pf-muted text-xs">{{ loadNote }}</div>
       </section>
 
@@ -505,12 +508,19 @@ export default {
       return { type: "Belastung", effect: "Belastung nach Effekt", zones: "Stunden in Herzfrequenz-Zonen",
                kcal: "Kalorien" }[this.loadView] + ` pro ${per}`;
     },
+    // the heart rate profile for load estimates (max from the activities, rest 60)
+    hrProfile() {
+      return hrProfile(this.activities || []);
+    },
     loadSeries() {
-      const rows = this.loadRows;
       const view = this.loadView;
-      if (!rows.length) return { labels: [], cats: [], values: [], chronic: null };
+      const prof = this.hrProfile;
+      const has = (a) => (view === "zones" ? edwardsOk(a) : view === "kcal" ? a.kcal != null : loadOf(a, prof) != null);
+      const rows = this.loadRows.filter(has);
+      if (!rows.length) return { labels: [], cats: [], values: [], chronic: null, empty: true };
       const now = Date.now() / 1000;
       const f = this.filter;
+      // without a period: from the first activity with a value (older ones would only add blank)
       const from = f.from ?? Math.min(...rows.map((a) => a.start));
       const to = f.to != null ? Math.min(f.to - 1, now) : Math.max(now, ...rows.map((a) => a.start));
       const week = this.loadGrain === "week";
@@ -518,7 +528,7 @@ export default {
       const index = new Map(keys.map((k, i) => [k, i]));
       let cats;
       if (view === "effect") {
-        const present = new Set(rows.filter((a) => loadOf(a) != null).map(effectOf));
+        const present = new Set(rows.map(effectOf));
         cats = EFFECTS.filter((e) => present.has(e.key)).map((e) => ({ key: e.key, name: e.label, color: e.color, hint: e.hint }));
       } else if (view === "zones") {
         cats = ZONE_COLORS.map((color, i) => ({ key: i, name: `Zone ${i + 1}`, color }));
@@ -535,7 +545,7 @@ export default {
           (a.zones || []).forEach((s, i) => { values[i][b] += (s || 0) / 3600; });
           continue;
         }
-        const v = view === "kcal" ? a.kcal : loadOf(a);
+        const v = view === "kcal" ? a.kcal : loadOf(a, prof);
         if (v == null) continue;
         const k = view === "effect" ? effectOf(a) : typeInfo(this.types, a.type).key;
         if (ci.has(k)) values[ci.get(k)][b] += v;
@@ -547,7 +557,7 @@ export default {
       // the chronic load (weekly average of 28 days) as a line over the weekly load bars
       let chronic = null;
       if (week && (view === "type" || view === "effect")) {
-        const days = dailyLoads(this.loadAll);
+        const days = dailyLoads(this.loadAll, prof);
         chronic = keys.map((k) => Math.round(acuteChronic(days, Math.min(k + 6 * 86400000, to * 1000)).chronic));
       }
       const labels = keys.map((k) => {
@@ -560,9 +570,15 @@ export default {
       });
       return { labels, titles, cats, values: kept, chronic };
     },
+    loadEmpty() {
+      return {
+        zones: "Keine Zeiten in Herzfrequenz-Zonen in diesem Zeitraum – Garmin liefert sie mit dem nächsten Sync (Uhr mit Puls).",
+        kcal: "Keine Kalorien in diesem Zeitraum.",
+      }[this.loadView] ?? "Keine Belastungswerte in diesem Zeitraum – dafür braucht es Pulsdaten (Garmins Werte kommen mit dem nächsten Sync).";
+    },
     acwr() {
       if (this.loadView === "zones" || this.loadView === "kcal") return null;
-      const days = dailyLoads(this.loadAll);
+      const days = dailyLoads(this.loadAll, this.hrProfile);
       if (!days.size) return null;
       const f = this.filter;
       const now = Date.now();
@@ -573,9 +589,14 @@ export default {
     loadNote() {
       if (this.loadView === "kcal") return "Kalorien laut Garmin (Gesamtverbrauch während der Aktivität).";
       if (this.loadView === "zones") return "Zeit in Garmins Herzfrequenz-Zonen (nur Aktivitäten mit Pulsdaten).";
-      const missing = this.loadRows.filter((a) => loadOf(a) == null).length;
-      const base = "Belastung: Garmins Wert (EPOC), sonst aus der Zeit in den Herzfrequenz-Zonen geschätzt.";
-      return missing ? `${base} ${missing} Aktivitäten ohne Pulsdaten zählen nicht mit.` : base;
+      const n = { garmin: 0, zones: 0, pulse: 0, none: 0 };
+      for (const a of this.loadRows) n[loadSource(a, this.hrProfile) || "none"]++;
+      const parts = [`${n.garmin} von Garmin`];
+      if (n.zones) parts.push(`${n.zones} aus den Pulszonen`);
+      if (n.pulse) parts.push(`${n.pulse} aus Ø-Puls und Dauer geschätzt`);
+      if (n.none) parts.push(`${n.none} ohne Pulsdaten (zählen nicht)`);
+      return `Belastung: ${parts.join(", ")}.` +
+        (n.pulse && !n.garmin ? " Garmins eigene Werte kommen mit dem nächsten Garmin-Sync." : "");
     },
     polar() {
       const p = polarisation(this.loadRows);
@@ -1049,7 +1070,7 @@ export default {
 
     async renderLoad() {
       const el = this.$refs.load;
-      if (this.loading || !el || !this.loadRows.length) return;
+      if (this.loading || !el || this.loadSeries.empty) return;
       const echarts = await loadEcharts();
       if (!this.$refs.load) return;
       if (!this.loadChart || this.loadChart.getDom() !== this.$refs.load) {

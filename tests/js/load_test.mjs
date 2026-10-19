@@ -1,8 +1,8 @@
 // Run by tests/test_stats.py: training load helpers (pathifier_load.js).
 import assert from "node:assert/strict";
 import {
-  acuteChronic, buckets, consistency, dailyLoads, edwards, effectOf, loadOf, polarClass, polarisation,
-  punchCard, ratioStatus, recovery, trend, weekStart,
+  acuteChronic, banister, buckets, consistency, dailyLoads, edwards, effectOf, hrProfile, loadOf,
+  loadSource, polarClass, polarisation, punchCard, ratioStatus, recovery, trend, weekStart,
 } from "../../app/static/js/pathifier_load.js";
 
 const at = (y, m, d, h = 12) => new Date(y, m - 1, d, h).getTime() / 1000;
@@ -24,6 +24,18 @@ assert.equal(edwards([0, 0, 0, 0, 0]), null);
 assert.equal(loadOf({ load: 80, zones: [6000, 0, 0, 0, 0] }), 80);
 assert.equal(loadOf({ zones: [0, 0, 1200, 0, 0] }), 60);
 assert.equal(loadOf({}), null);
+// without a summary: Banister's TRIMP from the average pulse (profile: max ~98th pct., rest 60)
+const prof = hrProfile([{ hrmax: 186 }, { hrmax: 181 }, { hrmax: 250 }, { hrmax: null }]);
+assert.deepEqual(prof, { max: 186, rest: 60 }); // 250: implausible, left out
+assert.equal(hrProfile([{ hrmax: null }]), null);
+const est = banister({ hr: 123, moving: 3600 }, prof); // half the heart rate reserve, one hour
+assert.ok(Math.abs(est - 60 * 0.5 * 0.64 * Math.exp(0.96)) < 1e-9);
+assert.equal(banister({ hr: 55, moving: 3600 }, prof), null); // below rest: nothing
+assert.equal(loadOf({ hr: 123, moving: 3600 }, prof), est);
+assert.equal(loadOf({ load: 80, hr: 123, moving: 3600 }, prof), 80);
+assert.equal(loadSource({ hr: 123, dur: 3600 }, prof), "pulse");
+assert.equal(loadSource({ zones: [600, 0, 0, 0, 0] }, prof), "zones");
+assert.equal(loadSource({}, prof), null);
 
 // weeks start on Monday (local time); buckets are gap-free
 assert.equal(new Date(weekStart(at(2026, 10, 18))).getDay(), 1); // Sunday -> the Monday before
