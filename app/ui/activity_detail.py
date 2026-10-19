@@ -6,15 +6,18 @@ dialog of a Garmin activity with a track. Garmin data is private: only for its o
 """
 
 import json
+import sqlite3
 from datetime import datetime
 
-from nicegui import ui
+from nicegui import run, ui
 
 from app.auth.users import User
-from app.config import local_tz
+from app.config import get_settings, local_tz
 from app.db import get_db
+from app.ingest.fit import fit_summary
 from app.ingest.types import map_activity_type
 from app.integrations import garmin_summary as gs
+from app.integrations.garmin_sync import garmin_dir
 from app.ui import format as fmt
 
 GARMIN_ACTIVITY_URL = "https://connect.garmin.com/modern/activity/{}"
@@ -104,12 +107,27 @@ def garmin_metrics(row) -> bool:
     return True
 
 
-def open_activity(user: User, activity_id: int) -> None:
+async def _read_fit(user: User, row: sqlite3.Row) -> sqlite3.Row:
+    """Nothing known about the activity yet (Garmin's list summary not stored, the sync has not
+    read its FIT): read the FIT now, in the worker pool."""
+    if row["calories"] is not None or row["avg_hr"] is not None or row["fit_read"]:
+        return row
+    path = gs.fit_file(garmin_dir(get_settings(), user.username), row["activity_id"])
+    if path is None:
+        return row
+    values = await run.cpu_bound(fit_summary, str(path))
+    with get_db().connect() as conn:
+        gs.apply_fit(conn, user.id, row["activity_id"], values)
+    return _row(user.id, row["activity_id"]) or row
+
+
+async def open_activity(user: User, activity_id: int) -> None:
     """An activity without a track: Garmin's summary, no map."""
     row = _row(user.id, activity_id)
     if row is None:
         ui.notify("Aktivität nicht gefunden.", type="warning")
         return
+    row = await _read_fit(user, row)
     with get_db().connect() as conn:
         t = conn.execute(
             "SELECT name, icon, color FROM activity_types WHERE key = ?",
@@ -154,7 +172,11 @@ def open_activity(user: User, activity_id: int) -> None:
             if row["avg_hr"]:
                 hr = f"{round(row['avg_hr'])} / {fmt.number(row['max_hr'], 'bpm')}"
                 _stat("Ø / max Puls", hr)
-        garmin_metrics(row)
+        if not garmin_metrics(row) and row["calories"] is None and row["avg_hr"] is None:
+            ui.label(
+                "Garmin hat zu dieser Aktivität noch keine Werte geliefert (Puls, Kalorien, "
+                "Trainingseffekt) – sie kommen mit dem nächsten Garmin-Sync."
+            ).classes("text-sm pf-muted").mark("activity-no-values")
         ui.link("In Garmin Connect öffnen", GARMIN_ACTIVITY_URL.format(activity_id),
                 new_tab=True).classes("text-sm").mark("activity-garmin-link")  # fmt: skip
     dialog.on("hide", dialog.delete)

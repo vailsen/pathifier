@@ -339,7 +339,7 @@ class GarminPanel:
             return int(self.selected[3:])
         return None
 
-    def _on_select(self, e: events.ValueChangeEventArguments) -> None:
+    async def _on_select(self, e: events.ValueChangeEventArguments) -> None:
         self.selected = e.value
         item_id = self._selected_item()
         if item_id is not None and self.data is not None:
@@ -347,7 +347,9 @@ class GarminPanel:
             self.map.fly_to(self.data.twins.get(item_id, item_id))
         elif (aid := self._selected_no_track()) is not None:
             # nothing on the map and nothing else to do with it: straight to its details
-            open_activity(self.user, aid)
+            self._render_actions()
+            await open_activity(self.user, aid)
+            return
         elif self.selected and self.data is not None:  # a year, month, type or series
             self.map.fit_items(self._node_items(self.selected))
         self._render_actions()
