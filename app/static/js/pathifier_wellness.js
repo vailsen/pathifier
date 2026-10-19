@@ -6,6 +6,7 @@ import {
   DAY_MS, RANGES, clampSpan, isoDay, zoomView, SMOOTH_MONTHS, firstValue, goalShare, grainFor, hasValues, lastValue, mean,
   monthsToDays, movingAverage, parseDay, points, windowFor,
 } from "/static/js/pathifier_welldata.js";
+import { EFFECTS, effectOf, loadOf, recovery } from "/static/js/pathifier_load.js";
 
 const GREEN = "#2F6B4F", ORANGE = "#E08A2E", GOAL = "#9A9388";
 const INK = "#26241F", MUTED = "#6E685E", GRID = "#EEE9E0", SURFACE = "#FFFFFF";
@@ -47,6 +48,14 @@ const WIDGETS = [
     empty: "Keine Blutdruckwerte – Garmin hat sie nur von Index BPM oder manuell eingetragen." },
   { key: "steps", label: "Schritte", icon: "directions_walk", metrics: ["steps"],
     empty: "Noch keine Schrittzahlen von Garmin." },
+  // training (Garmin's activity summaries) against the next morning's values; no chart
+  { key: "recovery", label: "Erholung nach Training", icon: "battery_charging_full",
+    metrics: ["hrv", "rhr", "sleep"], table: true,
+    empty: "Zu wenige Trainingstage mit Werten am Morgen danach im Zeitraum." },
+];
+const LEVELS = [
+  { key: "rest", label: "Ruhetag" }, { key: "light", label: "Leicht" },
+  { key: "medium", label: "Mittel" }, { key: "hard", label: "Hart" },
 ];
 
 let echartsPromise = null;
@@ -160,11 +169,24 @@ export default {
           <q-btn-toggle v-model="bodyView" :options="bodyOptions" no-caps unelevated dense rounded size="sm"
                         toggle-color="primary" color="white" text-color="grey-8" class="pf-well-body" />
         </div>
-        <div v-if="cards[w.key].legend.length || (smoothOn && !cards[w.key].empty)" class="pf-legend">
+        <div v-if="cards[w.key].legend.length || (smoothOn && !cards[w.key].empty && !w.table)" class="pf-legend">
           <span v-for="l in cards[w.key].legend" :key="l.name"><i :style="{ background: l.color }"></i>{{ l.name }}</span>
-          <span v-if="smoothOn && !cards[w.key].empty" class="pf-muted">Linie: gleitender Ø {{ smoothMonths }} {{ smoothMonths === 1 ? 'Monat' : 'Monate' }}</span>
+          <span v-if="smoothOn && !cards[w.key].empty && !w.table" class="pf-muted">Linie: gleitender Ø {{ smoothMonths }} {{ smoothMonths === 1 ? 'Monat' : 'Monate' }}</span>
         </div>
         <div v-if="cards[w.key].empty" class="pf-muted pf-well-empty">{{ w.empty }}</div>
+        <template v-else-if="w.table">
+          <div class="pf-table-wrap"><table class="pf-table pf-recovery">
+            <thead><tr><th>Tag davor</th><th>Tage</th><th>HRV</th><th>Ruhepuls</th><th>Schlaf</th></tr></thead>
+            <tbody><tr v-for="r in cards[w.key].rows" :key="r.key" :class="{ 'pf-recovery-sep': r.sep }">
+              <td>{{ r.label }}<span v-if="r.hint" class="pf-muted q-ml-xs">{{ r.hint }}</span></td><td>{{ r.n }}</td>
+              <td :class="tone(r.hrv, 1)">{{ r.hrv == null ? '–' : signedPct(r.hrv) }}</td>
+              <td :class="tone(r.rhr, -1)">{{ r.rhr == null ? '–' : signedNum(r.rhr) + ' bpm' }}</td>
+              <td :class="tone(r.sleep, 1)">{{ r.sleep == null ? '–' : signedNum(r.sleep) }}</td>
+            </tr></tbody>
+          </table></div>
+          <div class="pf-muted text-caption">Werte am Morgen danach im Vergleich zu den 14 Tagen davor. Belastung:
+            Garmins Wert bzw. aus den Pulszonen geschätzt; leicht/mittel/hart nach deinen eigenen Trainingstagen.</div>
+        </template>
         <div v-else :ref="(el) => setChartEl(w.key, el)" class="pf-well-chart"></div>
         <div v-if="cards[w.key].pending" class="pf-muted pf-well-pending">
           <q-icon name="hourglass_top" size="14px" /> {{ cards[w.key].pending }}
@@ -175,6 +197,7 @@ export default {
 
   props: {
     dataUrl: { type: String, default: "/api/garmin/wellness" },
+    activitiesUrl: { type: String, default: null }, // Garmin's activity summaries (recovery)
     hidden: { type: Array, default: () => [] },
     smooth: { type: Object, default: () => ({ on: false, months: 3 }) },
   },
@@ -249,7 +272,10 @@ export default {
       this.version;
       const series = this.data?.series || {};
       const days = this.data?.days || 0;
-      return WIDGETS.filter((w) => !w.optional || hasValues(series, w.metrics, 0, days - 1));
+      return WIDGETS.filter((w) => {
+        if (w.key === "recovery") return this.trainingDays.size > 0 && hasValues(series, w.metrics, 0, days - 1);
+        return !w.optional || hasValues(series, w.metrics, 0, days - 1);
+      });
     },
     shown() {
       return this.available.filter((w) => !this.hiddenKeys.includes(w.key));
@@ -265,6 +291,25 @@ export default {
     body() {
       const ok = this.bodyOptions.some((o) => o.value === this.bodyView);
       return BODY.find((b) => b.value === (ok ? this.bodyView : "weight"));
+    },
+    // day index of the health series -> {load, effect} of that day's training
+    trainingDays() {
+      this.version;
+      const out = new Map();
+      if (!this.data?.days || !this.acts) return out;
+      for (const a of this.acts) {
+        const v = loadOf(a);
+        if (a.start == null || v == null) continue;
+        const d = new Date(a.start * 1000); // the local day of the activity
+        const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+        const i = Math.round((parseDay(iso) - this.startMs) / DAY_MS);
+        if (i < 0 || i >= this.data.days) continue;
+        const day = out.get(i) || { load: 0, effect: null, top: -1 };
+        day.load += v;
+        if (v > day.top) { day.top = v; day.effect = effectOf(a); }
+        out.set(i, day);
+      }
+      return out;
     },
     cards() {
       this.version;
@@ -302,6 +347,7 @@ export default {
 
   created() {
     this.data = null; // the payload: not reactive (thousands of numbers)
+    this.acts = null; // Garmin's activity summaries (recovery), not reactive either
     this.charts = {}; // widget key -> echarts instance
     this.chartEls = {};
   },
@@ -325,6 +371,7 @@ export default {
         const res = await fetch(this.dataUrl, { credentials: "same-origin" });
         if (!res.ok) throw new Error(String(res.status));
         this.data = await res.json();
+        await this.loadActivities();
         this.startMs = this.data.start ? parseDay(this.data.start) : 0;
         this.error = "";
       } catch {
@@ -334,6 +381,19 @@ export default {
       this.version++;
       this.fitScrub();
       this.drawSoon();
+    },
+
+    // Garmin's activity summaries for the recovery widget (the widget stays away without them)
+    async loadActivities() {
+      if (!this.activitiesUrl) return;
+      try {
+        const r = await fetch(this.activitiesUrl, { cache: "no-cache", credentials: "same-origin" });
+        if (!r.ok) return;
+        const d = await r.json();
+        this.acts = d.rows.map((row) => Object.fromEntries(d.fields.map((f, i) => [f, row[i]])));
+      } catch {
+        /* fine without */
+      }
     },
 
     dayMs(i) {
@@ -459,7 +519,48 @@ export default {
         ];
         legend = [{ name: "Schritte", color: GREEN }, { name: "Ziel", color: GOAL }];
       }
+      if (w.key === "recovery") return this.recoveryCard(w, from, to);
       return { kpis, legend: empty ? [] : legend, empty, pending: this.pendingNote(w) };
+    },
+
+    recoveryCard(w, from, to) {
+      const rec = recovery(this.trainingDays, { hrv: this.series("hrv"), rhr: this.series("rhr"),
+                                                 sleep: this.series("sleep") }, from, to);
+      const g = rec.groups;
+      const trained = ["light", "medium", "hard"].reduce((n, k) => n + (g[k]?.n || 0), 0);
+      if (trained < 3) return { kpis: [], legend: [], empty: true, pending: "", rows: [] };
+      const [c1, c2] = rec.cuts.map((c) => fmt(c));
+      const hint = { light: `(< ${c1})`, medium: c1 === c2 ? `(${c1})` : `(${c1}–${c2})`, hard: `(> ${c2})` };
+      const rows = LEVELS.filter((l) => g[l.key]).map((l) => ({ key: l.key, label: l.label, hint: hint[l.key], ...g[l.key] }));
+      EFFECTS.forEach((e, i) => {
+        const r = g[`fx:${e.key}`];
+        if (r) rows.push({ key: e.key, label: e.label, sep: !rows.some((x) => x.sep), ...r });
+      });
+      const hard = g.hard || g.medium;
+      const kpis = [];
+      if (hard) {
+        kpis.push({ label: g.hard ? "Nach harten Tagen" : "Nach mittleren Tagen",
+                    value: hard.hrv == null ? "–" : this.signedPct(hard.hrv), unit: "HRV",
+                    sub: [hard.rhr != null ? `Ruhepuls ${this.signedNum(hard.rhr)} bpm` : "",
+                          hard.sleep != null ? `Schlaf ${this.signedNum(hard.sleep)}` : ""].filter(Boolean).join(" · ") });
+      }
+      if (rec.bounce != null) {
+        kpis.push({ label: "HRV wieder normal", value: fmt(rec.bounce, 1), unit: "Tage",
+                    sub: `im Schnitt nach harten Tagen (${rec.bounceN}×)` });
+      }
+      return { kpis, legend: [], empty: false, pending: "", rows };
+    },
+
+    signedPct(v) {
+      return `${signed(v, 0)} %`;
+    },
+    signedNum(v) {
+      return signed(v, Math.abs(v) < 10 ? 1 : 0);
+    },
+    // good (green) or poor (orange) for the body: `better` = +1 when higher is better
+    tone(v, better) {
+      if (v == null || Math.abs(v) < 1) return "";
+      return v * better > 0 ? "pf-good" : "pf-poor";
     },
 
     // older values of this widget still being fetched (the history fills in sync by sync)?

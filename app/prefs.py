@@ -126,7 +126,7 @@ def set_pace(conn: sqlite3.Connection, user_id: int, type_key: str | None, pace:
 
 
 # the health widgets of the dashboard (Garmin): all shown unless the user hid them
-WELLNESS_WIDGETS = ("hr", "hrv", "weight", "vo2max", "sleep", "bp", "steps")
+WELLNESS_WIDGETS = ("hr", "hrv", "weight", "vo2max", "sleep", "bp", "steps", "recovery")
 
 
 def hidden_widgets(conn: sqlite3.Connection, user_id: int) -> list[str]:

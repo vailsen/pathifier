@@ -334,6 +334,18 @@ Herzfrequenz-Zonen) und **Kalorien**. Dazu akute (7 Tage) gegen chronische Belas
 28 Tagen) mit Einordnung, und eine Übersicht **„Wann trainierst du?“** (Wochentag × Uhrzeit). Belastung ist
 Garmins Wert, sonst aus der Zeit in den Pulszonen geschätzt (Edwards-TRIMP).
 
+Weitere Auswertungen im Reiter **Touren**:
+- **Fitness auf deinen Hausrunden:** Auf einer Gruppe gleicher Touren mit Puls zeigt „Meter pro Herzschlag“
+  (Tempo ÷ Puls) mit Trendlinie, ob dieselbe Runde weniger Puls kostet – ohne Labortest.
+- **Intensitätsverteilung:** Anteil locker (Zone 1–2), mittel (3) und hart (4–5) gesamt und pro Monat, mit
+  Einordnung (polarisiert, pyramidal, schwellenlastig).
+- **Draußen und drinnen:** Stunden mit und ohne Strecke pro Monat.
+- **Regelmäßigkeit:** aktive Wochen, aktuelle und längste Serie von Wochen mit Training, längste Pause.
+
+Im Reiter **Gesundheit** zeigt **Erholung nach Training**, wie sich HRV, Ruhepuls und Schlaf-Score am Morgen
+nach Ruhe-, leichten, mittleren und harten Tagen (und je Trainingseffekt) gegenüber den 14 Tagen davor
+verändern und nach wie vielen Tagen die HRV wieder normal ist.
+
 **Gesundheit (Garmin):** Mit verbundenem Garmin-Konto hat die Statistik zwei Reiter, **Touren** und
 **Gesundheit**. Dort zeigen Widgets den Verlauf von **Ruhepuls**, **HRV** (Herzfrequenzvariabilität
 in der Nacht mit 7-Tage-Mittel und persönlichem Normalbereich – nur Uhren mit HRV-Status, etwa ab

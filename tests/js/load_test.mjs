@@ -1,7 +1,8 @@
 // Run by tests/test_stats.py: training load helpers (pathifier_load.js).
 import assert from "node:assert/strict";
 import {
-  acuteChronic, buckets, dailyLoads, edwards, effectOf, loadOf, punchCard, ratioStatus, weekStart,
+  acuteChronic, buckets, consistency, dailyLoads, edwards, effectOf, loadOf, polarClass, polarisation,
+  punchCard, ratioStatus, recovery, trend, weekStart,
 } from "../../app/static/js/pathifier_load.js";
 
 const at = (y, m, d, h = 12) => new Date(y, m - 1, d, h).getTime() / 1000;
@@ -51,5 +52,53 @@ const pc = punchCard([{ start: at(2026, 10, 19, 18), dur: 3600 }, { start: at(20
 assert.equal(pc[0][18].n, 1); // Monday 18:00
 assert.equal(pc[0][18].h, 1);
 assert.equal(pc[6][7].n, 1); // Sunday 07:00
+
+// polarisation: easy (Z1-2), moderate (Z3), hard (Z4-5)
+const pol = polarisation([{ zones: [600, 2400, 300, 300, 120] }, { zones: null }, { zones: [0, 600, 0, 0, 0] }]);
+assert.deepEqual(pol, { easy: 3600, mid: 300, hard: 420 });
+assert.equal(polarClass(pol).key, "polarised");
+assert.equal(polarClass({ easy: 70, mid: 20, hard: 10 }).key, "pyramidal");
+assert.equal(polarClass({ easy: 50, mid: 40, hard: 10 }).key, "threshold");
+assert.equal(polarClass({ easy: 50, mid: 10, hard: 40 }).key, "hard");
+assert.equal(polarClass({ easy: 0, mid: 0, hard: 0 }), null);
+
+// consistency: active weeks, streaks of weeks, the longest pause (days without training)
+const cons = consistency([
+  { start: at(2026, 9, 1) }, { start: at(2026, 9, 2) }, // week of 31.8.
+  { start: at(2026, 9, 8) }, // week of 7.9.
+  { start: at(2026, 9, 29) }, // week of 28.9. (two weeks without in between)
+  { start: at(2026, 10, 6) }, { start: at(2026, 10, 6, 18) }, // week of 5.10., same day twice
+], at(2026, 8, 31, 0), at(2026, 10, 12, 0));
+assert.equal(cons.weeks, 6);
+assert.equal(cons.activeWeeks, 4);
+assert.equal(cons.longestStreak, 2);
+assert.equal(cons.currentStreak, 2);
+assert.equal(cons.gap.days, 20); // 9.9. - 28.9.
+assert.equal(cons.activeDays, 5);
+
+// trend: least squares
+const tr = trend([[0, 1], [1, 3], [2, 5]]);
+assert.equal(tr.slope, 2);
+assert.equal(tr.at(3), 7);
+assert.equal(trend([[1, 1]]), null);
+
+// recovery: the next morning against the 14 days before, by how hard the day was
+const n = 40;
+const hrv = new Array(n).fill(60), rhr = new Array(n).fill(50), sleep = new Array(n).fill(80);
+const days = new Map();
+for (const d of [20, 26, 32]) { // hard days: HRV drops 10 %, back on the third morning
+  days.set(d, { load: 200, effect: "anaerobic" });
+  hrv[d + 1] = 54; hrv[d + 2] = 57; rhr[d + 1] = 53; sleep[d + 1] = 74;
+}
+for (const d of [22, 28]) days.set(d, { load: 40, effect: "easy" });
+const rec = recovery(days, { hrv, rhr, sleep }, 0, n - 1);
+assert.equal(rec.groups.hard.n, 3);
+assert.equal(Math.round(rec.groups.hard.hrv), -10);
+assert.equal(rec.groups.hard.rhr, 3);
+assert.equal(rec.groups.hard.sleep, -6);
+assert.equal(rec.groups["fx:anaerobic"].n, 3);
+assert.ok(Math.abs(rec.groups.rest.hrv) < 1); // rest days: nothing happens
+assert.equal(rec.bounce, 3); // 54, 57 (< 97 %), then 60
+assert.equal(rec.groups.light.n, 2);
 
 console.log("ok");

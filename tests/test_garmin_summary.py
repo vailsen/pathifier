@@ -141,3 +141,36 @@ def test_garmin_service_keeps_summary_on_details(db: Database) -> None:
     with db.connect() as conn:
         row = conn.execute("SELECT name, calories, summary FROM garmin_activities").fetchone()
     assert row["name"] == "Lauf (neu)" and row["calories"] == 412 and row["summary"]
+
+
+async def test_fitness_on_home_loops(
+    db: Database,
+    anna: users.User,  # noqa: F811
+    services,  # noqa: F811
+    server: FakeServer,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """Groups of similar tours with heart rate: metres per heartbeat per tour, oldest first;
+    hidden groups and other users' groups stay out."""
+    from app.library import loops
+
+    garmin, _ = services
+    await connect(garmin, anna)
+    await garmin.sync(anna.id)
+    monkeypatch.setattr(loops, "MIN_TOURS", 2)  # the synthetic commutes: 3 rides per direction
+    with db.connect() as conn:
+        groups = loops.loop_fitness(conn, anna.id)
+        assert groups, "the synthetic commutes form groups with heart rate"
+        g = groups[0]
+        starts = [p[0] for p in g["points"]]
+        assert starts == sorted(starts) and len(starts) >= 2
+        assert all(0.3 < p[1] < 5 for p in g["points"])  # plausible metres per beat (by bike)
+        item = conn.execute(
+            "SELECT distance_m, COALESCE(moving_s, duration_s), hr_avg FROM items WHERE id = ?",
+            (g["points"][0][2],),
+        ).fetchone()
+        assert g["points"][0][1] == round(item[0] / item[1] * 60 / item[2], 3)
+        conn.execute("UPDATE series SET hidden = 1 WHERE id = ?", (g["id"],))
+        assert g["id"] not in {x["id"] for x in loops.loop_fitness(conn, anna.id)}
+        bob = users.create_user(db, "bob", "password-1234")
+        assert loops.loop_fitness(conn, bob.id) == []

@@ -134,3 +134,140 @@ export function punchCard(rows) {
 }
 
 export { DAY_MS };
+
+// ---------------------------------------------------------------- polarisation
+
+// time in easy (zones 1-2), moderate (3) and hard (4-5) intensity, in seconds
+export function polarisation(rows) {
+  const out = { easy: 0, mid: 0, hard: 0 };
+  for (const a of rows) {
+    const z = a.zones;
+    if (!z) continue;
+    out.easy += (z[0] || 0) + (z[1] || 0);
+    out.mid += z[2] || 0;
+    out.hard += (z[3] || 0) + (z[4] || 0);
+  }
+  return out;
+}
+
+// how the distribution reads: polarised (~80/20 with little in between), threshold-heavy, ...
+export function polarClass(p) {
+  const total = p.easy + p.mid + p.hard;
+  if (!total) return null;
+  const easy = p.easy / total, mid = p.mid / total, hard = p.hard / total;
+  if (easy >= 0.75 && hard >= mid) return { key: "polarised", text: "polarisiert – viel locker, wenig dazwischen" };
+  if (easy >= 0.7) return { key: "pyramidal", text: "pyramidal – viel locker, nach oben weniger" };
+  if (mid >= 0.25) return { key: "threshold", text: "schwellenlastig – viel im mittleren Bereich" };
+  return { key: "hard", text: "intensiv – wenig lockere Zeit" };
+}
+
+// ---------------------------------------------------------------- consistency
+
+// weeks with training, streaks of such weeks and the longest pause between training days
+// (entries: anything with a start in s; from/to: the period in s)
+export function consistency(entries, from, to) {
+  const days = [...new Set(entries.filter((e) => e.start != null && e.start >= from && e.start < to)
+    .map((e) => dayStart(e.start)))].sort((a, b) => a - b);
+  const weeks = buckets(from, Math.max(from, to - 1), "week");
+  const active = new Set(days.map((d) => weekStart(d / 1000)));
+  let run = 0, longest = 0;
+  for (const w of weeks) {
+    run = active.has(w) ? run + 1 : 0;
+    longest = Math.max(longest, run);
+  }
+  // the current streak counts back from the last full or current week with training
+  let current = 0;
+  for (let i = weeks.length - 1; i >= 0; i--) {
+    if (active.has(weeks[i])) current++;
+    else if (i === weeks.length - 1) continue; // this week may simply not have started yet
+    else break;
+  }
+  let gap = { days: 0, from: null, to: null };
+  for (let i = 1; i < days.length; i++) {
+    const n = Math.round((days[i] - days[i - 1]) / DAY_MS) - 1;
+    if (n > gap.days) gap = { days: n, from: days[i - 1], to: days[i] };
+  }
+  return {
+    activeWeeks: weeks.filter((w) => active.has(w)).length, weeks: weeks.length,
+    currentStreak: current, longestStreak: longest, gap,
+    daysPerWeek: weeks.length ? days.length / weeks.length : 0, activeDays: days.length,
+  };
+}
+
+// ---------------------------------------------------------------- trend
+
+// least squares line through [x, y]: slope per unit of x, and the value at x
+export function trend(points) {
+  const n = points.length;
+  if (n < 2) return null;
+  const mx = points.reduce((s, p) => s + p[0], 0) / n, my = points.reduce((s, p) => s + p[1], 0) / n;
+  let sxx = 0, sxy = 0;
+  for (const [x, y] of points) {
+    sxx += (x - mx) ** 2;
+    sxy += (x - mx) * (y - my);
+  }
+  if (!sxx) return null;
+  const slope = sxy / sxx;
+  return { slope, at: (x) => my + slope * (x - mx) };
+}
+
+// ---------------------------------------------------------------- recovery
+
+const BASELINE_DAYS = 14;
+
+function median(values) {
+  const v = values.filter((x) => x != null).sort((a, b) => a - b);
+  if (v.length < 4) return null; // too little for a baseline
+  const m = Math.floor(v.length / 2);
+  return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
+}
+
+// days: Map day index -> {load, effect} of the training on that day (indices of the health
+// series, one per day); series: {hrv, rhr, sleep} arrays by day index; [from, to]: indices.
+// For each day: how the next morning compared to the 14 days before (HRV in %, resting pulse
+// in bpm, sleep score in points) - grouped by how hard the day was and by its effect.
+export function recovery(days, series, from, to) {
+  const loads = [...days.values()].map((d) => d.load).filter((v) => v > 0).sort((a, b) => a - b);
+  const q = (p) => loads[Math.min(loads.length - 1, Math.floor(p * loads.length))];
+  const cuts = loads.length >= 9 ? [q(1 / 3), q(2 / 3)] : [50, 120];
+  const level = (load) => (!load ? "rest" : load < cuts[0] ? "light" : load < cuts[1] ? "medium" : "hard");
+  const groups = {};
+  const add = (key, d) => {
+    const g = (groups[key] ??= { n: 0, hrv: [], rhr: [], sleep: [] });
+    g.n++;
+    if (d.hrv != null) g.hrv.push(d.hrv);
+    if (d.rhr != null) g.rhr.push(d.rhr);
+    if (d.sleep != null) g.sleep.push(d.sleep);
+  };
+  const bounce = [];
+  for (let i = Math.max(from, BASELINE_DAYS); i < to; i++) {
+    const next = i + 1;
+    const delta = {};
+    for (const [m, pct] of [["hrv", true], ["rhr", false], ["sleep", false]]) {
+      const s = series[m];
+      if (!s || s[next] == null) continue;
+      const base = median(s.slice(i - BASELINE_DAYS + 1, i + 1));
+      if (base == null) continue;
+      delta[m] = pct ? (100 * (s[next] - base)) / base : s[next] - base;
+    }
+    if (!Object.keys(delta).length) continue;
+    const day = days.get(i);
+    const lvl = level(day?.load);
+    add(lvl, delta);
+    if (day?.load && day.effect) add(`fx:${day.effect}`, delta);
+    // after a hard day: how many mornings until HRV is back near its baseline
+    if (lvl === "hard" && series.hrv) {
+      const base = median(series.hrv.slice(i - BASELINE_DAYS + 1, i + 1));
+      if (base != null) {
+        for (let k = 1; k <= 5 && i + k < series.hrv.length; k++) {
+          const v = series.hrv[i + k];
+          if (v != null && v >= base * 0.97) { bounce.push(k); break; }
+        }
+      }
+    }
+  }
+  const avg = (v) => (v.length ? v.reduce((a, b) => a + b, 0) / v.length : null);
+  const out = {};
+  for (const [k, g] of Object.entries(groups)) out[k] = { n: g.n, hrv: avg(g.hrv), rhr: avg(g.rhr), sleep: avg(g.sleep) };
+  return { groups: out, cuts, bounce: bounce.length ? avg(bounce) : null, bounceN: bounce.length };
+}

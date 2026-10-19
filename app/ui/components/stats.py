@@ -14,6 +14,8 @@ class StatsView(ui.element, component=JS_DIR / "pathifier_stats.js"):
         self._props["smartFolders"] = smart_folders
         if activities_url:  # Garmin's summaries: activities without a track count, too
             self._props["activitiesUrl"] = activities_url
+        # fitness on the home loops (groups of similar tours with heart rate)
+        self._props["loopsUrl"] = "/api/stats/loops"
 
     def refresh(self) -> None:
         self.run_method("refresh")

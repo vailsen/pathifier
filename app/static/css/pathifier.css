@@ -529,3 +529,11 @@ html:has(.pf-map-root), body:has(.pf-map-root) { overscroll-behavior-y: none; }
 .pf-acwr-risk b { color: #B3261E; }
 .pf-legend-line { display: inline-block; width: 14px; height: 0; border-top: 2px dashed var(--pf-text); vertical-align: middle; margin-right: 4px; background: none !important; }
 .pf-punch { width: 100%; max-width: 760px; height: auto; display: block; }
+.pf-chart-small { height: 180px; }
+.pf-polar-bar { height: 16px; border-radius: 8px; }
+.pf-kpis-small .pf-kpi-value { font-size: 1.4rem; }
+/* recovery after training (pathifier_wellness.js): better / poorer than usual next morning */
+.pf-recovery .pf-good { color: #2F6B4F; font-weight: 600; }
+.pf-recovery .pf-poor { color: #9A5B00; font-weight: 600; }
+.pf-recovery tr.pf-recovery-sep td { border-top: 2px solid var(--pf-border); }
+.pf-recovery td:first-child, .pf-recovery th:first-child { text-align: left; }
