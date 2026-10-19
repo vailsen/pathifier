@@ -37,8 +37,34 @@ export function edwards(zones) {
   return v > 0 ? v : null;
 }
 
-export function loadOf(a) {
-  return a.load ?? edwards(a.zones);
+// heart rate profile for estimates: the max from the highest observed maxima (~98th percentile,
+// one implausible spike must not set it), the resting pulse from Garmin or a typical 60
+export function hrProfile(rows, rest = null) {
+  const maxes = rows.map((a) => a.hrmax).filter((v) => v > 100 && v < 230).sort((a, b) => b - a);
+  if (!maxes.length) return null;
+  return { max: maxes[Math.floor(maxes.length * 0.02)], rest: rest ?? 60 };
+}
+
+// Banister's TRIMP from average heart rate and duration - the estimate when Garmin's summary has
+// neither a load nor zone times (activities synced before, older watches)
+export function banister(a, profile) {
+  const dur = a.moving ?? a.dur;
+  if (!profile || !a.hr || !dur || profile.max <= profile.rest) return null;
+  const r = Math.min(1, (a.hr - profile.rest) / (profile.max - profile.rest));
+  if (!(r > 0)) return null;
+  return (dur / 60) * r * 0.64 * Math.exp(1.92 * r);
+}
+
+// Garmin's load, else Edwards' TRIMP from the zones, else Banister's TRIMP from the average pulse
+export function loadOf(a, profile = null) {
+  return a.load ?? edwards(a.zones) ?? banister(a, profile);
+}
+
+// where a load value comes from (for the note under the chart)
+export function loadSource(a, profile = null) {
+  if (a.load != null) return "garmin";
+  if (edwards(a.zones) != null) return "zones";
+  return banister(a, profile) != null ? "pulse" : null;
 }
 
 const DAY_MS = 86400000;
@@ -82,10 +108,10 @@ export function buckets(from, to, grain) {
 }
 
 // load per local day (ms -> sum)
-export function dailyLoads(rows) {
+export function dailyLoads(rows, profile = null) {
   const days = new Map();
   for (const a of rows) {
-    const v = loadOf(a);
+    const v = loadOf(a, profile);
     if (a.start == null || v == null) continue;
     const k = dayStart(a.start);
     days.set(k, (days.get(k) || 0) + v);

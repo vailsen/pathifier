@@ -180,9 +180,8 @@ async def test_activity_without_track(user: User) -> None:
     await user.open("/")
     await user.should_see(marker="garmin-tree", retries=30)
     user.find(marker="garmin-tree").trigger("update:selected", "ga:9001")
-    await user.should_see(marker="garmin-activity-details")
-    user.find(marker="garmin-activity-details").click()
-    await user.should_see(marker="activity-title")
+    await user.should_see(marker="activity-title")  # a click opens its details right away
+    await user.should_see(marker="garmin-activity-details")  # and they can be opened again
     await user.should_see("Ohne Strecke – nicht auf der Karte, aber in der Statistik.")
     await user.should_see(marker="activity-zones")
     await user.should_see(marker="activity-sets")
