@@ -328,6 +328,12 @@ Garmins Zusammenfassung jeder Aktivität (Kalorien, Puls, Trainingseffekt, Belas
 Sätze). Aktivitäten ohne GPS stehen im Garmin-Baum (Symbol „ohne Karte“), zählen in der Statistik
 (Kalender, Summen, Diagramme) und haben eine eigene Detailansicht – auf der Karte erscheinen sie nie.
 
+**Belastung** (Statistik, mit Garmin): Trainingsbelastung pro Woche oder Monat – umschaltbar nach **Typ**,
+**Effekt** (locker, intensiv aerob, anaerob, Kraft – aus Garmins Trainingseffekt), **Zonen** (Stunden in den
+Herzfrequenz-Zonen) und **Kalorien**. Dazu akute (7 Tage) gegen chronische Belastung (Wochenschnitt aus
+28 Tagen) mit Einordnung, und eine Übersicht **„Wann trainierst du?“** (Wochentag × Uhrzeit). Belastung ist
+Garmins Wert, sonst aus der Zeit in den Pulszonen geschätzt (Edwards-TRIMP).
+
 **Gesundheit (Garmin):** Mit verbundenem Garmin-Konto hat die Statistik zwei Reiter, **Touren** und
 **Gesundheit**. Dort zeigen Widgets den Verlauf von **Ruhepuls**, **HRV** (Herzfrequenzvariabilität
 in der Nacht mit 7-Tage-Mittel und persönlichem Normalbereich – nur Uhren mit HRV-Status, etwa ab
