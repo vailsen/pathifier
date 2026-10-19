@@ -7,9 +7,18 @@ import {
   MONTHS, OverviewStore, formatDate, formatDuration, loadLastFilter, matchesFilter, typeInfo,
 } from "/static/js/pathifier_data.js";
 import {
-  EFFECTS, ZONE_COLORS, acuteChronic, buckets, dailyLoads, effectOf, loadOf, monthStart, punchCard,
-  ratioStatus, weekStart,
+  EFFECTS, ZONE_COLORS, acuteChronic, buckets, consistency, dailyLoads, effectOf, loadOf, monthStart,
+  polarClass, polarisation, punchCard, ratioStatus, trend, weekStart,
 } from "/static/js/pathifier_load.js";
+
+// polarisation: easy / moderate / hard (zone colours 2, 3, 4); outdoor / indoor (blue/orange)
+const POLAR = [
+  { key: "easy", label: "Locker (Zone 1–2)", color: ZONE_COLORS[1] },
+  { key: "mid", label: "Mittel (Zone 3)", color: ZONE_COLORS[2] },
+  { key: "hard", label: "Hart (Zone 4–5)", color: ZONE_COLORS[3] },
+];
+const OUTDOOR = "#1F5F99", INDOOR = "#EB6834";
+const YEAR_S = 365.25 * 86400;
 
 const LOAD_VIEWS = [
   { label: "Typ", value: "type" }, { label: "Effekt", value: "effect" },
@@ -156,6 +165,50 @@ export default {
         <div class="pf-muted text-xs">{{ loadNote }}</div>
       </section>
 
+      <section v-if="polar" class="pf-card" data-pf="polar">
+        <div class="pf-card-head">
+          <div class="pf-section-title">Intensitätsverteilung</div>
+          <q-space />
+          <span class="pf-muted text-xs">{{ polar.cls.text }}</span>
+        </div>
+        <div class="pf-zones pf-polar-bar">
+          <div v-for="p in polar.parts" :key="p.key" :style="{ flex: p.share + ' 1 0', background: p.color }">
+            <q-tooltip>{{ p.label }}: {{ fmt(p.share * 100) }} % · {{ fmt1(p.hours) }} h</q-tooltip></div>
+        </div>
+        <div class="pf-legend q-mt-xs">
+          <span v-for="p in polar.parts" :key="p.key"><i :style="{ background: p.color }"></i>{{ p.label }} {{ fmt(p.share * 100) }} %</span>
+        </div>
+        <div ref="polarChart" class="pf-stats-chart pf-chart-small"></div>
+        <div class="pf-muted text-xs">Zeit in den Herzfrequenz-Zonen. Ausdauer gilt als gut verteilt, wenn rund
+          80 % locker sind und der Rest eher hart als mittel („polarisiert“).</div>
+      </section>
+
+      <section v-if="loops.length" class="pf-card" data-pf="loops">
+        <div class="pf-card-head">
+          <div class="pf-section-title">Fitness auf deinen Hausrunden</div>
+          <q-space />
+          <q-btn-dropdown v-if="loops.length > 1" flat dense no-caps :label="loop ? loop.name : ''" class="pf-loop-pick">
+            <q-list dense>
+              <q-item v-for="g in loops" :key="g.id" clickable v-close-popup @click="loopId = g.id">
+                <q-item-section>{{ g.name }}</q-item-section>
+                <q-item-section side>{{ g.points.length }}×</q-item-section>
+              </q-item>
+            </q-list>
+          </q-btn-dropdown>
+          <span v-else class="pf-muted text-xs">{{ loop?.name }}</span>
+        </div>
+        <div v-if="loopStats" class="pf-acwr">
+          <span>Zuletzt <b>{{ fmt2(loopStats.last) }}</b> m pro Herzschlag</span>
+          <span v-if="loopStats.change != null" :class="loopStats.change >= 0 ? 'pf-acwr-ok' : 'pf-acwr-high'">
+            Trend <b>{{ (loopStats.change >= 0 ? '+' : '−') + fmt1(Math.abs(loopStats.change)) }} %</b> pro Jahr</span>
+          <span>{{ loopStats.n }} Touren mit Puls</span>
+        </div>
+        <div v-if="loopStats" ref="loopChart" class="pf-stats-chart pf-chart-small"></div>
+        <div v-else class="pf-muted q-pa-sm">Zu wenige Touren mit Puls in diesem Zeitraum.</div>
+        <div class="pf-muted text-xs">Gleiche Runde, gleiche Strecke: Mehr Meter pro Herzschlag heißt, das gleiche
+          Tempo kostet weniger Puls. Wetter und Tagesform streuen – entscheidend ist die Linie.</div>
+      </section>
+
       <section class="pf-card">
         <div class="pf-card-head">
           <div class="pf-section-title">Kalender</div>
@@ -212,6 +265,37 @@ export default {
         </svg>
       </section>
 
+      <section v-if="outdoor" class="pf-card" data-pf="outdoor">
+        <div class="pf-card-head">
+          <div class="pf-section-title">Draußen und drinnen</div>
+          <q-space />
+          <span class="pf-muted text-xs">{{ fmt(outdoor.share * 100) }} % der Zeit draußen</span>
+        </div>
+        <div class="pf-legend">
+          <span><i :style="{ background: '${OUTDOOR}' }"></i>Draußen (mit Strecke)</span>
+          <span><i :style="{ background: '${INDOOR}' }"></i>Drinnen (ohne Strecke)</span>
+        </div>
+        <div ref="outdoorChart" class="pf-stats-chart pf-chart-small"></div>
+      </section>
+
+      <section v-if="steady" class="pf-card" data-pf="steady">
+        <div class="pf-section-title q-mb-sm">Regelmäßigkeit</div>
+        <div class="pf-kpis pf-kpis-small">
+          <div class="pf-kpi"><div class="pf-kpi-label">Aktive Wochen</div>
+            <div class="pf-kpi-value">{{ steady.activeWeeks }} <span>von {{ steady.weeks }}</span></div>
+            <div class="pf-kpi-sub">Ø {{ fmt1(steady.daysPerWeek) }} Trainingstage pro Woche</div></div>
+          <div class="pf-kpi"><div class="pf-kpi-label">Aktuelle Serie</div>
+            <div class="pf-kpi-value">{{ steady.currentStreak }} <span>{{ steady.currentStreak === 1 ? 'Woche' : 'Wochen' }}</span></div>
+            <div class="pf-kpi-sub">Wochen mit Training in Folge</div></div>
+          <div class="pf-kpi"><div class="pf-kpi-label">Längste Serie</div>
+            <div class="pf-kpi-value">{{ steady.longestStreak }} <span>{{ steady.longestStreak === 1 ? 'Woche' : 'Wochen' }}</span></div>
+            <div class="pf-kpi-sub">im Zeitraum</div></div>
+          <div class="pf-kpi"><div class="pf-kpi-label">Längste Pause</div>
+            <div class="pf-kpi-value">{{ steady.gap.days }} <span>Tage</span></div>
+            <div class="pf-kpi-sub">{{ steady.gapText }}</div></div>
+        </div>
+      </section>
+
       <section class="pf-card">
         <div class="pf-section-title q-mb-sm">Rekorde</div>
         <div class="pf-records">
@@ -242,6 +326,7 @@ export default {
   props: {
     dataUrl: { type: String, default: "/api/overview" },
     activitiesUrl: { type: String, default: null }, // Garmin's summaries (own activities)
+    loopsUrl: { type: String, default: null }, // fitness on the home loops (own groups)
     cacheKey: String,
     smartFolders: { type: Array, default: () => [] },
   },
@@ -273,6 +358,8 @@ export default {
       loadGrain: "month",
       loadGrainTouched: false,
       loadViews: LOAD_VIEWS,
+      loopGroups: [], // [{id, name, type, points: [[start, m per beat, item id]]}]
+      loopId: null,
       weekdays: WEEKDAYS,
       metrics: METRICS.map((m) => ({ label: m.label, value: m.value })),
     };
@@ -490,6 +577,78 @@ export default {
       const base = "Belastung: Garmins Wert (EPOC), sonst aus der Zeit in den Herzfrequenz-Zonen geschätzt.";
       return missing ? `${base} ${missing} Aktivitäten ohne Pulsdaten zählen nicht mit.` : base;
     },
+    polar() {
+      const p = polarisation(this.loadRows);
+      const total = p.easy + p.mid + p.hard;
+      if (!total) return null;
+      return {
+        cls: polarClass(p),
+        parts: POLAR.map((x) => ({ ...x, share: p[x.key] / total, hours: p[x.key] / 3600 })),
+      };
+    },
+    polarSeries() {
+      if (!this.polar) return null;
+      const rows = this.loadRows.filter((a) => a.zones);
+      const keys = [...new Set(rows.map((a) => monthStart(a.start)))].sort((a, b) => a - b);
+      const index = new Map(keys.map((k, i) => [k, i]));
+      const sums = keys.map(() => ({ easy: 0, mid: 0, hard: 0 }));
+      for (const a of rows) {
+        const p = polarisation([a]);
+        const s = sums[index.get(monthStart(a.start))];
+        s.easy += p.easy; s.mid += p.mid; s.hard += p.hard;
+      }
+      const labels = keys.map((k) => { const d = new Date(k); return `${MONTHS[d.getMonth()]} ${String(d.getFullYear()).slice(2)}`; });
+      return { labels, sums };
+    },
+    // the home loops of the active types; points within the period
+    loops() {
+      const f = this.filter;
+      const types = new Set(this.activeTypes);
+      return this.loopGroups.filter((g) => !this.activeTypes.length || types.has(typeInfo(this.types, g.type).key))
+        .map((g) => ({ ...g, points: g.points.filter((p) => f.from == null || (p[0] >= f.from && p[0] < f.to)) }))
+        .filter((g) => g.points.length);
+    },
+    loop() {
+      return this.loops.find((g) => g.id === this.loopId) || this.loops[0] || null;
+    },
+    loopStats() {
+      const pts = this.loop?.points || [];
+      if (pts.length < 2) return null;
+      const t = trend(pts.map((p) => [p[0], p[1]]));
+      const mean = pts.reduce((s, p) => s + p[1], 0) / pts.length;
+      const span = pts[pts.length - 1][0] - pts[0][0];
+      // a trend needs some time: under two months it would be noise
+      const change = t && span > 60 * 86400 ? (100 * t.slope * YEAR_S) / mean : null;
+      return { n: pts.length, last: pts[pts.length - 1][1], change, trend: t };
+    },
+    outdoor() {
+      if (!this.noTrack.length) return null;
+      const rows = this.tracks.filter((it) => it.start != null);
+      const keys = [...new Set(rows.map((it) => monthStart(it.start)))].sort((a, b) => a - b);
+      if (!keys.length) return null;
+      const index = new Map(keys.map((k, i) => [k, i]));
+      const out = keys.map(() => 0), inn = keys.map(() => 0);
+      for (const it of rows) {
+        const h = (it.moving ?? it.dur ?? 0) / 3600;
+        (it.kind === "activity" ? inn : out)[index.get(monthStart(it.start))] += h;
+      }
+      const sumOut = out.reduce((a, b) => a + b, 0), sumIn = inn.reduce((a, b) => a + b, 0);
+      if (!sumIn) return null;
+      const labels = keys.map((k) => { const d = new Date(k); return `${MONTHS[d.getMonth()]} ${String(d.getFullYear()).slice(2)}`; });
+      return { labels, out, inn, share: sumOut / (sumOut + sumIn) };
+    },
+    steady() {
+      const dated = this.tracks.filter((it) => it.start != null);
+      if (!dated.length) return null;
+      const f = this.filter;
+      const now = Date.now() / 1000;
+      const from = f.from ?? Math.min(...dated.map((it) => it.start));
+      const to = f.to != null ? Math.min(f.to, now) : now;
+      const c = consistency(dated, from, to);
+      if (!c.weeks) return null;
+      const gapText = c.gap.days ? `${formatDate(c.gap.from / 1000)} – ${formatDate(c.gap.to / 1000)}` : "";
+      return { ...c, gapText };
+    },
     punch() {
       const cells = punchCard(this.tracks);
       const max = Math.max(0, ...cells.flat().map((c) => c.n));
@@ -633,6 +792,9 @@ export default {
   watch: {
     series() { this.renderChart(); },
     loadSeries() { this.$nextTick(() => this.renderLoad()); },
+    polarSeries() { this.$nextTick(() => this.renderExtras()); },
+    loopStats() { this.$nextTick(() => this.renderExtras()); },
+    outdoor() { this.$nextTick(() => this.renderExtras()); },
     showTable(v) { if (!v) this.$nextTick(() => this.chart?.resize()); },
     calYears(ys) { this.calYearIndex = Math.max(0, ys.length - 1); },
     cal() { // narrow screens: show the latest weeks first
@@ -657,6 +819,7 @@ export default {
     this.resizeObserver = new ResizeObserver(() => {
       this.chart?.resize();
       this.loadChart?.resize();
+      for (const c of Object.values(this.extraCharts || {})) c.resize();
       this.calWidth = this.$refs.cal?.clientWidth || 0;
     });
     this.resizeObserver.observe(this.$el);
@@ -666,12 +829,13 @@ export default {
     this.resizeObserver?.disconnect();
     this.chart?.dispose();
     this.loadChart?.dispose();
+    for (const c of Object.values(this.extraCharts || {})) c.dispose();
   },
 
   methods: {
     async refresh() {
       try {
-        await Promise.all([this.store.load(), this.loadActivities()]);
+        await Promise.all([this.store.load(), this.loadActivities(), this.loadLoops()]);
         this.types = this.store.types;
         const keys = new Set(this.activeTypes);
         this.version++;
@@ -684,6 +848,7 @@ export default {
       await this.$nextTick();
       this.renderChart();
       this.renderLoad();
+      this.renderExtras();
     },
 
     // Garmin's summaries (ETag: the browser revalidates, unchanged data costs a 304)
@@ -697,6 +862,104 @@ export default {
       } catch (e) {
         /* the dashboard works without them */
       }
+    },
+
+    async loadLoops() {
+      if (!this.loopsUrl) return;
+      try {
+        const r = await fetch(this.loopsUrl, { cache: "no-cache", credentials: "same-origin" });
+        if (r.ok) this.loopGroups = (await r.json()).groups || [];
+      } catch (e) {
+        /* the dashboard works without them */
+      }
+    },
+
+    fmt2(v) { return new Intl.NumberFormat("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(v); },
+
+    // the smaller charts (polarisation, home loops, outdoor/indoor): one instance per ref
+    async drawChart(ref, option, onClick) {
+      const el = this.$refs[ref];
+      this.extraCharts ??= {};
+      if (!el) {
+        this.extraCharts[ref]?.dispose();
+        delete this.extraCharts[ref];
+        return;
+      }
+      const echarts = await loadEcharts();
+      if (!this.$refs[ref]) return;
+      let chart = this.extraCharts[ref];
+      if (!chart || chart.getDom() !== this.$refs[ref]) {
+        chart?.dispose();
+        chart = this.extraCharts[ref] = echarts.init(this.$refs[ref], null, { renderer: "canvas" });
+        if (onClick) chart.on("click", onClick);
+      }
+      chart.setOption({
+        animation: false,
+        grid: { left: 8, right: 8, top: 12, bottom: 4, containLabel: true },
+        textStyle: { fontFamily: "Inter, system-ui, sans-serif" },
+        tooltip: { confine: true, backgroundColor: SURFACE, borderColor: GRID, textStyle: { color: INK, fontSize: 12 } },
+        ...option,
+      }, true);
+    },
+
+    renderExtras() {
+      if (this.loading) return;
+      const axis = (labels) => ({ type: "category", data: labels, axisTick: { show: false },
+        axisLine: { lineStyle: { color: GRID } }, axisLabel: { color: MUTED, fontSize: 11 } });
+      const value = (fmtV) => ({ type: "value", splitLine: { lineStyle: { color: GRID } },
+        axisLabel: { color: MUTED, fontSize: 11, formatter: fmtV } });
+      const ps = this.polarSeries;
+      if (ps) {
+        const total = ps.sums.map((s) => s.easy + s.mid + s.hard || 1);
+        this.drawChart("polarChart", {
+          xAxis: axis(ps.labels), yAxis: { ...value((v) => `${v} %`), max: 100 },
+          tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, confine: true, backgroundColor: SURFACE,
+                     borderColor: GRID, textStyle: { color: INK, fontSize: 12 },
+                     valueFormatter: (v) => `${NUM.format(v)} %` },
+          series: POLAR.map((p) => ({ name: p.label, type: "bar", stack: "p", barMaxWidth: 24,
+            itemStyle: { color: p.color, borderColor: SURFACE, borderWidth: 1 },
+            data: ps.sums.map((s, i) => Math.round((100 * s[p.key]) / total[i])) })),
+        });
+      } else this.drawChart("polarChart");
+      const ls = this.loopStats;
+      if (ls) {
+        const pts = this.loop.points;
+        const years = pts[pts.length - 1][0] - pts[0][0] > 2 * YEAR_S;
+        const series = [{ type: "scatter", name: this.loop.name, symbolSize: 8, cursor: "pointer",
+          itemStyle: { color: "#357C56" }, data: pts.map((p) => [p[0] * 1000, p[1], p[2]]) }];
+        if (ls.trend) {
+          const x0 = pts[0][0], x1 = pts[pts.length - 1][0];
+          series.push({ type: "line", name: "Trend", symbol: "none", silent: true,
+            lineStyle: { color: INK, width: 1.5, type: "dashed" },
+            data: [[x0 * 1000, ls.trend.at(x0)], [x1 * 1000, ls.trend.at(x1)]] });
+        }
+        this.drawChart("loopChart", {
+          xAxis: { type: "time", axisLine: { lineStyle: { color: GRID } },
+                   // over more than two years: whole years only (month ticks crowd on phones)
+                   minInterval: years ? 365 * 86400000 : undefined,
+                   axisLabel: { color: MUTED, fontSize: 11, hideOverlap: true,
+                                formatter: years ? (v) => String(new Date(v).getFullYear()) : undefined },
+                   splitLine: { show: false } },
+          yAxis: { ...value((v) => v.toFixed(2).replace(".", ",")), scale: true },
+          tooltip: { trigger: "item", confine: true, backgroundColor: SURFACE, borderColor: GRID,
+                     textStyle: { color: INK, fontSize: 12 },
+                     formatter: (p) => p.seriesType === "scatter"
+                       ? `<b>${formatDate(p.value[0] / 1000)}</b><br>${this.fmt2(p.value[1])} m pro Herzschlag` : "" },
+          series,
+        }, (p) => { if (p.seriesType === "scatter" && p.value[2]) this.$emit("open", { id: p.value[2] }); });
+      } else this.drawChart("loopChart");
+      const od = this.outdoor;
+      if (od) {
+        this.drawChart("outdoorChart", {
+          xAxis: axis(od.labels), yAxis: value((v) => NUM.format(v)),
+          tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, confine: true, backgroundColor: SURFACE,
+                     borderColor: GRID, textStyle: { color: INK, fontSize: 12 }, valueFormatter: (v) => `${NUM1.format(v)} h` },
+          series: [
+            { name: "Draußen", type: "bar", stack: "o", barMaxWidth: 24, itemStyle: { color: OUTDOOR, borderColor: SURFACE, borderWidth: 1 }, data: od.out },
+            { name: "Drinnen", type: "bar", stack: "o", barMaxWidth: 24, itemStyle: { color: INDOOR, borderColor: SURFACE, borderWidth: 1 }, data: od.inn },
+          ],
+        });
+      } else this.drawChart("outdoorChart");
     },
 
     openEntry(it) {

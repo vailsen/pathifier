@@ -57,7 +57,12 @@ def stats_page(request: Request) -> RedirectResponse | None:
                 with ui.tab_panel("tours"):
                     _tours(user, folders)
                 with ui.tab_panel("health"):
-                    view = WellnessView(hidden=hidden, smooth=smooth).classes("w-full")
+                    with get_db().connect() as conn:
+                        acts = garmin_summary.has_activities(conn, user.id)
+                    view = WellnessView(
+                        hidden=hidden, smooth=smooth,
+                        activities_url="/api/garmin/activities" if acts else None,
+                    ).classes("w-full")  # fmt: skip
                     view.mark("wellness")
 
                     def save_widgets(e) -> None:
