@@ -9,6 +9,7 @@
 """
 
 import asyncio
+import json
 import logging
 import shutil
 import time
@@ -25,6 +26,7 @@ from app.auth.users import get_user
 from app.config import Settings, get_settings, local_tz
 from app.db import Database, get_db
 from app.integrations import garmin_import as gi
+from app.integrations import garmin_summary as gs
 from app.integrations import garmin_wellness as gw
 from app.integrations.garmin import (
     PAGE_SIZE,
@@ -497,17 +499,37 @@ class GarminService:
         return adopted
 
     def _save_metadata(self, user_id: int, activities: list[Activity]) -> None:
+        """Titles, types and Garmin's summary of every listed activity (``garmin_summary``);
+        the summary revision moves only when something changed."""
+        cols = ("name", "type_key", "start_time", "duration_s", "distance_m", "summary",
+                *gs.COLUMNS)  # fmt: skip
+        values = []
+        for a in activities:
+            summary = json.dumps(a.raw, separators=(",", ":"), sort_keys=True) if a.raw else None
+            parsed = gs.parse(a.raw) if a.raw else dict.fromkeys(gs.COLUMNS)
+            values.append((user_id, a.id, a.name, a.type_key, a.start_time, a.duration_s,
+                           a.distance_m, summary, *(parsed[c] for c in gs.COLUMNS)))  # fmt: skip
+        # without a summary (an activity's details only): keep the one already there
+        keep = {"summary", *gs.COLUMNS}
+        sets = ", ".join(
+            f"{c} = COALESCE(excluded.{c}, {c})" if c in keep else f"{c} = excluded.{c}"
+            for c in cols
+        )
+        changed_if = " OR ".join(f"{c} IS NOT excluded.{c}" for c in cols)
         with self.db.connect() as conn:
+            before = conn.total_changes
             conn.executemany(
-                "INSERT INTO garmin_activities (user_id, activity_id, name, type_key, start_time, "
-                "duration_s, distance_m) VALUES (?, ?, ?, ?, ?, ?, ?) "
-                "ON CONFLICT (user_id, activity_id) DO UPDATE SET "
-                "name = excluded.name, type_key = excluded.type_key, "
-                "start_time = excluded.start_time, duration_s = excluded.duration_s, "
-                "distance_m = excluded.distance_m",
-                [(user_id, a.id, a.name, a.type_key, a.start_time, a.duration_s, a.distance_m)
-                 for a in activities],
-            )  # fmt: skip
+                f"INSERT INTO garmin_activities (user_id, activity_id, {', '.join(cols)}) "
+                f"VALUES ({', '.join('?' for _ in range(len(cols) + 2))}) "
+                f"ON CONFLICT (user_id, activity_id) DO UPDATE SET {sets} WHERE {changed_if}",
+                values,
+            )
+            if conn.total_changes != before:
+                conn.execute(
+                    "INSERT INTO garmin_state (user_id, summary_rev) VALUES (?, 1) "
+                    "ON CONFLICT (user_id) DO UPDATE SET summary_rev = summary_rev + 1",
+                    (user_id,),
+                )
 
     def _mark(
         self, user_id: int, activity_id: int, *, downloaded: bool, error: str | None,

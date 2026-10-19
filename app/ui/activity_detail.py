@@ -1,0 +1,170 @@
+"""Garmin's view of an activity: training effect, load, heart rate zones, sets.
+
+``open_activity`` shows an activity without a track (strength training, treadmill, manual
+entries: no map, only Garmin's summary); ``garmin_metrics`` adds the same values to the detail
+dialog of a Garmin activity with a track. Garmin data is private: only for its owner.
+"""
+
+import json
+from datetime import datetime
+
+from nicegui import ui
+
+from app.auth.users import User
+from app.config import local_tz
+from app.db import get_db
+from app.ingest.types import map_activity_type
+from app.integrations import garmin_summary as gs
+from app.ui import format as fmt
+
+GARMIN_ACTIVITY_URL = "https://connect.garmin.com/modern/activity/{}"
+# heart rate zones 1-5: grey, then the type palette's blue, green, amber, red
+ZONE_COLORS = ["#9CA3AF", "#2A78D6", "#008300", "#EDA100", "#E34948"]
+
+
+def _stat(label: str, value: str) -> None:
+    with ui.element("div").classes("pf-stat"):
+        ui.label(value).classes("pf-stat-value")
+        ui.label(label).classes("pf-stat-label")
+
+
+def _row(user_id: int, activity_id: int):
+    with get_db().connect() as conn:
+        return conn.execute(
+            "SELECT * FROM garmin_activities WHERE user_id = ? AND activity_id = ?",
+            (user_id, activity_id),
+        ).fetchone()
+
+
+def _zones(zones: list[float]) -> None:
+    total = sum(zones)
+    if total <= 0:
+        return
+    with ui.column().classes("w-full gap-1"):
+        ui.label("Zeit in Herzfrequenz-Zonen").classes("text-sm font-medium")
+        with ui.element("div").classes("pf-zones").mark("activity-zones"):
+            for i, s in enumerate(zones):
+                if s > 0:
+                    ui.element("div").style(f"flex: {s} 1 0; background: {ZONE_COLORS[i]}").tooltip(
+                        f"Zone {i + 1}: {fmt.duration(s)}"
+                    )
+        with ui.row().classes("gap-x-4 gap-y-0 text-xs pf-muted"):
+            for i, s in enumerate(zones):
+                with ui.row().classes("items-center gap-1 no-wrap"):
+                    ui.element("span").classes("pf-swatch").style(f"background: {ZONE_COLORS[i]}")
+                    ui.label(f"Z{i + 1} {round(100 * s / total)} %")
+
+
+def garmin_metrics(row) -> bool:
+    """Training values of one ``garmin_activities`` row; False if there are none."""
+    effect = gs.effect_name(row["te_label"])
+    te = [
+        f"aerob {fmt.decimal(row['te_aerobic'])}" if row["te_aerobic"] else None,
+        f"anaerob {fmt.decimal(row['te_anaerobic'])}" if row["te_anaerobic"] else None,
+    ]
+    te_text = " · ".join(t for t in te if t)
+    minutes = [
+        f"{round(row['intensity_moderate'])} mäßig" if row["intensity_moderate"] else None,
+        f"{round(row['intensity_vigorous'])} intensiv" if row["intensity_vigorous"] else None,
+    ]
+    zones = json.loads(row["hr_zones"]) if row["hr_zones"] else []
+    sets = gs.exercise_sets(row["summary"])
+    if not (te_text or row["training_load"] or any(minutes) or sum(zones) or row["sets"] or sets):
+        return False
+    with ui.column().classes("w-full gap-3").mark("activity-training"):
+        with ui.row().classes("gap-x-8 gap-y-4"):
+            if effect or te_text:
+                _stat("Trainingseffekt" + (f" ({te_text})" if te_text and effect else ""),
+                      effect or te_text)  # fmt: skip
+            if row["training_load"]:
+                _stat("Belastung", fmt.decimal(row["training_load"], 0))
+            if any(minutes):
+                _stat("Intensitätsminuten", " · ".join(m for m in minutes if m))
+            if row["sets"]:
+                reps = f" · {row['reps']} Wdh." if row["reps"] else ""
+                _stat("Sätze", f"{row['sets']}{reps}")
+        _zones(zones)
+        if sets:
+
+            def cell(tag: str, text: str) -> None:
+                with ui.element(tag):
+                    ui.label(text)
+
+            with ui.element("table").classes("pf-table pf-sets").mark("activity-sets"):
+                with ui.element("thead"), ui.element("tr"):
+                    for h in ("Übung", "Sätze", "Wdh.", "Volumen"):
+                        cell("th", h)
+                with ui.element("tbody"):
+                    for e in sets:
+                        with ui.element("tr"):
+                            cell("td", e["category"].replace("_", " ").title())
+                            for v in (e["sets"], e["reps"]):
+                                cell("td", str(round(v)) if v else "–")
+                            cell("td", f"{round(e['volume_kg'])} kg" if e["volume_kg"] else "–")
+    return True
+
+
+def open_activity(user: User, activity_id: int) -> None:
+    """An activity without a track: Garmin's summary, no map."""
+    row = _row(user.id, activity_id)
+    if row is None:
+        ui.notify("Aktivität nicht gefunden.", type="warning")
+        return
+    with get_db().connect() as conn:
+        t = conn.execute(
+            "SELECT name, icon, color FROM activity_types WHERE key = ?",
+            (map_activity_type(row["type_key"]),),
+        ).fetchone()
+    when = (
+        datetime.fromtimestamp(row["start_time"], local_tz()).strftime("%d.%m.%Y, %H:%M Uhr")
+        if row["start_time"]
+        else ""
+    )
+    # under the layout: the panels that open it re-render their action bars
+    with (
+        ui.context.client.layout,
+        ui.dialog() as dialog,
+        ui.card().classes("w-full max-w-2xl p-5 gap-4 pf-activity"),
+    ):
+        with ui.row().classes("w-full items-start no-wrap gap-3"):
+            ui.icon(t["icon"] if t else "route", size="md").style(
+                f"color: {t['color'] if t else '#6B7280'}"
+            )
+            with ui.column().classes("gap-0 flex-1 min-w-0"):
+                ui.label(row["name"] or "Aktivität").classes("text-lg font-medium").mark(
+                    "activity-title"
+                )
+                ui.label(f"{t['name'] if t else 'Sonstiges'} · {when}").classes("text-sm pf-muted")
+            ui.button(icon="close", on_click=dialog.close).props("flat round dense").classes(
+                "text-grey-8"
+            )
+        ui.label("Ohne Strecke – nicht auf der Karte, aber in der Statistik.").classes(
+            "text-xs pf-muted -mt-2"
+        )
+        with ui.row().classes("gap-x-8 gap-y-4"):
+            _stat("Dauer", fmt.duration(row["duration_s"]))
+            if row["moving_s"] and row["moving_s"] < (row["duration_s"] or 0) - 30:
+                _stat("in Bewegung", fmt.duration(row["moving_s"]))
+            if row["distance_m"]:
+                _stat("Distanz", fmt.km(row["distance_m"]))
+            if row["ascent_m"]:
+                _stat("Aufstieg", fmt.meters(row["ascent_m"]))
+            if row["calories"]:
+                _stat("Kalorien", fmt.number(row["calories"], "kcal"))
+            if row["avg_hr"]:
+                hr = f"{round(row['avg_hr'])} / {fmt.number(row['max_hr'], 'bpm')}"
+                _stat("Ø / max Puls", hr)
+        garmin_metrics(row)
+        ui.link("In Garmin Connect öffnen", GARMIN_ACTIVITY_URL.format(activity_id),
+                new_tab=True).classes("text-sm").mark("activity-garmin-link")  # fmt: skip
+    dialog.on("hide", dialog.delete)
+    dialog.open()
+
+
+def metrics_for_item(user: User, activity_id: int | None) -> None:
+    """In the detail dialog of a Garmin activity with a track (owner only, see caller)."""
+    if activity_id is None:
+        return
+    row = _row(user.id, activity_id)
+    if row is not None:
+        garmin_metrics(row)

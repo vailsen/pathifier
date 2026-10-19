@@ -21,6 +21,7 @@ from app.library.organise import Forbidden, Target
 from app.library.paths import PathError
 from app.library.service import get_library_service
 from app.ui import format as fmt
+from app.ui.activity_detail import open_activity
 from app.ui.components.map import OverviewMap
 from app.ui.export_dialog import download_dialog
 from app.ui.garmin_share import garmin_share_dialog
@@ -43,6 +44,9 @@ _HEADER = """
   </q-icon>
   <q-icon v-if="props.node.linked" name="link" size="14px" class="q-ml-xs pf-muted">
     <q-tooltip>verknüpft in: {{ props.node.linked }}</q-tooltip>
+  </q-icon>
+  <q-icon v-if="props.node.nomap" name="location_off" size="14px" class="q-ml-xs pf-muted">
+    <q-tooltip>ohne Karte (z. B. Krafttraining) – nur in Statistik und Details</q-tooltip>
   </q-icon>
   <q-icon v-if="props.node.shared" name="group" size="14px" class="q-ml-xs pf-muted">
     <q-tooltip>freigegeben (nur ansehen)</q-tooltip>
@@ -272,7 +276,7 @@ class GarminPanel:
         self._fill(nodes, expanded)
         self.tree._props["nodes"] = nodes
         self.tree.update()
-        has = bool(self.data.activities)
+        has = bool(self.data.activities or self.data.no_track)
         self.tree.set_visibility(bool(nodes))
         self.mode_row.set_visibility(has)
         if not has:
@@ -329,12 +333,20 @@ class GarminPanel:
             return int(self.selected[3:])
         return None
 
+    def _selected_no_track(self) -> int | None:
+        """Garmin's id of a selected activity without a track (``ga:<id>``)."""
+        if self.selected and self.selected.startswith("ga:"):
+            return int(self.selected[3:])
+        return None
+
     def _on_select(self, e: events.ValueChangeEventArguments) -> None:
         self.selected = e.value
         item_id = self._selected_item()
         if item_id is not None and self.data is not None:
             # a twin is drawn as its library copy
             self.map.fly_to(self.data.twins.get(item_id, item_id))
+        elif self._selected_no_track() is not None:
+            pass  # nothing on the map
         elif self.selected and self.data is not None:  # a year, month, type or series
             self.map.fit_items(self._node_items(self.selected))
         self._render_actions()
@@ -491,6 +503,13 @@ class GarminPanel:
                     _button("cloud_sync", "Von Garmin neu laden (mit Änderungen aus Garmin "
                             "Connect, z. B. gekürzt)", lambda: self._refetch(a.file_id),
                             "garmin-refetch")  # fmt: skip
+            elif (aid := self._selected_no_track()) is not None:
+                act = next((x for x in self.data.no_track if x.activity_id == aid), None)
+                ui.label(act.name if act else "").classes(
+                    "text-xs pf-muted truncate flex-1 min-w-0"
+                )
+                _button("open_in_full", "Details", lambda: open_activity(self.user, aid),
+                        "garmin-activity-details")  # fmt: skip
             elif self.selected:  # a year, month or type: everything below it
                 node = self.selected
                 ui.label("Auswahl").classes("text-xs pf-muted flex-1 min-w-0")

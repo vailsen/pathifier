@@ -42,6 +42,10 @@ def tempo(kmh: float | None, as_pace: bool) -> str:
     return pace(kmh) if as_pace else ("–" if kmh is None else f"{_num(kmh, 1)} km/h")
 
 
+def decimal(value: float | None, digits: int = 1) -> str:
+    return "–" if value is None else _num(value, digits)
+
+
 def number(value: float | None, unit: str) -> str:
     return "–" if value is None else f"{_num(value)} {unit}"
 

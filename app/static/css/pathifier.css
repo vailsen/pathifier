@@ -514,3 +514,9 @@ html:has(.pf-map-root), body:has(.pf-map-root) { overscroll-behavior-y: none; }
 .pf-well-scrubber .q-slider__thumb-shape { left: 14px; width: calc(100% - 28px); height: 100%; }
 .pf-well-scrub-dates { display: flex; justify-content: space-between; gap: 8px; font-size: .78rem;
   color: var(--pf-text); font-variant-numeric: tabular-nums; }
+
+/* Garmin's view of an activity (activity_detail.py): heart rate zones as one bar */
+.pf-zones { display: flex; width: 100%; height: 12px; border-radius: 6px; overflow: hidden; background: var(--pf-border); }
+.pf-zones > div { min-width: 2px; }
+.pf-zones > div + div { border-left: 1px solid #fff; }
+.pf-sets td, .pf-sets th { white-space: nowrap; }

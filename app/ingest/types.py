@@ -24,6 +24,9 @@ ACTIVITY_TYPES = [
     ActivityType("mtb", "Mountainbike", "pedal_bike", "#008300"),
     ActivityType("ski", "Ski", "downhill_skiing", "#1BAF7A"),
     ActivityType("water", "Wasser", "kayaking", "#1F5F99"),
+    # indoor activities (mostly without a track; since migration 0026)
+    ActivityType("strength", "Kraft", "fitness_center", "#5C3A21"),
+    ActivityType("fitness", "Fitness", "sports_gymnastics", "#0B2A73"),
     ActivityType("other", "Sonstiges", "route", "#6B7280"),
 ]
 TYPE_KEYS = {t.key for t in ACTIVITY_TYPES}
@@ -50,6 +53,8 @@ _TYPE_ALIASES = {
         "track_running",
         "ultra_run",
         "virtual_run",
+        "treadmill_running",
+        "indoor_running",
     ],
     "trail_running": ["trailrunning", "trail_run", "traillauf"],
     "cycling": [
@@ -67,6 +72,8 @@ _TYPE_ALIASES = {
         "gravel_cycling",
         "commuting",
         "commute",
+        "indoor_cycling",
+        "virtual_ride",
     ],
     "mtb": [
         "mountain_biking",
@@ -97,6 +104,27 @@ _TYPE_ALIASES = {
         "stand_up_paddleboarding",
         "rowing",
         "open_water_swimming",
+        "lap_swimming",
+        "pool_swimming",
+    ],
+    "strength": ["strength_training", "krafttraining", "kraft", "weight_training"],
+    "fitness": [
+        "fitness_equipment",
+        "indoor_cardio",
+        "cardio",
+        "cardio_training",
+        "hiit",
+        "yoga",
+        "pilates",
+        "elliptical",
+        "stair_climbing",
+        "floor_climbing",
+        "indoor_rowing",
+        "indoor_climbing",
+        "bouldering",
+        "breathwork",
+        "boxing",
+        "mobility",
     ],
 }
 _TYPE_LOOKUP = {alias: key for key, aliases in _TYPE_ALIASES.items() for alias in [key, *aliases]}

@@ -1,7 +1,8 @@
 // Dashboard: totals, km/hm/tours per year or month by type, calendar heatmap, records.
 // Everything is computed in the browser from the same overview data (IndexedDB copy +
 // delta) and with the same filter predicate as the map, so both always agree and the
-// dashboard costs no extra server upload.
+// dashboard costs no extra server upload. Garmin activities without a track (strength
+// training, treadmill, manual entries) come from /api/garmin/activities and count, too.
 import {
   MONTHS, OverviewStore, formatDate, formatDuration, loadLastFilter, matchesFilter, typeInfo,
 } from "/static/js/pathifier_data.js";
@@ -9,7 +10,7 @@ import {
 const METRICS = [
   { value: "dist", label: "km", unit: "km", get: (it) => (it.dist ?? 0) / 1000 },
   { value: "asc", label: "Höhenmeter", unit: "hm", get: (it) => it.asc ?? 0 },
-  { value: "count", label: "Touren", unit: "", get: () => 1 },
+  { value: "count", label: "Anzahl", unit: "", get: () => 1 },
   { value: "time", label: "Stunden", unit: "h", get: (it) => (it.moving ?? it.dur ?? 0) / 3600 },
 ];
 // one-hue sequential ramp (forest green, light -> dark) for the calendar; empty days neutral
@@ -80,12 +81,13 @@ export default {
     </div>
 
     <div v-if="loading" class="pf-muted q-pa-md"><q-spinner size="16px" color="primary" /> Lade Daten…</div>
-    <div v-else-if="!totals.count" class="pf-muted q-pa-md">Keine Touren für diesen Filter.</div>
+    <div v-else-if="!totals.count" class="pf-muted q-pa-md">Keine {{ countLabel }} für diesen Filter.</div>
     <template v-else>
       <div class="pf-kpis">
-        <div class="pf-kpi"><div class="pf-kpi-label">Touren</div><div class="pf-kpi-value">{{ fmt(totals.count) }}</div></div>
+        <div class="pf-kpi"><div class="pf-kpi-label">{{ countLabel }}</div><div class="pf-kpi-value">{{ fmt(totals.count) }}</div>
+          <div v-if="totals.noTrack" class="pf-kpi-sub">davon {{ fmt(totals.noTrack) }} ohne Strecke</div></div>
         <div class="pf-kpi"><div class="pf-kpi-label">Distanz</div><div class="pf-kpi-value">{{ fmt(totals.dist) }} <span>km</span></div>
-          <div class="pf-kpi-sub">Ø {{ fmt1(totals.dist / totals.count) }} km pro Tour</div></div>
+          <div class="pf-kpi-sub" v-if="totals.withDist">Ø {{ fmt1(totals.dist / totals.withDist) }} km pro Tour</div></div>
         <div class="pf-kpi"><div class="pf-kpi-label">Aufstieg</div><div class="pf-kpi-value">{{ fmt(totals.asc) }} <span>hm</span></div>
           <div class="pf-kpi-sub">{{ everest }}</div></div>
         <div class="pf-kpi"><div class="pf-kpi-label">In Bewegung</div><div class="pf-kpi-value">{{ fmt(totals.time) }} <span>h</span></div>
@@ -142,11 +144,11 @@ export default {
           <q-space />
           <span class="pf-muted">weniger</span>
           <i v-for="c in ['${EMPTY_DAY}', ...ramp]" :key="c" class="pf-cal-key" :style="{ background: c }"></i>
-          <span class="pf-muted">mehr km</span>
+          <span class="pf-muted">mehr {{ calUnit }}</span>
         </div>
         <div v-if="picked" class="pf-day-list">
           <div class="text-sm text-weight-medium">{{ picked.title }}</div>
-          <q-item v-for="it in picked.items" :key="it.id" clickable dense @click="$emit('open', { id: it.id })">
+          <q-item v-for="it in picked.items" :key="it.id" clickable dense @click="openEntry(it)">
             <q-item-section avatar><q-icon :name="it.icon" :style="{ color: it.color }" /></q-item-section>
             <q-item-section><q-item-label>{{ it.name || 'Ohne Titel' }}</q-item-label>
               <q-item-label caption>{{ it.caption }}</q-item-label></q-item-section>
@@ -168,12 +170,12 @@ export default {
         </div>
         <div class="pf-table-wrap q-mt-md">
           <table class="pf-table">
-            <thead><tr><th>Typ</th><th>Touren</th><th>km</th><th>hm</th><th>Stunden</th><th>Längste</th><th>Meiste hm</th></tr></thead>
+            <thead><tr><th>Typ</th><th>Anzahl</th><th>km</th><th>hm</th><th>Stunden</th><th>Längste</th><th>Meiste hm</th></tr></thead>
             <tbody><tr v-for="row in typeRows" :key="row.key">
               <td><span class="pf-swatch" :style="{ background: row.color }"></span>{{ row.name }}</td>
               <td>{{ fmt(row.count) }}</td><td>{{ fmt(row.dist) }}</td><td>{{ fmt(row.asc) }}</td><td>{{ fmt(row.time) }}</td>
-              <td><a class="pf-link" @click="$emit('open', { id: row.longest.id })">{{ fmt1(row.longest.v) }} km</a></td>
-              <td><a class="pf-link" @click="$emit('open', { id: row.highest.id })">{{ fmt(row.highest.v) }} hm</a></td>
+              <td><a v-if="row.longest.id" class="pf-link" @click="$emit('open', { id: row.longest.id })">{{ fmt1(row.longest.v) }} km</a><span v-else>–</span></td>
+              <td><a v-if="row.highest.id" class="pf-link" @click="$emit('open', { id: row.highest.id })">{{ fmt(row.highest.v) }} hm</a><span v-else>–</span></td>
             </tr></tbody>
           </table>
         </div>
@@ -183,11 +185,12 @@ export default {
 
   props: {
     dataUrl: { type: String, default: "/api/overview" },
+    activitiesUrl: { type: String, default: null }, // Garmin's summaries (own activities)
     cacheKey: String,
     smartFolders: { type: Array, default: () => [] },
   },
 
-  emits: ["open", "bar"],
+  emits: ["open", "bar", "activity"],
 
   data() {
     return {
@@ -209,6 +212,7 @@ export default {
       calWidth: 0,
       mapFilter: null,
       ramp: RAMP,
+      activities: [], // Garmin's summaries (own activities, also without a track)
       metrics: METRICS.map((m) => ({ label: m.label, value: m.value })),
     };
   },
@@ -217,8 +221,21 @@ export default {
     allTracks() {
       void this.version;
       if (!this.store) return []; // watchers evaluate before created()
-      // statistics count what was done: planned routes stay out
-      return [...this.store.visible()].filter((it) => it.kind === "track" && it.geom && !it.plan);
+      // statistics count what was done: planned routes stay out; Garmin activities without a
+      // track (kind "activity", no geometry) count as well, but are never on the map
+      const tracks = [...this.store.visible()].filter((it) => it.kind === "track" && it.geom && !it.plan);
+      return tracks.concat(this.noTrack);
+    },
+    // Garmin activities without a track, shaped like overview items
+    noTrack() {
+      void this.version;
+      return (this.activities || []).filter((a) => a.item == null).map((a) => ({
+        id: `g${a.aid}`, aid: a.aid, kind: "activity", type: a.type, start: a.start, dist: a.dist,
+        dur: a.dur, moving: a.moving, asc: a.asc, name: a.name, geom: null,
+      }));
+    },
+    countLabel() {
+      return this.noTrack.length ? "Aktivitäten" : "Touren";
     },
     presentTypes() {
       const keys = new Set(this.allTracks.map((it) => typeInfo(this.types, it.type).key));
@@ -258,9 +275,11 @@ export default {
       return this.allTracks.filter((it) => matchesFilter(it, f, typeInfo(this.types, it.type).key));
     },
     totals() {
-      const t = { count: 0, dist: 0, asc: 0, time: 0 };
+      const t = { count: 0, dist: 0, asc: 0, time: 0, withDist: 0, noTrack: 0 };
       for (const it of this.tracks) {
         t.count++;
+        if (it.kind === "activity") t.noTrack++;
+        if (it.dist) t.withDist++;
         t.dist += (it.dist ?? 0) / 1000;
         t.asc += it.asc ?? 0;
         t.time += (it.moving ?? it.dur ?? 0) / 3600;
@@ -278,7 +297,10 @@ export default {
       return this.grain === "month";
     },
     metricLabel() {
-      return { dist: "Kilometer", asc: "Höhenmeter", count: "Touren", time: "Stunden in Bewegung" }[this.metric];
+      return { dist: "Kilometer", asc: "Höhenmeter", count: this.countLabel, time: "Stunden in Bewegung" }[this.metric];
+    },
+    calUnit() {
+      return { dist: "km", asc: "hm", count: this.countLabel, time: "Stunden" }[this.metric];
     },
     chartTypes() {
       const keys = new Set(this.tracks.map((it) => typeInfo(this.types, it.type).key));
@@ -309,7 +331,8 @@ export default {
       dated.forEach((it, i) => {
         const ti = index.get(typeInfo(this.types, it.type).key);
         rows[keys[i] - lo].values[ti] += m.get(it);
-        rows[keys[i] - lo].ids[ti].push(it.id); // a click on the bar lists these tours
+        // a click on the bar lists these tours (activities without a track have no map)
+        if (it.kind !== "activity") rows[keys[i] - lo].ids[ti].push(it.id);
       });
       const label = (k) => (this.byMonth ? `${MONTHS[k % 12]} ${String(Math.floor(k / 12)).slice(2)}` : String(k));
       return { labels: rows.map((r) => label(r.key)), rows };
@@ -333,12 +356,15 @@ export default {
       return this.calYears[Math.min(this.calYearIndex, this.calYears.length - 1)];
     },
     dayMap() {
+      const m = METRICS.find((x) => x.value === this.metric);
       const days = new Map();
       for (const it of this.tracks) {
         if (it.start == null) continue;
         const k = dayKey(it.start);
-        const d = days.get(k) || { km: 0, items: [] };
+        const d = days.get(k) || { km: 0, value: 0, time: 0, items: [] };
         d.km += (it.dist ?? 0) / 1000;
+        d.value += m.get(it); // the calendar's shade follows the chart's metric
+        d.time += (it.moving ?? it.dur ?? 0) / 3600;
         d.items.push(it);
         days.set(k, d);
       }
@@ -351,7 +377,7 @@ export default {
       const step = cell + GAP;
       const out = { cells: [], months: [], weekdays: [], width: 0, height: 7 * step + 16, cell };
       if (year == null) return out;
-      const kms = [...this.dayMap.entries()].filter(([k]) => k.startsWith(`${year}-`)).map(([, d]) => d.km).sort((a, b) => a - b);
+      const kms = [...this.dayMap.entries()].filter(([k]) => k.startsWith(`${year}-`)).map(([, d]) => d.value).sort((a, b) => a - b);
       const q = (p) => kms[Math.min(kms.length - 1, Math.floor(p * kms.length))] ?? 0;
       const cuts = [q(0.2), q(0.4), q(0.6), q(0.8)];
       const left = 22, top = 14;
@@ -363,9 +389,10 @@ export default {
         const k = `${year}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
         const day = this.dayMap.get(k);
         let fill = EMPTY_DAY;
-        if (day) fill = RAMP[cuts.filter((c) => day.km > c).length];
+        if (day) fill = RAMP[cuts.filter((c) => day.value > c).length];
         out.cells.push({ key: k, x: left + col * step, y: top + row * step, fill, n: day ? day.items.length : 0,
-                         km: day ? day.km : 0, date: new Date(d), items: day ? day.items : [] });
+                         km: day ? day.km : 0, time: day ? day.time : 0, date: new Date(d),
+                         items: day ? day.items : [] });
         if (d.getDate() === 1) out.months.push({ x: left + col * step, label: MONTHS[d.getMonth()] });
       }
       out.weekdays = [{ y: top + 1 * step + cell - 2, label: "Di" }, { y: top + 3 * step + cell - 2, label: "Do" },
@@ -383,7 +410,7 @@ export default {
       return { days: days.length, streak };
     },
     records() {
-      const tr = this.tracks;
+      const tr = this.tracks.filter((it) => it.geom); // records are tours
       if (!tr.length) return [];
       const best = (fn, filter = () => true) => {
         let top = null, v = -Infinity;
@@ -430,8 +457,8 @@ export default {
                                        longest: { v: -1 }, highest: { v: -1 } };
         const km = (it.dist ?? 0) / 1000;
         r.count++; r.dist += km; r.asc += it.asc ?? 0; r.time += (it.moving ?? it.dur ?? 0) / 3600;
-        if (km > r.longest.v) r.longest = { v: km, id: it.id };
-        if ((it.asc ?? 0) > r.highest.v) r.highest = { v: it.asc ?? 0, id: it.id };
+        if (it.geom && km > r.longest.v) r.longest = { v: km, id: it.id }; // records: tours only
+        if (it.geom && (it.asc ?? 0) > r.highest.v) r.highest = { v: it.asc ?? 0, id: it.id };
         rows.set(t.key, r);
       }
       return [...rows.values()].sort((a, b) => a.ord - b.ord);
@@ -475,7 +502,7 @@ export default {
   methods: {
     async refresh() {
       try {
-        await this.store.load();
+        await Promise.all([this.store.load(), this.loadActivities()]);
         this.types = this.store.types;
         const keys = new Set(this.activeTypes);
         this.version++;
@@ -487,6 +514,24 @@ export default {
       }
       await this.$nextTick();
       this.renderChart();
+    },
+
+    // Garmin's summaries (ETag: the browser revalidates, unchanged data costs a 304)
+    async loadActivities() {
+      if (!this.activitiesUrl) return;
+      try {
+        const r = await fetch(this.activitiesUrl, { cache: "no-cache", credentials: "same-origin" });
+        if (!r.ok) return;
+        const data = await r.json();
+        this.activities = data.rows.map((row) => Object.fromEntries(data.fields.map((f, i) => [f, row[i]])));
+      } catch (e) {
+        /* the dashboard works without them */
+      }
+    },
+
+    openEntry(it) {
+      if (it.kind === "activity") this.$emit("activity", { aid: it.aid });
+      else this.$emit("open", { id: it.id });
     },
 
     fmt(v) { return NUM.format(v); },
@@ -547,22 +592,24 @@ export default {
       this.hover = {
         x: Math.max(0, x), y: above ? r.top - box.top - 6 : r.bottom - box.top + 6, above,
         title: DAY_FORMAT.format(c.date),
-        text: c.n ? `${c.n} ${c.n === 1 ? "Tour" : "Touren"} · ${NUM1.format(c.km)} km` : "keine Tour",
+        text: c.n ? [`${c.n} ${c.n === 1 ? "Aktivität" : "Aktivitäten"}`, c.km ? `${NUM1.format(c.km)} km` : null,
+                     c.time ? formatDuration(c.time * 3600) : null].filter(Boolean).join(" · ") : "keine Aktivität",
       };
     },
 
     pickDay(c) {
       if (!c.n) return;
       if (c.n === 1) {
-        this.$emit("open", { id: c.items[0].id });
+        this.openEntry(c.items[0]);
         return;
       }
       this.picked = {
         title: DAY_FORMAT.format(c.date),
         items: c.items.map((it) => {
           const t = typeInfo(this.types, it.type);
-          return { id: it.id, name: it.name, icon: t.icon, color: t.color,
-                   caption: `${NUM1.format((it.dist ?? 0) / 1000)} km · ${formatDuration(it.dur)}` };
+          return { id: it.id, aid: it.aid, kind: it.kind, name: it.name, icon: t.icon, color: t.color,
+                   caption: [it.dist ? `${NUM1.format(it.dist / 1000)} km` : null, formatDuration(it.dur),
+                             it.kind === "activity" ? "ohne Strecke" : null].filter(Boolean).join(" · ") };
         }),
       };
     },

@@ -20,6 +20,7 @@ from app.library.organise import Forbidden
 from app.library.paths import PathError
 from app.library.service import get_library_service
 from app.ui import format as fmt
+from app.ui.activity_detail import GARMIN_ACTIVITY_URL, metrics_for_item
 from app.ui.components.map import DetailView, user_map_config
 from app.ui.export_dialog import download_dialog
 from app.ui.group import open_group
@@ -131,13 +132,16 @@ async def _rename_with_title(item, new_title: str) -> str | None:
     return PurePosixPath(new_rel).stem
 
 
-GARMIN_ACTIVITY_URL = "https://connect.garmin.com/modern/activity/{}"
-
-
 def _garmin_url(user: User, item) -> str | None:
     """Garmin Connect's page of the activity - own activities only (and a library copy of
     one), never someone else's: Garmin data is private. None without a known activity id
     (e.g. imported from an export without ids)."""
+    aid = _garmin_activity_id(user, item)
+    return GARMIN_ACTIVITY_URL.format(aid) if aid else None
+
+
+def _garmin_activity_id(user: User, item) -> int | None:
+    """Garmin's id of the user's own activity (or of the one a library copy duplicates)."""
     if item["owner_id"] != user.id:
         return None
     with get_db().connect() as conn:
@@ -153,7 +157,7 @@ def _garmin_url(user: User, item) -> str | None:
             ).fetchone()
         else:
             return None
-    return GARMIN_ACTIVITY_URL.format(int(row[0])) if row and row[0] else None
+    return int(row[0]) if row and row[0] else None
 
 
 def _twin(user: User, item) -> tuple[int, str] | None:
@@ -399,6 +403,8 @@ async def open_detail(
                     render_stats(as_pace)
 
                 render_stats(pace)
+                # Garmin's training values (training effect, load, zones): owner only
+                metrics_for_item(user, _garmin_activity_id(user, item))
                 ui.button(
                     "Herunterladen", icon="download", on_click=lambda: download_dialog(item_id)
                 ).props("flat dense no-caps").classes("self-start -mt-2").tooltip(

@@ -6,8 +6,9 @@ from app import prefs
 from app.auth import session
 from app.auth.users import User
 from app.db import get_db
-from app.integrations import garmin_wellness
+from app.integrations import garmin_summary, garmin_wellness
 from app.library import organise
+from app.ui.activity_detail import open_activity
 from app.ui.components.stats import StatsView
 from app.ui.components.wellness import WellnessView
 from app.ui.detail import open_detail
@@ -77,9 +78,16 @@ def stats_page(request: Request) -> RedirectResponse | None:
 
 
 def _tours(user: User, folders: list[dict]) -> None:
+    with get_db().connect() as conn:
+        garmin = garmin_summary.has_activities(conn, user.id)
     # same cache key as the map: both read the same IndexedDB copy of the overview
-    view = StatsView(cache_key=f"u{user.id}", smart_folders=folders).classes("w-full")
+    view = StatsView(
+        cache_key=f"u{user.id}", smart_folders=folders,
+        activities_url="/api/garmin/activities" if garmin else None,
+    ).classes("w-full")  # fmt: skip
     view.mark("stats")
+    # a Garmin activity without a track: its own view (no map)
+    view.on("activity", lambda e: open_activity(user, int(e.args["aid"])))
 
     async def open_item(e) -> None:
         await open_detail(user, e.args["id"], on_saved=view.refresh)

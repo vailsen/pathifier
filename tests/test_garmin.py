@@ -39,6 +39,10 @@ class FakeServer:
         self.durations: dict[int, float] = {}  # Garmin's summary (changes on edits)
         self.names: dict[int, str] = {}  # renamed in Garmin Connect
         self.types: dict[int, str] = {}  # re-typed in Garmin Connect
+        # Garmin's summary fields in the list (calories, heart rate, training effect, ...)
+        self.summaries: dict[int, dict] = {}
+        # listed activities without a file (manual entries; indoor ones have no positions)
+        self.no_file: dict[int, tuple[float, str, str]] = {}  # id -> (start, type, name)
         self.gpx: dict[int, bytes] = {}  # the activity as Garmin exports it now
         self.gpx_downloads: list[int] = []
         self.downloads: list[int] = []
@@ -51,10 +55,15 @@ class FakeServer:
         self.rate_limit_after: int | None = None  # health requests until Garmin says "slow down"
 
     def activities(self) -> list[Activity]:  # newest first, like Garmin Connect
-        ids = sorted(self.fits, key=lambda i: self.starts[i], reverse=True)
-        return [Activity(i, self.names.get(i, f"Aktivität {i}"),
-                         self.types.get(i, "road_biking"), self.starts[i],
-                         self.durations.get(i)) for i in ids]  # fmt: skip
+        def listed(i: int, name: str, type_key: str, start: float) -> Activity:
+            raw = {"activityId": i, "activityName": name, "activityType": {"typeKey": type_key},
+                   **self.summaries.get(i, {})}  # fmt: skip
+            return Activity(i, name, type_key, start, self.durations.get(i), raw=raw)
+
+        out = [listed(i, self.names.get(i, f"Aktivität {i}"), self.types.get(i, "road_biking"),
+                      self.starts[i]) for i in self.fits]  # fmt: skip
+        out += [listed(i, name, t, start) for i, (start, t, name) in self.no_file.items()]
+        return sorted(out, key=lambda a: a.start_time or 0, reverse=True)
 
 
 def _grams(kg: float | None) -> float | None:
@@ -71,7 +80,7 @@ class FakeClient:
 
     def download_original(self, activity_id: int) -> bytes:
         self.server.downloads.append(activity_id)
-        if activity_id in self.server.failing:
+        if activity_id in self.server.failing or activity_id not in self.server.fits:
             raise GarminError("Kein FIT verfügbar")
         return self.server.fits[activity_id]
 

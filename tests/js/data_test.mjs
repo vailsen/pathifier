@@ -27,6 +27,13 @@ assert.ok(!matchesFilter({ ...hike, asc: 1300 }, { ...all, ascMax: 1000 }, "hiki
 assert.ok(!matchesFilter(hike, { ...all, ascMax: 1000 }, "hiking"));
 assert.ok(matchesFilter(hike, all, "hiking"));
 assert.ok(!matchesFilter({ ...hike, geom: null }, all, "hiking")); // tracks without geometry never match
+// Garmin activities without a track (statistics only): no geometry, but they match like tours
+const strength = { id: "g9", kind: "activity", type: "strength", geom: null, name: "Krafttraining",
+                   start: Date.UTC(2024, 5, 3) / 1000, dist: null, dur: 3600 };
+assert.ok(matchesFilter(strength, all, "strength"));
+assert.ok(matchesFilter(strength, { ...all, ...june, text: "kraft" }, "strength"));
+assert.ok(!matchesFilter(strength, { ...all, types: ["hiking"] }, "strength"));
+assert.ok(!matchesFilter(strength, { ...all, distMin: 1 }, "strength")); // no distance: out of a km range
 // recorded activities vs planned routes
 const plan = { ...undated, plan: true };
 assert.ok(matchesFilter(plan, all, "cycling") && matchesFilter(hike, all, "hiking"));
