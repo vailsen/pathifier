@@ -125,7 +125,11 @@ async def test_activity_with_a_library_copy_has_a_track(
     with db.connect() as conn:
         rows = {r[0]: r for r in gs.rows(conn, anna.id)}
         tree = GarminTree(conn, anna.id)
-    assert rows[9003][1] == 0  # has a track (the library's): the map's item counts
+    with db.connect() as conn:
+        copy = conn.execute(
+            "SELECT id FROM items WHERE owner_id = ? AND start_time = ?", (anna.id, start)
+        ).fetchone()[0]
+    assert rows[9003][1] == copy  # has a track (the library's): the map's item counts
     assert 9003 not in {a.activity_id for a in tree.no_track}
 
 
@@ -174,3 +178,60 @@ async def test_fitness_on_home_loops(
         assert g["id"] not in {x["id"] for x in loops.loop_fitness(conn, anna.id)}
         bob = users.create_user(db, "bob", "password-1234")
         assert loops.loop_fitness(conn, bob.id) == []
+
+
+async def test_values_from_the_fit_file(
+    db: Database,
+    anna: users.User,  # noqa: F811
+    services,  # noqa: F811
+    server: FakeServer,  # noqa: F811
+    synth,  # noqa: F811
+) -> None:
+    """No summary from Garmin's list (not stored yet, older data): the FIT file fills in, and
+    an activity whose file is not named by its id finds its item by the start time."""
+    from app.config import get_settings
+    from app.ingest.fit import fit_summary
+    from app.integrations.garmin import Activity
+    from app.integrations.garmin_sync import garmin_dir
+
+    garmin, _ = services
+    fit_path = sorted((synth / "garmin").glob("*.fit"))[0]
+    values = fit_summary(str(fit_path))
+    assert values["calories"] > 0 and values["avg_hr"] > 0 and values["max_hr"] >= values["avg_hr"]
+    assert fit_summary(b"kein FIT") == {}
+
+    # an activity Garmin listed without any summary values, its FIT in the Garmin folder
+    folder = garmin_dir(get_settings(), anna.username)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "9001.fit").write_bytes(fit_path.read_bytes())
+    garmin._save_metadata(anna.id, [Activity(9001, "Kraft", "strength_training", 1.7e9)])
+    assert await garmin._fill_from_fit(anna.id, folder) == 1
+    with db.connect() as conn:
+        row = conn.execute("SELECT * FROM garmin_activities WHERE activity_id = 9001").fetchone()
+    assert row["calories"] == values["calories"] and row["fit_read"] == 1
+    assert await garmin._fill_from_fit(anna.id, folder) == 0  # read once
+
+    # a list summary still wins over the FIT's values
+    garmin._save_metadata(anna.id, [Activity(9001, "Kraft", "strength_training", 1.7e9,
+                                             raw={"calories": 999})])  # fmt: skip
+    with db.connect() as conn:
+        assert (
+            conn.execute(
+                "SELECT calories FROM garmin_activities WHERE activity_id = 9001"
+            ).fetchone()[0]
+            == 999
+        )
+
+    # the item of a file not named by its activity id: found by the start time, its heart
+    # rate fills in what the summary lacks
+    await connect(garmin, anna)
+    await garmin.sync(anna.id)
+    with db.connect() as conn:
+        item_id, start, hr = conn.execute(
+            "SELECT i.id, i.start_time, i.hr_avg FROM items i JOIN files f ON f.id = i.file_id "
+            "WHERE f.source = 'garmin' AND i.hr_avg > 0 ORDER BY i.id LIMIT 1"
+        ).fetchone()
+    garmin._save_metadata(anna.id, [Activity(7777, "Import", "cycling", start + 30)])
+    with db.connect() as conn:
+        rows = {r[0]: dict(zip(gs.FIELDS, r, strict=True)) for r in gs.rows(conn, anna.id)}
+    assert rows[7777]["item"] == item_id and rows[7777]["hr"] == round(hr)

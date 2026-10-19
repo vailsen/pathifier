@@ -205,3 +205,35 @@ async def test_activity_without_track(user: User) -> None:
     assert stats._props["activitiesUrl"] == "/api/garmin/activities"
     user.find(kind=StatsView).trigger("activity", {"aid": 9001})
     await user.should_see(marker="activity-title")
+
+
+async def test_activity_details_from_the_fit(user: User, synth) -> None:  # noqa: F811
+    """No values from Garmin's list (yet): the details read the activity's own FIT."""
+    from app.config import get_settings
+    from app.integrations.garmin import Activity
+    from app.integrations.garmin_sync import garmin_dir, get_garmin_service
+
+    await login(user)
+    await user.should_see("Bibliothek", retries=30)
+    admin = users.list_users(get_db())[0]
+    folder = garmin_dir(get_settings(), admin.username)
+    folder.mkdir(parents=True, exist_ok=True)
+    fit = sorted((synth / "garmin").glob("*.fit"))[0]
+    (folder / "9005.fit").write_bytes(fit.read_bytes())
+    get_garmin_service()._save_metadata(
+        admin.id, [Activity(9005, "Laufband", "treadmill_running", 1.6e9, 1800.0)]
+    )
+    from app.ui.activity_detail import open_activity
+
+    with user:
+        await open_activity(admin, 9005)
+    await user.should_see(marker="activity-title")
+    await user.should_see("kcal")  # from the FIT's session
+    await user.should_not_see(marker="activity-no-values")
+    with get_db().connect() as conn:
+        assert (
+            conn.execute(
+                "SELECT fit_read FROM garmin_activities WHERE activity_id = 9005"
+            ).fetchone()[0]
+            == 1
+        )

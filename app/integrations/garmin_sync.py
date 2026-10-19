@@ -25,6 +25,7 @@ from app.auth import secrets
 from app.auth.users import get_user
 from app.config import Settings, get_settings, local_tz
 from app.db import Database, get_db
+from app.ingest.fit import fit_summary
 from app.integrations import garmin_import as gi
 from app.integrations import garmin_summary as gs
 from app.integrations import garmin_wellness as gw
@@ -311,6 +312,7 @@ class GarminService:
         await self.library.scan(user_id)
         # renamed/re-typed in Garmin Connect: no new file, only the listing knows
         retitled = await self._apply_titles(user_id)
+        await self._fill_from_fit(user_id, folder)
         wellness_note = await self._sync_wellness(user_id, client)
         secrets.store(self.db, user_id, "garmin", await run.io_bound(client.dump_tokens))
         message = f"{len(todo) - errors} neue Aktivitäten" if todo else "Alles aktuell"
@@ -515,7 +517,13 @@ class GarminService:
             f"{c} = COALESCE(excluded.{c}, {c})" if c in keep else f"{c} = excluded.{c}"
             for c in cols
         )
-        changed_if = " OR ".join(f"{c} IS NOT excluded.{c}" for c in cols)
+        # a summary value the list leaves out (filled from the FIT) is no change
+        changed_if = " OR ".join(
+            f"(excluded.{c} IS NOT NULL AND {c} IS NOT excluded.{c})"
+            if c in keep
+            else f"{c} IS NOT excluded.{c}"
+            for c in cols
+        )
         with self.db.connect() as conn:
             before = conn.total_changes
             conn.executemany(
@@ -677,6 +685,23 @@ class GarminService:
                 "SELECT full_list_at FROM garmin_state WHERE user_id = ?", (user_id,)
             ).fetchone()
         return not row or row[0] is None or time.time() - row[0] > FULL_LIST_EVERY_S
+
+    async def _fill_from_fit(self, user_id: int, folder: Path, limit: int = 300) -> int:
+        """Values Garmin's list lacks (e.g. before it was stored, indoor activities) from the
+        activities' own FIT files, read in the worker pool. Returns how many were read."""
+        with self.db.connect() as conn:
+            ids = gs.fit_candidates(conn, user_id, limit)
+        loop = asyncio.get_running_loop()
+        done = 0
+        for aid in ids:
+            path = gs.fit_file(folder, aid)
+            if path is None:
+                continue  # no file (yet): perhaps with the next sync
+            values = await loop.run_in_executor(self.library.pool, fit_summary, str(path))
+            with self.db.connect() as conn:
+                gs.apply_fit(conn, user_id, aid, values)
+            done += 1
+        return done
 
     async def _apply_titles(self, user_id: int) -> int:
         """Titles/types from ``garmin_activities`` onto the indexed items - also when the file

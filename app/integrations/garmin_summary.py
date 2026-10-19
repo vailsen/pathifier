@@ -9,11 +9,13 @@ detail view of their own, but never show up on the map.
 
 import json
 import sqlite3
+from pathlib import Path
 from typing import Any
 
 from app.ingest.types import map_activity_type
 
-PAYLOAD_VERSION = 2  # 2: heart rate etc. from the indexed FIT where the summary lacks it
+# 2: heart rate etc. from the indexed FIT where the summary lacks it; 3: items also by start
+PAYLOAD_VERSION = 3
 ZONES = 5
 
 # Garmin's training effect labels ("primary benefit") -> German
@@ -131,18 +133,25 @@ def rows(conn: sqlite3.Connection, user_id: int) -> list[list[Any]]:
     heart rate, calories, times - enough to estimate a load."""
     out = []
     for r in conn.execute(
+        # the indexed item: by activity id, else (a file not named by its id, e.g. imported
+        # from the export) the track of the owner starting at the same time
+        "WITH m AS (SELECT g.activity_id AS aid, COALESCE("
+        " (SELECT i2.id FROM files f JOIN items i2 ON i2.file_id = f.id "
+        "  WHERE f.owner_id = g.user_id AND f.source = 'garmin' "
+        "  AND f.garmin_activity_id = g.activity_id ORDER BY i2.idx_in_file LIMIT 1), "
+        " (SELECT i3.id FROM items i3 WHERE i3.owner_id = g.user_id AND i3.kind = 'track' "
+        "  AND i3.start_time BETWEEN g.start_time - 120 AND g.start_time + 120 LIMIT 1)"
+        ") AS item_id FROM garmin_activities g WHERE g.user_id = :u) "
         "SELECT g.*, i.id AS item_id, t.key AS item_type, i.hr_avg AS i_hr, i.hr_max AS i_hrmax, "
         "i.calories AS i_kcal, i.duration_s AS i_dur, i.moving_s AS i_moving, "
         "i.ascent_m AS i_asc, "
         f"{HAS_TRACK_SQL} AS has_track "
-        "FROM garmin_activities g "
-        "LEFT JOIN items i ON i.id = (SELECT i2.id FROM files f JOIN items i2 ON i2.file_id = f.id "
-        "  WHERE f.owner_id = g.user_id AND f.source = 'garmin' "
-        "  AND f.garmin_activity_id = g.activity_id ORDER BY i2.idx_in_file LIMIT 1) "
+        "FROM garmin_activities g JOIN m ON m.aid = g.activity_id "
+        "LEFT JOIN items i ON i.id = m.item_id "
         "LEFT JOIN type_overrides o ON o.item_id = i.id "
         "LEFT JOIN activity_types t ON t.id = COALESCE(o.type_id, i.type_id) "
-        "WHERE g.user_id = ? AND g.start_time IS NOT NULL ORDER BY g.start_time DESC",
-        (user_id,),
+        "WHERE g.user_id = :u AND g.start_time IS NOT NULL ORDER BY g.start_time DESC",
+        {"u": user_id},
     ):
 
         def pick(own: str, fallback: str, r: sqlite3.Row = r) -> Any:
@@ -180,3 +189,43 @@ def has_activities(conn: sqlite3.Connection, user_id: int) -> bool:
         ).fetchone()
         is not None
     )
+
+
+# ------------------------------------------------------------------ from the FIT file
+
+FIT_COLUMNS = ("calories", "avg_hr", "max_hr", "te_aerobic", "te_anaerobic", "training_load",
+               "moving_s", "ascent_m", "hr_zones", "sets", "reps")  # fmt: skip
+
+
+def fit_file(folder: Path, activity_id: int) -> Path | None:
+    """The activity's FIT in the Garmin folder (after an edit in Garmin: ``.fit.orig``)."""
+    for name in (f"{activity_id}.fit", f"{activity_id}.fit.orig"):
+        if (folder / name).exists():
+            return folder / name
+    return None
+
+
+def fit_candidates(conn: sqlite3.Connection, user_id: int, limit: int) -> list[int]:
+    """Activities Garmin's list told nothing about (yet), whose FIT was not read so far."""
+    return [
+        r[0]
+        for r in conn.execute(
+            "SELECT activity_id FROM garmin_activities WHERE user_id = ? AND fit_read = 0 "
+            "AND calories IS NULL AND avg_hr IS NULL ORDER BY start_time DESC LIMIT ?",
+            (user_id, limit),
+        )
+    ]
+
+
+def apply_fit(conn: sqlite3.Connection, user_id: int, activity_id: int, values: dict) -> None:
+    """The FIT's values where the list had none (a later list summary still wins)."""
+    cols = [c for c in FIT_COLUMNS if c in values]
+    sets = "".join(f"{c} = COALESCE({c}, ?), " for c in cols)
+    conn.execute(
+        f"UPDATE garmin_activities SET {sets}fit_read = 1 WHERE user_id = ? AND activity_id = ?",
+        (*(values[c] for c in cols), user_id, activity_id),
+    )
+    if cols:
+        conn.execute(
+            "UPDATE garmin_state SET summary_rev = summary_rev + 1 WHERE user_id = ?", (user_id,)
+        )

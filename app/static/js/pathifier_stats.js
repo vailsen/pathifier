@@ -533,8 +533,11 @@ export default {
       } else if (view === "zones") {
         cats = ZONE_COLORS.map((color, i) => ({ key: i, name: `Zone ${i + 1}`, color }));
       } else {
-        const present = new Set(rows.map((a) => typeInfo(this.types, a.type).key));
-        cats = this.presentTypes.filter((t) => present.has(t.key)).map((t) => ({ key: t.key, name: t.name, color: t.color }));
+        // every type with values, also one the map has no tour of (e.g. only indoor sessions)
+        const seen = new Map();
+        for (const a of rows) { const t = typeInfo(this.types, a.type); seen.set(t.key, t); }
+        cats = [...seen.values()].sort((a, b) => (a.ord ?? 99) - (b.ord ?? 99))
+          .map((t) => ({ key: t.key, name: t.name, color: t.color }));
       }
       const ci = new Map(cats.map((c, i) => [c.key, i]));
       const values = cats.map(() => new Array(keys.length).fill(0));
@@ -1091,6 +1094,16 @@ export default {
         series.push({ name: "Ø 4 Wochen", type: "line", data: chronic, symbol: "none", smooth: true, z: 5,
                       lineStyle: { color: INK, width: 1.5, type: "dashed" }, itemStyle: { color: INK } });
       }
+      try {
+        this.drawLoad(labels, titles, series, unit, num, totals);
+      } catch (e) {
+        console.error("load chart", e); // eslint-disable-line no-console
+      }
+      // drawn while the card was still being laid out: size it once it is
+      requestAnimationFrame(() => this.loadChart?.resize());
+    },
+
+    drawLoad(labels, titles, series, unit, num, totals) {
       this.loadChart.setOption({
         animation: false,
         grid: { left: 8, right: 8, top: 12, bottom: 4, containLabel: true },

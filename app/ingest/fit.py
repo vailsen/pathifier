@@ -1,6 +1,7 @@
 """Garmin FIT activities (records + session totals) via fitdecode."""
 
 import io
+import json
 import math
 from pathlib import Path
 from typing import Any
@@ -121,3 +122,66 @@ def parse_fit(source: Path | bytes) -> list[ParsedItem]:
     if not math.isnan(start):
         track.overrides["start_time"] = start
     return [track]
+
+
+def _zones(values: Any) -> list[float] | None:
+    """Garmin's time in heart rate zones (s) as zones 1-5. FIT often adds the time below
+    zone 1 in front (6 values): it counts as zone 1."""
+    if not isinstance(values, list | tuple):
+        return None
+    z = [float(v) if isinstance(v, int | float) else 0.0 for v in values]
+    if len(z) == 6:
+        z = [z[0] + z[1], *z[2:]]
+    return z if len(z) == 5 and sum(z) > 0 else None
+
+
+def fit_summary(source: Path | bytes | str) -> dict[str, Any]:
+    """What Garmin's activity list says about an activity, read from its own FIT file (session
+    totals, training effect, heart rate zones, strength sets) - also for indoor activities
+    without positions. Unknown or missing fields are left out."""
+    session: dict[str, Any] = {}
+    zones: list[float] | None = None
+    sets = reps = 0
+    path = Path(source) if isinstance(source, str) else source
+    try:
+        reader = fitdecode.FitReader(
+            path if isinstance(path, Path) else io.BytesIO(path),
+            check_crc=fitdecode.CrcCheck.WARN,
+            error_handling=fitdecode.ErrorHandling.WARN,
+        )
+        with reader:
+            for frame in reader:
+                if not isinstance(frame, fitdecode.FitDataMessage):
+                    continue
+                if frame.name == "session" and not session:
+                    session = {f.name: f.value for f in frame.fields}
+                elif frame.name == "time_in_zone" and zones is None:
+                    values = {f.name: f.value for f in frame.fields}
+                    if values.get("reference_mesg") in ("session", 18):
+                        zones = _zones(values.get("time_in_hr_zone"))
+                elif frame.name == "set":
+                    values = {f.name: f.value for f in frame.fields}
+                    if values.get("set_type") in ("active", 1):
+                        sets += 1
+                        r = values.get("repetitions")
+                        reps += int(r) if isinstance(r, int | float) else 0
+    except (fitdecode.FitError, EOFError, OSError, ValueError):
+        return {}
+
+    def num(key: str) -> float | None:
+        v = session.get(key)
+        return float(v) if isinstance(v, int | float) and v >= 0 else None
+
+    out: dict[str, Any] = {
+        "calories": num("total_calories"), "avg_hr": num("avg_heart_rate"),
+        "max_hr": num("max_heart_rate"), "te_aerobic": num("total_training_effect"),
+        "te_anaerobic": num("total_anaerobic_training_effect"),
+        "training_load": num("training_load_peak"), "moving_s": num("total_timer_time"),
+        "ascent_m": num("total_ascent"),
+    }  # fmt: skip
+    zones = zones or _zones(session.get("time_in_hr_zone"))
+    if zones:
+        out["hr_zones"] = json.dumps([round(z) for z in zones])
+    if sets:
+        out["sets"], out["reps"] = sets, reps or None
+    return {k: v for k, v in out.items() if v is not None}
