@@ -323,6 +323,11 @@ Karte eingestellten Filter, Smart Folders lassen sich direkt anwenden. Berechnet
 den ohnehin geladenen Kartendaten – die Seite kostet kaum Server-Upload. Ein Klick auf einen Balken
 (ein Typ in einem Jahr/Monat) öffnet dessen Touren als Liste mit Karte und Verlaufsdiagramm.
 
+**Aktivitäten ohne Strecke** (Krafttraining, Laufband, Yoga, manuelle Einträge): Der Garmin-Sync übernimmt
+Garmins Zusammenfassung jeder Aktivität (Kalorien, Puls, Trainingseffekt, Belastung, Herzfrequenz-Zonen,
+Sätze). Aktivitäten ohne GPS stehen im Garmin-Baum (Symbol „ohne Karte“), zählen in der Statistik
+(Kalender, Summen, Diagramme) und haben eine eigene Detailansicht – auf der Karte erscheinen sie nie.
+
 **Gesundheit (Garmin):** Mit verbundenem Garmin-Konto hat die Statistik zwei Reiter, **Touren** und
 **Gesundheit**. Dort zeigen Widgets den Verlauf von **Ruhepuls**, **HRV** (Herzfrequenzvariabilität
 in der Nacht mit 7-Tage-Mittel und persönlichem Normalbereich – nur Uhren mit HRV-Status, etwa ab

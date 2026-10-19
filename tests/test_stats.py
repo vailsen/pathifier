@@ -84,5 +84,6 @@ async def test_overview_types_carry_chart_order(user: User, library: Path) -> No
     await logged_in(user)
     r = await user.http_client.get("/api/overview", headers={"Accept-Encoding": "identity"})
     types = {t["key"]: t for t in r.json()["types"]}
-    assert types["cycling"]["ord"] == 1 and types["other"]["ord"] == 9
+    assert types["cycling"]["ord"] == 1 and types["other"]["ord"] == 11  # always last
+    assert (types["strength"]["ord"], types["fitness"]["ord"]) == (9, 10)
     assert types["hiking"]["color"].upper() == "#EB6834"

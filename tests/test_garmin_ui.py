@@ -160,3 +160,49 @@ async def test_connect_with_mfa_and_sync(fake_garmin: FakeServer, user: User) ->
     await user.should_see("Noch nicht freigegeben.")
     with get_db().connect() as conn:
         assert conn.execute("SELECT count(*) FROM garmin_shares").fetchone()[0] == 0
+
+
+async def test_activity_without_track(user: User) -> None:
+    """Strength training (no positions): in the Garmin tree and the statistics, with its own
+    detail view - never on the map."""
+    from app.integrations.garmin import Activity
+    from app.integrations.garmin_sync import get_garmin_service
+    from app.ui.components.stats import StatsView
+    from tests.test_garmin_summary import STRENGTH
+
+    await login(user)
+    await user.should_see("Bibliothek", retries=30)
+    admin = users.list_users(get_db())[0]
+    get_garmin_service()._save_metadata(
+        admin.id, [Activity(9001, "Krafttraining", "strength_training", 1.7e9, 3000.0,
+                            raw=STRENGTH)],
+    )  # fmt: skip
+    await user.open("/")
+    await user.should_see(marker="garmin-tree", retries=30)
+    user.find(marker="garmin-tree").trigger("update:selected", "ga:9001")
+    await user.should_see(marker="garmin-activity-details")
+    user.find(marker="garmin-activity-details").click()
+    await user.should_see(marker="activity-title")
+    await user.should_see("Ohne Strecke – nicht auf der Karte, aber in der Statistik.")
+    await user.should_see(marker="activity-zones")
+    await user.should_see(marker="activity-sets")
+    await user.should_see("Bench Press")
+    await user.should_see("Anaerob")  # training effect, in German
+
+    # the endpoint: own summaries, revalidated by ETag
+    r = await user.http_client.get("/api/garmin/activities")
+    data = r.json()
+    row = dict(zip(data["fields"], data["rows"][0], strict=True))
+    assert (row["aid"], row["item"], row["type"], row["sets"]) == (9001, None, "strength", 12)
+    again = await user.http_client.get(
+        "/api/garmin/activities", headers={"If-None-Match": r.headers["etag"]}
+    )
+    assert again.status_code == 304
+
+    # the dashboard loads them and opens the same view
+    await user.open("/stats")
+    with user:
+        [stats] = list(ElementFilter(kind=StatsView, only_visible=False))
+    assert stats._props["activitiesUrl"] == "/api/garmin/activities"
+    user.find(kind=StatsView).trigger("activity", {"aid": 9001})
+    await user.should_see(marker="activity-title")

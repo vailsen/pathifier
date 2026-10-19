@@ -8,7 +8,7 @@ must treat every call as fallible. Tests use a fake backend with the same interf
 import io
 import logging
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from typing import Any, Protocol
 
@@ -38,6 +38,9 @@ class Activity:
     # Garmin's summary: changes when the activity is edited (e.g. trimmed) in Garmin Connect
     duration_s: float | None = None
     distance_m: float | None = None
+    # the whole list entry (calories, heart rate, training effect, ...; ``garmin_summary``);
+    # None where only a partial view is known (details of one activity)
+    raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)
 
 
 class GarminClient(Protocol):
@@ -98,7 +101,7 @@ def _parse_start(value: Any) -> float | None:
         return None
 
 
-def activity_from_json(raw: dict[str, Any]) -> Activity | None:
+def activity_from_json(raw: dict[str, Any], *, keep_raw: bool = True) -> Activity | None:
     try:
         activity_id = int(raw["activityId"])
     except (KeyError, TypeError, ValueError):
@@ -107,6 +110,7 @@ def activity_from_json(raw: dict[str, Any]) -> Activity | None:
     return Activity(
         activity_id, raw.get("activityName"), type_key, _parse_start(raw.get("startTimeGMT")),
         _number(raw.get("elapsedDuration") or raw.get("duration")), _number(raw.get("distance")),
+        raw if keep_raw else None,
     )  # fmt: skip
 
 
@@ -124,7 +128,7 @@ def activity_from_detail(raw: dict[str, Any] | None) -> Activity | None:
         "activityType": raw.get("activityType") or raw.get("activityTypeDTO"),
         "startTimeGMT": pick("startTimeGMT"), "elapsedDuration": pick("elapsedDuration"),
         "duration": pick("duration"), "distance": pick("distance"),
-    })  # fmt: skip
+    }, keep_raw=False)  # fmt: skip
 
 
 def _number(value: Any) -> float | None:

@@ -230,7 +230,8 @@ export function matchesFilter(it, f, typeKey) {
   const name = (it.name || "").toLowerCase();
   if (f.text && !name.includes(f.text.toLowerCase())) return false;
   if (it.kind === "poi") return f.pois !== false;
-  if (!it.geom) return false;
+  // Garmin activities without a track (statistics only, never on the map) have no geometry
+  if (!it.geom && it.kind !== "activity") return false;
   if (f.types && !f.types.includes(typeKey)) return false;
   if (f.rec != null && (f.rec === "none" || (f.rec === "planned") !== !!it.plan)) return false;
   if (f.from != null && (it.start == null || it.start < f.from || it.start >= f.to)) return false;

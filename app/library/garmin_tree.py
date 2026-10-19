@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from app.config import local_tz
+from app.ingest.types import map_activity_type
+from app.integrations.garmin_summary import HAS_TRACK_SQL
 from app.library.styles import Resolver, load_links, load_styles, load_visibility
 
 # (groups of similar tours have their own section under the tabs - no "series" mode here)
@@ -20,8 +22,8 @@ PLACEHOLDER = "|…"
 
 @dataclass(frozen=True)
 class Activity:
-    item_id: int
-    file_id: int
+    item_id: int | None  # None: no track (only Garmin's summary, see ``garmin_summary``)
+    file_id: int | None
     name: str
     start: float | None
     type_key: str
@@ -31,6 +33,11 @@ class Activity:
     series_id: int | None
     hidden: bool
     twin: bool = False  # a copy of it is in the library (which is shown and counted instead)
+    activity_id: int | None = None  # Garmin's id (set for those without a track)
+
+    @property
+    def node_id(self) -> str:
+        return f"gi:{self.item_id}" if self.item_id is not None else f"ga:{self.activity_id}"
 
     @property
     def year(self) -> int | None:
@@ -101,6 +108,24 @@ class GarminTree:
             for r in rows
         ]
         self.by_id = {a.item_id: a for a in self.activities}
+        # activities without a track: in the tree (and the statistics), never on the map
+        types = {
+            r["key"]: r for r in conn.execute("SELECT key, name, icon, color FROM activity_types")
+        }
+        self.no_track: list[Activity] = []
+        for r in conn.execute(
+            "SELECT g.activity_id, g.name, g.start_time, g.type_key FROM garmin_activities g "
+            f"WHERE g.user_id = ? AND g.start_time IS NOT NULL AND NOT {HAS_TRACK_SQL} "
+            "ORDER BY g.start_time DESC",
+            (owner_id,),
+        ):
+            t = types.get(map_activity_type(r["type_key"])) or types.get("other")
+            self.no_track.append(Activity(
+                None, None, r["name"] or "Aktivität", r["start_time"],
+                t["key"] if t else "other", t["name"] if t else "Sonstiges",
+                t["icon"] if t else "route", t["color"] if t else "#6B7280", None, False,
+                activity_id=r["activity_id"],
+            ))  # fmt: skip
         self.links: dict[int, list[str]] = load_links(conn, {owner_id})  # library folders
         # groups may also hold library tours: here only those with Garmin activities, counted
         # by their Garmin activities
@@ -142,8 +167,13 @@ class GarminTree:
             return [f"g:t:{a.type_key}", leaf]
         return [leaf]
 
+    @property
+    def everything(self) -> list[Activity]:
+        """With a track and without, newest first."""
+        return sorted(self.activities + self.no_track, key=lambda a: -(a.start or 0))
+
     def members(self, group_id: str, mode: str) -> list[Activity]:
-        return [a for a in self.activities if self._leaf_group(a, mode) == group_id]
+        return [a for a in self.everything if self._leaf_group(a, mode) == group_id]
 
     def nodes(self, mode: str) -> list[dict]:
         def group(gid: str, label: str, count: int, icon: str, color: str = "#6E685E",
@@ -158,7 +188,7 @@ class GarminTree:
         out: list[dict] = []
         if mode == "time":
             years: dict[object, dict[str, int]] = {}
-            for a in self.activities:
+            for a in self.everything:
                 leaf = self._leaf_group(a, mode)
                 assert leaf
                 years.setdefault(a.year or "none", {}).setdefault(leaf, 0)
@@ -172,7 +202,7 @@ class GarminTree:
                 out.append(y)
         elif mode == "type":
             types: dict[str, tuple[Activity, dict[str, int]]] = {}
-            for a in self.activities:
+            for a in self.everything:
                 leaf = self._leaf_group(a, mode)
                 assert leaf
                 entry = types.setdefault(a.type_key, (a, {}))
@@ -196,6 +226,7 @@ class GarminTree:
         """Only the hidden activities (hidden themselves or by their group): to find them
         again in a collapsed tree."""
         self.activities = [a for a in self.activities if self.is_hidden(a)]
+        self.no_track = []  # cannot be hidden
         self.by_id = {a.item_id: a for a in self.activities}
         counts: dict[int, int] = {}
         for a in self.activities:
@@ -218,8 +249,12 @@ class GarminTree:
         nodes = []
         for a in self.members(group_id, mode):
             day = datetime.fromtimestamp(a.start, local_tz()).strftime("%d.%m. ") if a.start else ""
+            if a.item_id is None:  # no track: details only, nothing to hide, link or share
+                nodes.append({"id": a.node_id, "label": day + a.name, "icon": a.icon,
+                              "iconColor": a.color, "nomap": True})  # fmt: skip
+                continue
             linked = ", ".join(f or "Bibliothek" for f in sorted(self.links.get(a.item_id, [])))
-            nodes.append({"id": f"gi:{a.item_id}", "label": day + a.name, "icon": a.icon,
+            nodes.append({"id": a.node_id, "label": day + a.name, "icon": a.icon,
                           "iconColor": a.color, "hidden": self.is_hidden(a),
                           "twin": a.twin, "linked": linked,
                           "shared": a.item_id in self.shared})  # fmt: skip
