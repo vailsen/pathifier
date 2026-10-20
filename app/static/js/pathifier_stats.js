@@ -45,6 +45,13 @@ const NUM = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 0 });
 const NUM1 = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 1 });
 const DAY_FORMAT = new Intl.DateTimeFormat("de-DE", { weekday: "short", day: "2-digit", month: "long", year: "numeric" });
 
+// stacked bars: a white edge keeps the segments apart - but on narrow bars (many months on a
+// phone) the edges cover the whole bar, so below ~8 px per column the bars go without
+function barStyle(color, el, columns) {
+  const wide = (el?.clientWidth || 0) / Math.max(1, columns) >= 8;
+  return { color, borderColor: SURFACE, borderWidth: wide ? 1 : 0 };
+}
+
 let echartsPromise = null;
 function loadEcharts() {
   if (window.echarts) return Promise.resolve(window.echarts);
@@ -941,7 +948,7 @@ export default {
                      borderColor: GRID, textStyle: { color: INK, fontSize: 12 },
                      valueFormatter: (v) => `${NUM.format(v)} %` },
           series: POLAR.map((p) => ({ name: p.label, type: "bar", stack: "p", barMaxWidth: 24,
-            itemStyle: { color: p.color, borderColor: SURFACE, borderWidth: 1 },
+            itemStyle: barStyle(p.color, this.$refs.polarChart, ps.labels.length),
             data: ps.sums.map((s, i) => Math.round((100 * s[p.key]) / total[i])) })),
         });
       } else this.drawChart("polarChart");
@@ -979,8 +986,8 @@ export default {
           tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, confine: true, backgroundColor: SURFACE,
                      borderColor: GRID, textStyle: { color: INK, fontSize: 12 }, valueFormatter: (v) => `${NUM1.format(v)} h` },
           series: [
-            { name: "Draußen", type: "bar", stack: "o", barMaxWidth: 24, itemStyle: { color: OUTDOOR, borderColor: SURFACE, borderWidth: 1 }, data: od.out },
-            { name: "Drinnen", type: "bar", stack: "o", barMaxWidth: 24, itemStyle: { color: INDOOR, borderColor: SURFACE, borderWidth: 1 }, data: od.inn },
+            { name: "Draußen", type: "bar", stack: "o", barMaxWidth: 24, itemStyle: barStyle(OUTDOOR, this.$refs.outdoorChart, od.labels.length), data: od.out },
+            { name: "Drinnen", type: "bar", stack: "o", barMaxWidth: 24, itemStyle: barStyle(INDOOR, this.$refs.outdoorChart, od.labels.length), data: od.inn },
           ],
         });
       } else this.drawChart("outdoorChart");
@@ -1086,7 +1093,7 @@ export default {
       const totals = labels.map((_, i) => values.reduce((s, v) => s + v[i], 0));
       const series = cats.map((c, si) => ({
         name: c.name, type: "bar", stack: "total", barMaxWidth: 28, barCategoryGap: "22%",
-        itemStyle: { color: c.color, borderColor: SURFACE, borderWidth: 1 },
+        itemStyle: barStyle(c.color, this.$refs.load, labels.length),
         emphasis: { focus: "none" },
         data: values[si],
       }));
@@ -1169,7 +1176,7 @@ export default {
         },
         series: this.chartTypes.map((t, si) => ({
           name: t.name, type: "bar", stack: "total", barMaxWidth: 36, barCategoryGap: "28%", cursor: "pointer",
-          itemStyle: { color: t.color, borderColor: SURFACE, borderWidth: 1 },
+          itemStyle: barStyle(t.color, this.$refs.chart, labels.length),
           emphasis: { focus: "none", itemStyle: { borderColor: INK, borderWidth: 1 } },
           data: rows.map((r, i) => ({
             value: r.values[si],
