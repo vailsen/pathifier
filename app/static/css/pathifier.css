@@ -153,9 +153,14 @@
 /* dashboard */
 .pf-stats { max-width: 1200px; margin: 0 auto; padding: 8px 4px 32px; display: flex; flex-direction: column; gap: 16px; }
 .pf-stats-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.pf-stats-search { width: 240px; }
-.pf-stats-period { width: 170px; }
-.pf-stats-types { margin-top: -8px; }
+.pf-stats-search { width: 260px; }
+.pf-stats-period { margin: -6px 6px 0; }
+.pf-stats-period-head { display: flex; align-items: center; gap: 8px; }
+.pf-stats-preset { min-width: 150px; font-weight: 500; }
+.pf-stats-period .pf-histogram { height: 26px; margin-top: 0; }
+.pf-stats-optmenu { max-width: 340px; }
+.pf-suggest { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pf-suggest b { font-weight: 700; color: var(--pf-accent); }
 .pf-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; flex: none; }
 .pf-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .pf-kpi { background: var(--pf-surface); border: 1px solid var(--pf-border); border-radius: 14px; padding: 14px 16px; }

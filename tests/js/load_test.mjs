@@ -1,7 +1,7 @@
 // Run by tests/test_stats.py: training load helpers (pathifier_load.js).
 import assert from "node:assert/strict";
 import {
-  acuteChronic, banister, buckets, consistency, dailyLoads, edwards, effectOf, hrProfile, loadOf,
+  acuteChronic, autoGrain, banister, bucketStart, buckets, consistency, dailyLoads, edwards, effectOf, hrProfile, loadOf,
   loadSource, polarClass, polarisation, punchCard, ratioStatus, recovery, trend, weekStart,
 } from "../../app/static/js/pathifier_load.js";
 
@@ -42,6 +42,15 @@ assert.equal(new Date(weekStart(at(2026, 10, 18))).getDay(), 1); // Sunday -> th
 assert.equal(new Date(weekStart(at(2026, 10, 18))).getDate(), 12);
 assert.equal(buckets(at(2026, 10, 1), at(2026, 10, 31), "week").length, 5);
 assert.equal(buckets(at(2026, 1, 15), at(2026, 3, 2), "month").length, 3);
+assert.equal(buckets(at(2024, 2, 1), at(2026, 1, 1), "quarter").length, 9); // Q1 24 .. Q1 26
+assert.equal(new Date(bucketStart(at(2026, 8, 20), "quarter")).getMonth(), 6); // August -> July
+assert.equal(buckets(at(2016, 5, 1), at(2026, 10, 1), "year").length, 11);
+// as fine as fits: a few months in weeks, years in months / quarters, a decade in years
+assert.equal(autoGrain(at(2026, 6, 1), at(2026, 10, 1), 40), "week");
+assert.equal(autoGrain(at(2024, 1, 1), at(2026, 10, 1), 40), "month");
+assert.equal(autoGrain(at(2020, 1, 1), at(2026, 10, 1), 40), "quarter");
+assert.equal(autoGrain(at(2010, 1, 1), at(2026, 10, 1), 40), "year");
+assert.equal(autoGrain(at(2016, 1, 1), at(2026, 10, 1), 140, "month"), "month");
 
 // acute (7 days) vs chronic (28 days as a weekly average)
 const rows = [];

@@ -7,9 +7,10 @@ import {
   MONTHS, OverviewStore, formatDate, formatDuration, loadLastFilter, matchesFilter, typeInfo,
 } from "/static/js/pathifier_data.js";
 import {
-  EFFECTS, ZONE_COLORS, acuteChronic, buckets, consistency, dailyLoads, effectOf, hrProfile, loadOf,
-  loadSource, monthStart, polarClass, polarisation, punchCard, ratioStatus, trend, weekStart,
+  EFFECTS, ZONE_COLORS, acuteChronic, autoGrain, bucketStart, buckets, consistency, dailyLoads, effectOf,
+  hrProfile, loadOf, loadSource, polarClass, polarisation, punchCard, ratioStatus, trend,
 } from "/static/js/pathifier_load.js";
+import { clampSpan, isoDay, parseDay, zoomView } from "/static/js/pathifier_welldata.js";
 
 // polarisation: easy / moderate / hard (zone colours 2, 3, 4); outdoor / indoor (blue/orange)
 const POLAR = [
@@ -25,6 +26,15 @@ const LOAD_VIEWS = [
   { label: "Zonen", value: "zones" }, { label: "Kalorien", value: "kcal" },
 ];
 const WEEKDAYS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
+// the time charts' buckets: "auto" = as fine as the bars still fit the chart's width
+const GRAIN_OPTIONS = [
+  { label: "Auto", value: "auto" }, { label: "Wochen", value: "week" }, { label: "Monate", value: "month" },
+  { label: "Quartale", value: "quarter" }, { label: "Jahre", value: "year" },
+];
+const GRAIN_NAMES = { week: "Woche", month: "Monat", quarter: "Quartal", year: "Jahr" };
+const BAR_PX = 9; // the narrowest bar "auto" allows
+const GRAIN_KEY = "pf-stats-grain";
+const SUGGESTIONS = 8;
 const edwardsOk = (a) => !!a.zones && a.zones.some((z) => z > 0);
 
 const METRICS = [
@@ -71,6 +81,25 @@ function dayKey(ts) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
+// axis label and tooltip title of a bucket (its start in ms)
+function bucketLabel(k, grain) {
+  const d = new Date(k), yy = String(d.getFullYear()).slice(2);
+  if (grain === "week") return `${d.getDate()}.${d.getMonth() + 1}.`;
+  if (grain === "quarter") return `Q${Math.floor(d.getMonth() / 3) + 1} ${yy}`;
+  if (grain === "year") return String(d.getFullYear());
+  return `${MONTHS[d.getMonth()]} ${yy}`;
+}
+
+function bucketTitle(k, grain) {
+  const d = new Date(k);
+  if (grain === "week") return `Woche ab ${formatDate(k / 1000)}`;
+  if (grain === "quarter") return `${Math.floor(d.getMonth() / 3) + 1}. Quartal ${d.getFullYear()}`;
+  if (grain === "year") return String(d.getFullYear());
+  return `${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+}
+
+const SHORT_DATE = new Intl.DateTimeFormat("de-DE", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+
 function compact(v) {
   if (v >= 100000) return `${NUM1.format(v / 1000)} Tsd.`;
   return v >= 100 ? NUM.format(v) : NUM1.format(v);
@@ -80,32 +109,85 @@ export default {
   template: `
   <div class="pf-stats">
     <div class="pf-stats-filters">
-      <q-input v-model="text" dense outlined clearable placeholder="Nach Titel filtern" debounce="150" class="pf-stats-search">
-        <template v-slot:prepend><q-icon name="filter_list" /></template>
-        <q-tooltip>Nur Aktivitäten zählen, deren Titel diesen Text enthält (z. B. „Hausrunde“)</q-tooltip>
+      <!-- substring of the title, live while typing (like the map); below it the existing
+           titles that contain the text, a tap takes one over whole -->
+      <q-input v-model="text" dense outlined clearable placeholder="Nach Titel filtern" debounce="150"
+               class="pf-stats-search" @focus="textFocus = true" @keydown.enter="textFocus = false"
+               @keydown.esc="textFocus = false" aria-label="Nach Titel filtern">
+        <template v-slot:prepend><q-icon name="search" /></template>
+        <q-menu :model-value="textFocus && suggestions.length > 0" @update:model-value="(v) => { if (!v) textFocus = false; }"
+                no-parent-event no-focus fit anchor="bottom left" self="top left" class="pf-suggest-menu">
+          <q-list dense>
+            <q-item v-for="o in suggestions" :key="o.name" clickable @click="pickText(o.name)">
+              <q-item-section><q-item-label class="pf-suggest">{{ o.pre }}<b>{{ o.hit }}</b>{{ o.post }}</q-item-label></q-item-section>
+              <q-item-section side>{{ o.count }}×</q-item-section>
+            </q-item>
+          </q-list>
+        </q-menu>
       </q-input>
-      <q-select v-model="period" :options="periodOptions" dense outlined emit-value map-options
-                options-dense class="pf-stats-period" aria-label="Zeitraum" />
-      <q-btn v-if="mapFilter" flat dense no-caps icon="map" label="Kartenfilter" @click="applyFilter(mapFilter, 'Filter der Karte')">
-        <q-tooltip>Den zuletzt auf der Karte eingestellten Filter übernehmen</q-tooltip>
-      </q-btn>
-      <q-btn-dropdown v-if="smartFolders.length" flat dense no-caps icon="filter_alt" label="Smart Folder">
-        <q-list dense>
-          <q-item v-for="sf in smartFolders" :key="sf.id" clickable v-close-popup @click="applyFilter(sf.filter, sf.name)">
-            <q-item-section>{{ sf.name }}</q-item-section>
+      <q-btn-dropdown flat dense no-caps icon="category" :label="typesLabel" class="pf-stats-typepick">
+        <q-list dense style="min-width: 220px">
+          <q-item v-for="t in presentTypes" :key="t.key" tag="label" clickable>
+            <q-item-section avatar><q-checkbox dense :model-value="activeTypes.includes(t.key)"
+              @update:model-value="toggleType(t.key)" /></q-item-section>
+            <q-item-section><q-item-label><span class="pf-swatch" :style="{ background: t.color }"></span>{{ t.name }}</q-item-label></q-item-section>
+          </q-item>
+          <q-separator />
+          <q-item>
+            <q-btn flat dense no-caps label="Alle" :disable="activeTypes.length === presentTypes.length" @click="allTypes(true)" />
+            <q-btn flat dense no-caps label="Keine" :disable="!activeTypes.length" @click="allTypes(false)" />
           </q-item>
         </q-list>
       </q-btn-dropdown>
+      <q-btn flat dense no-caps icon="tune" label="Optionen" class="pf-stats-options">
+        <q-menu anchor="bottom right" self="top right">
+          <div class="q-pa-md pf-stats-optmenu">
+            <div class="text-caption">Einteilung der Diagramme</div>
+            <q-btn-toggle v-model="grain" :options="grainOptions" no-caps unelevated dense rounded size="sm"
+                          toggle-color="primary" color="white" text-color="grey-8" class="q-mt-xs pf-stats-grain" />
+            <div class="pf-muted text-caption q-mt-xs">Auto: so fein, wie die Balken noch lesbar sind –
+              über Jahre Monate oder Quartale, über wenige Monate Wochen.</div>
+            <template v-if="mapFilter || smartFolders.length">
+              <div class="text-caption q-mt-md">Filter übernehmen</div>
+              <q-list dense>
+                <q-item v-if="mapFilter" clickable v-close-popup @click="applyFilter(mapFilter, 'Filter der Karte')">
+                  <q-item-section avatar><q-icon name="map" size="18px" /></q-item-section>
+                  <q-item-section>Filter der Karte</q-item-section>
+                </q-item>
+                <q-item v-for="sf in smartFolders" :key="sf.id" clickable v-close-popup @click="applyFilter(sf.filter, sf.name)">
+                  <q-item-section avatar><q-icon name="filter_alt" size="18px" /></q-item-section>
+                  <q-item-section>{{ sf.name }}</q-item-section>
+                </q-item>
+              </q-list>
+            </template>
+          </div>
+        </q-menu>
+      </q-btn>
       <q-chip v-if="extraLabel" removable dense @remove="clearExtra" class="pf-stats-extra">{{ extraLabel }}</q-chip>
       <q-space />
-      <q-btn v-if="filterActive" flat dense no-caps label="Zurücksetzen" @click="reset" />
+      <q-btn v-if="filterActive" flat dense round icon="restart_alt" @click="reset" aria-label="Filter zurücksetzen">
+        <q-tooltip>Filter zurücksetzen</q-tooltip></q-btn>
     </div>
-    <div class="pf-chips pf-stats-types">
-      <q-chip v-for="t in presentTypes" :key="t.key" clickable dense
-              class="pf-type-chip" :class="{ 'pf-type-chip--off': !activeTypes.includes(t.key) }"
-              :aria-pressed="activeTypes.includes(t.key)" @click="toggleType(t.key)">
-        <span class="pf-swatch" :style="{ background: t.color }"></span>{{ t.name }}
-      </q-chip>
+
+    <!-- the period like on the map and in the health tab: presets, then drag freely -->
+    <div v-if="history.days > 1" class="pf-stats-period pf-well-scrub">
+      <div class="pf-stats-period-head">
+        <q-select :model-value="period" @update:model-value="setPeriod" :options="periodOptions" dense borderless
+                  emit-value map-options options-dense class="pf-stats-preset" aria-label="Zeitraum" />
+        <q-space />
+        <span class="pf-muted text-caption">{{ scrubLabel }}</span>
+        <q-btn v-if="zoomed" flat round dense size="xs" icon="zoom_out_map" @click="view = { min: 0, max: history.days - 1 }"
+               aria-label="Ganzen Zeitraum zeigen"><q-tooltip>Ganze Geschichte auf dem Regler zeigen</q-tooltip></q-btn>
+      </div>
+      <svg class="pf-histogram" :viewBox="'0 0 ' + hist.n + ' 30'" preserveAspectRatio="none" aria-hidden="true">
+        <rect v-for="b in hist.bars" :key="b.i" :x="b.i + 0.1" width="0.8" :y="30 - b.h" :height="b.h"
+              :class="b.in ? 'pf-bar-in' : 'pf-bar-out'" />
+      </svg>
+      <!-- keyed by the view: Quasar keeps the old handle ratios when only min/max change -->
+      <q-range :key="view.min + '-' + view.max" :model-value="scrubModel" @update:model-value="(v) => (scrub = v)"
+               @change="commitScrub" :min="view.min" :max="view.max" :step="1" :drag-range="rangeDrag" dense
+               color="primary" class="pf-well-scrubber pf-range pf-stats-scrubber" :class="{ 'pf-range--zoomed': zoomed }"
+               aria-label="Zeitraum" />
     </div>
 
     <div v-if="loading" class="pf-muted q-pa-md"><q-spinner size="16px" color="primary" /> Lade Daten…</div>
@@ -124,12 +206,10 @@ export default {
 
       <section class="pf-card">
         <div class="pf-card-head">
-          <div class="pf-section-title">{{ metricLabel }} pro {{ byMonth ? 'Monat' : 'Jahr' }}</div>
+          <div class="pf-section-title">{{ metricLabel }} pro {{ grainName }}</div>
           <q-space />
           <q-btn-toggle v-model="metric" :options="metrics" no-caps unelevated dense rounded size="sm"
                         toggle-color="primary" color="white" text-color="grey-8" class="pf-metric-toggle" />
-          <q-btn-toggle v-model="grain" :options="[{ label: 'Jahre', value: 'year' }, { label: 'Monate', value: 'month' }]"
-                        no-caps unelevated dense rounded size="sm" toggle-color="primary" color="white" text-color="grey-8" />
           <q-btn flat dense round size="sm" :icon="showTable ? 'bar_chart' : 'table_rows'" @click="showTable = !showTable"
                  :aria-label="showTable ? 'Diagramm' : 'Tabelle'"><q-tooltip>{{ showTable ? 'Diagramm' : 'Als Tabelle' }}</q-tooltip></q-btn>
         </div>
@@ -139,7 +219,7 @@ export default {
         <div v-show="!showTable" ref="chart" class="pf-stats-chart"></div>
         <div v-if="showTable" class="pf-table-wrap">
           <table class="pf-table">
-            <thead><tr><th>{{ byMonth ? 'Monat' : 'Jahr' }}</th><th v-for="t in chartTypes" :key="t.key">{{ t.name }}</th><th>Summe</th></tr></thead>
+            <thead><tr><th>{{ grainName }}</th><th v-for="t in chartTypes" :key="t.key">{{ t.name }}</th><th>Summe</th></tr></thead>
             <tbody><tr v-for="row in tableRows" :key="row.label">
               <td>{{ row.label }}</td><td v-for="(v, i) in row.values" :key="i">{{ v ? fmt1(v) : '–' }}</td><td><b>{{ fmt1(row.total) }}</b></td>
             </tr></tbody>
@@ -153,9 +233,6 @@ export default {
           <q-space />
           <q-btn-toggle v-model="loadView" :options="loadViews" no-caps unelevated dense rounded size="sm"
                         toggle-color="primary" color="white" text-color="grey-8" class="pf-metric-toggle" />
-          <q-btn-toggle v-model="loadGrain" @update:model-value="loadGrainTouched = true"
-                        :options="[{ label: 'Wochen', value: 'week' }, { label: 'Monate', value: 'month' }]"
-                        no-caps unelevated dense rounded size="sm" toggle-color="primary" color="white" text-color="grey-8" />
         </div>
         <div v-if="acwr" class="pf-acwr">
           <span>Letzte 7 Tage <b>{{ fmt(acwr.acute) }}</b></span>
@@ -344,18 +421,28 @@ export default {
   emits: ["open", "bar", "activity"],
 
   data() {
+    let grain = "auto";
+    try {
+      const saved = localStorage.getItem(GRAIN_KEY);
+      if (GRAIN_OPTIONS.some((g) => g.value === saved)) grain = saved;
+    } catch { /* private mode: the default */ }
     return {
       loading: true,
       version: 0, // bumped when the items change (they live outside Vue's reactivity)
       types: [],
       text: "",
-      period: "all",
+      period: "all", // "all", "90d", "12m", a year or "custom" (the slider's span)
+      span: null, // period "custom": {from, to} as ISO days
+      scrub: null, // {min, max} (day indices) while the slider is dragged
+      view: { min: 0, max: 0 }, // the part of the history the slider shows (zoom)
+      textFocus: false, // the title suggestions show while the search field has the focus
       activeTypes: [],
       extra: null, // distance/duration/date bounds from a map filter or smart folder
       extraLabel: "",
       metric: "dist",
-      grain: "year",
-      grainTouched: false,
+      grain, // "auto" or a fixed bucket, for all time charts
+      grainOptions: GRAIN_OPTIONS,
+      chartWidth: 0,
       showTable: false,
       calYearIndex: 0,
       hover: null,
@@ -365,8 +452,6 @@ export default {
       ramp: RAMP,
       activities: [], // Garmin's summaries (own activities, also without a track)
       loadView: "type",
-      loadGrain: "month",
-      loadGrainTouched: false,
       loadViews: LOAD_VIEWS,
       loopGroups: [], // [{id, name, type, points: [[start, m per beat, item id]]}]
       loopId: null,
@@ -404,21 +489,37 @@ export default {
       return [...ys].sort();
     },
     periodOptions() {
-      return [
-        { label: "Alle Jahre", value: "all" },
+      const out = [
+        { label: "Alles", value: "all" },
+        { label: "Letzte 90 Tage", value: "90d" },
         { label: "Letzte 12 Monate", value: "12m" },
         ...[...this.years].reverse().map((y) => ({ label: String(y), value: String(y) })),
       ];
+      if (this.period === "custom") out.push({ label: "Eigener Zeitraum", value: "custom", disable: true });
+      return out;
+    },
+    typesLabel() {
+      const on = this.activeTypes.length, all = this.presentTypes.length;
+      if (on === all) return "Alle Typen";
+      if (on <= 2) return this.presentTypes.filter((t) => this.activeTypes.includes(t.key)).map((t) => t.name).join(", ") || "Keine Typen";
+      return `${on} von ${all} Typen`;
     },
     // the effective filter, in the map's format (see matchesFilter)
     filter() {
       const f = { text: (this.text || "").trim().toLowerCase(), pois: false, ...(this.extra || {}) };
       f.types = this.activeTypes.length === this.presentTypes.length ? null : this.activeTypes;
-      if (this.period === "12m") {
+      if (this.period === "custom" && this.span) {
+        f.from = parseDay(this.span.from) / 1000;
+        f.to = parseDay(this.span.to) / 1000 + DAY_S;
+      } else if (this.period === "90d") {
+        const today = Math.floor(Date.now() / 1000 / DAY_S) * DAY_S;
+        f.from = today - 89 * DAY_S;
+        f.to = today + DAY_S;
+      } else if (this.period === "12m") {
         const now = new Date();
         f.from = Date.UTC(now.getUTCFullYear() - 1, now.getUTCMonth() + 1, 1) / 1000;
         f.to = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1) / 1000;
-      } else if (this.period !== "all") {
+      } else if (/^\d{4}$/.test(this.period)) {
         const y = Number(this.period);
         f.from = Date.UTC(y, 0, 1) / 1000;
         f.to = Date.UTC(y + 1, 0, 1) / 1000;
@@ -428,9 +529,102 @@ export default {
     filterActive() {
       return !!this.text || this.period !== "all" || !!this.extra || this.activeTypes.length !== this.presentTypes.length;
     },
+    // existing titles containing the typed text, those starting with it first, then the most
+    // frequent (counted among the other filters); none once the text is a whole title
+    suggestions() {
+      const q = (this.text || "").trim().toLowerCase();
+      if (!q) return [];
+      const f = { ...this.filter, text: "" };
+      const counts = new Map();
+      for (const it of this.allTracks) {
+        const name = (it.name || "").trim();
+        const i = name.toLowerCase().indexOf(q);
+        if (i < 0 || !matchesFilter(it, f, typeInfo(this.types, it.type).key)) continue;
+        const key = name.toLowerCase();
+        const c = counts.get(key) || { name, i, count: 0 };
+        c.count++;
+        counts.set(key, c);
+      }
+      if (counts.size === 1 && counts.has(q)) return [];
+      return [...counts.values()]
+        .sort((a, b) => (b.i === 0) - (a.i === 0) || b.count - a.count || a.name.localeCompare(b.name, "de"))
+        .slice(0, SUGGESTIONS)
+        .map((c) => ({ ...c, pre: c.name.slice(0, c.i), hit: c.name.slice(c.i, c.i + q.length), post: c.name.slice(c.i + q.length) }));
+    },
+    // everything the filter lets through apart from the period (the slider's histogram)
+    untimed() {
+      const f = { ...this.filter, from: null, to: null };
+      return this.allTracks.filter((it) => matchesFilter(it, f, typeInfo(this.types, it.type).key));
+    },
     tracks() {
       const f = this.filter;
-      return this.allTracks.filter((it) => matchesFilter(it, f, typeInfo(this.types, it.type).key));
+      if (f.from == null) return this.untimed;
+      return this.untimed.filter((it) => it.start != null && it.start >= f.from && it.start < f.to);
+    },
+    // the slider's days (UTC): from the first activity to today
+    history() {
+      const starts = this.allTracks.filter((it) => it.start != null).map((it) => it.start);
+      if (!starts.length) return { start: 0, days: 0 };
+      const first = Math.floor(Math.min(...starts) / DAY_S);
+      const today = Math.max(Math.floor(Date.now() / 1000 / DAY_S), Math.floor(Math.max(...starts) / DAY_S));
+      return { start: first * DAY_S, days: today - first + 1 };
+    },
+    // the period as day indices on the slider
+    win() {
+      const { start, days } = this.history, f = this.filter;
+      if (f.from == null) return { from: 0, to: days - 1 };
+      const clamp = (i) => Math.max(0, Math.min(days - 1, i));
+      return { from: clamp(Math.floor((f.from - start) / DAY_S)), to: clamp(Math.ceil((f.to - start) / DAY_S) - 1) };
+    },
+    scrubModel() {
+      return this.scrub || { min: this.win.from, max: this.win.to };
+    },
+    scrubLabel() {
+      const { min, max } = this.scrubModel;
+      const n = max - min + 1;
+      const len = n >= 730 ? `${(n / 365.25).toFixed(1).replace(".", ",")} Jahre`
+        : n >= 60 ? `${Math.round(n / 30.4)} Monate` : `${n} Tage`;
+      const day = (i) => SHORT_DATE.format((this.history.start + i * DAY_S) * 1000);
+      return `${day(min)} – ${day(max)} · ${len}`;
+    },
+    // dragging the whole span only while there is room to move it (see the health tab)
+    rangeDrag() {
+      const { min, max } = this.scrubModel;
+      return (max - min + 1) / Math.max(1, this.view.max - this.view.min + 1) < 0.9;
+    },
+    zoomed() {
+      return this.history.days > 1 && (this.view.min > 0 || this.view.max < this.history.days - 1);
+    },
+    // activities over the slider's visible part, about a hundred bars
+    hist() {
+      const { start } = this.history, { min, max } = this.view;
+      const per = Math.max(1, Math.ceil((max - min + 1) / 100));
+      const n = Math.max(1, Math.ceil((max - min + 1) / per));
+      const counts = new Array(n).fill(0);
+      for (const it of this.untimed) {
+        if (it.start == null) continue;
+        const b = Math.floor((Math.floor((it.start - start) / DAY_S) - min) / per);
+        if (b >= 0 && b < n) counts[b]++;
+      }
+      const top = Math.max(1, ...counts);
+      const sel = this.scrubModel;
+      return {
+        n,
+        bars: counts.map((c, i) => ({ i, h: c ? 2 + 28 * Math.sqrt(c / top) : 0,
+                                      in: min + (i + 1) * per - 1 >= sel.min && min + i * per <= sel.max }))
+          .filter((b) => b.h),
+      };
+    },
+    // the time charts' bucket: fixed, or as fine as the bars fit the chart's width
+    effGrain() {
+      if (this.grain !== "auto") return this.grain;
+      const f = this.filter, now = Date.now() / 1000;
+      const from = f.from ?? this.history.start;
+      const to = f.to != null ? Math.min(f.to - 1, now) : now;
+      return autoGrain(from, to, Math.max(12, Math.floor((this.chartWidth - 70) / BAR_PX)));
+    },
+    grainName() {
+      return GRAIN_NAMES[this.effGrain];
     },
     totals() {
       const t = { count: 0, dist: 0, asc: 0, time: 0, withDist: 0, noTrack: 0 };
@@ -451,9 +645,6 @@ export default {
     activeDays() {
       return new Set(this.tracks.filter((it) => it.start != null).map((it) => dayKey(it.start))).size;
     },
-    byMonth() {
-      return this.grain === "month";
-    },
     metricLabel() {
       return { dist: "Kilometer", asc: "Höhenmeter", count: this.countLabel, time: "Stunden in Bewegung" }[this.metric];
     },
@@ -464,36 +655,32 @@ export default {
       const keys = new Set(this.tracks.map((it) => typeInfo(this.types, it.type).key));
       return this.presentTypes.filter((t) => keys.has(t.key));
     },
-    // periods (years or months, gap-free) x types
+    // periods (weeks ... years, gap-free) x types
     series() {
       const m = METRICS.find((x) => x.value === this.metric);
       const dated = this.tracks.filter((it) => it.start != null);
-      if (!dated.length) return { labels: [], rows: [] };
-      const keyOf = (ts) => {
-        const d = new Date(ts * 1000);
-        return this.byMonth ? d.getFullYear() * 12 + d.getMonth() : d.getFullYear();
-      };
-      const keys = dated.map((it) => keyOf(it.start));
-      let lo = Math.min(...keys), hi = Math.max(...keys);
+      if (!dated.length) return { labels: [], titles: [], rows: [] };
+      const grain = this.effGrain;
+      const starts = dated.map((it) => it.start);
+      let lo = Math.min(...starts), hi = Math.max(...starts);
       const f = this.filter;
-      if (f.from != null) { // a chosen year shows all its months, including empty ones
-        lo = Math.min(lo, keyOf(f.from));
-        hi = Math.max(hi, keyOf(Math.min(f.to - 1, Date.now() / 1000)));
+      if (f.from != null) { // a chosen period shows all its buckets, including empty ones
+        lo = Math.min(lo, f.from);
+        hi = Math.max(hi, Math.min(f.to - 1, Date.now() / 1000));
       }
+      const keys = buckets(lo, hi, grain);
+      const at = new Map(keys.map((k, i) => [k, i]));
       const index = new Map(this.chartTypes.map((t, i) => [t.key, i]));
-      const rows = [];
-      for (let k = lo; k <= hi; k++) {
-        rows.push({ key: k, values: new Array(this.chartTypes.length).fill(0),
-                    ids: this.chartTypes.map(() => []) });
-      }
-      dated.forEach((it, i) => {
+      const rows = keys.map((k) => ({ key: k, values: new Array(this.chartTypes.length).fill(0),
+                                      ids: this.chartTypes.map(() => []) }));
+      for (const it of dated) {
+        const row = rows[at.get(bucketStart(it.start, grain))];
         const ti = index.get(typeInfo(this.types, it.type).key);
-        rows[keys[i] - lo].values[ti] += m.get(it);
+        row.values[ti] += m.get(it);
         // a click on the bar lists these tours (activities without a track have no map)
-        if (it.kind !== "activity") rows[keys[i] - lo].ids[ti].push(it.id);
-      });
-      const label = (k) => (this.byMonth ? `${MONTHS[k % 12]} ${String(Math.floor(k / 12)).slice(2)}` : String(k));
-      return { labels: rows.map((r) => label(r.key)), rows };
+        if (it.kind !== "activity") row.ids[ti].push(it.id);
+      }
+      return { labels: keys.map((k) => bucketLabel(k, grain)), titles: keys.map((k) => bucketTitle(k, grain)), rows };
     },
     // Garmin's summaries that pass the filter apart from its time range (the acute/chronic
     // load needs the weeks before the period); hidden activities stay out like on the map
@@ -511,7 +698,7 @@ export default {
       return this.loadAll.filter((a) => f.from == null || (a.start >= f.from && a.start < f.to));
     },
     loadTitle() {
-      const per = this.loadGrain === "week" ? "Woche" : "Monat";
+      const per = this.grainName;
       return { type: "Belastung", effect: "Belastung nach Effekt", zones: "Stunden in Herzfrequenz-Zonen",
                kcal: "Kalorien" }[this.loadView] + ` pro ${per}`;
     },
@@ -530,8 +717,9 @@ export default {
       // without a period: from the first activity with a value (older ones would only add blank)
       const from = f.from ?? Math.min(...rows.map((a) => a.start));
       const to = f.to != null ? Math.min(f.to - 1, now) : Math.max(now, ...rows.map((a) => a.start));
-      const week = this.loadGrain === "week";
-      const keys = buckets(from, to, this.loadGrain);
+      const grain = this.effGrain;
+      const week = grain === "week";
+      const keys = buckets(from, to, grain);
       const index = new Map(keys.map((k, i) => [k, i]));
       let cats;
       if (view === "effect") {
@@ -549,7 +737,7 @@ export default {
       const ci = new Map(cats.map((c, i) => [c.key, i]));
       const values = cats.map(() => new Array(keys.length).fill(0));
       for (const a of rows) {
-        const b = index.get(week ? weekStart(a.start) : monthStart(a.start));
+        const b = index.get(bucketStart(a.start, grain));
         if (b == null) continue;
         if (view === "zones") {
           (a.zones || []).forEach((s, i) => { values[i][b] += (s || 0) / 3600; });
@@ -570,14 +758,8 @@ export default {
         const days = dailyLoads(this.loadAll, prof);
         chronic = keys.map((k) => Math.round(acuteChronic(days, Math.min(k + 6 * 86400000, to * 1000)).chronic));
       }
-      const labels = keys.map((k) => {
-        const d = new Date(k);
-        return week ? `${d.getDate()}.${d.getMonth() + 1}.` : `${MONTHS[d.getMonth()]} ${String(d.getFullYear()).slice(2)}`;
-      });
-      const titles = keys.map((k) => {
-        const d = new Date(k);
-        return week ? `Woche ab ${formatDate(k / 1000)}` : `${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
-      });
+      const labels = keys.map((k) => bucketLabel(k, grain));
+      const titles = keys.map((k) => bucketTitle(k, grain));
       return { labels, titles, cats, values: kept, chronic };
     },
     loadEmpty() {
@@ -620,16 +802,16 @@ export default {
     polarSeries() {
       if (!this.polar) return null;
       const rows = this.loadRows.filter((a) => a.zones);
-      const keys = [...new Set(rows.map((a) => monthStart(a.start)))].sort((a, b) => a - b);
+      const grain = this.effGrain;
+      const keys = [...new Set(rows.map((a) => bucketStart(a.start, grain)))].sort((a, b) => a - b);
       const index = new Map(keys.map((k, i) => [k, i]));
       const sums = keys.map(() => ({ easy: 0, mid: 0, hard: 0 }));
       for (const a of rows) {
         const p = polarisation([a]);
-        const s = sums[index.get(monthStart(a.start))];
+        const s = sums[index.get(bucketStart(a.start, grain))];
         s.easy += p.easy; s.mid += p.mid; s.hard += p.hard;
       }
-      const labels = keys.map((k) => { const d = new Date(k); return `${MONTHS[d.getMonth()]} ${String(d.getFullYear()).slice(2)}`; });
-      return { labels, sums };
+      return { labels: keys.map((k) => bucketLabel(k, grain)), titles: keys.map((k) => bucketTitle(k, grain)), sums };
     },
     // the home loops of the active types; points within the period
     loops() {
@@ -655,18 +837,19 @@ export default {
     outdoor() {
       if (!this.noTrack.length) return null;
       const rows = this.tracks.filter((it) => it.start != null);
-      const keys = [...new Set(rows.map((it) => monthStart(it.start)))].sort((a, b) => a - b);
+      const grain = this.effGrain;
+      const keys = [...new Set(rows.map((it) => bucketStart(it.start, grain)))].sort((a, b) => a - b);
       if (!keys.length) return null;
       const index = new Map(keys.map((k, i) => [k, i]));
       const out = keys.map(() => 0), inn = keys.map(() => 0);
       for (const it of rows) {
         const h = (it.moving ?? it.dur ?? 0) / 3600;
-        (it.kind === "activity" ? inn : out)[index.get(monthStart(it.start))] += h;
+        (it.kind === "activity" ? inn : out)[index.get(bucketStart(it.start, grain))] += h;
       }
       const sumOut = out.reduce((a, b) => a + b, 0), sumIn = inn.reduce((a, b) => a + b, 0);
       if (!sumIn) return null;
-      const labels = keys.map((k) => { const d = new Date(k); return `${MONTHS[d.getMonth()]} ${String(d.getFullYear()).slice(2)}`; });
-      return { labels, out, inn, share: sumOut / (sumOut + sumIn) };
+      return { labels: keys.map((k) => bucketLabel(k, grain)), titles: keys.map((k) => bucketTitle(k, grain)),
+               out, inn, share: sumOut / (sumOut + sumIn) };
     },
     steady() {
       const dated = this.tracks.filter((it) => it.start != null);
@@ -694,18 +877,19 @@ export default {
     },
     tableRows() {
       return this.series.rows.map((r, i) => ({
-        label: this.series.labels[i], values: r.values, total: r.values.reduce((a, b) => a + b, 0),
+        label: this.series.titles[i], values: r.values, total: r.values.reduce((a, b) => a + b, 0),
       })).reverse();
     },
     // the years the calendar can show: all of them, or only those of the chosen period (a year
     // filter would otherwise let it page to years without a single tour)
     calYears() {
-      if (/^\d{4}$/.test(this.period)) return [Number(this.period)];
-      if (this.period === "12m") {
-        const now = new Date().getFullYear();
-        return [now - 1, now].filter((y) => this.years.includes(y) || y === now);
-      }
-      return this.years;
+      const f = this.filter;
+      if (f.from == null) return this.years;
+      const a = new Date(f.from * 1000).getUTCFullYear();
+      const b = new Date(Math.min(f.to - 1, Date.now() / 1000) * 1000).getUTCFullYear();
+      const out = [];
+      for (let y = a; y <= b; y++) if (this.years.includes(y) || y === b) out.push(y);
+      return out;
     },
     calYear() {
       return this.calYears[Math.min(this.calYearIndex, this.calYears.length - 1)];
@@ -831,11 +1015,11 @@ export default {
     cal() { // narrow screens: show the latest weeks first
       this.$nextTick(() => { if (this.$refs.cal) this.$refs.cal.scrollLeft = this.$refs.cal.scrollWidth; });
     },
-    period(p) {
-      if (!this.grainTouched) this.grain = p === "all" ? "year" : "month";
-      if (!this.loadGrainTouched) this.loadGrain = p === "all" ? "month" : "week";
+    win() { this.fitScrub(); },
+    "history.days"() { this.fitScrub(); },
+    grain(v) {
+      try { localStorage.setItem(GRAIN_KEY, v); } catch { /* fine */ }
     },
-    grain() { this.grainTouched = true; },
     tracks() { this.picked = null; },
   },
 
@@ -846,14 +1030,15 @@ export default {
   async mounted() {
     this.mapFilter = loadLastFilter(this.cacheKey);
     await this.refresh();
-    this.grainTouched = false;
     this.resizeObserver = new ResizeObserver(() => {
+      this.chartWidth = this.$el.clientWidth || 0;
       this.chart?.resize();
       this.loadChart?.resize();
       for (const c of Object.values(this.extraCharts || {})) c.resize();
       this.calWidth = this.$refs.cal?.clientWidth || 0;
     });
     this.resizeObserver.observe(this.$el);
+    this.fitScrub();
   },
 
   unmounted() {
@@ -1005,8 +1190,37 @@ export default {
       this.activeTypes = this.activeTypes.includes(key) ? this.activeTypes.filter((k) => k !== key) : [...this.activeTypes, key];
     },
 
+    allTypes(on) {
+      this.activeTypes = on ? this.presentTypes.map((t) => t.key) : [];
+    },
+
+    pickText(name) {
+      this.text = name;
+      this.textFocus = false;
+    },
+
+    // period presets; the slider makes a "custom" one
+    setPeriod(p) {
+      if (p !== "custom") this.span = null;
+      this.period = p;
+    },
+    fitScrub() {
+      const { days } = this.history;
+      const { from, to } = this.win;
+      this.view = days > 1 ? zoomView(from, to, days, 90) : { min: 0, max: 0 };
+    },
+    commitScrub(v) {
+      this.scrub = null;
+      const { start, days } = this.history;
+      if (v.min === 0 && v.max === days - 1) { this.setPeriod("all"); return; }
+      const w = clampSpan(v.min, v.max, days);
+      this.span = { from: isoDay((start + w.from * DAY_S) * 1000), to: isoDay((start + w.to * DAY_S) * 1000) };
+      this.period = "custom";
+    },
+
     reset() {
       this.text = "";
+      this.span = null;
       this.period = "all";
       this.extra = null;
       this.extraLabel = "";
@@ -1024,9 +1238,13 @@ export default {
       this.text = f.text || "";
       this.activeTypes = f.types ? this.presentTypes.map((t) => t.key).filter((k) => f.types.includes(k))
         : this.presentTypes.map((t) => t.key);
-      this.period = "all";
+      // its time range onto the slider
+      if (f.from != null && f.to != null) {
+        this.span = { from: isoDay(f.from * 1000), to: isoDay((f.to - 1) * 1000) };
+        this.period = "custom";
+      } else this.setPeriod("all");
       const extra = {};
-      for (const k of ["from", "to", "distMin", "distMax", "durMin", "durMax", "ascMin", "ascMax", "wx", "tempMin", "tempMax"]) if (f[k] != null) extra[k] = f[k];
+      for (const k of ["distMin", "distMax", "durMin", "durMax", "ascMin", "ascMax", "wx", "tempMin", "tempMax"]) if (f[k] != null) extra[k] = f[k];
       this.extra = Object.keys(extra).length ? extra : null;
       this.extraLabel = this.extra ? name : "";
     },
@@ -1145,10 +1363,10 @@ export default {
         this.chart.on("click", (p) => {
           const row = this.series.rows[p.dataIndex];
           const ids = row?.ids[p.seriesIndex] || [];
-          if (ids.length) this.$emit("bar", { ids, title: `${p.seriesName} · ${this.series.labels[p.dataIndex]}` });
+          if (ids.length) this.$emit("bar", { ids, title: `${p.seriesName} · ${this.series.titles[p.dataIndex]}` });
         });
       }
-      const { labels, rows } = this.series;
+      const { labels, titles, rows } = this.series;
       const m = METRICS.find((x) => x.value === this.metric);
       // rounded top only on the topmost non-empty segment of each column
       const topIndex = rows.map((r) => r.values.reduce((top, v, i) => (v > 0 ? i : top), -1));
@@ -1169,7 +1387,7 @@ export default {
         tooltip: {
           trigger: "item", confine: true, backgroundColor: SURFACE, borderColor: GRID,
           textStyle: { color: INK, fontSize: 12 },
-          formatter: (p) => `<b>${labels[p.dataIndex]}</b><br>` +
+          formatter: (p) => `<b>${titles[p.dataIndex]}</b><br>` +
             `<span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${p.color};margin-right:6px"></span>` +
             `${p.seriesName}: ${NUM1.format(p.value)}${unit}<br>` +
             `<span style="color:${MUTED}">Summe: ${NUM1.format(totals[p.dataIndex])}${unit}</span>`,
