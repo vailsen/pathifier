@@ -1327,7 +1327,7 @@ export default {
     },
 
     // small popup at the click: open the details, or the tour's group of similar tours
-    itemPopup(id, lngLat) {
+    itemPopup(id, lngLat, under = []) {
       this.popup?.remove();
       const it = this.items.get(id);
       if (!it) return;
@@ -1361,19 +1361,36 @@ export default {
         row.append(b);
       };
       box.append(title);
+      // the tour's group; if the topmost tour has none (a one-off on the same road, a tour
+      // not grouped yet), the group most of the tours under the click belong to
+      const tours = under.filter((u) => this.items.get(u)?.kind === "track");
+      let grp = it.grp, owner = it;
+      if (grp == null) {
+        const count = new Map();
+        for (const u of tours) {
+          const g = this.items.get(u).grp;
+          if (g != null) count.set(g, (count.get(g) || 0) + 1);
+        }
+        grp = [...count.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+        if (grp != null) owner = this.items.get(tours.find((u) => this.items.get(u).grp === grp));
+      }
       let n = 0;
-      if (it.grp != null) for (const other of this.items.values()) if (other.grp === it.grp) n++;
+      if (grp != null) for (const other of this.items.values()) if (other.grp === grp) n++;
       const analysis = section("Analyse");
       button(analysis, "Details", "open_in_full", "pf-popup-details", () => this.$emit("open", { id }));
-      if (it.grp != null) {
+      if (grp != null) {
         button(analysis, `Gruppe · ${n} ähnliche`, "repeat", "pf-popup-group",
-               () => this.$emit("group", { id: it.grp, item: id }));
+               () => this.$emit("group", { id: grp, item: owner.id }));
       }
       const show = section("Sichtbarkeit");
       button(show, "Nur diese", "filter_center_focus", "pf-popup-group", () => this.focusOn([id], it.name || "Ohne Titel"));
-      if (it.grp != null) {
+      if (grp != null) {
         button(show, "Nur Gruppe", "filter_center_focus", "pf-popup-group",
-               () => this.focusGroup(it.grp, `Gruppe von „${it.name || "Ohne Titel"}“`));
+               () => this.focusGroup(grp, `Gruppe von „${owner.name || "Ohne Titel"}“`));
+      }
+      if (tours.length > 1) {
+        button(show, `Alle hier · ${tours.length}`, "filter_center_focus", "pf-popup-group",
+               () => this.focusOn(tours, `${tours.length} Touren an dieser Stelle`));
       }
       this.popup = new maplibregl.Popup({ closeButton: false, maxWidth: "260px", offset: 10 })
         .setLngLat(lngLat)
@@ -2067,6 +2084,13 @@ export default {
         const hits = this.map.queryRenderedFeatures([[point.x - r, point.y - r], [point.x + r, point.y + r]], { layers });
         return hits.find((h) => h.properties.kind === "poi") || hits[0];
       };
+      // every tour under the click (a home loop: dozens on top of each other), topmost first
+      const toursAt = (point) => {
+        const r = 4;
+        const ids = this.map.queryRenderedFeatures([[point.x - r, point.y - r], [point.x + r, point.y + r]],
+                                                   { layers: ["tracks-hit"] }).map((h) => h.properties.id);
+        return [...new Set(ids)];
+      };
       const photoAt = (point) => {
         if (!this.showPhotos && !this.showAllPhotos && !this.photoMatch) return null;
         const r = 10;
@@ -2100,7 +2124,7 @@ export default {
         }
         const hit = featureAt(e.point);
         this.selectItem(hit ? hit.properties.id : null);
-        if (hit) this.itemPopup(hit.properties.id, e.lngLat);
+        if (hit) this.itemPopup(hit.properties.id, e.lngLat, toursAt(e.point));
         else this.popup?.remove();
       });
       // right click (desktop) or long press (touch) anywhere: keep that spot as a POI
