@@ -86,25 +86,38 @@ export function monthStart(ts) {
   return new Date(d.getFullYear(), d.getMonth(), 1).getTime();
 }
 
+export const GRAINS = ["week", "month", "quarter", "year"];
+
+// the start (ms, local time) of the week / month / quarter / year a timestamp (s) falls in
+export function bucketStart(ts, grain) {
+  if (grain === "week") return weekStart(ts);
+  const d = new Date(ts * 1000);
+  if (grain === "year") return new Date(d.getFullYear(), 0, 1).getTime();
+  const m = grain === "quarter" ? d.getMonth() - (d.getMonth() % 3) : d.getMonth();
+  return new Date(d.getFullYear(), m, 1).getTime();
+}
+
+function nextBucket(ms, grain) {
+  const d = new Date(ms);
+  if (grain === "week") d.setDate(d.getDate() + 7);
+  else if (grain === "year") d.setFullYear(d.getFullYear() + 1);
+  else d.setMonth(d.getMonth() + (grain === "quarter" ? 3 : 1));
+  return d.getTime();
+}
+
 // gap-free bucket starts (ms) from the bucket of `from` to the one of `to` (both in s)
 export function buckets(from, to, grain) {
   const out = [];
-  if (grain === "month") {
-    const d = new Date(monthStart(from));
-    const end = monthStart(to);
-    while (d.getTime() <= end) {
-      out.push(d.getTime());
-      d.setMonth(d.getMonth() + 1);
-    }
-  } else {
-    const d = new Date(weekStart(from));
-    const end = weekStart(to);
-    while (d.getTime() <= end) {
-      out.push(d.getTime());
-      d.setDate(d.getDate() + 7);
-    }
-  }
+  const end = bucketStart(to, grain);
+  for (let k = bucketStart(from, grain); k <= end; k = nextBucket(k, grain)) out.push(k);
   return out;
+}
+
+// the finest grain whose bars still fit: at most `slots` buckets from `from` to `to` (s), so a
+// period of years shows months or quarters instead of hundreds of hair-thin weekly bars
+export function autoGrain(from, to, slots, finest = "week") {
+  const grains = GRAINS.slice(GRAINS.indexOf(finest));
+  return grains.find((g) => buckets(from, to, g).length <= slots) ?? "year";
 }
 
 // load per local day (ms -> sum)
