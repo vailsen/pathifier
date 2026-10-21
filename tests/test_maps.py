@@ -4,10 +4,11 @@ import pytest
 from nicegui import ElementFilter
 from nicegui.testing import User
 
-from app import maps
+from app import maps, prefs
 from app.auth import users
 from app.config import (
     DEFAULT_DEM_URL,
+    DEFAULT_MAP_STYLE_DARK,
     DEFAULT_SATELLITE_URL,
     ConfigError,
     get_settings,
@@ -58,7 +59,10 @@ def test_map_config_online_by_default() -> None:
     settings = get_settings()
     cfg = maps.map_config(settings, "online")
     assert cfg["source"] == "online"
-    assert cfg["basemap"] == {"kind": "style", "url": settings.map_style_url}
+    assert cfg["basemap"] == {
+        "kind": "style", "url": settings.map_style_url,
+        "dark": {"kind": "style", "url": DEFAULT_MAP_STYLE_DARK},  # the provider's dark style
+    }  # fmt: skip
     assert cfg["dem"]["kind"] == "tiles" and cfg["dem"]["tiles"] == [DEFAULT_DEM_URL]
     # "local" without an extract falls back to the online map
     assert maps.map_config(settings, "local")["source"] == "online"
@@ -148,3 +152,67 @@ async def test_no_local_map_hint_for_admin(user: User) -> None:
     await user.open("/account")
     await user.should_see("map-local-missing")
     await user.should_see(str(get_settings().tiles_dir), retries=5)
+
+
+def test_dark_basemaps(tiles_dir: Path) -> None:
+    """Dark mode: the online provider's dark style, Protomaps' "dark" flavor locally; an own
+    online style has no known dark twin (unless configured), and the user may keep it light."""
+    env = {"PATHIFIER_SECRET_KEY": "x" * 40}
+    own = load_settings({**env, "PATHIFIER_MAP_STYLE_URL": "https://maps.example/style.json"})
+    assert "dark" not in maps.map_config(own, "online")["basemap"]
+    both = load_settings({
+        **env, "PATHIFIER_MAP_STYLE_URL": "https://maps.example/style.json",
+        "PATHIFIER_MAP_STYLE_DARK_URL": "https://maps.example/dark.json",
+    })  # fmt: skip
+    assert (
+        maps.map_config(both, "online")["basemap"]["dark"]["url"]
+        == "https://maps.example/dark.json"
+    )
+    assert "dark" not in maps.map_config(both, "online", dark_map=False)["basemap"]
+
+    settings = get_settings()
+    dark = maps.map_config(settings, "local")["basemap"]["dark"]
+    assert dark["kind"] == "protomaps" and dark["flavor"] == "dark"
+    assert dark["sprite"].endswith("/sprites/v4/dark")
+    # an own local style: dark only with its own dark file
+    (tiles_dir / "basemap.style.json").write_text("{}")
+    assert "dark" not in maps.map_config(settings, "local")["basemap"]
+    (tiles_dir / "basemap.dark.style.json").write_text("{}")
+    assert (
+        maps.map_config(settings, "local")["basemap"]["dark"]["url"]
+        == "/tiles/basemap.dark.style.json"
+    )
+
+
+async def test_theme_on_account_page(user: User) -> None:
+    await logged_in(user)
+    admin = users.list_users(get_db())[0]
+    with get_db().connect() as conn:
+        assert prefs.theme(conn, admin.id) == "light" and prefs.dark_map(conn, admin.id)
+    await user.open("/account")
+    await user.should_see("Darstellung")
+    with user:
+        [toggle] = [e for e in ElementFilter(marker="theme")]
+    toggle.value = "dark"
+    with get_db().connect() as conn:
+        assert prefs.theme(conn, admin.id) == "dark"
+    with user:
+        assert ui_dark_mode(user) is True  # the open page follows at once
+    user.find(marker="dark-map").click()
+    with get_db().connect() as conn:
+        assert not prefs.dark_map(conn, admin.id)
+        prefs.set_theme(conn, admin.id, "nonsense")  # ignored
+        assert prefs.theme(conn, admin.id) == "dark"
+    await user.open("/")
+    await user.should_see("Bibliothek", retries=30)
+    with user:
+        [overview] = list(ElementFilter(kind=OverviewMap))
+        assert ui_dark_mode(user) is True
+    assert "dark" not in overview.props["mapConfig"]["basemap"]  # the light map, as chosen
+
+
+def ui_dark_mode(user: User) -> bool | None:
+    from nicegui import ui
+
+    [dark] = list(ElementFilter(kind=ui.dark_mode))
+    return dark.value

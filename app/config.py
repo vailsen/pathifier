@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 MIN_SECRET_KEY_LENGTH = 32
 DEFAULT_MAP_STYLE = "https://tiles.openfreemap.org/styles/liberty"
+DEFAULT_MAP_STYLE_DARK = "https://tiles.openfreemap.org/styles/dark"  # dark mode, same provider
 # AWS Open Data "Terrain Tiles" (Mapzen), loaded by the browser on demand
 DEFAULT_DEM_URL = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
 DEM_ENCODINGS = ("terrarium", "mapbox")
@@ -52,6 +53,8 @@ class Settings:
     rescan_interval_s: int = 300
     workers: int = 2
     map_style_url: str = DEFAULT_MAP_STYLE
+    # the basemap in dark mode; without one (an own light style) dark mode keeps the light map
+    map_style_dark_url: str | None = DEFAULT_MAP_STYLE_DARK
     max_upload_mb: int = 200
     garmin_import_max_mb: int = 8192
     overview_tolerance_m: float = 10.0
@@ -235,6 +238,8 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         rescan_interval_s=_int(env, "PATHIFIER_RESCAN_INTERVAL", 300),
         workers=_int(env, "PATHIFIER_WORKERS", min(4, os.cpu_count() or 2), minimum=1),
         map_style_url=env.get("PATHIFIER_MAP_STYLE_URL") or DEFAULT_MAP_STYLE,
+        map_style_dark_url=env.get("PATHIFIER_MAP_STYLE_DARK_URL")
+        or (DEFAULT_MAP_STYLE_DARK if not env.get("PATHIFIER_MAP_STYLE_URL") else None),
         max_upload_mb=_int(env, "PATHIFIER_MAX_UPLOAD_MB", 200, minimum=1),
         garmin_import_max_mb=_int(env, "PATHIFIER_GARMIN_IMPORT_MAX_MB", 8192, minimum=1),
         overview_tolerance_m=_int(env, "PATHIFIER_OVERVIEW_TOLERANCE_M", 10, minimum=1),

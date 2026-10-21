@@ -5,7 +5,7 @@
 import * as maplibregl from "/static/vendor/maplibre/maplibre-gl.mjs";
 import { OverviewStore, decodePolyline } from "/static/js/pathifier_data.js";
 import {
-  LAYERS_DEFAULT, applyLayers, layerMenu, loadPrefs, loadStyle, savePrefs, setupOverlays,
+  LAYERS_DEFAULT, applyLayers, darkBasemap, layerMenu, loadPrefs, loadStyle, savePrefs, setupOverlays,
 } from "/static/js/pathifier_style.js";
 import { SPEEDS, fmtClock, sliceStreams, stateAt, timeline } from "/static/js/pathifier_sim.js";
 
@@ -143,24 +143,25 @@ export default {
 
     addLayers() {
       const width = (extra = 0) => ["interpolate", ["linear"], ["zoom"], 8, 1.5 + extra, 14, 3.5 + extra];
+      const dark = darkBasemap(this.mapConfig);
       this.map.addSource("group", { type: "geojson", data: EMPTY });
       this.map.addSource("segment", { type: "geojson", data: EMPTY });
       this.map.addLayer({ id: "group-casing", type: "line", source: "group", filter: ["!", ["get", "hidden"]],
         layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": "#fff", "line-width": width(2), "line-opacity": 0.7 } });
+        paint: { "line-color": dark ? "#12110E" : "#fff", "line-width": width(2), "line-opacity": 0.7 } });
       this.map.addLayer({ id: "group-lines", type: "line", source: "group",
         layout: { "line-cap": "round", "line-join": "round" },
         paint: { "line-color": ["case", ["get", "hidden"], "#8A847A", ["get", "color"]],
                  "line-width": width(), "line-opacity": ["case", ["get", "hidden"], 0.35, 0.75] } });
       this.map.addLayer({ id: "group-focus-casing", type: "line", source: "group", filter: ["get", "focus"],
         layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": "#1f2937", "line-width": width(4) } });
+        paint: { "line-color": dark ? "#ECE6DA" : "#1f2937", "line-width": width(4) } });
       this.map.addLayer({ id: "group-focus", type: "line", source: "group", filter: ["get", "focus"],
         layout: { "line-cap": "round", "line-join": "round" },
         paint: { "line-color": ["get", "color"], "line-width": width(1) } });
       this.map.addLayer({ id: "segment-casing", type: "line", source: "segment",
         layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": "#ffffff", "line-width": width(7) } });
+        paint: { "line-color": dark ? "#12110E" : "#ffffff", "line-width": width(7) } });
       this.map.addLayer({ id: "segment-line", type: "line", source: "segment",
         layout: { "line-cap": "round", "line-join": "round" },
         paint: { "line-color": "#E8590C", "line-width": width(3) } });

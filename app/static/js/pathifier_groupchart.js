@@ -1,6 +1,7 @@
 // Progress over time for a group or a segment: one point per tour, date on the x axis, the
 // chosen metric (time, tempo, heart rate, power) on the y axis. Python passes the few numbers
 // per tour; switching the metric and hovering happen here. Clicking a point selects the tour.
+import { onThemeChange, palette } from "/static/js/pathifier_theme.js";
 
 let echartsPromise = null;
 function loadEcharts() {
@@ -82,10 +83,12 @@ export default {
     this.chart.on("click", (e) => e.data && this.$emit("select", { id: e.data.id }));
     this.resizeObserver = new ResizeObserver(() => this.chart?.resize());
     this.resizeObserver.observe(this.$refs.chart);
+    this.offTheme = onThemeChange(() => this.render());
     this.render();
   },
 
   unmounted() {
+    this.offTheme?.();
     this.resizeObserver?.disconnect();
     this.chart?.dispose();
   },
@@ -93,6 +96,7 @@ export default {
   methods: {
     render() {
       if (!this.chart) return;
+      const th = palette();
       const key = this.metric;
       const pace = key === "speed" && this.pace;
       const fmt = FORMAT[pace ? "pace" : key];
@@ -107,35 +111,35 @@ export default {
       const data = pts.map((p) => ({
         id: p.id, name: p.name, value: [p.start * 1000, val(p)],
         symbolSize: p.id === this.focus ? 13 : val(p) === best ? 11 : 8,
-        itemStyle: { color: p.color, borderColor: p.id === this.focus ? "#1f2937" : "#fff",
+        itemStyle: { color: p.color, borderColor: p.id === this.focus ? th.strong : th.surface,
                      borderWidth: p.id === this.focus ? 2.5 : 1 },
       }));
       this.chart.setOption({
         animation: false,
         grid: { left: 64, right: 16, top: 12, bottom: 28 },
         tooltip: {
-          trigger: "item",
+          trigger: "item", backgroundColor: th.surface, borderColor: th.border, textStyle: { color: th.ink },
           formatter: (e) => `${DATE.format(new Date(e.value[0]))}<br>${e.data.name.replace(/[<>&]/g, "")}<br><b>${fmt(e.value[1])}</b>`,
         },
         xAxis: {
           type: "time",
           axisLabel: {
-            color: "#6E685E", hideOverlap: true,
+            color: th.muted, hideOverlap: true,
             // always with the year: "Mai 2024", or the day when the tours span a few weeks only
             formatter: (v) => (span < 75 * 86400e3 ? DAY_MONTH : MONTH_YEAR).format(new Date(v)),
           },
         },
         yAxis: {
           type: "value", scale: true, inverse: pace, // faster up, also as pace
-          axisLabel: { color: "#6E685E", formatter: (v) => fmt(v) },
-          splitLine: { lineStyle: { color: "#EEECE6" } },
+          axisLabel: { color: th.muted, formatter: (v) => fmt(v) },
+          splitLine: { lineStyle: { color: th.grid } },
         },
         series: [{
           type: "line", data, showSymbol: true, symbol: "circle", connectNulls: true,
-          lineStyle: { color: "#C9C4B8", width: 1.5 },
+          lineStyle: { color: th.muted2, width: 1.5 },
           markLine: best == null ? undefined : {
-            silent: true, symbol: "none", label: { formatter: "Bestwert", color: "#2F6B4F", position: "insideStartTop" },
-            lineStyle: { color: "#2F6B4F", type: "dashed" }, data: [{ yAxis: best }],
+            silent: true, symbol: "none", label: { formatter: "Bestwert", color: th.accent, position: "insideStartTop" },
+            lineStyle: { color: th.accent, type: "dashed" }, data: [{ yAxis: best }],
           },
         }],
       }, true);

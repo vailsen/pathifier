@@ -7,6 +7,7 @@ from app.auth import users as users_repo
 from app.auth.users import User, UserError
 from app.db import get_db
 from app.integrations.immich_sync import get_immich_service
+from app.ui.appearance import appearance_card
 from app.ui.garmin_settings import GarminCard
 from app.ui.immich_geofix import GeofixCard
 from app.ui.immich_settings import ImmichCard
@@ -108,6 +109,7 @@ def account_page(request: Request) -> RedirectResponse | None:
                 _recovery_card(user)
             else:
                 _sso_card()
+            appearance_card(user)
             map_card(user)
             GarminCard(user)
             ImmichCard(user)

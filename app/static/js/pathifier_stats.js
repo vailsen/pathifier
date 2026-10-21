@@ -10,6 +10,7 @@ import {
   EFFECTS, ZONE_COLORS, acuteChronic, autoGrain, bucketStart, buckets, consistency, dailyLoads, effectOf,
   hrProfile, loadOf, loadSource, polarClass, polarisation, punchCard, ratioStatus, trend,
 } from "/static/js/pathifier_load.js";
+import { onThemeChange, palette } from "/static/js/pathifier_theme.js";
 import { clampSpan, isoDay, parseDay, zoomView } from "/static/js/pathifier_welldata.js";
 
 // polarisation: easy / moderate / hard (zone colours 2, 3, 4); outdoor / indoor (blue/orange)
@@ -43,11 +44,12 @@ const METRICS = [
   { value: "count", label: "Anzahl", unit: "", get: () => 1 },
   { value: "time", label: "Stunden", unit: "h", get: (it) => (it.moving ?? it.dur ?? 0) / 3600 },
 ];
-// one-hue sequential ramp (forest green, light -> dark) for the calendar; empty days neutral
-const RAMP = ["#D5E8DB", "#9FCBAE", "#62A57E", "#357C56", "#1C4D34"];
-const EMPTY_DAY = "#ECE8DF";
-const SURFACE = "#FFFFFF";
-const INK = "#26241F", MUTED = "#6E685E", GRID = "#EEE9E0";
+// chart colours of the current light/dark palette (pathifier_theme.js), refreshed per drawing
+let SURFACE, INK, MUTED, GRID;
+function useTheme() {
+  ({ surface: SURFACE, ink: INK, muted: MUTED, grid: GRID } = palette());
+}
+useTheme();
 const DAY_S = 86400;
 const CELL = 11, GAP = 2;
 
@@ -320,7 +322,7 @@ export default {
           <span class="pf-muted">{{ fmt(calStats.days) }} aktive Tage · längste Serie {{ calStats.streak }} Tage</span>
           <q-space />
           <span class="pf-muted">weniger</span>
-          <i v-for="c in ['${EMPTY_DAY}', ...ramp]" :key="c" class="pf-cal-key" :style="{ background: c }"></i>
+          <i v-for="c in [theme.empty, ...theme.ramp]" :key="c" class="pf-cal-key" :style="{ background: c }"></i>
           <span class="pf-muted">mehr {{ calUnit }}</span>
         </div>
         <div v-if="picked" class="pf-day-list">
@@ -345,7 +347,7 @@ export default {
           <text v-for="(d, i) in weekdays" :key="d" x="0" :y="punch.top0 + i * punch.step + punch.step / 2 + 4" class="pf-cal-label">{{ d }}</text>
           <template v-for="(row, i) in punch.cells" :key="'r' + i">
             <circle v-for="(c, h) in row" :key="h" :cx="punch.left + h * punch.step + punch.step / 2"
-                    :cy="punch.top0 + i * punch.step + punch.step / 2" :r="c.r" :fill="c.n ? '#357C56' : '#ECE8DF'">
+                    :cy="punch.top0 + i * punch.step + punch.step / 2" :r="c.r" :fill="c.n ? theme.dot : theme.empty">
               <title>{{ weekdays[i] }} {{ h }}–{{ h + 1 }} Uhr: {{ c.n }} × · {{ fmt1(c.h) }} h</title>
             </circle>
           </template>
@@ -449,7 +451,7 @@ export default {
       picked: null,
       calWidth: 0,
       mapFilter: null,
-      ramp: RAMP,
+      theme: palette(), // light or dark (the calendar's ramp, the punch card)
       activities: [], // Garmin's summaries (own activities, also without a track)
       loadView: "type",
       loadViews: LOAD_VIEWS,
@@ -927,8 +929,8 @@ export default {
         const col = Math.floor((doy + offset) / 7), row = (doy + offset) % 7;
         const k = `${year}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
         const day = this.dayMap.get(k);
-        let fill = EMPTY_DAY;
-        if (day) fill = RAMP[cuts.filter((c) => day.value > c).length];
+        let fill = this.theme.empty;
+        if (day) fill = this.theme.ramp[cuts.filter((c) => day.value > c).length];
         out.cells.push({ key: k, x: left + col * step, y: top + row * step, fill, n: day ? day.items.length : 0,
                          km: day ? day.km : 0, time: day ? day.time : 0, date: new Date(d),
                          items: day ? day.items : [] });
@@ -1039,9 +1041,16 @@ export default {
     });
     this.resizeObserver.observe(this.$el);
     this.fitScrub();
+    // dark mode may have switched on after data() (Quasar sets it when the page mounts)
+    this.theme = palette();
+    this.offTheme = onThemeChange(() => {
+      this.theme = palette();
+      this.redraw();
+    });
   },
 
   unmounted() {
+    this.offTheme?.();
     this.resizeObserver?.disconnect();
     this.chart?.dispose();
     this.loadChart?.dispose();
@@ -1049,6 +1058,14 @@ export default {
   },
 
   methods: {
+    redraw() {
+      this.$nextTick(() => {
+        this.renderChart();
+        this.renderLoad();
+        this.renderExtras();
+      });
+    },
+
     async refresh() {
       try {
         await Promise.all([this.store.load(), this.loadActivities(), this.loadLoops()]);
@@ -1094,6 +1111,7 @@ export default {
 
     // the smaller charts (polarisation, home loops, outdoor/indoor): one instance per ref
     async drawChart(ref, option, onClick) {
+      useTheme();
       const el = this.$refs[ref];
       this.extraCharts ??= {};
       if (!el) {
@@ -1119,6 +1137,7 @@ export default {
     },
 
     renderExtras() {
+      useTheme();
       if (this.loading) return;
       const axis = (labels) => ({ type: "category", data: labels, axisTick: { show: false },
         axisLine: { lineStyle: { color: GRID } }, axisLabel: { color: MUTED, fontSize: 11 } });
@@ -1142,7 +1161,7 @@ export default {
         const pts = this.loop.points;
         const years = pts[pts.length - 1][0] - pts[0][0] > 2 * YEAR_S;
         const series = [{ type: "scatter", name: this.loop.name, symbolSize: 8, cursor: "pointer",
-          itemStyle: { color: "#357C56" }, data: pts.map((p) => [p[0] * 1000, p[1], p[2]]) }];
+          itemStyle: { color: palette().dot }, data: pts.map((p) => [p[0] * 1000, p[1], p[2]]) }];
         if (ls.trend) {
           const x0 = pts[0][0], x1 = pts[pts.length - 1][0];
           series.push({ type: "line", name: "Trend", symbol: "none", silent: true,
@@ -1297,6 +1316,7 @@ export default {
     },
 
     async renderLoad() {
+      useTheme();
       const el = this.$refs.load;
       if (this.loading || !el || this.loadSeries.empty) return;
       const echarts = await loadEcharts();
@@ -1354,6 +1374,7 @@ export default {
     },
 
     async renderChart() {
+      useTheme();
       if (this.loading || !this.$refs.chart || !this.tracks.length) return;
       const echarts = await loadEcharts();
       if (!this.$refs.chart) return;

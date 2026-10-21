@@ -16,6 +16,17 @@ TEXT = "#26241F"
 MUTED = "#6E685E"
 BORDER = "#E6E0D6"
 
+# Dark mode (a choice per user, light stays the default): the same warm neutrals, dimmed -
+# warm near-black instead of blue-grey, the forest green lightened so it reads on dark
+# (as text and lines; filled buttons then carry dark text, see pathifier.css).
+DARK_ACCENT = "#7DBE97"
+DARK_BACKGROUND = "#161512"
+DARK_SURFACE = "#1F1D19"
+DARK_TEXT = "#ECE6DA"
+DARK_MUTED = "#A69E90"
+DARK_BORDER = "#36322C"
+THEMES = ("light", "dark", "auto")
+
 _LATIN = (
     "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,"
     "U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
@@ -41,11 +52,61 @@ _CSS = f"""
 {_font_face("inter-latin-wght-normal.woff2", _LATIN)}
 :root {{
   --pf-accent: {ACCENT};
+  --pf-accent-rgb: 47, 107, 79;
+  --pf-on-accent: #FFFFFF;
+  --pf-accent-soft: #EAF1EC;
   --pf-bg: {BACKGROUND};
   --pf-surface: {SURFACE};
   --pf-text: {TEXT};
   --pf-muted: {MUTED};
   --pf-border: {BORDER};
+  --pf-soft: #EEF0E8;
+  --pf-raised: #FFFFFF;
+  --pf-strong: #1F2937;
+  --pf-line: #F1EDE6;
+  --pf-glass: rgba(255, 255, 255, .92);
+  --pf-halo: rgba(255, 255, 255, .9);
+  --pf-bar-out: #D9D4CA;
+  --pf-photo-out: #EFE4D2;
+  --pf-warn-bg: #FFF7F4;
+  --pf-warn-border: #E9B6A8;
+  --pf-good: #2F6B4F;
+  --pf-caution: #9A5B00;
+  --pf-bad: #B3261E;
+  --pf-orange-text: #B4641A;
+  color-scheme: light;
+}}
+body.body--dark {{
+  --pf-accent: {DARK_ACCENT};
+  --pf-accent-rgb: 125, 190, 151;
+  --pf-on-accent: #0F2218;
+  --pf-accent-soft: #24362B;
+  --pf-bg: {DARK_BACKGROUND};
+  --pf-surface: {DARK_SURFACE};
+  --pf-text: {DARK_TEXT};
+  --pf-muted: {DARK_MUTED};
+  --pf-border: {DARK_BORDER};
+  --pf-soft: #2A2723;
+  --pf-raised: #2C2A25;
+  --pf-strong: #ECE6DA;
+  --pf-line: #2B2824;
+  --pf-glass: rgba(31, 29, 25, .92);
+  --pf-halo: rgba(22, 21, 18, .9);
+  --pf-bar-out: #3B3731;
+  --pf-photo-out: #3D3426;
+  --pf-warn-bg: #2E1F1B;
+  --pf-warn-border: #6B3A30;
+  --pf-good: {DARK_ACCENT};
+  --pf-caution: #E3A84F;
+  --pf-bad: #F2877E;
+  --pf-orange-text: #EBA061;
+  /* Quasar's brand colours are set inline on <body> (ui.colors): the lighter green wins */
+  --q-primary: {DARK_ACCENT} !important;
+  --q-accent: {DARK_ACCENT} !important;
+  --q-positive: {DARK_ACCENT} !important;
+  --q-secondary: {DARK_MUTED} !important;
+  --q-negative: #F2877E !important;
+  color-scheme: dark;
 }}
 body {{
   background: var(--pf-bg);
@@ -60,6 +121,14 @@ body {{
 }}
 .q-drawer {{ background: var(--pf-surface); }}
 .q-drawer--bordered.q-drawer--left {{ border-right: 1px solid var(--pf-border); }}
+.body--dark .pf-map-placeholder {{
+  background:
+    repeating-radial-gradient(circle at 30% 40%, transparent 0 38px,
+      rgba(125,190,151,.06) 39px 40px),
+    repeating-radial-gradient(circle at 75% 70%, transparent 0 30px,
+      rgba(125,190,151,.04) 31px 32px),
+    #1C1B17;
+}}
 .q-card {{
   border-radius: 14px;
   box-shadow: 0 1px 2px rgba(38, 36, 31, .06), 0 4px 16px rgba(38, 36, 31, .06);
@@ -107,9 +176,19 @@ def setup_theme() -> None:
     ui.input.default_props("outlined dense")
 
 
-def apply_colors() -> None:
-    """Per page: Quasar brand colors."""
+def theme_mode(theme: str) -> bool | None:
+    """light / dark / auto (the device's setting) -> ``ui.dark_mode`` value."""
+    return {"dark": True, "auto": None}.get(theme, False)
+
+
+def apply_colors(theme: str = "light") -> ui.dark_mode:
+    """Per page: Quasar brand colors and the user's light/dark choice (the returned element
+    switches it on the open page)."""
+    dark = ui.dark_mode(theme_mode(theme))
+    ui.context.client.pf_dark_mode = dark  # type: ignore[attr-defined]
     ui.colors(
+        dark=DARK_SURFACE,
+        dark_page=DARK_BACKGROUND,
         primary=ACCENT,
         secondary=MUTED,
         accent=ACCENT,
@@ -118,3 +197,4 @@ def apply_colors() -> None:
         warning="#C77700",
         info="#3A6F8F",
     )
+    return dark

@@ -3,7 +3,8 @@
 // sends small commands (flyToItem, select, refresh).
 import * as maplibregl from "/static/vendor/maplibre/maplibre-gl.mjs";
 import {
-  LAYERS_DEFAULT, applyLayers, layerMenu, loadPrefs, loadStyle, savePrefs, setTerrain, setupOverlays,
+  LAYERS_DEFAULT, applyLayers, darkBasemap, layerMenu, loadPrefs, loadStyle, savePrefs, setTerrain,
+  setupOverlays,
 } from "/static/js/pathifier_style.js";
 import {
   OverviewStore, decodePolyline, formatDate, formatDuration, matchesFilter, monthIndex, monthLabel, niceMax,
@@ -244,18 +245,18 @@ export default {
               </q-chip>
             </template>
             <q-chip v-if="poiCount" clickable dense size="md" :outline="!showPois"
-                    :style="showPois ? { background: '${ACCENT}', color: '#fff' } : { color: '${ACCENT}' }"
+                    :style="showPois ? { background: 'var(--pf-accent)', color: 'var(--pf-on-accent)' } : { color: 'var(--pf-accent)' }"
                     @click="showPois = !showPois">
               <q-icon name="place" size="16px" class="q-mr-xs" />POIs
             </q-chip>
             <q-chip v-if="photosUrl" clickable dense size="md" :outline="!showPhotos"
-                    :style="showPhotos ? { background: '#1f2937', color: '#fff' } : { color: '#1f2937' }"
+                    :style="showPhotos ? { background: 'var(--pf-strong)', color: 'var(--pf-surface)' } : { color: 'var(--pf-strong)' }"
                     @click="showPhotos = !showPhotos" class="pf-photos-chip">
               <q-icon name="photo_camera" size="16px" class="q-mr-xs" />Fotos<span v-if="showPhotos && photoCount != null">&nbsp;· {{ photoCount }}</span>
               <q-tooltip>Immich-Fotos der sichtbaren Touren</q-tooltip>
             </q-chip>
             <q-chip v-if="photosUrl" clickable dense size="md" :outline="!showAllPhotos"
-                    :style="showAllPhotos ? { background: '#1f2937', color: '#fff' } : { color: '#1f2937' }"
+                    :style="showAllPhotos ? { background: 'var(--pf-strong)', color: 'var(--pf-surface)' } : { color: 'var(--pf-strong)' }"
                     @click="showAllPhotos = !showAllPhotos" class="pf-allphotos-chip">
               <q-icon name="photo_library" size="16px" class="q-mr-xs" />Alle Fotos<span v-if="showAllPhotos && photoCount != null">&nbsp;· {{ photoCount }}</span>
               <q-tooltip>Alle Immich-Fotos mit Ort – auch ohne Tour. Es filtert nur der Zeitraum.</q-tooltip>
@@ -1075,7 +1076,7 @@ export default {
         id: "explore-grid", type: "line", source: "explore-grid", minzoom: 9,
         layout: { visibility: "none" },
         paint: {
-          "line-color": "#26241F",
+          "line-color": darkBasemap(this.mapConfig) ? "#ECE6DA" : "#26241F",
           "line-opacity": ["interpolate", ["linear"], ["zoom"], 9, 0.12, 12, 0.3],
           "line-width": ["interpolate", ["linear"], ["zoom"], 9, 0.5, 14, 1],
         },
@@ -1089,7 +1090,7 @@ export default {
         id: "explore-lines", type: "line", source: "items", filter: ["==", ["get", "kind"], "track"],
         layout: { visibility: "none", "line-cap": "round", "line-join": "round" },
         paint: {
-          "line-color": "#26241F",
+          "line-color": darkBasemap(this.mapConfig) ? "#ECE6DA" : "#26241F",
           "line-width": ["interpolate", ["linear"], ["zoom"], 8, 0.6, 15, 2],
           "line-opacity": 0.55,
         },
@@ -1434,7 +1435,9 @@ export default {
             "text-field": ["get", "name"], "text-font": font, "text-size": 11,
             "text-anchor": "top", "text-offset": [0, 0.9], "text-max-width": 9, "text-optional": true,
           },
-          paint: { "text-color": "#1f2937", "text-halo-color": "rgba(255,255,255,0.9)", "text-halo-width": 1.4 },
+          paint: darkBasemap(this.mapConfig)
+            ? { "text-color": "#ECE6DA", "text-halo-color": "rgba(22,21,18,0.9)", "text-halo-width": 1.4 }
+            : { "text-color": "#1f2937", "text-halo-color": "rgba(255,255,255,0.9)", "text-halo-width": 1.4 },
         });
       }
       if (this.map.getLayer("pois-label")) this.map.setLayoutProperty("pois-label", "visibility", on ? "visible" : "none");
@@ -1922,6 +1925,9 @@ export default {
       // "zoom" may only appear at the top of an interpolate, so each width is its own ramp
       const width = (extra = 0) => ["interpolate", ["linear"], ["zoom"], 5, 2 + extra, 10, 3 + extra, 14, 4.2 + extra];
       // planned routes are wider, with a white core (hollow) - recorded tours stay solid
+      // on a dark basemap: a dark casing, light outlines for the selection and group
+      const dark = darkBasemap(this.mapConfig);
+      const outline = dark ? "#ECE6DA" : "#1f2937";
       const lineWidth = (extra = 0) => ["interpolate", ["linear"], ["zoom"],
         5, ["case", ["get", "plan"], 3 + extra, 2 + extra],
         10, ["case", ["get", "plan"], 4.4 + extra, 3 + extra],
@@ -1929,7 +1935,7 @@ export default {
       this.map.addLayer({
         id: "tracks-casing", type: "line", source: "items",
         layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": "#ffffff", "line-width": lineWidth(2), "line-opacity": 0.7 },
+        paint: { "line-color": dark ? "#12110E" : "#ffffff", "line-width": lineWidth(2), "line-opacity": 0.7 },
       });
       // one layer per pattern: line-dasharray is not reliably data-driven (see CLAUDE.md)
       for (const p of PATTERNS) {
@@ -1945,7 +1951,8 @@ export default {
         id: "tracks-planned", type: "line", source: "items",
         filter: ["==", ["get", "plan"], true],
         layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": "#ffffff", "line-width": ["interpolate", ["linear"], ["zoom"], 5, 1, 10, 1.8, 14, 2.8] },
+        paint: { "line-color": dark ? "#1E1D1A" : "#ffffff",
+                 "line-width": ["interpolate", ["linear"], ["zoom"], 5, 1, 10, 1.8, 14, 2.8] },
       });
       this.map.addLayer({
         id: "tracks-hover", type: "line", source: "items",
@@ -1960,7 +1967,7 @@ export default {
         id: "tracks-group-casing", type: "line", source: "items",
         filter: ["in", ["get", "id"], ["literal", []]],
         layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": "#1f2937", "line-width": width(5), "line-opacity": 0.85 },
+        paint: { "line-color": outline, "line-width": width(5), "line-opacity": 0.85 },
       });
       this.map.addLayer({
         id: "tracks-group", type: "line", source: "items",
@@ -1972,7 +1979,7 @@ export default {
         id: "tracks-selected", type: "line", source: "items",
         filter: ["==", ["get", "id"], -1],
         layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": "#1f2937", "line-width": width(4) },
+        paint: { "line-color": outline, "line-width": width(4) },
       });
       this.map.addLayer({
         id: "tracks-selected-inner", type: "line", source: "items",

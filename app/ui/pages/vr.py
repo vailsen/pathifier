@@ -5,7 +5,9 @@ from nicegui import ui
 from starlette.requests import Request
 from starlette.responses import RedirectResponse
 
+from app import prefs
 from app.auth import session
+from app.db import get_db
 from app.ui.components.map import VrView, user_map_config
 from app.ui.theme import apply_colors
 from app.ui.vr import parse_ids, vr_items
@@ -16,7 +18,8 @@ def vr_page(request: Request, ids: str = "", sim: int = 0) -> RedirectResponse |
     user = session.current_user()
     if user is None:
         return session.login_redirect(request)
-    apply_colors()
+    with get_db().connect() as conn:
+        apply_colors(prefs.theme(conn, user.id))
     ui.query("body").classes("pf-vr-body")
     items = vr_items(user.id, parse_ids(ids))
     if not items:
