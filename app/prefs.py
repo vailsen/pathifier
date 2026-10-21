@@ -179,3 +179,26 @@ def set_wellness_smooth(conn: sqlite3.Connection, user_id: int, value: object) -
     }
     set_pref(conn, user_id, "wellness_smooth", clean)
     return clean
+
+
+THEMES = ("light", "dark", "auto")
+
+
+def theme(conn: sqlite3.Connection, user_id: int) -> str:
+    """light (default) | dark | auto (follows the device)."""
+    value = _load(conn, user_id).get("theme")
+    return value if value in THEMES else "light"
+
+
+def set_theme(conn: sqlite3.Connection, user_id: int, value: object) -> None:
+    if value in THEMES:
+        set_pref(conn, user_id, "theme", value)
+
+
+def dark_map(conn: sqlite3.Connection, user_id: int) -> bool:
+    """In dark mode: a dark basemap too (default) or the usual light one."""
+    return _load(conn, user_id).get("dark_map") is not False
+
+
+def set_dark_map(conn: sqlite3.Connection, user_id: int, value: object) -> None:
+    set_pref(conn, user_id, "dark_map", bool(value))

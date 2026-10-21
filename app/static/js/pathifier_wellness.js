@@ -7,9 +7,17 @@ import {
   monthsToDays, movingAverage, parseDay, points, windowFor,
 } from "/static/js/pathifier_welldata.js";
 import { EFFECTS, effectOf, hrProfile, loadOf, recovery } from "/static/js/pathifier_load.js";
+import { onThemeChange, palette } from "/static/js/pathifier_theme.js";
 
-const GREEN = "#2F6B4F", ORANGE = "#E08A2E", GOAL = "#9A9388";
-const INK = "#26241F", MUTED = "#6E685E", GRID = "#EEE9E0", SURFACE = "#FFFFFF";
+const ORANGE = "#E08A2E";
+// colours of the current light/dark palette (pathifier_theme.js), refreshed per drawing
+let GREEN, GOAL, INK, MUTED, GRID, SURFACE;
+function useTheme() {
+  const p = palette();
+  ({ accent: GREEN, ink: INK, muted: MUTED, grid: GRID, surface: SURFACE } = p);
+  GOAL = p.dark ? "#77705F" : "#9A9388";
+}
+useTheme();
 const RANGE_KEY = "pf-wellness-range";
 const SPAN_KEY = "pf-wellness-span"; // the slider's own period: {from, to} as ISO days
 const BODY_KEY = "pf-wellness-body";
@@ -360,10 +368,18 @@ export default {
       for (const c of Object.values(this.charts)) c.resize();
     });
     this.resizeObserver.observe(this.$el);
+    const retheme = () => {
+      useTheme();
+      this.version++; // the legends follow
+      this.drawSoon();
+    };
+    retheme(); // dark mode may have switched on after the legends were computed
+    this.offTheme = onThemeChange(retheme);
     await this.refresh();
   },
 
   unmounted() {
+    this.offTheme?.();
     this.resizeObserver?.disconnect();
     for (const c of Object.values(this.charts)) c.dispose();
   },
@@ -588,6 +604,7 @@ export default {
     },
 
     async draw() {
+      useTheme();
       if (!this.data?.days) return;
       const echarts = await loadEcharts();
       for (const w of this.shown) {

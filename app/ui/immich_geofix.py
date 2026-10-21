@@ -44,7 +44,7 @@ def sketch(tour: geofix.TourFix) -> str:
     parts = [
         f'<svg viewBox="0 0 {W} {H}" width="100%" style="max-width:{W}px" '
         'xmlns="http://www.w3.org/2000/svg" role="img">',
-        f'<rect width="{W}" height="{H}" rx="8" fill="#F4F2EC"/>',
+        f'<rect width="{W}" height="{H}" rx="8" style="fill: var(--pf-soft)"/>',
         f'<polyline points="{line}" fill="none" stroke="#2F6B4F" stroke-width="2.5" '
         'stroke-linejoin="round" stroke-linecap="round"/>',
     ]
@@ -144,7 +144,7 @@ class GeofixCard:
         with (
             ui.column()
             .classes("w-full gap-2 p-3 rounded-borders")
-            .style("border: 1px solid var(--pf-border, #e3e0d8)")
+            .style("border: 1px solid var(--pf-border)")
         ):
             with ui.row().classes("w-full items-center no-wrap gap-2"):
                 box = ui.checkbox(value=True).mark("geofix-tour")

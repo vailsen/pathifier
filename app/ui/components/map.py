@@ -148,7 +148,8 @@ def user_map_config(user_id: int) -> dict:
     """The map config (basemap + DEM) for this user's map source."""
     with get_db().connect() as conn:
         source = maps.get_source(conn, user_id)
-    return maps.map_config(get_settings(), source)
+        dark_map = prefs.dark_map(conn, user_id)
+    return maps.map_config(get_settings(), source, dark_map)
 
 
 def user_geocoder(user_id: int) -> str:

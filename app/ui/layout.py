@@ -128,7 +128,8 @@ def _nav_drawer(user: User) -> tuple[ui.left_drawer, ui.column]:
 def frame(user: User, *, title: str | None = None, nav: bool = False) -> Iterator[ui.column | None]:
     """Standard page chrome. ``nav=True`` adds the collapsible navigation drawer and yields
     the slot at its top (for the library tree)."""
-    apply_colors()
+    with get_db().connect() as conn:
+        apply_colors(prefs.theme(conn, user.id))
     lifecycle.track(user.id)
     drawer, slot = _nav_drawer(user) if nav else (None, None)
     with ui.header().classes("pf-header items-center gap-1 px-2 py-1"):

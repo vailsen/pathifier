@@ -28,6 +28,7 @@ uv run ruff check . && uv run ruff format .
 | `PATHIFIER_HOST` / `PATHIFIER_PORT` | `0.0.0.0` / `8080` | Bind-Adresse |
 | `NICEGUI_STORAGE_PATH` | `.nicegui` (Container: `/data/.nicegui`) | Session-Speicher von NiceGUI |
 | `PATHIFIER_MAP_STYLE_URL` | OpenFreeMap „liberty“ | MapLibre-Style der Basiskarte (lädt der Browser direkt beim Anbieter) |
+| `PATHIFIER_MAP_STYLE_DARK_URL` | OpenFreeMap „dark“ (nur mit dem Standard-Style) | Basiskarte im dunklen Modus; ohne Wert bleibt die Karte dort hell |
 | `PATHIFIER_WATCH` | `true` | Dateisystem-Watcher (inotify). Auf NFS wirkungslos, dort greift der Rescan. |
 | `PATHIFIER_RESCAN_INTERVAL` | `300` | Sekunden zwischen Polling-Rescans (`0` = aus) |
 | `PATHIFIER_WORKERS` | `min(4, CPUs)` | Prozesse fürs Parsen |

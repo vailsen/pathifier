@@ -3,6 +3,7 @@
 // alternative base, elevation model (DEM), relief (hillshade), contour lines and 3D terrain.
 // All toggles are client-side; Python only passes the config.
 import * as maplibregl from "/static/vendor/maplibre/maplibre-gl.mjs";
+import { isDark } from "/static/js/pathifier_theme.js";
 
 export const FALLBACK_STYLE = {
   version: 8,
@@ -15,6 +16,13 @@ const SKY = {
   "sky-color": "#cfe0ea", "horizon-color": "#f3efe6", "fog-color": "#f3efe6",
   "sky-horizon-blend": 0.6, "horizon-fog-blend": 0.6, "fog-ground-blend": 0.2, "atmosphere-blend": 0.4,
 };
+const SKY_DARK = { ...SKY, "sky-color": "#1b2430", "horizon-color": "#2a2925", "fog-color": "#1f1e1a" };
+
+// dark mode with a dark basemap on offer (config.basemap.dark): the map is dark, and so are
+// the colours drawn over it (plain background, relief, contours, track casing, labels)
+export function darkBasemap(config) {
+  return isDark() && !!config?.basemap?.dark;
+}
 
 const scripts = new Map();
 export function loadScript(src, globalName) {
@@ -58,7 +66,7 @@ async function fetchJson(url, ms = 6000) {
 
 // -> {style, ok}; ok=false means the plain fallback background (basemap unreachable)
 export async function loadStyle(config) {
-  const b = config?.basemap;
+  const b = darkBasemap(config) ? config.basemap.dark : config?.basemap;
   if (!b) return { style: FALLBACK_STYLE, ok: false };
   try {
     if (b.kind === "protomaps") {
@@ -86,7 +94,9 @@ export async function loadStyle(config) {
     return { style, ok: true };
   } catch (e) {
     console.warn("Basemap not reachable, using plain background", e);
-    return { style: FALLBACK_STYLE, ok: false };
+    const style = structuredClone(FALLBACK_STYLE);
+    if (darkBasemap(config)) style.layers[0].paint["background-color"] = "#1C1B17";
+    return { style, ok: false };
   }
 }
 
@@ -131,6 +141,8 @@ export const LAYERS_DEFAULT = {
 const OVERLAY_IDS = ["plain", "plain-water", "satellite", "relief", "contour-lines", "contour-labels"];
 const PLAIN_COLOR = "#F2F0EA";
 const PLAIN_WATER = "#DCE6EA"; // calm light blue: water stays recognisable behind the tours
+const PLAIN_DARK = "#1E1D1A";
+const PLAIN_WATER_DARK = "#1B262C";
 const CONTOUR_THRESHOLDS = { 10: [200, 1000], 11: [100, 500], 12: [50, 250], 13: [20, 100], 15: [10, 50] };
 
 // the first basemap label layer (everything we add goes below it), else our first own layer
@@ -152,13 +164,14 @@ function addSatellite(map, sat, before) {
 
 function addRelief(map, before) {
   if (!map.getSource("dem-relief") || map.getLayer("relief")) return;
+  const dark = !!map.pfDark;
   map.addLayer({
     id: "relief", type: "hillshade", source: "dem-relief", layout: { visibility: "none" },
     paint: {
-      "hillshade-exaggeration": 0.45,
-      "hillshade-shadow-color": "#4a4336",
-      "hillshade-highlight-color": "#ffffff",
-      "hillshade-accent-color": "#6e685e",
+      "hillshade-exaggeration": dark ? 0.55 : 0.45,
+      "hillshade-shadow-color": dark ? "#000000" : "#4a4336",
+      "hillshade-highlight-color": dark ? "#8a8273" : "#ffffff",
+      "hillshade-accent-color": dark ? "#2a2721" : "#6e685e",
     },
   }, before);
 }
@@ -250,17 +263,19 @@ async function addContours(map, dem, before) {
 // Adds the satellite, relief and contour layers once (hidden), then applies the choice.
 // Returns {satellite, dem}: what this map offers (for the layer menu).
 export async function setupOverlays(map, config, ownFirstLayer) {
+  map.pfDark = darkBasemap(config); // fixed for the map's life (its basemap was chosen by it)
   const before = overlayAnchor(map, ownFirstLayer);
   // "plain": one calm colour over the basemap's areas and roads (names stay) - tracks stand out
   if (!map.getLayer("plain")) {
     map.addLayer({ id: "plain", type: "background", layout: { visibility: "none" },
-      paint: { "background-color": PLAIN_COLOR } }, before);
+      paint: { "background-color": map.pfDark ? PLAIN_DARK : PLAIN_COLOR } }, before);
     // seas and lakes stay visible (else coasts vanish and the sea looks like land); both
     // basemap schemas (OpenMapTiles, Protomaps) call that layer "water"
     const water = map.getStyle().layers.find((l) => l["source-layer"] === "water" && l.source);
     if (water) {
       map.addLayer({ id: "plain-water", type: "fill", source: water.source, "source-layer": "water",
-        layout: { visibility: "none" }, paint: { "fill-color": PLAIN_WATER, "fill-antialias": false } },
+        layout: { visibility: "none" },
+        paint: { "fill-color": map.pfDark ? PLAIN_WATER_DARK : PLAIN_WATER, "fill-antialias": false } },
       before);
     }
   }
@@ -294,11 +309,12 @@ export async function applyLayers(map, config, layers) {
   show("contour-lines", contours);
   show("contour-labels", contours);
   if (map.getLayer("contour-lines")) {
-    // over imagery, light contours read better than brown ones
-    map.setPaintProperty("contour-lines", "line-color", satellite ? "#f4efe2" : "#8a6a3c");
+    // over imagery (and on a dark map), light contours read better than brown ones
+    const light = satellite || map.pfDark;
+    map.setPaintProperty("contour-lines", "line-color", satellite ? "#f4efe2" : map.pfDark ? "#b89a6a" : "#8a6a3c");
     if (map.getLayer("contour-labels")) {
-      map.setPaintProperty("contour-labels", "text-color", satellite ? "#ffffff" : "#6b5330");
-      map.setPaintProperty("contour-labels", "text-halo-color", satellite ? "rgba(0,0,0,0.6)" : "rgba(255,255,255,0.8)");
+      map.setPaintProperty("contour-labels", "text-color", satellite ? "#ffffff" : map.pfDark ? "#d2bb92" : "#6b5330");
+      map.setPaintProperty("contour-labels", "text-halo-color", light ? "rgba(0,0,0,0.6)" : "rgba(255,255,255,0.8)");
     }
   }
 }
@@ -344,7 +360,7 @@ export function setTerrain(map, on, exaggeration = 1.5) {
   if (on) {
     map.setTerrain({ source: "dem", exaggeration });
     try {
-      map.setSky(SKY);
+      map.setSky(map.pfDark ? SKY_DARK : SKY);
     } catch (e) {
       /* older styles without sky support: terrain still works */
     }

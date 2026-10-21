@@ -11,6 +11,8 @@ Files in the tiles directory (all optional):
                           build.protomaps.com: ``pmtiles extract ... --bbox=...``)
     basemap.style.json    own MapLibre style instead of the generated Protomaps "light"
                           style; sources may point to ``pmtiles:///tiles/basemap.pmtiles``
+    basemap.dark.style.json   the same for dark mode (else the generated "dark" flavor,
+                          or with an own light style: that one in dark mode, too)
     terrain.pmtiles       raster DEM (terrarium or mapbox encoding) for 3D, relief, contours
     satellite.pmtiles     raster aerial/satellite imagery (instead of the online imagery)
     fonts/, sprites/      glyphs and sprites for offline labels; otherwise the browser
@@ -31,6 +33,7 @@ PROTOMAPS_ASSETS = "https://protomaps.github.io/basemaps-assets"
 class LocalTiles:
     basemap: bool
     style: bool
+    dark_style: bool
     terrain: bool
     satellite: bool
     fonts: bool
@@ -42,6 +45,7 @@ def local_tiles(settings: Settings) -> LocalTiles:
     return LocalTiles(
         basemap=(d / "basemap.pmtiles").is_file(),
         style=(d / "basemap.style.json").is_file(),
+        dark_style=(d / "basemap.dark.style.json").is_file(),
         terrain=(d / "terrain.pmtiles").is_file(),
         satellite=(d / "satellite.pmtiles").is_file(),
         fonts=(d / "fonts").is_dir(),
@@ -60,27 +64,47 @@ def set_source(conn: sqlite3.Connection, user_id: int, source: str) -> None:
     conn.execute("UPDATE users SET map_source = ? WHERE id = ?", (source, user_id))
 
 
-def map_config(settings: Settings, source: str) -> dict:
-    """What the browser needs to build its map style (both maps use the same config)."""
+def _protomaps(settings: Settings, tiles: LocalTiles, flavor: str) -> dict:
+    local_sprite = (
+        tiles.sprites and (settings.tiles_dir / "sprites" / "v4" / f"{flavor}.json").is_file()
+    )
+    return {
+        "kind": "protomaps",
+        "url": "/tiles/basemap.pmtiles",
+        "flavor": flavor,
+        "lang": "de",
+        "glyphs": "/tiles/fonts/{fontstack}/{range}.pbf"
+        if tiles.fonts
+        else f"{PROTOMAPS_ASSETS}/fonts/{{fontstack}}/{{range}}.pbf",
+        "sprite": f"/tiles/sprites/v4/{flavor}"
+        if local_sprite or (tiles.sprites and flavor == "light")
+        else f"{PROTOMAPS_ASSETS}/sprites/v4/{flavor}",
+    }
+
+
+def map_config(settings: Settings, source: str, dark_map: bool = True) -> dict:
+    """What the browser needs to build its map style (both maps use the same config).
+    ``basemap.dark`` is the basemap the browser takes in dark mode (none: the light one)."""
     tiles = local_tiles(settings)
     local = source == "local" and tiles.basemap
+    dark: dict | None
     if local and tiles.style:
         basemap: dict = {"kind": "style", "url": "/tiles/basemap.style.json"}
+        dark = (
+            {"kind": "style", "url": "/tiles/basemap.dark.style.json"} if tiles.dark_style else None
+        )
     elif local:
-        basemap = {
-            "kind": "protomaps",
-            "url": "/tiles/basemap.pmtiles",
-            "flavor": "light",
-            "lang": "de",
-            "glyphs": "/tiles/fonts/{fontstack}/{range}.pbf"
-            if tiles.fonts
-            else f"{PROTOMAPS_ASSETS}/fonts/{{fontstack}}/{{range}}.pbf",
-            "sprite": "/tiles/sprites/v4/light"
-            if tiles.sprites
-            else f"{PROTOMAPS_ASSETS}/sprites/v4/light",
-        }
+        basemap = _protomaps(settings, tiles, "light")
+        dark = _protomaps(settings, tiles, "dark")
     else:
         basemap = {"kind": "style", "url": settings.map_style_url}
+        dark = (
+            {"kind": "style", "url": settings.map_style_dark_url}
+            if settings.map_style_dark_url
+            else None
+        )
+    if dark and dark_map:
+        basemap["dark"] = dark
 
     dem: dict | None
     if source == "local" and tiles.terrain:

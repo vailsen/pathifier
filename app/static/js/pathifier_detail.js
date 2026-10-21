@@ -2,9 +2,10 @@
 // zoom range <-> highlighted segment) and the one-time map screenshot for the thumbnail.
 import * as maplibregl from "/static/vendor/maplibre/maplibre-gl.mjs";
 import {
-  LAYERS_DEFAULT, applyLayers, layerMenu, loadStyle, setTerrain, setupOverlays,
+  LAYERS_DEFAULT, applyLayers, darkBasemap, layerMenu, loadStyle, setTerrain, setupOverlays,
 } from "/static/js/pathifier_style.js";
 import { ensurePhotoImage } from "/static/js/pathifier_photos.js";
+import { onThemeChange, palette } from "/static/js/pathifier_theme.js";
 import {
   SPEEDS, bearing, fmtClock, fmtPace, gradeAt, indexAt, metricGradient, profilePaths, scaleColor,
   simRows, stateAt, timeline, turnTowards, valueRange,
@@ -36,6 +37,8 @@ const METRICS = [
   { key: "cadence", label: "Kadenz", unit: "rpm", color: "#0F766E" },
   { key: "power", label: "Leistung", unit: "W", color: "#C77700" },
 ];
+// the same metrics on a dark background: lighter tones of the same hues (elevation: muted)
+const DARK_METRIC = { speed: "#6F9BF2", hr: "#F07A7A", cadence: "#3DBFAE", power: "#E5A443" };
 const THUMB_W = 480, THUMB_H = 320;
 
 
@@ -102,7 +105,7 @@ export default {
           <path v-if="simProfile.filled" :d="simProfile.area" fill="rgba(110, 104, 94, 0.18)" />
           <path :d="simProfile.line" fill="none" :stroke="simProfile.stroke" stroke-width="2"
                 vector-effect="non-scaling-stroke" />
-          <line :x1="sim.x" :x2="sim.x" y1="0" :y2="simProfile.h" stroke="#1f2937" stroke-width="1.5"
+          <line :x1="sim.x" :x2="sim.x" y1="0" :y2="simProfile.h" stroke="currentColor" stroke-width="1.5"
                 vector-effect="non-scaling-stroke" />
         </svg>
         </div>
@@ -269,6 +272,7 @@ export default {
   },
 
   unmounted() {
+    this.offTheme?.();
     if (this.rec) this.finishRecording(null, true);
     if (this.simFrame) cancelAnimationFrame(this.simFrame);
     if (this.onStripHover) document.removeEventListener("pf-photo-hover", this.onStripHover);
@@ -291,15 +295,17 @@ export default {
       this.map.addSource("track", { type: "geojson", data: line, lineMetrics: true });
       this.map.addSource("segment", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
       this.map.addSource("cursor", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+      const dark = darkBasemap(this.mapConfig);
+      const outline = dark ? "#ECE6DA" : "#1f2937";
       this.map.addLayer({ id: "track-casing", type: "line", source: "track",
         layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": "#ffffff", "line-width": 7, "line-opacity": 0.8 } });
+        paint: { "line-color": dark ? "#12110E" : "#ffffff", "line-width": 7, "line-opacity": 0.8 } });
       this.map.addLayer({ id: "track", type: "line", source: "track",
         layout: { "line-cap": "round", "line-join": "round" },
         paint: { "line-color": this.color, "line-width": 4 } });
       this.map.addLayer({ id: "segment", type: "line", source: "segment",
         layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": "#1f2937", "line-width": 6 } });
+        paint: { "line-color": outline, "line-width": 6 } });
       this.map.addLayer({ id: "cursor", type: "circle", source: "cursor",
         paint: { "circle-radius": 7, "circle-color": "#ffffff", "circle-stroke-color": "#1f2937", "circle-stroke-width": 3 } });
       // start / end markers
@@ -975,12 +981,17 @@ export default {
       });
       this.chart.on("globalout", () => this.setCursor(null));
       this.chart.on("datazoom", () => this.onZoom());
+      this.offTheme ??= onThemeChange(() => this.renderChart());
       this.renderChart();
     },
 
     renderChart() {
       if (!this.chart) return;
       const m = METRICS.find((mm) => mm.key === this.metric);
+      // dark mode: the same hues, lighter (dark blue or grey would sink into the background)
+      const th = palette();
+      const color = th.dark ? (DARK_METRIC[m.key] || th.muted) : m.color;
+      const axis = { axisLine: { lineStyle: { color: th.border } }, axisLabel: { color: th.muted } };
       this.x = this.xValues();
       // pace: minutes per km; below 2 km/h (standing) it would shoot to infinity - left out
       const pace = m.key === "speed" && this.pace;
@@ -992,7 +1003,8 @@ export default {
         grid: { left: 44, right: 12, top: 10, bottom: 48 },
         tooltip: {
           trigger: "axis",
-          axisPointer: { type: "line", lineStyle: { color: "#26241F" } },
+          axisPointer: { type: "line", lineStyle: { color: th.ink } },
+          backgroundColor: th.surface, borderColor: th.border, textStyle: { color: th.ink },
           formatter: (p) => {
             const i = p[0].dataIndex, s = this.streams;
             const lines = [`<b>${this.x[i].toFixed(2)} km</b>`];
@@ -1009,19 +1021,22 @@ export default {
             return lines.join("<br>");
           },
         },
-        xAxis: { type: "value", min: 0, max: this.x[this.x.length - 1], axisLabel: { formatter: (v) => `${Number(v.toFixed(1)).toLocaleString("de-DE")} km` } },
-        yAxis: { type: "value", scale: true, name: pace ? "min/km" : m.unit, nameGap: 6, nameTextStyle: { align: "right" },
-                 inverse: pace, axisLabel: pace ? { formatter: (v) => fmtPace(v, false) } : {},
-                 splitLine: { lineStyle: { color: "#ECE7DE" } } },
+        xAxis: { type: "value", min: 0, max: this.x[this.x.length - 1], ...axis, splitLine: { show: false },
+                 axisLabel: { color: th.muted, formatter: (v) => `${Number(v.toFixed(1)).toLocaleString("de-DE")} km` } },
+        yAxis: { type: "value", scale: true, name: pace ? "min/km" : m.unit, nameGap: 6,
+                 nameTextStyle: { align: "right", color: th.muted }, inverse: pace, ...axis,
+                 axisLabel: pace ? { color: th.muted, formatter: (v) => fmtPace(v, false) } : { color: th.muted },
+                 splitLine: { lineStyle: { color: th.grid } } },
         dataZoom: [
           { type: "inside", xAxisIndex: 0, filterMode: "none" },
           { type: "slider", xAxisIndex: 0, height: 18, bottom: 6, filterMode: "none",
-            fillerColor: "rgba(47,107,79,.15)", borderColor: "#E6E0D6", showDetail: false },
+            fillerColor: th.accentFill, borderColor: th.border, showDetail: false,
+            dataBackground: { lineStyle: { color: th.muted }, areaStyle: { color: th.grid } } },
         ],
         series: [{
           type: "line", data, showSymbol: false, sampling: "lttb", connectNulls: false,
-          lineStyle: { color: m.color, width: 1.6 }, itemStyle: { color: m.color },
-          areaStyle: m.area ? { color: "rgba(110,104,94,.15)" } : undefined,
+          lineStyle: { color, width: 1.6 }, itemStyle: { color },
+          areaStyle: m.area ? { color: th.dark ? "rgba(166,158,144,.16)" : "rgba(110,104,94,.15)" } : undefined,
         }],
       }, true);
       this.onZoom();
