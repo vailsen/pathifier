@@ -18,10 +18,13 @@ const SKY = {
 };
 const SKY_DARK = { ...SKY, "sky-color": "#1b2430", "horizon-color": "#2a2925", "fog-color": "#1f1e1a" };
 
-// dark mode with a dark basemap on offer (config.basemap.dark): the map is dark, and so are
-// the colours drawn over it (plain background, relief, contours, track casing, labels)
+// a dark basemap (config.basemap.dark) when the user's map style asks for it - its own
+// choice (config.theme: "dark" always, "light" never, "app" with the app's dark mode) - and
+// then also dark colours drawn over it (plain background, relief, contours, casing, labels)
 export function darkBasemap(config) {
-  return isDark() && !!config?.basemap?.dark;
+  const theme = config?.theme || "app";
+  const dark = theme === "dark" || (theme === "app" && isDark());
+  return dark && !!config?.basemap?.dark;
 }
 
 const scripts = new Map();

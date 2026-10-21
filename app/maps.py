@@ -82,9 +82,10 @@ def _protomaps(settings: Settings, tiles: LocalTiles, flavor: str) -> dict:
     }
 
 
-def map_config(settings: Settings, source: str, dark_map: bool = True) -> dict:
+def map_config(settings: Settings, source: str, theme: str = "app") -> dict:
     """What the browser needs to build its map style (both maps use the same config).
-    ``basemap.dark`` is the basemap the browser takes in dark mode (none: the light one)."""
+    ``basemap.dark`` is the dark variant (none: always the light one); ``theme`` says when the
+    browser takes it: app (whenever the app is dark), light (never) or dark (always)."""
     tiles = local_tiles(settings)
     local = source == "local" and tiles.basemap
     dark: dict | None
@@ -103,7 +104,7 @@ def map_config(settings: Settings, source: str, dark_map: bool = True) -> dict:
             if settings.map_style_dark_url
             else None
         )
-    if dark and dark_map:
+    if dark:
         basemap["dark"] = dark
 
     dem: dict | None
@@ -143,6 +144,7 @@ def map_config(settings: Settings, source: str, dark_map: bool = True) -> dict:
         }  # fmt: skip
     return {
         "source": "local" if local else "online",
+        "theme": theme if theme in ("app", "light", "dark") else "app",
         "routes": routes,
         "basemap": basemap,
         "dem": dem,

@@ -1,4 +1,5 @@
-"""Account card "Darstellung": light, dark or the device's setting; dark basemap or not."""
+"""Account card "Darstellung": light, dark or the device's setting (the map has its own
+choice, see ``map_settings``)."""
 
 from nicegui import events, ui
 
@@ -13,7 +14,6 @@ OPTIONS = {"light": "Hell", "dark": "Dunkel", "auto": "Wie das Gerät"}
 def appearance_card(user: User) -> None:
     with get_db().connect() as conn:
         current = prefs.theme(conn, user.id)
-        dark_map = prefs.dark_map(conn, user.id)
 
     with ui.card().classes("w-full p-5 gap-3").props("flat bordered"):
         with ui.row().classes("w-full items-center gap-2 no-wrap"):
@@ -34,11 +34,6 @@ def appearance_card(user: User) -> None:
         ui.label(
             "„Wie das Gerät“ wechselt mit dem Hell-/Dunkel-Modus von Handy oder Computer."
         ).classes("text-sm pf-muted")
-
-        def change_map(e: events.ValueChangeEventArguments) -> None:
-            with get_db().transaction() as conn:
-                prefs.set_dark_map(conn, user.id, e.value)
-            ui.notify("Gespeichert – gilt beim nächsten Öffnen der Karte.", type="positive")
-
-        ui.checkbox("Im dunklen Modus auch eine dunkle Karte", value=dark_map,
-                    on_change=change_map).mark("dark-map")  # fmt: skip
+        ui.label("Die Farben der Karte stellst du unten unter „Karte“ eigens ein.").classes(
+            "text-sm pf-muted"
+        )

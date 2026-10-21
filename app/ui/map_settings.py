@@ -58,7 +58,38 @@ def map_card(user: User) -> None:
                 dem_label.text = "3D und Relief: kein Höhenmodell eingerichtet"
 
         render_dem(current)
+        _style_setting(user)
         _geocoder_setting(user)
+
+
+STYLE_OPTIONS = {"app": "Wie die App", "light": "Hell", "dark": "Dunkel"}
+
+
+def _style_setting(user: User) -> None:
+    """The basemap's look on its own (a light map in a dark app, or the other way round)."""
+    settings = get_settings()
+    with get_db().connect() as conn:
+        current = prefs.map_theme(conn, user.id)
+        source = maps.get_source(conn, user.id)
+    ui.separator().classes("my-1")
+    ui.label("Kartenstil").classes("text-sm font-medium")
+
+    def change(e: events.ValueChangeEventArguments) -> None:
+        with get_db().transaction() as conn:
+            prefs.set_map_theme(conn, user.id, e.value)
+        ui.notify("Gespeichert – gilt beim nächsten Öffnen der Karte.", type="positive")
+
+    ui.toggle(STYLE_OPTIONS, value=current, on_change=change).props(
+        "no-caps unelevated rounded toggle-color=primary"
+    ).mark("map-theme")
+    ui.label(
+        "„Wie die App“ folgt Hell/Dunkel unter „Darstellung“. Gilt für alle Karten; "
+        "Satellit und „Einfarbig“ bleiben wählbar."
+    ).classes("text-sm pf-muted")
+    if "dark" not in maps.map_config(settings, source)["basemap"]:
+        ui.label("Für diese Karte gibt es keine dunkle Variante – sie bleibt hell.").classes(
+            "text-sm pf-muted"
+        ).mark("map-no-dark")
 
 
 def _geocoder_setting(user: User) -> None:

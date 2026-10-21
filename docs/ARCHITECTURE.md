@@ -207,7 +207,7 @@ echte Tracks (deutlich glatter), echte GPU statt Software-Rendering.
 ## 6d. Karten und Höhenmodell
 
 - **Quelle pro User** (`users.map_source`): `online` (Style von `PATHIFIER_MAP_STYLE_URL`, der Browser lädt beim Anbieter) oder `local` (nur wählbar, wenn `tiles/basemap.pmtiles` existiert).
-- **Dunkler Modus** (`prefs.theme`: hell/dunkel/wie das Gerät, Konto → Darstellung): `map_config` liefert in `basemap.dark` die dunkle Variante (online `PATHIFIER_MAP_STYLE_DARK_URL`, lokal Protomaps-Flavor „dark“ bzw. `tiles/basemap.dark.style.json`); der Browser nimmt sie nur im dunklen Modus und wenn `prefs.dark_map` an ist.
+- **Dunkler Modus** (`prefs.theme`: hell/dunkel/wie das Gerät, Konto → Darstellung): `map_config` liefert in `basemap.dark` die dunkle Variante (online `PATHIFIER_MAP_STYLE_DARK_URL`, lokal Protomaps-Flavor „dark“ bzw. `tiles/basemap.dark.style.json`); welche der Browser nimmt, entscheidet der eigene Kartenstil (`prefs.map_theme` → `config.theme`: „Wie die App“ / hell / dunkel, Konto → Karte).
 - **Höhenmodell:** bei `local` mit `tiles/terrain.pmtiles` vom Server, sonst `PATHIFIER_DEM_URL` (Standard: AWS Terrain Tiles, terrarium, bis z15; der Browser lädt direkt). Ohne beides keine 3D-/Relief-Schalter.
 - **`/tiles/{pfad}`**: nur angemeldet, nur `.pmtiles`, `basemap.style.json`, `fonts/**.pbf`, `sprites/**.{json,png}` innerhalb des Tiles-Ordners. Range-Requests über Starlettes `FileResponse` (206-Antworten werden nie gzip-komprimiert), `Cache-Control: private, max-age=86400` plus ETag.
 - **Upload-Budget:** Die lokale Karte kostet Server-Upload (Vektorkacheln ~20–60 KB); die Online-Karte keinen. Deshalb ist online der Standard.
