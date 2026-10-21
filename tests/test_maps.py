@@ -168,7 +168,8 @@ def test_dark_basemaps(tiles_dir: Path) -> None:
         maps.map_config(both, "online")["basemap"]["dark"]["url"]
         == "https://maps.example/dark.json"
     )
-    assert "dark" not in maps.map_config(both, "online", dark_map=False)["basemap"]
+    assert maps.map_config(both, "online", "light")["theme"] == "light"
+    assert maps.map_config(both, "online", "odd")["theme"] == "app"
 
     settings = get_settings()
     dark = maps.map_config(settings, "local")["basemap"]["dark"]
@@ -188,7 +189,7 @@ async def test_theme_on_account_page(user: User) -> None:
     await logged_in(user)
     admin = users.list_users(get_db())[0]
     with get_db().connect() as conn:
-        assert prefs.theme(conn, admin.id) == "light" and prefs.dark_map(conn, admin.id)
+        assert prefs.theme(conn, admin.id) == "light" and prefs.map_theme(conn, admin.id) == "app"
     await user.open("/account")
     await user.should_see("Darstellung")
     with user:
@@ -198,17 +199,33 @@ async def test_theme_on_account_page(user: User) -> None:
         assert prefs.theme(conn, admin.id) == "dark"
     with user:
         assert ui_dark_mode(user) is True  # the open page follows at once
-    user.find(marker="dark-map").click()
+    # the map's look is its own choice: a light map in the dark app
+    with user:
+        [map_toggle] = [e for e in ElementFilter(marker="map-theme")]
+    assert map_toggle.value == "app"
+    map_toggle.value = "light"
     with get_db().connect() as conn:
-        assert not prefs.dark_map(conn, admin.id)
+        assert prefs.map_theme(conn, admin.id) == "light"
         prefs.set_theme(conn, admin.id, "nonsense")  # ignored
-        assert prefs.theme(conn, admin.id) == "dark"
+        prefs.set_map_theme(conn, admin.id, "nonsense")
+        assert prefs.theme(conn, admin.id) == "dark" and prefs.map_theme(conn, admin.id) == "light"
     await user.open("/")
     await user.should_see("Bibliothek", retries=30)
     with user:
         [overview] = list(ElementFilter(kind=OverviewMap))
         assert ui_dark_mode(user) is True
-    assert "dark" not in overview.props["mapConfig"]["basemap"]  # the light map, as chosen
+    cfg = overview.props["mapConfig"]
+    assert cfg["theme"] == "light" and cfg["basemap"]["dark"]  # the browser keeps it light
+
+
+def test_map_theme_from_the_old_switch(db) -> None:
+    """Before: "dark_map: false" = a light map in dark mode - now the map style "light"."""
+    owner = users.create_user(db, "owner", "password-1234")
+    with db.transaction() as conn:
+        prefs.set_pref(conn, owner.id, "dark_map", False)
+        assert prefs.map_theme(conn, owner.id) == "light"
+        prefs.set_map_theme(conn, owner.id, "dark")
+        assert prefs.map_theme(conn, owner.id) == "dark"
 
 
 def ui_dark_mode(user: User) -> bool | None:

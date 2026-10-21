@@ -195,10 +195,19 @@ def set_theme(conn: sqlite3.Connection, user_id: int, value: object) -> None:
         set_pref(conn, user_id, "theme", value)
 
 
-def dark_map(conn: sqlite3.Connection, user_id: int) -> bool:
-    """In dark mode: a dark basemap too (default) or the usual light one."""
-    return _load(conn, user_id).get("dark_map") is not False
+MAP_THEMES = ("app", "light", "dark")
 
 
-def set_dark_map(conn: sqlite3.Connection, user_id: int, value: object) -> None:
-    set_pref(conn, user_id, "dark_map", bool(value))
+def map_theme(conn: sqlite3.Connection, user_id: int) -> str:
+    """The basemap's look on its own: app (follows light/dark of the app, default), light or
+    dark. (The old switch "dark_map: false" meant a light map in dark mode: light.)"""
+    data = _load(conn, user_id)
+    value = data.get("map_theme")
+    if value in MAP_THEMES:
+        return value
+    return "light" if data.get("dark_map") is False else "app"
+
+
+def set_map_theme(conn: sqlite3.Connection, user_id: int, value: object) -> None:
+    if value in MAP_THEMES:
+        set_pref(conn, user_id, "map_theme", value)

@@ -106,7 +106,7 @@ async def test_forgotten_password_with_recovery_code(user: User) -> None:
     await user.should_see("Das aktuelle Passwort ist falsch.")
     user.find("recovery-password").clear().type("bob-password-1")
     user.find("recovery-create").click()
-    await user.should_see(marker="recovery-code")
+    await user.should_see(marker="recovery-code", retries=30)  # two password hashes
     await user.should_see("Ein Code ist eingerichtet.")
     with user:
         code = next(iter(user.find("recovery-code").elements)).text
