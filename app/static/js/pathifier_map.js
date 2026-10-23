@@ -1377,16 +1377,18 @@ export default {
       }
       let n = 0;
       if (grp != null) for (const other of this.items.values()) if (other.grp === grp) n++;
+      // the clicked tour itself is not in it: say so ("hier" = the tours under the click)
+      const own = grp != null && grp === it.grp;
       const analysis = section("Analyse");
       button(analysis, "Details", "open_in_full", "pf-popup-details", () => this.$emit("open", { id }));
       if (grp != null) {
-        button(analysis, `Gruppe · ${n} ähnliche`, "repeat", "pf-popup-group",
+        button(analysis, own ? `Gruppe · ${n} ähnliche` : `Gruppe hier · ${n} Touren`, "repeat", "pf-popup-group",
                () => this.$emit("group", { id: grp, item: owner.id }));
       }
       const show = section("Sichtbarkeit");
       button(show, "Nur diese", "filter_center_focus", "pf-popup-group", () => this.focusOn([id], it.name || "Ohne Titel"));
       if (grp != null) {
-        button(show, "Nur Gruppe", "filter_center_focus", "pf-popup-group",
+        button(show, own ? "Nur Gruppe" : "Nur Gruppe hier", "filter_center_focus", "pf-popup-group",
                () => this.focusGroup(grp, `Gruppe von „${owner.name || "Ohne Titel"}“`));
       }
       if (tours.length > 1) {
@@ -2195,6 +2197,9 @@ export default {
       this.focus = Object.freeze({ ids: known, label });
       this.focusSet = new Set(known);
       this.popup?.remove();
+      // the selection is drawn above every filter: a selected tour outside the focus would
+      // look like part of it (e.g. "Nur Gruppe" from a one-off tour on the same road)
+      if (this.selectedId != null && !this.focusSet.has(this.selectedId)) this.selectItem(null);
       this.applyFilter(); // also updates the photo layer
       if (!fit) return;
       if (photos) this.fitItems(known, photos.map(([, lon, lat]) => [lon, lat, lon, lat]));
