@@ -582,3 +582,31 @@ html:has(.pf-map-root), body:has(.pf-map-root) { overscroll-behavior-y: none; }
 .body--dark .maplibregl-ctrl-attrib-button { filter: invert(.88); }
 .body--dark .maplibregl-ctrl-scale { background: rgba(31, 29, 25, .8); color: var(--pf-text);
   border-color: var(--pf-muted); }
+
+/* "Umkreis" (pathifier_map.js): card beside the map tools, handles on the circle */
+.pf-circle-card {
+  position: absolute; top: 12px; right: 60px; z-index: 6; width: 300px;
+  display: flex; flex-direction: column; gap: 6px; padding: 10px 14px 10px;
+  background: var(--pf-surface); color: var(--pf-text); border-radius: 14px;
+  box-shadow: 0 1px 2px rgba(38, 36, 31, .08), 0 8px 28px rgba(38, 36, 31, .14);
+}
+.pf-circle-size { font-weight: 500; color: var(--pf-muted); margin-left: 4px; font-variant-numeric: tabular-nums; }
+.pf-circle-slider { padding: 0 6px; }
+.pf-circle-stats { display: flex; flex-direction: column; gap: 2px; font-size: .9rem; }
+.pf-circle-stats b { font-variant-numeric: tabular-nums; }
+.pf-circle-types { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 4px; font-size: .8rem; }
+.pf-circle-types i { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-right: 5px; }
+.pf-circle-hint { font-size: .72rem; }
+.pf-circle-handle { width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center;
+  justify-content: center; background: var(--pf-accent); color: var(--pf-on-accent); cursor: grab;
+  border: 2px solid var(--pf-surface); box-shadow: 0 1px 5px rgba(0, 0, 0, .35); touch-action: none; }
+.pf-circle-handle .material-icons { font-size: 16px; }
+.pf-circle-edge { width: 24px; height: 24px; background: var(--pf-surface); color: var(--pf-accent);
+  border-color: var(--pf-accent); }
+@media (max-width: 799px) {
+  .pf-circle-card { top: 58px; left: 8px; right: 52px; width: auto; padding: 8px 12px; }
+  .pf-circle-hint { display: none; }
+  .pf-circle-handle { width: 34px; height: 34px; }
+  .pf-circle-edge { width: 30px; height: 30px; }
+}
+

@@ -13,6 +13,10 @@ import {
 } from "/static/js/pathifier_data.js";
 import { ensurePhotoImage } from "/static/js/pathifier_photos.js";
 import {
+  DEFAULT_DIAMETER, SLIDER_MAX, circlePolygon, circleStats, diameterToSlider, distanceM, formatDiameter,
+  localProjection, sliderToDiameter, toursInCircle, zoomForCircle,
+} from "/static/js/pathifier_circle.js";
+import {
   gridLines, lineTiles, maxCluster, maxSquare, nextSquare, tileBounds, tileX, tileY,
 } from "/static/js/pathifier_explore.js";
 
@@ -138,8 +142,19 @@ export default {
             <q-item-section avatar class="pf-list-avatar"><q-icon :name="placeIcon(p)" color="grey-8" size="20px" /></q-item-section>
             <q-item-section><q-item-label lines="1">{{ p.name }}</q-item-label>
               <q-item-label caption lines="1">{{ p.detail }}</q-item-label></q-item-section>
+            <q-item-section side>
+              <q-btn flat round dense size="sm" icon="radar" color="primary" class="pf-place-circle"
+                     @click.stop="circleAtPlace(p)" aria-label="Umkreis hier">
+                <q-tooltip>Umkreis hier: welche Touren hier durchführen</q-tooltip></q-btn>
+            </q-item-section>
           </q-item>
         </template>
+        <div class="pf-search-group">Auswerten</div>
+        <q-item clickable dense @click="searchOpen = false; startCircle()" class="pf-search-circle">
+          <q-item-section avatar class="pf-list-avatar"><q-icon name="radar" color="grey-8" size="20px" /></q-item-section>
+          <q-item-section><q-item-label lines="1">Umkreis in der Kartenmitte</q-item-label>
+            <q-item-label caption lines="1">Welche Touren durch einen Kreis führen – auch nur eine Straße breit</q-item-label></q-item-section>
+        </q-item>
         <template v-if="photosUrl">
           <div class="pf-search-group">Fotos (Immich)</div>
           <q-item clickable dense :active="hitIndex === tourHits.length + placeHits.length"
@@ -165,6 +180,9 @@ export default {
       <q-btn round dense unelevated :color="prefs.explore ? 'primary' : 'white'"
              :text-color="prefs.explore ? 'white' : 'grey-9'" icon="grid_on" class="pf-tool-explore"
              @click="toggle('explore')" aria-label="Entdeckte Kacheln"><q-tooltip>Entdeckte Kacheln (~1,6 km): wo du mit den gefilterten Touren schon warst</q-tooltip></q-btn>
+      <q-btn round dense unelevated :color="circle ? 'primary' : 'white'" :text-color="circle ? 'white' : 'grey-9'"
+             icon="radar" class="pf-tool-circle" @click="circle ? closeCircle() : startCircle()" aria-label="Umkreis">
+        <q-tooltip>Umkreis: welche Touren durch einen Kreis führen – Kreis ziehen und in der Größe ändern</q-tooltip></q-btn>
       <q-btn round dense unelevated color="white" text-color="grey-9" icon="view_in_ar" class="pf-tool-vr"
              @click="openVr" aria-label="3D/VR"><q-tooltip>Touren im Kartenausschnitt als 3D-Modell – auch in VR/MR (Meta Quest)</q-tooltip></q-btn>
       <div v-if="prefs.threeD && hasDem" class="pf-exaggeration">
@@ -310,6 +328,28 @@ export default {
       </div>
     </div>
 
+    <div v-if="circle" class="pf-circle-card" data-pf="circle">
+      <div class="pf-info-head">
+        <q-icon name="radar" size="20px" class="text-primary" />
+        <div class="pf-info-title">Umkreis <span class="pf-circle-size">Ø {{ circleInfo ? circleInfo.size : '' }}</span></div>
+        <q-btn flat round dense icon="close" size="sm" @click="closeCircle" aria-label="Umkreis schließen" class="pf-circle-close" />
+      </div>
+      <q-slider :model-value="circle.slider" @update:model-value="onCircleSlider" :min="0" :max="circleSliderMax" :step="1"
+                dense color="primary" class="pf-circle-slider" aria-label="Durchmesser" />
+      <template v-if="circleInfo">
+        <div v-if="circleInfo.count" class="pf-circle-stats">
+          <div><b>{{ fmtNum(circleInfo.count) }}</b> {{ circleInfo.count === 1 ? 'Tour' : 'Touren' }}
+            <span class="pf-muted">· an {{ fmtNum(circleInfo.days) }} {{ circleInfo.days === 1 ? 'Tag' : 'Tagen' }}</span></div>
+          <div v-if="circleInfo.range" class="pf-muted text-caption">{{ circleInfo.range }}</div>
+          <div class="pf-circle-types">
+            <span v-for="t in circleInfo.types" :key="t.key"><i :style="{ background: t.color }"></i>{{ t.name }} <b>{{ t.count }}</b></span>
+          </div>
+        </div>
+        <div v-else class="pf-muted text-caption">Keine Tour führt durch den Kreis{{ circleInfo.filtered ? ' (bei diesen Filtern)' : '' }}.</div>
+      </template>
+      <div class="pf-muted pf-circle-hint">Mitte und Rand ziehen · die Filter gelten weiter</div>
+    </div>
+
     <div v-if="focus" class="pf-focus-chip">
       <q-icon name="filter_center_focus" size="18px" />
       <span class="ellipsis">Nur: {{ focus.label }}</span>
@@ -394,6 +434,9 @@ export default {
       tempRange: { min: -10, max: 35 },
       selectedId: null,
       focus: null, // "only show this": {ids, label} - all filters step aside until "Alle zeigen"
+      circle: null, // "Umkreis": {diameter, slider} - only tours through the circle (filters still apply)
+      circleInfo: null, // what they add up to (circleStats + labels)
+      circleSliderMax: SLIDER_MAX,
       photoNext: null, // photo search with more hits: {q, page} of the next page
       photoBusy: false, // photo search: more hits or places still loading
       selected: null,
@@ -484,7 +527,11 @@ export default {
   },
 
   async mounted() {
-    this.onFocusKey = (e) => { if (e.key === "Escape" && this.focus) this.clearFocus(); };
+    this.onFocusKey = (e) => {
+      if (e.key !== "Escape") return;
+      if (this.circle) this.closeCircle();
+      else if (this.focus) this.clearFocus();
+    };
     document.addEventListener("keydown", this.onFocusKey);
     this.onBack = (e) => { if (this.back()) e.preventDefault(); };
     window.addEventListener("pf-back", this.onBack);
@@ -608,6 +655,8 @@ export default {
         this.panelOpen = false;
       } else if (this.selected) {
         this.selectItem(null);
+      } else if (this.circle) {
+        this.closeCircle();
       } else if (this.focus) {
         this.clearFocus();
       } else if (this.placeMarker) {
@@ -1417,7 +1466,21 @@ export default {
         this.popup?.remove();
         this.$emit("save-place", { name: "", detail: "", lat, lon, kind: "" });
       });
-      box.append(where, save);
+      const circle = document.createElement("button");
+      circle.type = "button";
+      circle.className = "pf-popup-group pf-circle-point";
+      const icon = document.createElement("i");
+      icon.className = "material-icons";
+      icon.textContent = "radar";
+      circle.append(icon, document.createTextNode("Umkreis auswerten"));
+      circle.addEventListener("click", () => {
+        this.popup?.remove();
+        this.startCircle([lngLat.lng, lngLat.lat]);
+      });
+      const row = document.createElement("div");
+      row.className = "pf-item-popup-row";
+      row.append(save, circle);
+      box.append(where, row);
       this.popup = new maplibregl.Popup({ closeButton: true, maxWidth: "260px", offset: 6 })
         .setLngLat(lngLat).setDOMContent(box).addTo(this.map);
     },
@@ -1789,6 +1852,12 @@ export default {
       let poi = ["all", ["==", ["get", "kind"], "poi"], this.showPois];
       if (f.text) poi.push(["in", f.text, ["get", "search"]]);
       let trackFilter = ["all", ["==", ["get", "kind"], "track"], track];
+      const inCircle = this.circle ? this.circleIds() : null;
+      if (inCircle) {
+        const only = ["in", ["get", "id"], ["literal", [...inCircle]]];
+        trackFilter = ["all", trackFilter, only];
+        poi = ["all", poi, only];
+      }
       if (this.focus) { // only these, whatever the filters say
         const only = ["in", ["get", "id"], ["literal", this.focus.ids]];
         trackFilter = ["all", ["==", ["get", "kind"], "track"], only];
@@ -1804,7 +1873,8 @@ export default {
       // same predicate for the list (the map evaluates its expression on the GPU side)
       const list = [];
       for (const it of this.items.values()) {
-        const ok = this.focusSet ? this.focusSet.has(it.id) : this.matches(it, f);
+        const ok = this.focusSet ? this.focusSet.has(it.id)
+          : this.matches(it, f) && (!inCircle || inCircle.has(it.id));
         if (!this.isOff(it) && !it.dup && ok) list.push(this.entries.get(it.id));
       }
       list.sort((a, b) => (b.start ?? -Infinity) - (a.start ?? -Infinity));
@@ -1821,6 +1891,7 @@ export default {
       this.filteredList = Object.freeze([...tours, ...pois]);
       this.filteredCount = list.length;
       this.visibleIds = new Set(list.map((e) => e.id));
+      if (inCircle) this.updateCircleInfo(tours, inCircle.size);
       this.updatePoiNames();
       if (this.months.length) saveLastFilter(this.cacheKey, this.filterState());
       this.updatePhotos(); // also when both photo modes are off: then it hides the layer
@@ -2181,6 +2252,7 @@ export default {
     focusOn(ids, label, photos = null, fit = true) {
       const known = ids.filter((i) => this.items.has(i));
       if (!known.length && !photos?.length) return;
+      if (this.circle) this.closeCircle(false); // one narrowing at a time
       // photo search: exactly its photos on the map ([id, lon, lat, taken, [tours]]), also
       // those without a tour; else none
       this.photoMatch = photos;
@@ -2213,7 +2285,7 @@ export default {
       this.focusOn(ids, label);
     },
 
-    clearFocus() {
+    clearFocus(restoreView = true) {
       if (!this.focus) return;
       if (this.photoMatch) this.clearSearch(); // the photo search ends: its words go, too
       this.focus = null;
@@ -2224,8 +2296,145 @@ export default {
       this.photoToken = (this.photoToken || 0) + 1;
       this.photoBusy = false;
       this.applyFilter();
-      if (this.focusView) this.map.easeTo({ ...this.focusView, duration: 600 });
+      if (this.focusView && restoreView) this.map.easeTo({ ...this.focusView, duration: 600 });
       this.focusView = null;
+    },
+
+    // ------------------------------------------------------------------ "Umkreis"
+    // A circle on the map (right click / long press, the tool button, the search): only the
+    // tours through it stay, with what they add up to. Centre and edge are dragged on the map,
+    // the size also with the slider (20 m - one street - to 50 km). The filters still apply.
+    startCircle(center = null, diameter = DEFAULT_DIAMETER) {
+      if (!this.map) return;
+      this.popup?.remove();
+      if (this.focus) this.clearFocus(false);
+      const c = center || this.map.getCenter().toArray();
+      this.circleCenter = [c[0], c[1]];
+      this.circle = { diameter, slider: diameterToSlider(diameter) };
+      this.ensureCircleLayers();
+      this.drawCircle();
+      this.applyFilter();
+      // the circle in view, at a size one can work with
+      const canvas = this.map.getCanvas();
+      const side = Math.min(canvas.clientWidth, canvas.clientHeight) || 400;
+      const zoom = Math.max(3, Math.min(17.5, zoomForCircle(c[1], diameter, side)));
+      this.map.easeTo({ center: c, zoom, duration: 600 });
+    },
+
+    circleAtPlace(p) {
+      this.searchOpen = false;
+      document.activeElement?.blur?.();
+      this.startCircle([p.lon, p.lat]);
+    },
+
+    closeCircle(apply = true) {
+      if (!this.circle) return;
+      this.circle = null;
+      this.circleInfo = null;
+      this.circleMarkers?.forEach((m) => m.remove());
+      this.circleMarkers = null;
+      for (const id of ["circle-fill", "circle-line"]) {
+        if (this.map?.getLayer(id)) this.map.setLayoutProperty(id, "visibility", "none");
+      }
+      if (apply) this.applyFilter();
+    },
+
+    onCircleSlider(v) {
+      this.circle = { diameter: sliderToDiameter(v), slider: v };
+      this.circleChanged();
+    },
+
+    // dragging and sliding: redraw at most once per frame
+    circleChanged() {
+      if (this.circleFrame) return;
+      this.circleFrame = requestAnimationFrame(() => {
+        this.circleFrame = null;
+        if (!this.circle) return;
+        this.drawCircle();
+        this.applyFilter();
+      });
+    },
+
+    // tours (and POIs) through the circle, whatever the filters say (applyFilter adds them)
+    circleIds() {
+      const r = this.circle.diameter / 2, c = this.circleCenter;
+      const ids = toursInCircle(this.coords, this.bboxes, c, r);
+      for (const it of this.items.values()) {
+        if (it.kind === "poi" && it.lon != null && distanceM(c, [it.lon, it.lat]) <= r) ids.add(it.id);
+      }
+      // the selection is drawn above every filter: outside, it would look like one of them
+      if (this.selectedId != null && !ids.has(this.selectedId)) this.selectItem(null);
+      return ids;
+    },
+
+    updateCircleInfo(entries, inCircle) {
+      const tours = entries.map((e) => this.items.get(e.id)).filter((it) => it?.kind === "track");
+      const st = circleStats(tours, (it) => this.typeInfo(it.type).key);
+      const date = (ts) => formatDate(ts);
+      this.circleInfo = Object.freeze({
+        ...st,
+        size: formatDiameter(this.circle.diameter),
+        range: st.first == null ? "" : st.first === st.last || date(st.first) === date(st.last)
+          ? date(st.first) : `${date(st.first)} – ${date(st.last)}`,
+        types: st.types.map((t) => {
+          const info = this.typeInfo(t.key);
+          return { key: t.key, name: info.name, color: info.color, count: t.count };
+        }),
+        filtered: inCircle > st.count, // some only drop out through the filters
+      });
+    },
+
+    ensureCircleLayers() {
+      const color = darkBasemap(this.mapConfig) ? "#7DBE97" : ACCENT;
+      if (!this.map.getSource("circle")) {
+        this.map.addSource("circle", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+        this.map.addLayer({ id: "circle-fill", type: "fill", source: "circle",
+          paint: { "fill-color": color, "fill-opacity": 0.08 } }, "tracks-casing");
+        this.map.addLayer({ id: "circle-line", type: "line", source: "circle",
+          paint: { "line-color": color, "line-width": 2, "line-dasharray": [2, 1.5] } });
+      }
+      for (const id of ["circle-fill", "circle-line"]) this.map.setLayoutProperty(id, "visibility", "visible");
+      if (this.circleMarkers) return;
+      const handle = (cls, icon, title) => {
+        const el = document.createElement("div");
+        el.className = `pf-circle-handle ${cls}`;
+        el.title = title;
+        el.innerHTML = `<i class="material-icons">${icon}</i>`;
+        return new maplibregl.Marker({ element: el, draggable: true });
+      };
+      const center = handle("pf-circle-center", "open_with", "Kreis verschieben");
+      const edge = handle("pf-circle-edge", "swap_horiz", "Größe ziehen");
+      center.on("drag", () => {
+        this.circleCenter = center.getLngLat().toArray();
+        this.circleChanged();
+      });
+      edge.on("drag", () => {
+        const d = 2 * distanceM(this.circleCenter, edge.getLngLat().toArray());
+        const diameter = Math.min(50000, Math.max(20, d));
+        this.circle = { diameter, slider: diameterToSlider(diameter) };
+        this.circleChanged();
+      });
+      // the edge handle follows the finger while dragged, then snaps back onto the circle (east)
+      edge.on("dragstart", () => { this.edgeDragging = true; });
+      edge.on("dragend", () => {
+        this.edgeDragging = false;
+        this.drawCircle();
+      });
+      center.setLngLat(this.circleCenter).addTo(this.map);
+      edge.setLngLat(this.circleCenter).addTo(this.map);
+      this.circleMarkers = [center, edge];
+    },
+
+    drawCircle() {
+      const r = this.circle.diameter / 2, c = this.circleCenter;
+      this.map.getSource("circle")?.setData({ type: "Feature", properties: {},
+        geometry: { type: "Polygon", coordinates: [circlePolygon(c, r)] } });
+      const [center, edge] = this.circleMarkers || [];
+      center?.setLngLat(c);
+      if (edge && !this.edgeDragging) {
+        const toLonLat = (m) => c[0] + m / localProjection(c)(c[0] + 1, c[1])[0];
+        edge.setLngLat([toLonLat(r), c[1]]);
+      }
     },
 
     flyToItem(id) {
