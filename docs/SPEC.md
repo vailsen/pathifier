@@ -50,6 +50,7 @@
   - **Lokal vom Server:** vorab abgelegte PMTiles-Extrakte (OSM-basiert, z. B. DACH/Europa). Das erzeugt höheren Server→Client-Traffic.
 - **3D-Modus:** Gelände mit einstellbarer Überhöhung (Slider 1×–3×), Tracks werden aufs Terrain gelegt, Hillshading optional. DEM kommt von einem Anbieter (z. B. AWS Terrain Tiles) oder lokal als PMTiles.
 - **Heatmap-Modus** über alle (gefilterten) Aktivitäten.
+- **Umkreis:** ein Kreis auf der Karte (Rechtsklick/langes Drücken, Werkzeugknopf oder Suche), Mitte und Rand ziehbar, Durchmesser per Regler von 20 m (eine Straße – „wie oft bin ich hier gependelt?“) bis 50 km. Nur Touren, die durch den Kreis führen, bleiben sichtbar (die Filter gelten weiter); dazu Anzahl je Typ, Tage, erste und letzte Tour.
 - **Live-Filter** direkt auf der Karte (und synchron in der Liste):
   - Datumsbereich als **Range-Slider mit Histogramm** (Aktivitäten pro Monat)
   - Titel (Textsuche), Länge, Dauer, Typ (z. B. Rad, Wandern)
