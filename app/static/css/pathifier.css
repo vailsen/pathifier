@@ -542,6 +542,9 @@ html:has(.pf-map-root), body:has(.pf-map-root) { overscroll-behavior-y: none; }
 .pf-recovery .pf-poor { color: var(--pf-caution); font-weight: 600; }
 .pf-recovery tr.pf-recovery-sep td { border-top: 2px solid var(--pf-border); }
 .pf-recovery td:first-child, .pf-recovery th:first-child { text-align: left; }
+.pf-well-infotext { font-size: .85rem; line-height: 1.45; color: var(--pf-text); }
+.pf-well-infotext p { margin: 2px 0 10px; }
+.pf-well-infotext > div:last-child p { margin-bottom: 0; }
 
 /* dark mode (Quasar's body--dark, see theme.py for the tokens): Quasar's own light-only
    helpers and MapLibre's white controls follow the palette. Quasar's colour helpers are
