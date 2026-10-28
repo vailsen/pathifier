@@ -59,7 +59,24 @@ const WIDGETS = [
   // training (Garmin's activity summaries) against the next morning's values; no chart
   { key: "recovery", label: "Erholung nach Training", icon: "battery_charging_full",
     metrics: ["hrv", "rhr", "sleep"], table: true,
-    empty: "Zu wenige Trainingstage mit Werten am Morgen danach im Zeitraum." },
+    empty: "Zu wenige Trainingstage mit Werten am Morgen danach im Zeitraum.",
+    info: [
+      ["Was es zeigt", "Wie dein Körper am Morgen nach einem Tag dasteht – verglichen mit deinem normalen "
+        + "Niveau, dem Median der 14 Tage davor. So wird sichtbar, was Training dich an Erholung kostet."],
+      ["Die Zeilen", "Oben nach der Belastung des Vortags (alle Einheiten des Tages zusammen; Garmins Wert, "
+        + "sonst aus den Pulszonen bzw. Ø-Puls und Dauer geschätzt). Leicht, mittel und hart sind die Drittel "
+        + "deiner eigenen Trainingstage – die Grenzen stehen in Klammern. Unten dieselbe Auswertung nach Garmins "
+        + "Trainingseffekt (locker, intensiv aerob, anaerob, Kraft)."],
+      ["Die Spalten", "HRV in % (höher = besser erholt), Ruhepuls in bpm (niedriger = besser), Schlaf-Score in "
+        + "Punkten (höher = besser). Grün: besser als normal, orange: schlechter. „Tage“: wie viele Morgen in "
+        + "die Zeile eingehen – Zeilen mit wenigen Tagen sind unsicher."],
+      ["So liest du es", "Vergleiche jede Zeile mit „Ruhetag“ – das ist deine eigentliche Null (auch nach "
+        + "Ruhetagen liegen die Werte selten genau bei 0). Ein deutlich schlechteres „Hart“ heißt: harte Tage "
+        + "kosten dich Erholung. Zeigt sich das vor allem im Schlaf, lohnt ein Blick unter „Touren“ → „Wann "
+        + "trainierst du?“, ob die harten Einheiten abends liegen; danach eher einen leichten Tag einplanen."],
+      ["HRV wieder normal", "Nach harten Tagen: die Zahl der Morgen, bis die HRV wieder höchstens 3 % unter "
+        + "normal liegt (gezählt bis 5 Tage). Ohne HRV-Messung der Uhr fällt das und die HRV-Spalte weg."],
+    ] },
 ];
 const LEVELS = [
   { key: "rest", label: "Ruhetag" }, { key: "light", label: "Leicht" },
@@ -162,6 +179,15 @@ export default {
           <q-icon :name="w.icon" size="18px" class="text-primary" />
           <div class="pf-section-title">{{ w.label }}</div>
           <q-space />
+          <!-- the explanation on click (a tooltip would not open on phones) -->
+          <q-btn v-if="w.info" flat dense round size="sm" icon="info_outline" class="pf-well-info"
+                 :aria-label="w.label + ' erklärt'">
+            <q-menu anchor="bottom right" self="top right" max-width="360px">
+              <div class="q-pa-md pf-well-infotext">
+                <div v-for="[head, text] in w.info" :key="head"><b>{{ head }}</b><p>{{ text }}</p></div>
+              </div>
+            </q-menu>
+          </q-btn>
           <q-btn flat dense round size="sm" icon="visibility_off" @click="toggle(w.key)" :aria-label="w.label + ' ausblenden'">
             <q-tooltip>Widget ausblenden</q-tooltip>
           </q-btn>
@@ -184,16 +210,17 @@ export default {
         <div v-if="cards[w.key].empty" class="pf-muted pf-well-empty">{{ w.empty }}</div>
         <template v-else-if="w.table">
           <div class="pf-table-wrap"><table class="pf-table pf-recovery">
-            <thead><tr><th>Tag davor</th><th>Tage</th><th>HRV</th><th>Ruhepuls</th><th>Schlaf</th></tr></thead>
+            <thead><tr><th>Am Vortag</th><th>Tage</th><th v-if="cards[w.key].cols.hrv">HRV</th>
+              <th v-if="cards[w.key].cols.rhr">Ruhepuls</th><th v-if="cards[w.key].cols.sleep">Schlaf</th></tr></thead>
             <tbody><tr v-for="r in cards[w.key].rows" :key="r.key" :class="{ 'pf-recovery-sep': r.sep }">
               <td>{{ r.label }}<span v-if="r.hint" class="pf-muted q-ml-xs">{{ r.hint }}</span></td><td>{{ r.n }}</td>
-              <td :class="tone(r.hrv, 1)">{{ r.hrv == null ? '–' : signedPct(r.hrv) }}</td>
-              <td :class="tone(r.rhr, -1)">{{ r.rhr == null ? '–' : signedNum(r.rhr) + ' bpm' }}</td>
-              <td :class="tone(r.sleep, 1)">{{ r.sleep == null ? '–' : signedNum(r.sleep) }}</td>
+              <td v-if="cards[w.key].cols.hrv" :class="tone(r.hrv, 1)">{{ r.hrv == null ? '–' : signedPct(r.hrv) }}</td>
+              <td v-if="cards[w.key].cols.rhr" :class="tone(r.rhr, -1)">{{ r.rhr == null ? '–' : signedNum(r.rhr) + ' bpm' }}</td>
+              <td v-if="cards[w.key].cols.sleep" :class="tone(r.sleep, 1)">{{ r.sleep == null ? '–' : signedNum(r.sleep) }}</td>
             </tr></tbody>
           </table></div>
-          <div class="pf-muted text-caption">Werte am Morgen danach im Vergleich zu den 14 Tagen davor. Belastung:
-            Garmins Wert bzw. aus den Pulszonen geschätzt; leicht/mittel/hart nach deinen eigenen Trainingstagen.</div>
+          <div class="pf-muted text-caption">Der Morgen danach im Vergleich zu deinen 14 Tagen davor – am besten mit
+            der Zeile „Ruhetag“ vergleichen. Mehr unter <q-icon name="info_outline" size="14px" />.</div>
         </template>
         <div v-else :ref="(el) => setChartEl(w.key, el)" class="pf-well-chart"></div>
         <div v-if="cards[w.key].pending" class="pf-muted pf-well-pending">
@@ -547,7 +574,7 @@ export default {
                                                  sleep: this.series("sleep") }, from, to);
       const g = rec.groups;
       const trained = ["light", "medium", "hard"].reduce((n, k) => n + (g[k]?.n || 0), 0);
-      if (trained < 3) return { kpis: [], legend: [], empty: true, pending: "", rows: [] };
+      if (trained < 3) return { kpis: [], legend: [], empty: true, pending: "", rows: [], cols: {} };
       const [c1, c2] = rec.cuts.map((c) => fmt(c));
       const hint = { light: `(< ${c1})`, medium: c1 === c2 ? `(${c1})` : `(${c1}–${c2})`, hard: `(> ${c2})` };
       const rows = LEVELS.filter((l) => g[l.key]).map((l) => ({ key: l.key, label: l.label, hint: hint[l.key], ...g[l.key] }));
@@ -555,19 +582,31 @@ export default {
         const r = g[`fx:${e.key}`];
         if (r) rows.push({ key: e.key, label: e.label, sep: !rows.some((x) => x.sep), ...r });
       });
+      // only the columns the watch measures (no HRV status: no HRV column)
+      const cols = Object.fromEntries(["hrv", "rhr", "sleep"].map((m) => [m, rows.some((r) => r[m] != null)]));
       const hard = g.hard || g.medium;
       const kpis = [];
       if (hard) {
-        kpis.push({ label: g.hard ? "Nach harten Tagen" : "Nach mittleren Tagen",
-                    value: hard.hrv == null ? "–" : this.signedPct(hard.hrv), unit: "HRV",
-                    sub: [hard.rhr != null ? `Ruhepuls ${this.signedNum(hard.rhr)} bpm` : "",
-                          hard.sleep != null ? `Schlaf ${this.signedNum(hard.sleep)}` : ""].filter(Boolean).join(" · ") });
+        // the headline: HRV if measured, else the sleep score, else the resting pulse
+        const parts = [
+          { m: "hrv", name: "HRV", unit: "% HRV", text: (v) => this.signedPct(v) },
+          { m: "sleep", name: "Schlaf", unit: "Schlaf", text: (v) => this.signedNum(v) },
+          { m: "rhr", name: "Ruhepuls", unit: "bpm Ruhepuls", text: (v) => `${this.signedNum(v)} bpm` },
+        ].filter((p) => hard[p.m] != null);
+        if (parts.length) {
+          const [main, ...rest] = parts;
+          kpis.push({ label: g.hard ? "Nach harten Tagen" : "Nach mittleren Tagen",
+                      value: main.m === "rhr" ? this.signedNum(hard.rhr) : main.m === "hrv"
+                        ? signed(hard.hrv, 0) : this.signedNum(hard.sleep),
+                      unit: main.unit,
+                      sub: rest.map((p) => `${p.name} ${p.text(hard[p.m])}`).join(" · ") });
+        }
       }
       if (rec.bounce != null) {
         kpis.push({ label: "HRV wieder normal", value: fmt(rec.bounce, 1), unit: "Tage",
                     sub: `im Schnitt nach harten Tagen (${rec.bounceN}×)` });
       }
-      return { kpis, legend: [], empty: false, pending: "", rows };
+      return { kpis, legend: [], empty: false, pending: "", rows, cols };
     },
 
     signedPct(v) {
