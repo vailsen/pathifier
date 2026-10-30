@@ -17,6 +17,8 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from app.config import local_tz
+
 PAGE_SIZE = 1000
 TIMEOUT = httpx.Timeout(20.0, connect=10.0)
 _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -71,6 +73,18 @@ def _timestamp(raw: object) -> float | None:
         return None
 
 
+def _wall_clock(raw: object) -> float | None:
+    """A clock time without a zone ("15:59:44", whatever offset the string carries) as the
+    server's local time (``PATHIFIER_TIMEZONE``, summer/winter time included)."""
+    if not isinstance(raw, str) or not raw:
+        return None
+    try:
+        clock = datetime.fromisoformat(raw.replace("Z", "+00:00")).replace(tzinfo=None)
+    except ValueError:
+        return None
+    return clock.replace(tzinfo=local_tz()).timestamp()
+
+
 def _coord(raw: object, limit: float) -> float | None:
     if isinstance(raw, int | float) and -limit <= raw <= limit and raw != 0:
         return float(raw)
@@ -91,6 +105,13 @@ def parse_asset(data: dict) -> Asset | None:
     if taken is None:
         return None
     exif = data.get("exifInfo") or {}
+    # a camera that writes only the clock time (no zone, no position to infer one): Immich takes
+    # it as UTC, so the photo lands hours late (CEST: 2 h) - it was the local time. Videos keep
+    # Immich's moment (their container times are UTC by definition)
+    if data.get("type") != "VIDEO" and exif.get("dateTimeOriginal") and not exif.get("timeZone"):
+        local = _wall_clock(data.get("localDateTime") or exif.get("dateTimeOriginal"))
+        if local is not None:
+            taken = local
     lat, lon = _coord(exif.get("latitude"), 90), _coord(exif.get("longitude"), 180)
     if lat is None or lon is None:
         lat = lon = None
