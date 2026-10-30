@@ -30,11 +30,12 @@ def test_select_rules() -> None:
         {"id": 14, "taken_at": 7000.0, **spot},  # tour 2: alone at the spot
         {"id": 17, "taken_at": 6000.0, "lat": 47.57, "lon": 11.0},  # tour 2: a bunch of two
         {"id": 18, "taken_at": 6500.0, "lat": 47.57, "lon": 11.0},
-        {"id": 19, "taken_at": 3000.0, "lat": 47.58, "lon": 11.0},  # a burst: 30 s, one fix
+        {"id": 19, "taken_at": 3000.0, "lat": 47.58, "lon": 11.0},  # 30 s apart (a pause): too
         {"id": 20, "taken_at": 3030.0, "lat": 47.58, "lon": 11.0},
     ]
     chosen = geofix.select([tour, other], photos)
-    assert {k: [p["id"] for p in v] for k, v in chosen.items()} == {1: [10, 15], 2: [17, 18]}
+    ids = {k: [p["id"] for p in v] for k, v in chosen.items()}
+    assert ids == {1: [10, 15, 19, 20], 2: [17, 18]}
 
 
 async def test_dry_run_apply_and_undo(
@@ -138,3 +139,19 @@ async def test_account_page_flow(
     await user.should_see("2 Fotos zurückgesetzt.", retries=50)
     assert all((a.lat, a.lon) == SPOT for a in bunch)
     await user.should_see("zurückgesetzt")
+
+
+async def test_pause_burst_close_to_the_track(
+    fake_immich: FakeImmich,  # noqa: F811
+    user: User,
+    library: Path,  # noqa: F811
+) -> None:
+    """Seconds apart during the pause and only ~20 m off: the watch still knows better."""
+    fake = fake_immich  # noqa: F811
+    burst = [fake.add(ts(f"2024-06-01T{t}"), 47.5022, 11.0) for t in ("08:06:00", "08:06:40")]
+    await logged_in(user)
+    await scan()
+    admin = await connect_admin(fake)
+    [tour] = await geofix.dry_run(get_immich_service(), admin)
+    assert sorted(p.asset_id for p in tour.photos) == sorted(a.id for a in burst)
+    assert all(p.new_lat == pytest.approx(47.502) and 15 < p.moved_m < 30 for p in tour.photos)

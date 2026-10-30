@@ -3,7 +3,9 @@
 Camera photos have no GPS. Located by hand in Immich, a whole bunch gets the exact same position
 (the car park, the hut). For the user's *own* recorded tours: photos taken during the tour
 (between its start and end, no margin) that share one exact position near the tour - at least
-MIN_SHARED of them - each get the tour's position at the moment it was taken.
+MIN_SHARED of them - each get the tour's position at the moment it was taken. However close
+together they were taken (a pause, a burst) and however small the move: the watch's track is
+the better position (a phone's quick fix included).
 
 Nothing is written without the user: ``dry_run`` only reads and lists; ``apply`` writes the
 confirmed photos one by one - each only if Immich still has the old position (the user may
@@ -29,9 +31,8 @@ from app.library import repo
 log = logging.getLogger(__name__)
 
 MIN_SHARED = 2  # photos at exactly one position: set by hand (a phone's GPS always jitters)
-MIN_SPAN_S = 120  # ... over some time: a burst of phone shots may share one GPS fix
 NEAR_DEG = 0.1  # the shared spot lies within ~10 km of the tour ("in the near area")
-MIN_MOVE_M = 50.0  # closer to the track already: nothing to correct
+MIN_MOVE_M = 1.0  # already there (corrected before): nothing to write
 SAME_DEG = 1e-6  # Immich still has the position we saw (~0.1 m; JSON round trips)
 SKETCH_POINTS = 300
 
@@ -76,8 +77,8 @@ def select(tours: list[dict], photos: list[dict]) -> dict[int, list[dict]]:
     """Pure: tour id -> its photos to correct. ``tours``: {id, start, end, lat_min, lat_max,
     lon_min, lon_max}; ``photos``: {id, taken_at, lat, lon}. A photo counts if it was taken
     during exactly one tour, at a spot near that tour which at least MIN_SHARED photos *of
-    that tour* share exactly, taken over at least MIN_SPAN_S (a bunch located by hand - a
-    single photo or a burst of shots is left alone)."""
+    that tour* share exactly (a bunch located by hand, or a burst sharing one phone fix - a
+    single photo is left alone)."""
     spots: dict[tuple[int, float, float], list[dict]] = {}
     for p in photos:
         during = [t for t in tours if t["start"] <= p["taken_at"] <= t["end"]]
@@ -94,8 +95,7 @@ def select(tours: list[dict], photos: list[dict]) -> dict[int, list[dict]]:
             spots.setdefault((t["id"], p["lat"], p["lon"]), []).append(p)
     out: dict[int, list[dict]] = {}
     for (tour_id, _, _), group in spots.items():
-        times = [p["taken_at"] for p in group]
-        if len(group) >= MIN_SHARED and max(times) - min(times) >= MIN_SPAN_S:
+        if len(group) >= MIN_SHARED:
             out.setdefault(tour_id, []).extend(group)
     return out
 
