@@ -4,6 +4,7 @@ Both are private to their owner (they may contain Garmin activities).
 """
 
 import asyncio
+import json
 import sqlite3
 from dataclasses import dataclass
 
@@ -14,7 +15,12 @@ from app.library import repo
 from app.library.access import direct_items, shared_links, shares_for
 from app.library.colors import tour_shade
 from app.library.organise import Forbidden, Target, update_hidden
-from app.library.segments import compute_efforts, near_on_overview, reference_length
+from app.library.segments import (
+    EFFORT_VERSION,
+    compute_efforts,
+    near_on_overview,
+    reference_length,
+)
 from app.library.styles import Resolver, load_links, load_styles, load_visibility
 
 GROUP_SPREAD = 1.6  # stronger shades than on the overview map: a group is one type, one route
@@ -22,8 +28,8 @@ GROUP_SPREAD = 1.6  # stronger shades than on the overview map: a group is one t
 MEMBER_SQL = (
     "SELECT i.id, i.owner_id, i.name, i.start_time, i.distance_m, i.duration_s, i.moving_s, "
     "i.speed_avg, i.ascent_m, i.hr_avg, i.power_avg, i.file_id, i.idx_in_file, i.geom_overview, "
-    "f.rel_path, f.source, u.username AS owner_name, t.color, t.name AS type_name, "
-    "t.key AS type_key "
+    "f.rel_path, f.source, f.sha256, f.size, f.mtime_ns, u.username AS owner_name, t.color, "
+    "t.name AS type_name, t.key AS type_key "
     "FROM items i JOIN files f ON f.id = i.file_id JOIN users u ON u.id = i.owner_id "
     "LEFT JOIN type_overrides o ON o.item_id = i.id "
     "LEFT JOIN activity_types t ON t.id = COALESCE(o.type_id, i.type_id) "
@@ -300,30 +306,78 @@ def _candidates(
     return [r for r in rows if near_on_overview(r["geom_overview"], a, b)]
 
 
-async def efforts(
-    db: Database, pool, user_id: int, a, b, ref_m: float, among: list[int] | None = None
-) -> list[dict]:
-    """Every recorded tour of the user (or only ``among``) on the segment A → B, with the
-    metrics of that stretch; tours that do not pass both points are left out."""
-    with db.connect() as conn:
-        rows = _candidates(conn, user_id, a, b, among)
+def _sig(r: sqlite3.Row) -> str:
+    """What a cached effort depends on: the file's content, the tour's place in it, the code."""
+    content = r["sha256"] or f"{r['size']}-{r['mtime_ns']}"
+    return f"{EFFORT_VERSION}:{content}:{r['idx_in_file']}"
+
+
+async def _compute(
+    db: Database, pool, rows: list[sqlite3.Row], a, b, ref_m: float, cache: int | None
+) -> dict[int, dict | None]:
+    """Effort (or None) per candidate row; with ``cache`` (a saved segment's id) only the tours
+    not computed before - or changed since - are parsed, and their results are kept."""
+    found: dict[int, dict | None] = {}
+    if cache is not None and rows:
+        with db.connect() as conn:
+            known = {
+                r["item_id"]: (r["sig"], r["effort"])
+                for r in conn.execute(
+                    "SELECT item_id, sig, effort FROM segment_efforts WHERE segment_id = ?",
+                    (cache,),
+                )
+            }
+        for r in rows:
+            hit = known.get(r["id"])
+            if hit and hit[0] == _sig(r):
+                found[r["id"]] = json.loads(hit[1]) if hit[1] else None
     users_dir = get_settings().users_dir
+    todo = [r for r in rows if r["id"] not in found]
     jobs = [
         (r["id"], str(users_dir / r["owner_name"] / r["source"] / r["rel_path"]), r["idx_in_file"])
-        for r in rows
+        for r in todo
     ]
     if not jobs:
-        return []
+        return found
     # spread over the worker processes: a long history parses in parallel
     workers = max(1, getattr(pool, "_max_workers", 1))
     chunks = [jobs[i::workers] for i in range(workers) if jobs[i::workers]]
     loop = asyncio.get_running_loop()
-    found: dict[int, dict | None] = {}
+    fresh: dict[int, dict | None] = {}
     for part in await asyncio.gather(*(
         loop.run_in_executor(pool, compute_efforts, chunk, tuple(a), tuple(b), ref_m)
         for chunk in chunks
     )):  # fmt: skip
-        found.update(part)
+        fresh.update(part)
+    found.update(fresh)
+    if cache is not None:
+        with db.transaction() as conn:
+            if conn.execute("SELECT 1 FROM segments WHERE id = ?", (cache,)).fetchone():
+                conn.executemany(
+                    "INSERT OR REPLACE INTO segment_efforts (segment_id, item_id, sig, effort) "
+                    "VALUES (?, ?, ?, ?)",
+                    [(cache, r["id"], _sig(r), json.dumps(e) if (e := fresh.get(r["id"])) else None)
+                     for r in todo],
+                )  # fmt: skip
+    return found
+
+
+async def efforts(
+    db: Database,
+    pool,
+    user_id: int,
+    a,
+    b,
+    ref_m: float,
+    among: list[int] | None = None,
+    cache: int | None = None,
+) -> list[dict]:
+    """Every recorded tour of the user (or only ``among``) on the segment A → B, with the
+    metrics of that stretch; tours that do not pass both points are left out. ``cache``: the
+    saved segment's id - its efforts are kept in ``segment_efforts``."""
+    with db.connect() as conn:
+        rows = _candidates(conn, user_id, a, b, among)
+    found = await _compute(db, pool, rows, a, b, ref_m, cache)
     out = []
     for r in rows:
         e = found.get(r["id"])
@@ -332,5 +386,31 @@ async def efforts(
                 "id": r["id"], "name": r["name"] or "Ohne Titel", "src": r["source"],
                 "color": tour_shade(r["color"] or "#6B7280", r["id"], GROUP_SPREAD),
                 "type_name": r["type_name"], **e,
+            })  # fmt: skip
+    return out
+
+
+async def segments_on(db: Database, pool, user_id: int, item_ids: list[int]) -> list[dict]:
+    """The user's saved segments that these tours ride from A to B (cached efforts): for a light
+    hint on the map. Per segment its name, length, A and B and when each tour passed it."""
+    if not item_ids:
+        return []
+    with db.connect() as conn:
+        saved = list_segments(conn, user_id)
+        todo = [
+            (s, rows) for s in saved if (rows := _candidates(conn, user_id, s.a, s.b, item_ids))
+        ]
+    out = []
+    for seg, rows in todo:
+        found = await _compute(db, pool, rows, seg.a, seg.b, seg.distance_m, seg.id)
+        passes = {
+            item_id: {"start": e["start"], "elapsed_s": e["elapsed_s"]}
+            for item_id, e in found.items()
+            if e
+        }
+        if passes:
+            out.append({
+                "id": seg.id, "name": seg.name, "distance_m": seg.distance_m,
+                "a": list(seg.a), "b": list(seg.b), "passes": passes,
             })  # fmt: skip
     return out

@@ -261,6 +261,14 @@
 .pf-pick-hint--bottom { top: auto; bottom: 10px; background: rgba(31, 41, 55, .75); }
 .pf-seg-marker { width: 22px; height: 22px; border-radius: 50%; color: #fff; font: 600 12px/22px Inter, sans-serif;
   text-align: center; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
+/* saved segments on the shown tour (pathifier_known.js) */
+.pf-known-pop { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.maplibregl-popup-content:has(.pf-known-btn) { padding-right: 30px; } /* room for the × */
+.pf-known-row { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.pf-known-row span { color: var(--pf-muted); }
+.pf-known-hint { font-size: 12px; color: var(--pf-muted); }
+.pf-known-btn { border: 0; border-radius: 999px; cursor: pointer; font: inherit; font-size: 12px;
+  padding: 4px 10px; background: var(--pf-accent); color: var(--pf-on-accent); }
 .pf-group-table .q-table tbody tr { cursor: pointer; }
 .pf-group-table .pf-row-focus { background: var(--pf-accent-soft); }
 .pf-best { color: var(--pf-good); font-weight: 600; }

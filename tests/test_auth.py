@@ -138,7 +138,8 @@ def test_recovery_code_resets_once(db: Database) -> None:
     assert len(code) == 23 and users.has_recovery_code(db, anna.id)
     # wrong name or code: None, nothing changes
     assert users.reset_with_recovery_code(db, "bob", code, "new-pass-123") is None
-    assert users.reset_with_recovery_code(db, "anna", code[:-1] + "2", "new-pass-123") is None
+    wrong = code[:-1] + ("3" if code[-1] == "2" else "2")  # never the code itself
+    assert users.reset_with_recovery_code(db, "anna", wrong, "new-pass-123") is None
     with pytest.raises(UserError):  # too short: the code is not used up
         users.reset_with_recovery_code(db, "anna", code, "short")
     # typed loosely (lower case, without dashes) still counts

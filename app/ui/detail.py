@@ -23,7 +23,7 @@ from app.ui import format as fmt
 from app.ui.activity_detail import GARMIN_ACTIVITY_URL, metrics_for_item
 from app.ui.components.map import DetailView, user_map_config
 from app.ui.export_dialog import download_dialog
-from app.ui.group import open_group
+from app.ui.group import open_group, open_segment
 from app.ui.photos import photo_strip
 
 
@@ -379,6 +379,41 @@ async def open_detail(
                 .on("photo", on_photo)
             )
             view._props["pace"] = pace
+            if is_track and not planned and item["owner_id"] == user.id:
+                # saved segments (private) this tour rides A -> B: lightly on the map
+
+                async def load_known() -> None:
+                    try:
+                        known = await groups.segments_on(
+                            db, get_library_service().pool, user.id, [item_id]
+                        )
+                    except Exception:  # only a hint
+                        return
+                    if view.is_deleted:  # closed meanwhile
+                        return
+                    view.show_known([
+                        {"id": k["id"], "name": k["name"], "label": fmt.km(k["distance_m"]),
+                         **k["passes"][item_id]}
+                        for k in known if item_id in k["passes"]
+                    ])  # fmt: skip
+
+                async def open_known(e) -> None:
+                    dialog.close()
+                    with ui.context.client.layout:
+
+                        async def reopen(other: int) -> None:
+                            await open_detail(user, other, on_saved)
+
+                        def changed() -> None:
+                            result = on_saved()
+                            if result is not None:
+                                background_tasks.create(result, name="refresh")
+
+                        await open_segment(user, e.args["id"], focus=item_id, on_open=reopen,
+                                           on_changed=changed)  # fmt: skip
+
+                view.on("segment", open_known)
+                background_tasks.create(load_known(), name="known segments")
 
             if is_track:
                 stats_box = ui.row().classes("w-full items-start no-wrap gap-2")

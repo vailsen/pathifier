@@ -21,6 +21,7 @@ from app.ingest.stats import ascent_descent
 NEAR_M = 50.0  # a track passes A or B if its line comes this close (GPS noise, road width)
 CANDIDATE_M = 120.0  # prefilter on the simplified overview geometry (10 m tolerance + slack)
 MAX_DETOUR = 1.6  # an effort may be at most this much longer than A→B along the reference
+EFFORT_VERSION = 1  # part of the cached efforts' signature: raise when the metrics change
 
 
 @dataclass(frozen=True)

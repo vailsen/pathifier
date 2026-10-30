@@ -7,7 +7,8 @@ import { OverviewStore, decodePolyline } from "/static/js/pathifier_data.js";
 import {
   LAYERS_DEFAULT, applyLayers, darkBasemap, layerMenu, loadPrefs, loadStyle, savePrefs, setupOverlays,
 } from "/static/js/pathifier_style.js";
-import { SPEEDS, fmtClock, sliceStreams, stateAt, timeline } from "/static/js/pathifier_sim.js";
+import { setupKnown } from "/static/js/pathifier_known.js";
+import { SPEEDS, directedSlice, fmtClock, sliceStreams, stateAt, timeline } from "/static/js/pathifier_sim.js";
 
 const EMPTY = { type: "FeatureCollection", features: [] };
 // during a race the runners get clearly different colours (the validated type palette, no
@@ -80,12 +81,14 @@ export default {
     focus: { type: Number, default: null },
     segment: { type: Object, default: null }, // {a: [lat, lon], b: [lat, lon]}
     picking: { type: String, default: null }, // "a" | "b" | null
+    // saved segments the tours ride A -> B: [{id, name, label, a, b, via: [item ids on it]}]
+    known: { type: Array, default: () => [] },
     mapConfig: Object,
     cacheKey: String,
     dataUrl: { type: String, default: "/api/overview" },
   },
 
-  emits: ["pick", "select", "race-end"],
+  emits: ["pick", "select", "race-end", "segment"],
 
   data() {
     return { offer: { satellite: false, dem: false }, layers: { ...LAYERS_DEFAULT }, missing: 0,
@@ -99,7 +102,11 @@ export default {
     hiddenIds() { this.draw(false); },
     focus() { this.draw(false); },
     segment() { this.drawSegment(); },
-    picking(v) { if (this.map) this.map.getCanvas().style.cursor = v ? "crosshair" : ""; },
+    known() { this.drawKnown(); },
+    picking(v) {
+      if (this.map) this.map.getCanvas().style.cursor = v ? "crosshair" : "";
+      this.drawKnown();
+    },
   },
 
   async mounted() {
@@ -165,6 +172,11 @@ export default {
       this.map.addLayer({ id: "segment-line", type: "line", source: "segment",
         layout: { "line-cap": "round", "line-join": "round" },
         paint: { "line-color": "#E8590C", "line-width": width(3) } });
+      // right on a tour line a click selects the tour: the band around it activates the segment
+      const tight = ({ x, y }) => [[x - 3, y - 3], [x + 3, y + 3]];
+      this.knownLayer = setupKnown(this.map, { before: "group-casing",
+        onActivate: (id) => this.$emit("segment", { id }),
+        blocked: (p) => this.map.queryRenderedFeatures(tight(p), { layers: ["group-lines"] }).length > 0 });
       this.map.on("click", (e) => this.onClick(e));
       this.map.on("mouseenter", "group-lines", () => { if (!this.picking) this.map.getCanvas().style.cursor = "pointer"; });
       this.map.on("mouseleave", "group-lines", () => { if (!this.picking) this.map.getCanvas().style.cursor = ""; });
@@ -205,6 +217,24 @@ export default {
         this.fitted = true;
       }
       this.drawSegment();
+      this.drawKnown();
+    },
+
+    // each known segment on one tour that rides it (the focused one if it does)
+    drawKnown() {
+      if (!this.knownLayer || !this.store) return;
+      const features = [];
+      for (const k of this.picking || this.race ? [] : this.known) {
+        const via = k.via.includes(this.focus) ? [this.focus, ...k.via] : k.via;
+        for (const id of via) {
+          const coords = directedSlice(this.line(id), k.a, k.b);
+          if (coords) {
+            features.push({ id: k.id, name: k.name, label: k.label, coords });
+            break;
+          }
+        }
+      }
+      this.knownLayer.set(features);
     },
 
     reference() {
@@ -294,6 +324,7 @@ export default {
       this.map.fitBounds(bounds, { padding: 50, duration: 400, maxZoom: 16 });
       const duration = Math.max(...runners.map((r) => r.tl.duration));
       this.race = { playing: true, t: 0, speed: 30, duration, clock: "0:00", board: [] };
+      this.drawKnown();
       this.raceT = 0;
       this.raceLast = null;
       this.raceUiAt = 0;
@@ -355,6 +386,7 @@ export default {
       this.race = null;
       this.raceDots?.forEach((m) => m.remove());
       this.raceDots = null;
+      this.drawKnown();
       if (this.raceColors) {
         this.raceColors = null;
         this.draw(false);
@@ -371,6 +403,7 @@ export default {
         this.$emit("pick", { which: this.picking, lat: Math.round(lat * 1e6) / 1e6, lon: Math.round(lon * 1e6) / 1e6 });
         return;
       }
+      if (this.knownLayer.click(e)) return; // the band of a known segment (not on a tour line)
       const box = [[e.point.x - 8, e.point.y - 8], [e.point.x + 8, e.point.y + 8]]; // finger-sized
       const hit = this.map.queryRenderedFeatures(box, { layers: ["group-lines"] })
         .sort((a, b) => b.properties.focus - a.properties.focus)[0];
