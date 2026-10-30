@@ -91,6 +91,28 @@ def test_parse_asset_skips_what_does_not_belong_on_a_map() -> None:
     assert parse_asset({**ok.json(), "fileCreatedAt": "kaputt"}) is None
 
 
+def test_photo_without_time_zone_is_local_time() -> None:
+    """The camera wrote 15:59:44 without a zone; Immich took it as UTC (shows 17:59:44 +02:00
+    in summer). It was German time: 13:59:44 UTC."""
+    raw = {
+        "id": "4f5c8b0e-1a2b-4c3d-8e9f-0a1b2c3d4e5f", "type": "IMAGE",
+        "fileCreatedAt": "2026-07-12T15:59:44.000Z", "localDateTime": "2026-07-12T15:59:44.000Z",
+        "exifInfo": {"dateTimeOriginal": "2026-07-12T15:59:44.000Z", "timeZone": None},
+    }  # fmt: skip
+    assert parse_asset(raw).taken_at == ts("2026-07-12T13:59:44")
+    winter = {**raw, "localDateTime": "2026-01-12T15:59:44.000Z",
+              "exifInfo": {"dateTimeOriginal": "2026-01-12T15:59:44.000Z"}}  # fmt: skip
+    assert parse_asset(winter).taken_at == ts("2026-01-12T14:59:44")  # CET: 1 h
+    # with a zone (phones), or without an EXIF time at all: Immich's moment stays
+    zoned = {**raw, "fileCreatedAt": "2026-07-12T13:59:44.000Z", "exifInfo": {
+        "dateTimeOriginal": "2026-07-12T13:59:44.000Z", "timeZone": "Europe/Berlin"}}  # fmt: skip
+    assert parse_asset(zoned).taken_at == ts("2026-07-12T13:59:44")
+    no_exif_time = {**raw, "exifInfo": {"timeZone": None}}
+    assert parse_asset(no_exif_time).taken_at == ts("2026-07-12T15:59:44")
+    video = {**raw, "type": "VIDEO"}
+    assert parse_asset(video).taken_at == ts("2026-07-12T15:59:44")
+
+
 # ------------------------------------------------------------------ connect + sync
 
 
