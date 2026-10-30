@@ -1,3 +1,4 @@
+import asyncio
 from concurrent.futures import ThreadPoolExecutor
 
 from nicegui import ElementFilter, ui
@@ -7,7 +8,7 @@ from app.auth import users
 from app.db import get_db
 from app.library import groups
 from app.library.service import get_library_service
-from app.ui.components.map import GroupChart, GroupMap
+from app.ui.components.map import DetailView, GroupChart, GroupMap
 from tests.test_copy import root
 from tests.test_groups import ride
 from tests.test_ui import login
@@ -109,6 +110,45 @@ async def test_group_dialog(user: User) -> None:
     await user.should_see("Kirchberg", retries=30)
     user.find(marker=f"segment-{seg.id}").click()
     await user.should_see("4 Touren in der Bibliothek", retries=50)
+
+    # a tour's detail shows the saved segments it rides (A -> B) lightly; a click opens one
+    first = _item(admin.id, "Arbeit 9")
+    user.find(marker="group-table").trigger("open", first)
+    await user.should_see("Aufgezeichnet", retries=30)
+    view = await _known(user, DetailView)
+    [k] = view.props["known"]
+    assert k["id"] == seg.id and k["name"] == "Kirchberg" and k["elapsed_s"] > 0
+    user.find(kind=DetailView).trigger("segment", {"id": seg.id})
+    await user.should_see("4 Touren in der Bibliothek", retries=50)
+
+    # ... and so does the group's map: a click there evaluates it on the group's tours
+    await user.open("/")
+    user.find(marker=f"group-{gid}").click()
+    await user.should_see("4 ähnliche Touren", retries=30)
+    gmap = await _known(user, GroupMap)
+    [k] = gmap.props["known"]
+    assert k["id"] == seg.id and len(k["via"]) == 4 and k["a"] == list(seg.a)
+    user.find(kind=GroupMap).trigger("segment", {"id": seg.id})
+    await user.should_see("4 von 4 Touren in dieser Gruppe", retries=50)
+    assert gmap.props["known"] == []  # the active one is not hinted at again
+
+
+def _item(owner_id: int, name: str) -> int:
+    with get_db().connect() as conn:
+        return conn.execute(
+            "SELECT id FROM items WHERE owner_id = ? AND name = ?", (owner_id, name)
+        ).fetchone()[0]
+
+
+async def _known(user: User, kind: type) -> ui.element:
+    """The map element once its known segments have arrived (computed in the background)."""
+    for _ in range(100):
+        with user:
+            found = [e for e in ElementFilter(kind=kind) if e.props.get("known")]
+        if found:
+            return found[-1]
+        await asyncio.sleep(0.05)
+    raise AssertionError("no known segments")
 
 
 async def test_rename_group_in_sidebar(user: User) -> None:

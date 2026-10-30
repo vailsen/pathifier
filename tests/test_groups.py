@@ -131,6 +131,57 @@ async def test_segment_efforts_show_progress(db: Database, commutes: users.User)
         assert groups.list_segments(conn, commutes.id) == []
 
 
+class _NoPool:
+    """A pool that must not be used: everything comes from the cache."""
+
+    _max_workers = 1
+
+    def submit(self, *args, **kwargs):
+        raise AssertionError("parsed again")
+
+
+async def test_saved_segment_efforts_are_cached(db: Database, commutes: users.User) -> None:
+    a, b = (48 + 30 * 0.0009, 11.5), (48 + 50 * 0.0009, 11.5)
+    with db.connect() as conn:
+        ref = groups.segment_length(conn, _id(db, "Arbeit 2"), a, b)
+    sid = groups.save_segment(db, commutes, "Kirchberg", a, b, ref, None)
+    with ThreadPoolExecutor(1) as pool:
+        first = await groups.efforts(db, pool, commutes.id, a, b, ref, cache=sid)
+    assert len(first) == 4
+    with db.connect() as conn:
+        cached = conn.execute(
+            "SELECT COUNT(*), COUNT(effort) FROM segment_efforts WHERE segment_id = ?", (sid,)
+        ).fetchone()
+    assert cached[1] == 4 and cached[0] >= 4  # tours that do not ride it are kept as such
+    # opened again: nothing is parsed, the same evaluation
+    assert await groups.efforts(db, _NoPool(), commutes.id, a, b, ref, cache=sid) == first
+    # a changed file is computed again (the others still come from the cache)
+    with db.transaction() as conn:
+        conn.execute(
+            "UPDATE files SET sha256 = 'changed' WHERE id = "
+            "(SELECT file_id FROM items WHERE id = ?)", (_id(db, "Arbeit 9"),),
+        )  # fmt: skip
+    with pytest.raises(AssertionError, match="parsed again"):
+        await groups.efforts(db, _NoPool(), commutes.id, a, b, ref, cache=sid)
+    with ThreadPoolExecutor(1) as pool:
+        assert await groups.efforts(db, pool, commutes.id, a, b, ref, cache=sid) == first
+
+    # the tours' detail and group maps: which saved segments they ride, in that direction only
+    back = groups.save_segment(db, commutes, "Abfahrt", b, a, ref, None)
+    nine = _id(db, "Arbeit 9")
+    with ThreadPoolExecutor(1) as pool:  # the way back: computed once (and cached) as none
+        known = await groups.segments_on(db, pool, commutes.id, [nine])
+    assert [k["id"] for k in known] == [sid] and list(known[0]["passes"]) == [nine]
+    assert known[0]["passes"][nine]["elapsed_s"] == next(
+        e["elapsed_s"] for e in first if e["id"] == nine
+    )
+    assert await groups.segments_on(db, _NoPool(), commutes.id, [nine]) == known
+    groups.delete_segment(db, commutes, sid)
+    groups.delete_segment(db, commutes, back)
+    with db.connect() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM segment_efforts").fetchone()[0] == 0
+
+
 def test_sparse_recording_matches_between_points() -> None:
     """Smart recording stores a point only every ~150 m: A and B lie between points."""
     from app.ingest.models import track_from_points

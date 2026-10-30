@@ -11,7 +11,7 @@ The table sorts in the browser (raw numbers per column, formatted text in the ce
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
-from nicegui import run, ui
+from nicegui import background_tasks, run, ui
 
 from app import prefs
 from app.auth.users import User
@@ -162,6 +162,7 @@ class GroupDialog:
         self.on_open = on_open
         self.on_changed = on_changed
         self.state = _State(focus=focus)
+        self.known: list[dict] | None = None  # saved segments the tours ride (map hint)
         self.pace = False
         if segment is not None:
             self.state.segment = {"a": list(segment.a), "b": list(segment.b)}
@@ -231,7 +232,7 @@ class GroupDialog:
                 )
                 self.map.on("pick", self.on_pick).on(
                     "select", lambda e: self.set_focus(e.args["id"])
-                )
+                ).on("segment", lambda e: self.on_known(e.args["id"]))
                 self.segment_bar = ui.row().classes("w-full items-center gap-2")
                 # time range for the chart, table and map: applied when the handle is let go
                 with ui.row().classes("w-full items-center no-wrap gap-3") as self.date_row:
@@ -313,6 +314,39 @@ class GroupDialog:
             self.pace = self._main_type() in prefs.pace_types(conn, self.user.id)
         self.pace_toggle.set_value(self.pace)
         self.render()
+        if self.item_ids is None:  # not for a plain list of tours (no segments there)
+            background_tasks.create(self.load_known(), name="known segments")
+
+    async def load_known(self) -> None:
+        """The saved segments the shown tours ride from A to B (cached efforts, so cheap after
+        the first time): shown lightly on the map, a click activates one."""
+        ids = [r["id"] for r in self.state.rows]
+        try:
+            self.known = await groups.segments_on(
+                self.db, get_library_service().pool, self.user.id, ids
+            )
+        except Exception:  # only a hint: the dialog works without it
+            return
+        if self.map.is_deleted:  # closed meanwhile
+            return
+        self.render_known()
+        self.render_segment_bar()  # the list of saved segments: only those ridden A -> B
+
+    def render_known(self) -> None:
+        self.map.show_known([
+            {"id": k["id"], "name": k["name"], "label": fmt.km(k["distance_m"]),
+             "a": k["a"], "b": k["b"], "via": list(k["passes"])}
+            for k in self.known or [] if k["id"] != self.state.saved_id
+        ])  # fmt: skip
+
+    async def on_known(self, segment_id: int) -> None:
+        if self.series_id:  # in a group: evaluate it on the group's tours
+            await self.apply_saved(segment_id)
+            return
+        self.dialog.close()  # a saved segment: open the other one (deleted when hidden)
+        with ui.context.client.layout:
+            await open_segment(self.user, segment_id, focus=self.state.focus,
+                               on_open=self.on_open, on_changed=self.on_changed)  # fmt: skip
 
     async def compute(self, among: list[int] | None) -> None:
         s = self.state
@@ -327,6 +361,7 @@ class GroupDialog:
                 tuple(s.segment["b"]),
                 s.ref_m,
                 among=among,
+                cache=s.saved_id,
             )
         except Exception as e:  # unreadable files must not break the dialog
             ui.notify(f"Auswertung fehlgeschlagen: {e}", type="negative")
@@ -484,6 +519,7 @@ class GroupDialog:
         else:
             self.summary.text = f"{n} ähnliche Touren · gleiche Strecke, gleiche Richtung"
         self.render_segment_bar()
+        self.render_known()
 
     def _update_dates(self, rows: list[dict]) -> None:
         """Slider bounds from the tours' days; a new set of tours starts with the whole range."""
@@ -560,6 +596,9 @@ class GroupDialog:
             )
             with self.db.connect() as conn:
                 saved = groups.segments_for_group(conn, self.user.id, self.series_id)
+            if self.known is not None:  # evaluated: only those the tours ride from A to B
+                ridden = {k["id"] for k in self.known} | {s.saved_id}
+                saved = [seg for seg in saved if seg.id in ridden]
             if saved:
                 options = {seg.id: seg.name for seg in saved}
                 ui.select(
@@ -662,6 +701,8 @@ class GroupDialog:
                 ui.notify("Gespeichert – unter „Abschnitte“ in der Seitenleiste.", type="positive")
                 self.render()
                 self.on_changed()
+                # the new favourite joins the hints (and its evaluation the cache)
+                background_tasks.create(self.load_known(), name="known segments")
 
             name.on("keydown.enter", ok)
             with ui.row().classes("w-full justify-end gap-2"):
@@ -766,11 +807,16 @@ async def open_list(
 
 
 async def open_segment(
-    user: User, segment_id: int, *, on_open: OnOpen, on_changed: Callable[[], None]
+    user: User,
+    segment_id: int,
+    *,
+    focus: int | None = None,
+    on_open: OnOpen,
+    on_changed: Callable[[], None],
 ) -> None:
     with get_db().connect() as conn:
         seg = groups.get_segment(conn, user.id, segment_id)
     if seg is None:
         ui.notify("Diesen Abschnitt gibt es nicht mehr.", type="warning")
         return
-    await GroupDialog(user, segment=seg, on_open=on_open, on_changed=on_changed).open()
+    await GroupDialog(user, segment=seg, focus=focus, on_open=on_open, on_changed=on_changed).open()

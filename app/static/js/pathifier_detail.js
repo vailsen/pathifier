@@ -4,6 +4,7 @@ import * as maplibregl from "/static/vendor/maplibre/maplibre-gl.mjs";
 import {
   LAYERS_DEFAULT, applyLayers, darkBasemap, layerMenu, loadStyle, setTerrain, setupOverlays,
 } from "/static/js/pathifier_style.js";
+import { setupKnown } from "/static/js/pathifier_known.js";
 import { ensurePhotoImage } from "/static/js/pathifier_photos.js";
 import { onThemeChange, palette } from "/static/js/pathifier_theme.js";
 import {
@@ -187,9 +188,11 @@ export default {
     photos: { type: Array, default: () => [] }, // [{id, lon, lat}] of the viewer's Immich photos
     pace: { type: Boolean, default: false }, // tempo as min/km (runners) instead of km/h
     title: { type: String, default: "" }, // name and date, shown in the simulation video
+    // saved segments this tour rides A -> B: [{id, name, label, start (unix at A), elapsed_s}]
+    known: { type: Array, default: () => [] },
   },
 
-  emits: ["thumbnail", "photo"],
+  emits: ["thumbnail", "photo", "segment"],
 
   data() {
     return { metrics: [], metric: "ele", segment: "", error: "", hasDem: false, threeD: false,
@@ -211,6 +214,7 @@ export default {
     simMetric() { if (this.sim) this.colorBy(); },
     metric() { this.renderChart(); },
     pace() { this.renderChart(); },
+    known() { this.drawKnown(); },
   },
 
   async mounted() {
@@ -265,9 +269,13 @@ export default {
       this.map.once("idle", async () => {
         await this.captureThumbnail();
         this.drawPhotos();
+        this.knownReady = true; // ... and without the segment hints
+        this.drawKnown();
       });
     } else {
       this.drawPhotos();
+      this.knownReady = true;
+      this.drawKnown();
     }
   },
 
@@ -318,6 +326,12 @@ export default {
       const b = new maplibregl.LngLatBounds(this.coords[0], this.coords[0]);
       for (const c of this.coords) b.extend(c);
       this.map.fitBounds(b, { padding: 36, duration: 0, maxZoom: 16 });
+      this.knownLayer = setupKnown(this.map, { before: "track-casing",
+        onActivate: (id) => this.$emit("segment", { id }) });
+      this.map.on("click", (e) => {
+        if (this.map.getLayer("photos") && this.map.queryRenderedFeatures(e.point, { layers: ["photos"] }).length) return;
+        this.knownLayer.click(e);
+      });
 
       // map hover -> chart tooltip
       this.map.on("mousemove", (e) => {
@@ -411,6 +425,7 @@ export default {
       if (!this.tl.n) return;
       this.simT = 0;
       this.sim = { playing: true, t: 0, speed: 30, duration: this.tl.duration, rows: [], x: 0 };
+      this.knownLayer?.visible(false);
       // always with aerial imagery and 2x exaggeration; stopSim restores the previous view
       this.simWas = { threeD: this.threeD, base: this.layers.base, exaggeration: this.exaggeration };
       if (this.offer.satellite && this.layers.base !== "satellite") this.setLayer("base", "satellite");
@@ -878,6 +893,7 @@ export default {
       if (this.simFrame) cancelAnimationFrame(this.simFrame);
       this.simFrame = null;
       this.sim = null;
+      this.knownLayer?.visible(true);
       if (this.map.getLayer("track-sim-trail")) this.map.removeLayer("track-sim-trail");
       this.map.setPaintProperty("track", "line-gradient", null);
       this.simProfile = null;
@@ -909,6 +925,24 @@ export default {
     setLayer(key, value) {
       this.layers = { ...this.layers, [key]: value };
       applyLayers(this.map, this.mapConfig, this.layers);
+    },
+
+    // the stretch of each known segment on this tour: by time, so a lap or the way back is not it
+    drawKnown() {
+      const s = this.streams;
+      if (!this.knownLayer || !this.knownReady || s?.kind !== "track" || s.start == null) return;
+      const features = [];
+      for (const k of this.known) {
+        const t0 = k.start - s.start, t1 = t0 + k.elapsed_s;
+        const coords = [];
+        for (let i = 0; i < s.time.length; i++) {
+          const t = s.time[i];
+          if (t != null && t >= t0 - 1 && t <= t1 + 1) coords.push(this.coords[i]);
+        }
+        if (coords.length >= 2) features.push({ id: k.id, name: k.name, label: k.label, coords });
+      }
+      this.knownLayer.set(features);
+      if (this.sim) this.knownLayer.visible(false);
     },
 
     // the viewer's photos as round mini thumbnails; one hovered in the strip pops out

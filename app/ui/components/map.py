@@ -83,7 +83,8 @@ class OverviewMap(ui.element, component=JS_DIR / "pathifier_map.js"):
 class DetailView(ui.element, component=JS_DIR / "pathifier_detail.js"):
     """Full-resolution map + linked charts for one item.
 
-    Events: ``thumbnail`` (screenshot stored), ``photo`` ({id}: a photo marker was clicked).
+    Events: ``thumbnail`` (screenshot stored), ``photo`` ({id}: a photo marker was clicked),
+    ``segment`` ({id}: a known saved segment was clicked).
     """
 
     def __init__(
@@ -98,12 +99,18 @@ class DetailView(ui.element, component=JS_DIR / "pathifier_detail.js"):
         self._props["color"] = color
         self._props["needsThumbnail"] = needs_thumbnail
 
+    def show_known(self, known: list[dict]) -> None:
+        """Saved segments this tour rides: [{id, name, label, start, elapsed_s}]."""
+        self._props["known"] = known
+        self.update()
+
 
 class GroupMap(ui.element, component=JS_DIR / "pathifier_group.js"):
     """Tours of a group (or on a segment) with one in focus and the segment A → B.
 
     Geometries come from the browser's overview cache; here only ids and state.
-    Events: ``pick`` ({which: "a"|"b", lat, lon}) in pick mode, ``select`` ({id}).
+    Events: ``pick`` ({which: "a"|"b", lat, lon}) in pick mode, ``select`` ({id}),
+    ``segment`` ({id}): a known saved segment was clicked.
     """
 
     def __init__(self, *, map_config: dict, cache_key: str) -> None:
@@ -124,6 +131,11 @@ class GroupMap(ui.element, component=JS_DIR / "pathifier_group.js"):
             ids=ids, colors={str(k): v for k, v in colors.items()}, hiddenIds=hidden,
             focus=focus, segment=segment, picking=picking,
         )  # fmt: skip
+        self.update()
+
+    def show_known(self, known: list[dict]) -> None:
+        """Saved segments the tours ride: [{id, name, label, a, b, via}] - ids, no geometry."""
+        self._props["known"] = known
         self.update()
 
 

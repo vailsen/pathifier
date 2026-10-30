@@ -1,6 +1,6 @@
 // Run by tests/test_stats.py: replay timeline of the simulation and the race.
 import assert from "node:assert/strict";
-import { timeline, stateAt, indexAt, bearing, turnTowards, fmtClock, sliceStreams, scaleColor, valueRange, metricGradient, profilePaths, gradeAt, simRows, speedFor, fmtPace, SPEEDS } from "../../app/static/js/pathifier_sim.js";
+import { timeline, stateAt, indexAt, bearing, turnTowards, fmtClock, sliceStreams, directedSlice, scaleColor, valueRange, metricGradient, profilePaths, gradeAt, simRows, speedFor, fmtPace, SPEEDS } from "../../app/static/js/pathifier_sim.js";
 
 // 4 points, 100 m apart; a 10-minute stop between the 2nd and 3rd
 const s = { lat: [48, 48.0009, 48.0018, 48.0027], lon: [11, 11, 11, 11], dist: [0, 100, 200, 300],
@@ -67,3 +67,16 @@ assert.ok(Math.abs(g - 10) < 1e-9, String(g));
 }
 
 console.log("ok");
+
+// a known segment on a tour's line: from A to the point near B *after* it; the way back is none
+{
+  const line = [[11, 48], [11, 48.001], [11, 48.002], [11, 48.003]]; // northwards, [lon, lat]
+  const part = directedSlice(line, [48.0005, 11.0001], [48.0025, 11]);
+  assert.equal(part.length, 4);
+  assert.ok(Math.abs(part[0][1] - 48.0005) < 1e-9 && Math.abs(part[3][1] - 48.0025) < 1e-9);
+  assert.equal(directedSlice(line, [48.0025, 11], [48.0005, 11]), null);
+  // out and back: A, then B on the way out - not the return
+  const outBack = [...line, [11, 48.002], [11, 48.001], [11, 48]];
+  const ob = directedSlice(outBack, [48.0005, 11], [48.0025, 11]);
+  assert.ok(ob.length <= 4 && Math.abs(ob[ob.length - 1][1] - 48.0025) < 1e-9);
+}

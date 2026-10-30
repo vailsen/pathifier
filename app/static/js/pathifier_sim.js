@@ -142,6 +142,33 @@ export function sliceStreams(s, a, b, within = 150) {
   };
 }
 
+// the part of a line ([lon, lat] coords) from the point closest to A to the point closest to
+// B *after* it - the direction the tour rode it; null if B does not follow A
+export function directedSlice(coords, a, b) {
+  if (!coords || coords.length < 2) return null;
+  const k = Math.cos((a[0] * Math.PI) / 180) * 111320;
+  const P = ([lon, lat]) => [lon * k, lat * 111320];
+  const nearest = ([lat, lon], from) => {
+    const [px, py] = P([lon, lat]);
+    let best = null;
+    for (let i = from; i < coords.length - 1; i++) {
+      const [ax, ay] = P(coords[i]), [bx, by] = P(coords[i + 1]);
+      const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
+      const t = len2 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2)) : 0;
+      const d = Math.hypot(ax + t * dx - px, ay + t * dy - py);
+      if (!best || d < best.d) best = { d, i, t };
+    }
+    return best;
+  };
+  const at = ({ i, t }) => [coords[i][0] + t * (coords[i + 1][0] - coords[i][0]),
+                            coords[i][1] + t * (coords[i + 1][1] - coords[i][1])];
+  const pa = nearest(a, 0);
+  if (!pa) return null;
+  const pb = nearest(b, pa.i);
+  if (!pb || (pb.i === pa.i && pb.t <= pa.t)) return null;
+  return [at(pa), ...coords.slice(pa.i + 1, pb.i + 1), at(pb)];
+}
+
 // colour scale low -> high (blue, green, amber, red: the validated palette, no violet)
 export const SCALE = ["#2A78D6", "#1BAF7A", "#EDA100", "#E34948"];
 
