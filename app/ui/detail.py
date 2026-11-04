@@ -178,8 +178,16 @@ def _twin(user: User, item) -> tuple[int, str] | None:
 
 
 async def open_detail(
-    user: User, item_id: int, on_saved: Callable[[], Awaitable[None] | None]
+    user: User,
+    item_id: int,
+    on_saved: Callable[[], Awaitable[None] | None],
+    *,
+    back: str | None = None,
+    from_group: int | None = None,
 ) -> None:
+    """``back``: opened on top of another dialog (group, segment, list) - a button with this
+    label closes the detail and so returns to it; ``from_group``: that group's id (its own
+    "Gruppe …" link is left out, it would open the group a second time)."""
     found = load_item(user, item_id)
     if found is None:
         ui.notify("Element nicht gefunden.", type="warning")
@@ -219,6 +227,11 @@ async def open_detail(
             ui.button(icon="close", on_click=dialog.close).props("flat round").classes(
                 "text-grey-8"
             )
+        if back:
+            with ui.row().classes("w-full justify-end px-4 -mt-3"):
+                ui.button(back, icon="arrow_back", on_click=dialog.close).props(
+                    "flat dense no-caps size=sm"
+                ).classes("text-primary").mark("detail-back")
 
         with ui.column().classes("w-full gap-5 px-4 pb-5"):
             with ui.row().classes("items-center gap-2 text-sm pf-muted -mt-1"):
@@ -290,7 +303,7 @@ async def open_detail(
             if item["owner_id"] == user.id and is_track:
                 with db.connect() as conn:
                     group = groups.group_of(conn, user.id, item_id)
-            if group:
+            if group and group.id != from_group:
 
                 async def show_group(series_id: int = group.id) -> None:
                     dialog.close()

@@ -776,11 +776,21 @@ class GroupDialog:
         self.on_changed()
 
     async def open_item(self, item_id: int) -> None:
-        self.dialog.close()
+        """The tour's detail on top of this dialog: closing it (or "Zurück …") comes back here."""
+        from app.ui.detail import open_detail  # detail links to groups as well
+
+        async def saved() -> None:
+            self.on_changed()
+            if not self.dialog.is_deleted:
+                await self.load()  # a new title or type shows in the table
+
+        back = (
+            "Zurück zur Gruppe" if self.series_id
+            else "Zurück zur Liste" if self.item_ids is not None
+            else "Zurück zum Abschnitt"
+        )  # fmt: skip
         with ui.context.client.layout:
-            result = self.on_open(item_id)
-            if result is not None:
-                await result
+            await open_detail(self.user, item_id, saved, back=back, from_group=self.series_id)
 
 
 async def open_group(
