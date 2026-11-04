@@ -186,7 +186,7 @@ async def open_detail(
     from_group: int | None = None,
 ) -> None:
     """``back``: opened on top of another dialog (group, segment, list) - a button with this
-    label closes the detail and so returns to it; ``from_group``: that group's id (its own
+    label replaces the close button and returns to it; ``from_group``: that group's id (its own
     "Gruppe …" link is left out, it would open the group a second time)."""
     found = load_item(user, item_id)
     if found is None:
@@ -224,14 +224,14 @@ async def open_detail(
                     if item["source"] == "garmin"
                     else "Titel lassen sich nur in GPX-Dateien mit Schreibrecht ändern"
                 )
-            ui.button(icon="close", on_click=dialog.close).props("flat round").classes(
-                "text-grey-8"
-            )
-        if back:
-            with ui.row().classes("w-full justify-end px-4 -mt-3"):
+            if back:  # on top of a group (segment, list): closing goes back to it
                 ui.button(back, icon="arrow_back", on_click=dialog.close).props(
-                    "flat dense no-caps size=sm"
-                ).classes("text-primary").mark("detail-back")
+                    "flat dense no-caps"
+                ).classes("text-primary shrink-0").mark("detail-back")
+            else:
+                ui.button(icon="close", on_click=dialog.close).props("flat round").classes(
+                    "text-grey-8"
+                ).mark("detail-close")
 
         with ui.column().classes("w-full gap-5 px-4 pb-5"):
             with ui.row().classes("items-center gap-2 text-sm pf-muted -mt-1"):

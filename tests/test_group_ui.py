@@ -40,9 +40,10 @@ async def test_group_dialog(user: User) -> None:
     assert table.props["pagination"]["descending"] is True
     assert len(gmap.props["ids"]) == 4 and gmap.props["focus"] == table.rows[0]["id"]
 
-    # "only this one": the others are hidden on the map (per viewer)
+    # the others hidden with their eyes: gone from the map (per viewer)
     keep = table.rows[1]["id"]
-    user.find(marker="group-table").trigger("only", keep)
+    for other in [r["id"] for r in table.rows if r["id"] != keep]:
+        user.find(marker="group-table").trigger("toggle", other)
     await user.should_see("4 ähnliche Touren")
     assert sorted(gmap.props["hiddenIds"]) == sorted(r["id"] for r in table.rows if r["id"] != keep)
     with user:
@@ -114,7 +115,8 @@ async def test_group_dialog(user: User) -> None:
     # a tour opened from the table: its detail on top, "back" returns to the segment's dialog
     first = _item(admin.id, "Arbeit 9")
     user.find(marker="group-table").trigger("open", first)
-    await user.should_see("Zurück zum Abschnitt", retries=30)
+    await user.should_see("Zum Abschnitt", retries=30)
+    await user.should_not_see(marker="detail-close")  # back is the only way out
     with user:
         before = _open_dialogs()
     user.find(marker="detail-back").click()
@@ -143,7 +145,7 @@ async def test_group_dialog(user: User) -> None:
     assert gmap.props["known"] == []  # the active one is not hinted at again
     # from the group: back to the group, and no link to open the same group again
     user.find(marker="group-table").trigger("open", first)
-    await user.should_see("Zurück zur Gruppe", retries=30)
+    await user.should_see("Zur Gruppe", retries=30)
     await user.should_not_see(marker="detail-group")
 
 

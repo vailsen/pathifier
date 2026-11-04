@@ -115,6 +115,8 @@ async def test_detail_shows_kind_and_duplicates(user: User) -> None:
         )
     user.find(kind=OverviewMap).trigger("open", {"id": route})
     await user.should_see("detail-planned", retries=30)
+    await user.should_see(marker="detail-close")  # opened from the map: closed, no "back"
+    await user.should_not_see(marker="detail-back")
     await user.should_see("Duplikat – auch in:")
     await user.should_not_see("detail-recorded")
     user.find(kind=OverviewMap).trigger("open", {"id": runde})

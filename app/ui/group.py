@@ -1,7 +1,7 @@
 """Group dialog: very similar tours side by side, and segments (A → B) compared over time.
 
 Two ways in:
-- a group (series): its tours with their metrics; hide, show or "only this one" per tour;
+- a group (series): its tours with their metrics; hide or show per tour;
   mark a stretch on the map and the table shows only that stretch; save it as a favourite;
 - a saved segment: every recorded tour of the user that passes it, from the whole library.
 
@@ -102,9 +102,6 @@ _ACTIONS_CELL = """
   <q-btn flat round dense size="sm" :icon="props.row.hidden ? 'visibility_off' : 'visibility'"
          @click.stop="() => $parent.$emit('toggle', props.row.id)">
     <q-tooltip>{{ props.row.hidden ? 'Einblenden' : 'Ausblenden' }}</q-tooltip></q-btn>
-  <q-btn flat round dense size="sm" icon="filter_center_focus"
-         @click.stop="() => $parent.$emit('only', props.row.id)">
-    <q-tooltip>Nur diese Tour der Gruppe zeigen</q-tooltip></q-btn>
   <q-btn flat round dense size="sm" icon="open_in_full"
          @click.stop="() => $parent.$emit('open', props.row.id)">
     <q-tooltip>Details</q-tooltip></q-btn>
@@ -263,7 +260,6 @@ class GroupDialog:
                 )
                 self.table.on("rowClick", lambda e: self.set_focus(e.args[1]["id"]))
                 self.table.on("toggle", lambda e: self.toggle_member(e.args))
-                self.table.on("only", lambda e: self.only(e.args))
                 self.table.on("open", lambda e: self.open_item(e.args))
                 if group:
                     with ui.row().classes("w-full justify-end gap-2"):
@@ -734,12 +730,6 @@ class GroupDialog:
                 set() if not row["hidden"] else {item_id}, {item_id} if not row["hidden"] else set()
             )
 
-    def only(self, item_id: int) -> None:
-        others = {r["id"] for r in self.state.rows} - {item_id}
-        self._visibility({item_id}, others)
-        self.state.focus = item_id
-        self.render()
-
     def show_all(self) -> None:
         self._visibility(None, set())
 
@@ -785,9 +775,9 @@ class GroupDialog:
                 await self.load()  # a new title or type shows in the table
 
         back = (
-            "Zurück zur Gruppe" if self.series_id
-            else "Zurück zur Liste" if self.item_ids is not None
-            else "Zurück zum Abschnitt"
+            "Zur Gruppe" if self.series_id
+            else "Zur Liste" if self.item_ids is not None
+            else "Zum Abschnitt"
         )  # fmt: skip
         with ui.context.client.layout:
             await open_detail(self.user, item_id, saved, back=back, from_group=self.series_id)
