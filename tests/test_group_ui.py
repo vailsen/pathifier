@@ -111,8 +111,18 @@ async def test_group_dialog(user: User) -> None:
     user.find(marker=f"segment-{seg.id}").click()
     await user.should_see("4 Touren in der Bibliothek", retries=50)
 
-    # a tour's detail shows the saved segments it rides (A -> B) lightly; a click opens one
+    # a tour opened from the table: its detail on top, "back" returns to the segment's dialog
     first = _item(admin.id, "Arbeit 9")
+    user.find(marker="group-table").trigger("open", first)
+    await user.should_see("Zurück zum Abschnitt", retries=30)
+    with user:
+        before = _open_dialogs()
+    user.find(marker="detail-back").click()
+    with user:
+        assert len(_open_dialogs()) == len(before) - 1  # only the detail closed
+        assert "4 Touren in der Bibliothek" in user.find(marker="group-summary").elements.pop().text
+
+    # its detail shows the saved segments it rides (A -> B) lightly; a click opens one
     user.find(marker="group-table").trigger("open", first)
     await user.should_see("Aufgezeichnet", retries=30)
     view = await _known(user, DetailView)
@@ -131,6 +141,14 @@ async def test_group_dialog(user: User) -> None:
     user.find(kind=GroupMap).trigger("segment", {"id": seg.id})
     await user.should_see("4 von 4 Touren in dieser Gruppe", retries=50)
     assert gmap.props["known"] == []  # the active one is not hinted at again
+    # from the group: back to the group, and no link to open the same group again
+    user.find(marker="group-table").trigger("open", first)
+    await user.should_see("Zurück zur Gruppe", retries=30)
+    await user.should_not_see(marker="detail-group")
+
+
+def _open_dialogs() -> list[ui.dialog]:
+    return [d for d in ElementFilter(kind=ui.dialog) if d.value]
 
 
 def _item(owner_id: int, name: str) -> int:
