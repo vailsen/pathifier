@@ -81,10 +81,20 @@ export default {
         <q-btn v-if="canSim" round dense unelevated size="sm" :color="sim ? 'primary' : 'white'" :text-color="sim ? 'white' : 'grey-9'"
                :icon="sim ? 'stop' : 'play_arrow'" @click="sim ? stopSim() : startSim()" aria-label="Simulation"
                class="pf-sim-start"><q-tooltip>{{ sim ? 'Simulation beenden' : 'Simulation (Nachfahren in 3D)' }}</q-tooltip></q-btn>
-        <q-btn v-if="hasDem" round dense unelevated size="sm" :color="threeD ? 'primary' : 'white'" :text-color="threeD ? 'white' : 'grey-9'"
-               icon="3d_rotation" @click="toggle3d" aria-label="3D"><q-tooltip>3D-Gelände</q-tooltip></q-btn>
-        <q-btn v-if="canSim" round dense unelevated size="sm" color="white" text-color="grey-9" icon="view_in_ar"
-               @click="openVr" aria-label="3D/VR" class="pf-tool-vr"><q-tooltip>Als 3D-Modell – auch in VR/MR (Meta Quest)</q-tooltip></q-btn>
+        <!-- 3D: the terrain on this map, or the tour as a 3D model (also in VR) -->
+        <q-btn v-if="hasDem || canSim" round dense unelevated size="sm" :color="threeD ? 'primary' : 'white'"
+               :text-color="threeD ? 'white' : 'grey-9'" icon="view_in_ar" aria-label="3D" class="pf-tool-3d">
+          <q-tooltip>3D-Gelände, 3D-Modell und VR</q-tooltip>
+          <q-menu anchor="top left" self="top right" :offset="[6, 0]">
+            <div class="pf-layer-menu column q-pa-sm pf-3d-menu">
+              <q-toggle v-if="hasDem" dense size="sm" label="3D-Gelände auf der Karte" :model-value="threeD"
+                        @update:model-value="toggle3d" class="pf-3d-terrain" />
+              <q-btn v-if="canSim" flat dense no-caps align="left" icon="view_in_ar" label="3D-Modell / VR öffnen"
+                     class="pf-tool-vr" :class="{ 'q-mt-sm': hasDem }" v-close-popup @click="openVr" />
+              <div v-if="canSim" class="pf-menu-note">Die Tour als 3D-Modell – auch in VR/MR (Meta Quest)</div>
+            </div>
+          </q-menu>
+        </q-btn>
         ${layerMenu("sm")}
       </div>
       <div v-if="sim" class="pf-sim-stats">

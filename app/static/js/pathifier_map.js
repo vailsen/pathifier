@@ -7,8 +7,8 @@ import {
   setupOverlays,
 } from "/static/js/pathifier_style.js";
 import {
-  OverviewStore, decodePolyline, formatDate, formatDuration, matchesFilter, monthIndex, monthLabel, niceMax,
-  tourShade,
+  OverviewStore, decodePolyline, formatDate, formatDuration, matchesFilter, monthIndex, monthLabel, niceTop,
+  tempoOf, tourShade,
   saveLastFilter, typeInfo, WEATHER, weatherText,
 } from "/static/js/pathifier_data.js";
 import { ensurePhotoImage } from "/static/js/pathifier_photos.js";
@@ -170,26 +170,65 @@ export default {
     </div>
 
     <div class="pf-map-tools">
-      <q-btn v-if="hasDem" round dense unelevated :color="prefs.threeD ? 'primary' : 'white'"
-             :text-color="prefs.threeD ? 'white' : 'grey-9'" icon="3d_rotation" class="pf-tool-3d"
-             @click="toggle('threeD')" aria-label="3D"><q-tooltip>3D-Gelände</q-tooltip></q-btn>
       ${layerMenu("md", { vary: true, poiNames: true })}
-      <q-btn round dense unelevated :color="prefs.heat ? 'primary' : 'white'"
-             :text-color="prefs.heat ? 'white' : 'grey-9'" icon="local_fire_department" class="pf-tool-heat"
-             @click="toggle('heat')" aria-label="Heatmap"><q-tooltip>Heatmap der gefilterten Touren</q-tooltip></q-btn>
-      <q-btn round dense unelevated :color="prefs.explore ? 'primary' : 'white'"
-             :text-color="prefs.explore ? 'white' : 'grey-9'" icon="grid_on" class="pf-tool-explore"
-             @click="toggle('explore')" aria-label="Entdeckte Kacheln"><q-tooltip>Entdeckte Kacheln (~1,6 km): wo du mit den gefilterten Touren schon warst</q-tooltip></q-btn>
+      <!-- tours as lines, as a heatmap or as discovered tiles (both replace the lines) -->
+      <q-btn round dense unelevated :color="overlay !== 'lines' ? 'primary' : 'white'"
+             :text-color="overlay !== 'lines' ? 'white' : 'grey-9'" :icon="overlay === 'explore' ? 'grid_on' : 'local_fire_department'"
+             class="pf-tool-overlay" aria-label="Heatmap und Kacheln">
+        <q-tooltip>Heatmap / entdeckte Kacheln</q-tooltip>
+        <q-menu anchor="top left" self="top right" :offset="[6, 0]">
+          <div class="pf-layer-menu column q-pa-sm">
+            <div class="pf-filter-label">Gefilterte Touren als</div>
+            <q-radio dense size="sm" val="lines" label="Linien" :model-value="overlay" @update:model-value="setOverlay" class="pf-overlay-lines" />
+            <q-radio dense size="sm" val="heat" label="Heatmap" :model-value="overlay" @update:model-value="setOverlay" class="pf-overlay-heat" />
+            <q-radio dense size="sm" val="explore" label="Entdeckte Kacheln" :model-value="overlay" @update:model-value="setOverlay" class="pf-overlay-explore" />
+            <div class="pf-menu-note">Kacheln: ~1,6 km – wo du mit den gefilterten Touren schon warst</div>
+          </div>
+        </q-menu>
+      </q-btn>
+      <!-- Immich photos: on/off and which ones (not a filter: they never narrow the tours) -->
+      <q-btn v-if="photosUrl" round dense unelevated :color="photosOn ? 'primary' : 'white'"
+             :text-color="photosOn ? 'white' : 'grey-9'" :icon="photoKind === 'all' ? 'photo_library' : 'photo_camera'"
+             class="pf-tool-photos" aria-label="Fotos">
+        <q-tooltip>Fotos (Immich)</q-tooltip>
+        <q-menu anchor="top left" self="top right" :offset="[6, 0]">
+          <div class="pf-layer-menu column q-pa-sm pf-photo-menu">
+            <q-toggle dense size="sm" label="Fotos auf der Karte" :model-value="photosOn" @update:model-value="setPhotosOn" class="pf-photos-on" />
+            <!-- buttons, not q-btn-toggle: a tap on the chosen kind while off must switch photos on -->
+            <div class="row no-wrap q-gutter-x-xs q-mt-sm pf-photos-kind">
+              <q-btn v-for="k in [['tours', 'Touren-Fotos'], ['all', 'Alle Fotos']]" :key="k[0]" dense no-caps unelevated
+                     size="sm" class="col" :class="'pf-photos-' + k[0]" :label="k[1]"
+                     :color="photosOn && photoKind === k[0] ? 'primary' : 'grey-3'"
+                     :text-color="photosOn && photoKind === k[0] ? 'white' : 'grey-9'" @click="setPhotoKind(k[0])" />
+            </div>
+            <div class="pf-menu-note">{{ photoKind === 'all' ? 'Alle Fotos mit Ort, auch ohne Tour – es filtert nur der Zeitraum'
+              : 'Fotos der gefilterten Touren' }}<span v-if="photosOn && photoCount != null"> · {{ photoCount }} Fotos</span></div>
+          </div>
+        </q-menu>
+      </q-btn>
       <q-btn round dense unelevated :color="circle ? 'primary' : 'white'" :text-color="circle ? 'white' : 'grey-9'"
              icon="radar" class="pf-tool-circle" @click="circle ? closeCircle() : startCircle()" aria-label="Umkreis">
         <q-tooltip>Umkreis: welche Touren durch einen Kreis führen – Kreis ziehen und in der Größe ändern</q-tooltip></q-btn>
-      <q-btn round dense unelevated color="white" text-color="grey-9" icon="view_in_ar" class="pf-tool-vr"
-             @click="openVr" aria-label="3D/VR"><q-tooltip>Touren im Kartenausschnitt als 3D-Modell – auch in VR/MR (Meta Quest)</q-tooltip></q-btn>
-      <div v-if="prefs.threeD && hasDem" class="pf-exaggeration">
-        <div class="pf-filter-label">Überhöhung <span>{{ prefs.exaggeration.toFixed(1).replace('.', ',') }}×</span></div>
-        <q-slider v-model="prefs.exaggeration" :min="1" :max="3" :step="0.1" dense color="primary"
-                  @update:model-value="applyExaggeration" />
-      </div>
+      <!-- 3D: the terrain on this map, or the tours in view as a 3D model (also in VR) -->
+      <q-btn round dense unelevated :color="prefs.threeD && hasDem ? 'primary' : 'white'"
+             :text-color="prefs.threeD && hasDem ? 'white' : 'grey-9'" icon="view_in_ar" class="pf-tool-3d" aria-label="3D">
+        <q-tooltip>3D-Gelände, 3D-Modell und VR</q-tooltip>
+        <q-menu anchor="top left" self="top right" :offset="[6, 0]">
+          <div class="pf-layer-menu column q-pa-sm pf-3d-menu">
+            <template v-if="hasDem">
+              <q-toggle dense size="sm" label="3D-Gelände auf der Karte" :model-value="prefs.threeD" @update:model-value="toggle('threeD')" class="pf-3d-terrain" />
+              <div v-if="prefs.threeD" class="pf-exaggeration-row">
+                <div class="pf-filter-label">Überhöhung <span>{{ prefs.exaggeration.toFixed(1).replace('.', ',') }}×</span></div>
+                <q-slider v-model="prefs.exaggeration" :min="1" :max="3" :step="0.1" dense color="primary"
+                          @update:model-value="applyExaggeration" />
+              </div>
+            </template>
+            <q-btn flat dense no-caps align="left" icon="view_in_ar" label="3D-Modell / VR öffnen" class="pf-tool-vr"
+                   :class="{ 'q-mt-sm': hasDem }" v-close-popup @click="openVr" />
+            <div class="pf-menu-note">Die Touren im Kartenausschnitt (höchstens ${VR_MAX}) – auch in VR/MR (Meta Quest)</div>
+          </div>
+        </q-menu>
+      </q-btn>
     </div>
 
     <q-btn v-if="!panelOpen" class="pf-panel-toggle" color="primary" rounded icon="tune"
@@ -241,7 +280,9 @@ export default {
         </div>
 
         <div class="pf-filter-block">
-          <div class="pf-filter-label">Typ</div>
+          <div class="pf-filter-label">Typ
+            <q-btn v-if="presentTypes.length > 1" flat dense no-caps class="pf-types-all"
+                   :label="activeTypes.length === presentTypes.length ? 'Keine' : 'Alle'" @click="toggleAllTypes" /></div>
           <div class="pf-chips">
             <!-- ink text + colour swatch: white on the light type colours would be unreadable -->
             <q-chip v-for="t in presentTypes" :key="t.key" clickable dense size="md"
@@ -267,18 +308,6 @@ export default {
                     @click="showPois = !showPois">
               <q-icon name="place" size="16px" class="q-mr-xs" />POIs
             </q-chip>
-            <q-chip v-if="photosUrl" clickable dense size="md" :outline="!showPhotos"
-                    :style="showPhotos ? { background: 'var(--pf-strong)', color: 'var(--pf-surface)' } : { color: 'var(--pf-strong)' }"
-                    @click="showPhotos = !showPhotos" class="pf-photos-chip">
-              <q-icon name="photo_camera" size="16px" class="q-mr-xs" />Fotos<span v-if="showPhotos && photoCount != null">&nbsp;· {{ photoCount }}</span>
-              <q-tooltip>Immich-Fotos der sichtbaren Touren</q-tooltip>
-            </q-chip>
-            <q-chip v-if="photosUrl" clickable dense size="md" :outline="!showAllPhotos"
-                    :style="showAllPhotos ? { background: 'var(--pf-strong)', color: 'var(--pf-surface)' } : { color: 'var(--pf-strong)' }"
-                    @click="showAllPhotos = !showAllPhotos" class="pf-allphotos-chip">
-              <q-icon name="photo_library" size="16px" class="q-mr-xs" />Alle Fotos<span v-if="showAllPhotos && photoCount != null">&nbsp;· {{ photoCount }}</span>
-              <q-tooltip>Alle Immich-Fotos mit Ort – auch ohne Tour. Es filtert nur der Zeitraum.</q-tooltip>
-            </q-chip>
           </div>
         </div>
 
@@ -294,6 +323,10 @@ export default {
         <div class="pf-filter-block">
           <div class="pf-filter-label">Aufstieg <span>{{ ascRange.min }}–{{ ascRange.max }} hm</span></div>
           <q-range v-model="ascRange" :min="0" :max="ascMax" :step="ascStep" dense color="primary" class="pf-range" />
+        </div>
+        <div class="pf-filter-block">
+          <div class="pf-filter-label">Tempo <span>{{ spdRange.min }}–{{ spdRange.max }} km/h (Ø in Bewegung)</span></div>
+          <q-range v-model="spdRange" :min="0" :max="spdMax" :step="1" dense color="primary" class="pf-range pf-speed-range" />
         </div>
 
         <!-- weather during the tour (Open-Meteo): only once tours have it -->
@@ -427,6 +460,9 @@ export default {
       ascMax: 1000,
       ascStep: 50,
       ascRange: { min: 0, max: 1000 },
+      spdMax: 40,
+      spdRange: { min: 0, max: 40 },
+      photoKind: "tours", // which photos the photo button shows: of the tours / all
       presentWx: [], // weather categories some tour has (WEATHER entries)
       activeWx: [],
       tempLo: -10,
@@ -473,6 +509,13 @@ export default {
       if (!this.months.length) return "";
       return `${monthLabel(this.months[this.dateRange.min])} – ${monthLabel(this.months[this.dateRange.max])}`;
     },
+    // how the filtered tours are drawn: lines, heatmap or discovered tiles
+    overlay() {
+      return this.prefs.heat ? "heat" : this.prefs.explore ? "explore" : "lines";
+    },
+    photosOn() {
+      return this.showPhotos || this.showAllPhotos;
+    },
     filterActive() {
       return (
         !!this.text ||
@@ -482,6 +525,7 @@ export default {
         this.distRange.min > 0 || this.distRange.max < this.distMax ||
         this.durRange.min > 0 || this.durRange.max < this.durMax ||
         this.ascRange.min > 0 || this.ascRange.max < this.ascMax ||
+        this.spdRange.min > 0 || this.spdRange.max < this.spdMax ||
         this.activeWx.length !== this.presentWx.length ||
         this.tempRange.min > this.tempLo || this.tempRange.max < this.tempHi
       );
@@ -495,9 +539,10 @@ export default {
     showRecorded() { this.scheduleFilter(); this.persistView(); },
     showPlanned() { this.scheduleFilter(); this.persistView(); },
     dateRange() { this.scheduleFilter(); },
-    distRange() { this.scheduleFilter(); },
-    durRange() { this.scheduleFilter(); },
-    ascRange() { this.scheduleFilter(); },
+    distRange(r) { this.noteWant("dist", r); this.scheduleFilter(); },
+    durRange(r) { this.noteWant("dur", r); this.scheduleFilter(); },
+    ascRange(r) { this.noteWant("asc", r); this.scheduleFilter(); },
+    spdRange(r) { this.noteWant("spd", r); this.scheduleFilter(); },
     activeWx() { this.scheduleFilter(); },
     tempRange() { this.scheduleFilter(); },
     hiddenSources() { if (this.store) this.rebuild(false); },
@@ -508,7 +553,10 @@ export default {
       if (this.$refs.panel) this.$refs.panel.style.height = "";
     },
     showPhotos(on) {
-      if (on) this.showAllPhotos = false; // one photo mode at a time
+      if (on) {
+        this.showAllPhotos = false; // one photo mode at a time
+        this.photoKind = "tours";
+      }
       this.persistView();
       try {
         localStorage.setItem(`pf-photos-${this.cacheKey}`, on ? "1" : "0");
@@ -519,7 +567,10 @@ export default {
       else this.updatePhotos();
     },
     showAllPhotos(on) {
-      if (on) this.showPhotos = false;
+      if (on) {
+        this.showPhotos = false;
+        this.photoKind = "all";
+      }
       this.persistView();
       if (on && !this.allPhotos) this.loadAllPhotos();
       else this.rebuild(false); // the time range covers the photos only in this mode
@@ -538,6 +589,9 @@ export default {
     // non-reactive stores: thousands of items must not become Vue proxies
     this.store = new OverviewStore(this.dataUrl, this.cacheKey); // shared with the dashboard
     this.items = this.store.items; // id -> {id, kind, type, start, dist, dur, moving, asc, name, geom, ...}
+    // the sliders' ranges the user chose (null = up to the top) and the last ones set by code
+    this.want = { dist: null, dur: null, asc: null, spd: null };
+    this.assigned = {};
     this.bboxes = new Map();
     this.symbols = {};
     this.entries = new Map(); // id -> list entry, built once per data change
@@ -622,6 +676,7 @@ export default {
       this.showPois = chips.pois !== false;
       this.showRecorded = chips.rec !== false;
       this.showPlanned = chips.plan !== false;
+      if (chips.photoKind === "all" || chips.photoKind === "tours") this.photoKind = chips.photoKind;
       if (this.photosUrl && chips.photos) this.showPhotos = true;
       else if (this.photosUrl && chips.allPhotos) this.showAllPhotos = true;
     } else {
@@ -1027,7 +1082,7 @@ export default {
           chips: {
             hiddenTypes: this.presentTypes.map((t) => t.key).filter((k) => !active.has(k)),
             pois: this.showPois, rec: this.showRecorded, plan: this.showPlanned, photos: this.showPhotos,
-            allPhotos: this.showAllPhotos,
+            allPhotos: this.showAllPhotos, photoKind: this.photoKind,
           },
         });
       }, 1000);
@@ -1049,6 +1104,27 @@ export default {
       if (key === "threeD") setTerrain(this.map, this.prefs.threeD, this.prefs.exaggeration);
       else if (key === "heat") this.applyHeat();
       else if (key === "explore") this.applyExplore();
+    },
+
+    setOverlay(v) {
+      this.prefs.heat = v === "heat";
+      this.prefs.explore = v === "explore";
+      savePrefs(`pf-map-${this.cacheKey}`, this.prefs);
+      this.persistView();
+      this.applyHeat();
+      this.applyExplore();
+    },
+
+    setPhotosOn(on) {
+      this.showPhotos = on && this.photoKind === "tours";
+      this.showAllPhotos = on && this.photoKind === "all";
+    },
+
+    // choosing which photos also switches them on
+    setPhotoKind(kind) {
+      this.photoKind = kind;
+      this.setPhotosOn(true);
+      this.persistView();
     },
 
     fmtNum(v) {
@@ -1590,7 +1666,7 @@ export default {
       return {
         text: f.text || "", types: f.types, from: f.from, to: f.to,
         distMin: f.distMin, distMax: f.distMax, durMin: f.durMin, durMax: f.durMax,
-        ascMin: f.ascMin, ascMax: f.ascMax, pois: this.showPois,
+        ascMin: f.ascMin, ascMax: f.ascMax, spdMin: f.spdMin, spdMax: f.spdMax, pois: this.showPois,
         rec: f.rec, wx: f.wx, tempMin: f.tempMin, tempMax: f.tempMax,
       };
     },
@@ -1617,9 +1693,11 @@ export default {
         this.dateRange = { min: 0, max: Math.max(0, this.months.length - 1) };
       }
       this.fitView();
-      this.distRange = { min: f.distMin ?? 0, max: Math.min(f.distMax ?? this.distMax, this.distMax) };
-      this.durRange = { min: f.durMin ?? 0, max: Math.min(f.durMax ?? this.durMax, this.durMax) };
-      this.ascRange = { min: f.ascMin ?? 0, max: Math.min(f.ascMax ?? this.ascMax, this.ascMax) };
+      for (const k of ["dist", "dur", "asc", "spd"]) {
+        const lo = f[`${k}Min`] ?? 0, hi = f[`${k}Max`] ?? null;
+        this.want[k] = { min: lo, max: hi };
+        this.setRange(k, { min: Math.min(lo, this[`${k}Max`]), max: hi == null ? this[`${k}Max`] : Math.min(hi, this[`${k}Max`]) });
+      }
       this.activeWx = f.wx ? this.presentWx.map((w) => w.key).filter((k) => f.wx.includes(k))
         : this.presentWx.map((w) => w.key);
       this.tempRange = {
@@ -1637,7 +1715,7 @@ export default {
       const features = [];
       const months = new Map();
       const presentTypes = new Set();
-      let maxDist = 0, maxDur = 0, maxAsc = 0, pois = 0, hidden = 0, planned = 0, tracks = 0;
+      let pois = 0, hidden = 0, planned = 0, tracks = 0;
       let tempLo = Infinity, tempHi = -Infinity;
       const presentWx = new Set();
       const poiSpots = new Set();
@@ -1690,6 +1768,7 @@ export default {
             id: it.id, kind: "track", type: t.key, pattern: it.pattern || "solid",
             color: it.color || (this.prefs.vary !== false ? tourShade(t.color, it.id) : t.color),
             plan: !!it.plan, start: it.start ?? -1, dist: (it.dist ?? 0) / 1000, dur: (it.dur ?? -3600) / 3600, asc: it.asc ?? -1, search,
+            spd: tempoOf(it) ?? -1,
             wx: it.wx?.[0] ?? "", temp: it.wx?.[1] ?? -999,
           },
         });
@@ -1697,9 +1776,6 @@ export default {
           const m = monthIndex(it.start);
           months.set(m, (months.get(m) || 0) + 1);
         }
-        maxDist = Math.max(maxDist, (it.dist ?? 0) / 1000);
-        maxDur = Math.max(maxDur, (it.dur ?? 0) / 3600);
-        maxAsc = Math.max(maxAsc, it.asc ?? 0);
         if (it.wx) {
           presentWx.add(it.wx[0]);
           if (it.wx[1] != null) { tempLo = Math.min(tempLo, it.wx[1]); tempHi = Math.max(tempHi, it.wx[1]); }
@@ -1748,18 +1824,6 @@ export default {
       }
       this.fitView();
 
-      const newDistMax = niceMax(maxDist);
-      if (this.distRange.max === this.distMax) this.distRange = { min: this.distRange.min, max: newDistMax };
-      this.distMax = newDistMax;
-      this.distStep = newDistMax > 100 ? 5 : 1;
-      const newDurMax = Math.max(1, Math.ceil(maxDur));
-      if (this.durRange.max === this.durMax) this.durRange = { min: this.durRange.min, max: newDurMax };
-      this.durMax = newDurMax;
-      const newAscMax = niceMax(maxAsc);
-      if (this.ascRange.max === this.ascMax) this.ascRange = { min: this.ascRange.min, max: newAscMax };
-      this.ascMax = newAscMax;
-      this.ascStep = newAscMax > 2000 ? 100 : newAscMax > 500 ? 50 : 10;
-
       // weather: new categories start switched on; the temperature range follows the data
       const oldWx = new Set(this.presentWx.map((w) => w.key));
       this.presentWx = WEATHER.filter((w) => presentWx.has(w.key));
@@ -1794,6 +1858,51 @@ export default {
 
     // ------------------------------------------------------------ filter
 
+    // The top of the length, duration, ascent and tempo sliders follows the other filters: the
+    // largest value among the tours they let through (only running -> no 300 km). A range the
+    // user narrowed is kept (``want``) and only clamped while it does not fit. -> true if a
+    // slider changed (its watcher filters again).
+    updateBounds(f) {
+      const keys = { dist: ["distMin", "distMax"], dur: ["durMin", "durMax"], asc: ["ascMin", "ascMax"], spd: ["spdMin", "spdMax"] };
+      const without = {};
+      for (const [k, [a, b]] of Object.entries(keys)) without[k] = { ...f, [a]: null, [b]: null };
+      const top = { dist: 0, dur: 0, asc: 0, spd: 0 };
+      for (const it of this.items.values()) {
+        if (it.kind !== "track" || it.dup || !it.geom || this.isOff(it)) continue;
+        const v = { dist: (it.dist ?? 0) / 1000, dur: (it.dur ?? 0) / 3600, asc: it.asc ?? 0, spd: tempoOf(it) ?? 0 };
+        for (const k in top) if (v[k] > top[k] && this.matches(it, without[k])) top[k] = v[k];
+      }
+      const max = { dist: niceTop(top.dist), dur: Math.max(1, Math.ceil(top.dur)), asc: niceTop(top.asc),
+                    spd: Math.max(5, Math.ceil(top.spd / 5) * 5) };
+      let changed = false;
+      for (const k in max) {
+        const want = this.want[k] || { min: 0, max: null };
+        const next = { min: Math.min(want.min, max[k]), max: want.max == null ? max[k] : Math.min(want.max, max[k]) };
+        if (this[`${k}Max`] !== max[k]) this[`${k}Max`] = max[k];
+        const cur = this[`${k}Range`];
+        if (cur.min !== next.min || cur.max !== next.max) {
+          this.setRange(k, next);
+          changed = true;
+        }
+      }
+      this.distStep = this.distMax > 100 ? 5 : 1;
+      this.ascStep = this.ascMax > 2000 ? 100 : this.ascMax > 500 ? 50 : 10;
+      return changed;
+    },
+
+    // a slider set by code, not by the user: its watcher must not take it as the user's choice
+    setRange(k, r) {
+      this.assigned[k] = r;
+      this[`${k}Range`] = r;
+    },
+
+    noteWant(k, r) {
+      const a = this.assigned[k];
+      if (a && a.min === r.min && a.max === r.max) return;
+      this.assigned[k] = null;
+      this.want[k] = { min: r.min, max: r.max >= this[`${k}Max`] ? null : r.max };
+    },
+
     scheduleFilter() {
       if (this.filterFrame) return;
       this.filterFrame = requestAnimationFrame(() => {
@@ -1818,6 +1927,8 @@ export default {
         durMax: this.durRange.max < this.durMax ? this.durRange.max : null,
         ascMin: this.ascRange.min > 0 ? this.ascRange.min : null,
         ascMax: this.ascRange.max < this.ascMax ? this.ascRange.max : null,
+        spdMin: this.spdRange.min > 0 ? this.spdRange.min : null,
+        spdMax: this.spdRange.max < this.spdMax ? this.spdRange.max : null,
         wx: this.activeWx.length === this.presentWx.length ? null : this.activeWx,
         tempMin: this.tempRange.min > this.tempLo ? this.tempRange.min : null,
         tempMax: this.tempRange.max < this.tempHi ? this.tempRange.max : null,
@@ -1829,6 +1940,7 @@ export default {
 
     applyFilter() {
       if (!this.map?.getLayer("tracks-solid")) return;
+      if (this.updateBounds(this.currentFilter())) return; // a slider followed: filtered again next frame
       const f = this.currentFilter();
       const track = ["all"];
       if (f.text) track.push(["in", f.text, ["get", "search"]]);
@@ -1843,6 +1955,9 @@ export default {
       if (f.ascMin != null || f.ascMax != null) track.push([">=", ["get", "asc"], 0]);
       if (f.ascMin != null) track.push([">=", ["get", "asc"], f.ascMin]);
       if (f.ascMax != null) track.push(["<=", ["get", "asc"], f.ascMax]);
+      if (f.spdMin != null || f.spdMax != null) track.push([">=", ["get", "spd"], 0]); // no tempo: out
+      if (f.spdMin != null) track.push([">=", ["get", "spd"], f.spdMin]);
+      if (f.spdMax != null) track.push(["<=", ["get", "spd"], f.spdMax]);
       // weather: tours without it drop out once it filters (same as matchesFilter)
       if (f.wx) track.push(["in", ["get", "wx"], ["literal", f.wx]]);
       if (f.tempMin != null || f.tempMax != null) track.push([">", ["get", "temp"], -900]);
@@ -1946,9 +2061,10 @@ export default {
       this.showPlanned = true;
       this.dateRange = { min: 0, max: Math.max(0, this.months.length - 1) };
       this.fitView();
-      this.distRange = { min: 0, max: this.distMax };
-      this.durRange = { min: 0, max: this.durMax };
-      this.ascRange = { min: 0, max: this.ascMax };
+      for (const k of ["dist", "dur", "asc", "spd"]) {
+        this.want[k] = null;
+        this.setRange(k, { min: 0, max: this[`${k}Max`] });
+      }
       this.activeWx = this.presentWx.map((w) => w.key);
       this.tempRange = { min: this.tempLo, max: this.tempHi };
     },
@@ -1983,6 +2099,12 @@ export default {
       this.activeWx = this.activeWx.includes(key)
         ? this.activeWx.filter((k) => k !== key)
         : [...this.activeWx, key];
+    },
+
+    // every type on, or (all on) every type off - recorded/planned stay as they are
+    toggleAllTypes() {
+      this.activeTypes = this.activeTypes.length === this.presentTypes.length ? []
+        : this.presentTypes.map((t) => t.key);
     },
 
     toggleType(key) {

@@ -147,8 +147,12 @@
   flex-direction: column; gap: 8px; }
 .pf-map-tools .q-btn { box-shadow: 0 1px 4px rgba(0,0,0,.18); }
 .pf-map-tools--detail { top: 112px; } /* below zoom + full screen */
-.pf-exaggeration { position: absolute; right: 44px; top: 0; width: 180px; padding: 8px 12px 4px;
-  background: var(--pf-surface); border-radius: 12px; box-shadow: 0 2px 10px rgba(0,0,0,.15); }
+/* menus of the map tools (overlay, photos, 3D) */
+.pf-menu-note { font-size: .72rem; line-height: 1.35; color: var(--pf-muted); max-width: 240px; margin-top: 4px; }
+.pf-photo-menu, .pf-3d-menu { min-width: 230px; }
+.pf-exaggeration-row { padding: 6px 4px 0; }
+.pf-types-all { margin: -6px -6px -6px 0; font-size: .8rem; min-height: 0; padding: 2px 6px; }
+.pf-filter-label .pf-types-all span { font-weight: 600; color: var(--pf-accent); }
 
 /* dashboard */
 .pf-stats { max-width: 1200px; margin: 0 auto; padding: 8px 4px 32px; display: flex; flex-direction: column; gap: 16px; }
