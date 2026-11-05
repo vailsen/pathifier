@@ -1,6 +1,6 @@
 // Run by tests/test_stats.py: the filter predicate shared by map and dashboard.
 import assert from "node:assert/strict";
-import { matchesFilter, typeInfo, monthIndex, niceMax, tourShade, weatherText, weatherInfo } from "../../app/static/js/pathifier_data.js";
+import { matchesFilter, typeInfo, monthIndex, niceMax, niceTop, tempoOf, tourShade, weatherText, weatherInfo } from "../../app/static/js/pathifier_data.js";
 
 const hike = { id: 1, kind: "track", type: "hiking", geom: "abc", name: "Rundweg & Gipfel",
                start: Date.UTC(2024, 5, 1) / 1000, dist: 12500, dur: 4 * 3600 };
@@ -27,6 +27,20 @@ assert.ok(!matchesFilter({ ...hike, asc: 1300 }, { ...all, ascMax: 1000 }, "hiki
 assert.ok(!matchesFilter(hike, { ...all, ascMax: 1000 }, "hiking"));
 assert.ok(matchesFilter(hike, all, "hiking"));
 assert.ok(!matchesFilter({ ...hike, geom: null }, all, "hiking")); // tracks without geometry never match
+// tempo (km/h over the moving time, else the whole time); planned routes and tours without times
+// drop out once it filters
+const ride = { ...hike, type: "cycling", dist: 60000, dur: 3 * 3600, moving: 2.5 * 3600 };
+assert.equal(tempoOf(ride), 24);
+assert.equal(tempoOf(hike), 12500 / (4 * 3600) * 3.6);
+assert.equal(tempoOf({ ...ride, plan: true }), null);
+assert.equal(tempoOf(undated), null);
+assert.ok(matchesFilter(ride, { ...all, spdMin: 20, spdMax: 25 }, "cycling"));
+assert.ok(!matchesFilter(ride, { ...all, spdMin: 25 }, "cycling"));
+assert.ok(!matchesFilter(ride, { ...all, spdMax: 20 }, "cycling"));
+assert.ok(!matchesFilter(undated, { ...all, spdMax: 30 }, "cycling"));
+assert.ok(matchesFilter(undated, all, "cycling"));
+// slider tops: a little above the largest value
+assert.deepEqual([42, 115, 1850, 7, 0].map(niceTop), [45, 150, 2000, 7, 1]);
 // Garmin activities without a track (statistics only): no geometry, but they match like tours
 const strength = { id: "g9", kind: "activity", type: "strength", geom: null, name: "Krafttraining",
                    start: Date.UTC(2024, 5, 3) / 1000, dist: null, dur: 3600 };

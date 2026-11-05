@@ -82,6 +82,21 @@ export function formatDate(ts) {
   return DATE_FORMAT.format(new Date(ts * 1000));
 }
 
+// a slider's top a little above the largest value: 42 -> 45, 115 -> 150, 1850 -> 2000
+export function niceTop(v) {
+  if (!(v > 0)) return 1;
+  const step = 10 ** Math.floor(Math.log10(v)) / 2;
+  return Math.ceil(v / step - 1e-9) * step;
+}
+
+// average speed of a recorded tour in km/h (over the moving time, else the whole time);
+// planned routes have no tempo
+export function tempoOf(it) {
+  const t = it.moving || it.dur;
+  if (it.plan || !it.dist || !(t > 0)) return null;
+  return (it.dist / t) * 3.6;
+}
+
 export function niceMax(v) {
   if (v <= 0) return 1;
   const p = 10 ** Math.floor(Math.log10(v));
@@ -223,7 +238,8 @@ export function weatherText(wx) {
 
 // The filter as the map serializes it (also stored in smart folders):
 // {text, types: [keys] | null, from, to (epoch s, month bounds) | null,
-//  distMin, distMax (km), durMin, durMax (h) | null, pois: bool,
+//  distMin, distMax (km), durMin, durMax (h), ascMin, ascMax (m), spdMin, spdMax (km/h) | null,
+//  pois: bool,
 //  rec: "recorded" | "planned" | "none" | null (both),
 //  wx: [weather categories] | null, tempMin, tempMax (°C, mean during the tour) | null}
 export function matchesFilter(it, f, typeKey) {
@@ -245,6 +261,10 @@ export function matchesFilter(it, f, typeKey) {
   if ((f.ascMin != null || f.ascMax != null) && asc < 0) return false;
   if (f.ascMin != null && asc < f.ascMin) return false;
   if (f.ascMax != null && asc > f.ascMax) return false;
+  if (f.spdMin != null || f.spdMax != null) { // no tempo (planned, no times): out once it filters
+    const kmh = tempoOf(it);
+    if (kmh == null || (f.spdMin != null && kmh < f.spdMin) || (f.spdMax != null && kmh > f.spdMax)) return false;
+  }
   // weather: tours without weather (planned, too old, not fetched yet) drop out once it filters
   if (f.wx && !(it.wx && f.wx.includes(it.wx[0]))) return false;
   const temp = it.wx?.[1];
