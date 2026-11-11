@@ -1,6 +1,6 @@
 // Run by tests/test_stats.py: replay timeline of the simulation and the race.
 import assert from "node:assert/strict";
-import { timeline, stateAt, indexAt, bearing, turnTowards, fmtClock, sliceStreams, directedSlice, gradeProfile, gradeClass, nearestSample, GRADES, scaleColor, valueRange, metricGradient, profilePaths, gradeAt, simRows, speedFor, fmtPace, SPEEDS } from "../../app/static/js/pathifier_sim.js";
+import { timeline, stateAt, indexAt, bearing, turnTowards, fmtClock, sliceStreams, directedSlice, gradeProfile, gradeClass, nearestSample, GRADES, flowGradient, scaleColor, valueRange, metricGradient, profilePaths, gradeAt, simRows, speedFor, fmtPace, SPEEDS } from "../../app/static/js/pathifier_sim.js";
 
 // 4 points, 100 m apart; a 10-minute stop between the 2nd and 3rd
 const s = { lat: [48, 48.0009, 48.0018, 48.0027], lon: [11, 11, 11, 11], dist: [0, 100, 200, 300],
@@ -96,4 +96,13 @@ console.log("ok");
   assert.equal(GRADES[gradeClass(0)].label, "−2 bis 3 %");
   assert.equal(GRADES[gradeClass(-20)].label, "< −6 %");
   assert.deepEqual(gradeProfile({ lat: [48, 48], lon: [11, 11], dist: [0, 100], ele: [null, null] }), []);
+}
+
+// the streak along a selected tour: stops strictly increasing over line-progress, any position
+for (let k = -20; k <= 1020; k++) { // also just outside 0..1 (clamped)
+  const g = flowGradient(k / 1000);
+  const stops = g.slice(3).filter((_, i) => i % 2 === 0);
+  assert.equal(stops[0], 0);
+  assert.equal(stops[stops.length - 1], 1);
+  for (let i = 1; i < stops.length; i++) assert.ok(stops[i] > stops[i - 1], `p=${k / 1000}`);
 }

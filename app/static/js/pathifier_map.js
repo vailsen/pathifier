@@ -12,6 +12,7 @@ import {
   saveLastFilter, typeInfo, WEATHER, weatherText,
 } from "/static/js/pathifier_data.js";
 import { ensurePhotoImage } from "/static/js/pathifier_photos.js";
+import { flowGradient } from "/static/js/pathifier_sim.js";
 import {
   DEFAULT_DIAMETER, SLIDER_MAX, circlePolygon, circleStats, diameterToSlider, distanceM, formatDiameter,
   localProjection, sliderToDiameter, toursInCircle, zoomForCircle,
@@ -91,6 +92,9 @@ function samplePoints(coords, spacing, out) {
 
 const VR_MAX = 60; // tours in the 3D/VR view (as in app/ui/pages/vr.py)
 const PHOTO_QUICK = 10; // photo search: the best hits shown first, the full page follows
+// the streak along a selected tour: one pass start -> finish, a few passes, then it rests
+const FLOW_MS = 2400, FLOW_PASSES = 3;
+const REDUCED_MOTION = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
 
 export default {
   template: `
@@ -694,6 +698,7 @@ export default {
   },
 
   unmounted() {
+    if (this.flowFrame) cancelAnimationFrame(this.flowFrame);
     document.removeEventListener("keydown", this.onFocusKey);
     window.removeEventListener("pf-back", this.onBack);
     WIDE.removeEventListener("change", this.onWide);
@@ -2174,6 +2179,15 @@ export default {
         layout: { "line-cap": "round", "line-join": "round" },
         paint: { "line-color": "#FDE68A", "line-width": width(2) },
       });
+      // the selection: a soft glow around it, outline and colour on top of every other tour,
+      // and a bright streak running from start to finish a few times (``runFlow``)
+      this.map.addLayer({
+        id: "tracks-selected-glow", type: "line", source: "items",
+        filter: ["==", ["get", "id"], -1],
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": dark ? "#FFFFFF" : "#1f2937", "line-opacity": dark ? 0.28 : 0.22,
+                 "line-width": width(12), "line-blur": 6 },
+      });
       this.map.addLayer({
         id: "tracks-selected", type: "line", source: "items",
         filter: ["==", ["get", "id"], -1],
@@ -2185,6 +2199,12 @@ export default {
         filter: ["==", ["get", "id"], -1],
         layout: { "line-cap": "round", "line-join": "round" },
         paint: { "line-color": ["get", "color"], "line-width": width(1) },
+      });
+      this.map.addSource("selected-flow", { type: "geojson", data: { type: "FeatureCollection", features: [] }, lineMetrics: true });
+      this.map.addLayer({
+        id: "tracks-selected-flow", type: "line", source: "selected-flow",
+        layout: { "line-cap": "round", "line-join": "round", visibility: "none" },
+        paint: { "line-width": width(2.5), "line-gradient": flowGradient(0) },
       });
       // invisible and finger-wide: tracks stay easy to tap, also while the heatmap hides them
       this.map.addLayer({
@@ -2366,11 +2386,40 @@ export default {
       const it = id != null ? this.items.get(id) : null;
       this.selected = it ? this.listEntry(it) : null;
       const filter = ["==", ["get", "id"], it && it.kind === "track" ? id : -1];
-      this.map.setFilter("tracks-selected", filter);
-      this.map.setFilter("tracks-selected-inner", filter);
+      for (const l of ["tracks-selected-glow", "tracks-selected", "tracks-selected-inner"]) this.map.setFilter(l, filter);
+      this.runFlow(it && it.kind === "track" ? this.coords.get(id) : null);
       if (it && fly) this.flyToItem(id);
       if (it && window.innerWidth < 800 && fly) this.panelOpen = false;
       this.$emit("select", { id: it ? id : null });
+    },
+
+    // a bright streak along the selected tour, start -> finish, FLOW_PASSES times; then the
+    // static highlight stays (no endless repaint of the whole map, phones)
+    runFlow(coords) {
+      if (this.flowFrame) cancelAnimationFrame(this.flowFrame);
+      this.flowFrame = null;
+      const src = this.map?.getSource("selected-flow");
+      if (!src) return;
+      const still = REDUCED_MOTION?.matches;
+      if (!coords || coords.length < 2 || still) {
+        this.map.setLayoutProperty("tracks-selected-flow", "visibility", "none");
+        return;
+      }
+      src.setData({ type: "Feature", geometry: { type: "LineString", coordinates: coords }, properties: {} });
+      this.map.setLayoutProperty("tracks-selected-flow", "visibility", "visible");
+      const t0 = performance.now();
+      const step = (now) => {
+        // the frame's timestamp can lie just before t0 (it is the frame's start)
+        const t = Math.max(0, now - t0) / FLOW_MS;
+        if (t >= FLOW_PASSES || !this.map) {
+          this.map?.setLayoutProperty("tracks-selected-flow", "visibility", "none");
+          this.flowFrame = null;
+          return;
+        }
+        this.map.setPaintProperty("tracks-selected-flow", "line-gradient", flowGradient(t % 1));
+        this.flowFrame = requestAnimationFrame(step);
+      };
+      this.flowFrame = requestAnimationFrame(step);
     },
 
     // "only show this": a tour, a group, a folder ... alone on the map; "Alle zeigen" (or Esc)

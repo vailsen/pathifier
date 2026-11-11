@@ -1061,6 +1061,10 @@ export default {
               if (s[mm.key]?.[i] == null) continue;
               if (mm.key === "speed" && this.pace) lines.push(`${mm.label}: ${fmtPace(toPace(s.speed[i]))}`);
               else lines.push(`${mm.label}: ${Math.round(s[mm.key][i])} ${mm.unit}`);
+              if (mm.key === "ele") { // the incline there (over about ±50 m, as in the simulation)
+                const g = gradeAt(this.tl ??= timeline(s), s.dist[i] ?? 0);
+                if (g != null) lines.push(`Steigung: ${g > 0.05 ? "+" : ""}${g.toFixed(1).replace(".", ",")} %`);
+              }
             }
             return lines.join("<br>");
           },
