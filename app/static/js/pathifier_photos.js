@@ -127,3 +127,76 @@ export function ensurePhotoImage(map, id, onReady) {
   }
   return false;
 }
+
+// Photos taken in a batch (many on a few metres) on the detail map: instead of a stack that
+// only comes apart at the highest zoom, a short column of thumbnails beside the spot, each
+// with a thin line to a dot where it was taken. At most ``max`` per batch; from then on the
+// last place is a collector ("+N", the rest). Pure, in screen pixels:
+// points [{id, x, y}] (in time order) -> [{kind: "photo"|"more", id, ids, x, y, from}]
+// where (x, y) is the marker and ``from`` the true spots it stands for (with a line each,
+// only when the marker moved).
+export function layoutPhotos(points, { radius = 26, max = 5, step = 34, dx = 32, size = 34 } = {}) {
+  // batches: photos within ``radius`` of each other, chained (a long walk-and-shoot row too)
+  const parent = points.map((_, i) => i);
+  const root = (i) => (parent[i] === i ? i : (parent[i] = root(parent[i])));
+  for (let i = 0; i < points.length; i++) {
+    for (let j = i + 1; j < points.length; j++) {
+      if (Math.hypot(points[i].x - points[j].x, points[i].y - points[j].y) <= radius) parent[root(j)] = root(i);
+    }
+  }
+  const byRoot = new Map();
+  points.forEach((p, i) => {
+    const r = root(i);
+    if (!byRoot.has(r)) byRoot.set(r, []);
+    byRoot.get(r).push(p); // in time order
+  });
+  const groups = [...byRoot.values()].map((members) => ({ members }));
+  // where a group's markers go: one photo on its spot, a batch as a column beside its centre
+  const place = (g) => {
+    const n = g.members.length;
+    g.x = g.members.reduce((a, p) => a + p.x, 0) / n;
+    g.y = g.members.reduce((a, p) => a + p.y, 0) / n;
+    const slots = n === 1 ? 1 : Math.min(n, max);
+    const cx = n === 1 ? g.members[0].x : g.x + dx;
+    const top = n === 1 ? g.members[0].y : g.y - ((slots - 1) * step) / 2;
+    g.box = [cx - size / 2, top - size / 2, cx + size / 2, top + (slots - 1) * step + size / 2];
+    g.cx = cx;
+    g.top = top;
+  };
+  groups.forEach(place);
+  // markers of two groups overlapping: one batch (until nothing overlaps)
+  const order = new Map(points.map((p, k) => [p, k]));
+  const hit = (a, b) => a.box[0] < b.box[2] && b.box[0] < a.box[2] && a.box[1] < b.box[3] && b.box[1] < a.box[3];
+  for (let merged = true; merged;) {
+    merged = false;
+    outer: for (let i = 0; i < groups.length; i++) {
+      for (let j = i + 1; j < groups.length; j++) {
+        if (!hit(groups[i], groups[j])) continue;
+        groups[i].members = [...groups[i].members, ...groups[j].members].sort((a, b) => order.get(a) - order.get(b));
+        groups.splice(j, 1);
+        place(groups[i]);
+        merged = true;
+        break outer;
+      }
+    }
+  }
+  const out = [];
+  for (const g of groups) {
+    if (g.members.length === 1) {
+      const p = g.members[0];
+      out.push({ kind: "photo", id: p.id, ids: [p.id], x: p.x, y: p.y, from: [] });
+      continue;
+    }
+    const n = g.members.length;
+    const shown = n <= max ? g.members : g.members.slice(0, max - 1);
+    shown.forEach((p, k) => {
+      out.push({ kind: "photo", id: p.id, ids: [p.id], x: g.cx, y: g.top + k * step, from: [[p.x, p.y]] });
+    });
+    if (n > max) {
+      const rest = g.members.slice(max - 1);
+      out.push({ kind: "more", id: rest[0].id, ids: rest.map((p) => p.id), x: g.cx,
+                 y: g.top + (max - 1) * step, from: rest.map((p) => [p.x, p.y]) });
+    }
+  }
+  return out;
+}

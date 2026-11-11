@@ -5,7 +5,7 @@ import {
   LAYERS_DEFAULT, applyLayers, darkBasemap, layerMenu, loadStyle, setTerrain, setupOverlays,
 } from "/static/js/pathifier_style.js";
 import { setupKnown } from "/static/js/pathifier_known.js";
-import { ensurePhotoImage } from "/static/js/pathifier_photos.js";
+import { ensurePhotoImage, layoutPhotos } from "/static/js/pathifier_photos.js";
 import { onThemeChange, palette } from "/static/js/pathifier_theme.js";
 import {
   SPEEDS, bearing, fmtClock, fmtPace, gradeAt, indexAt, metricGradient, profilePaths, scaleColor,
@@ -304,6 +304,7 @@ export default {
   },
 
   unmounted() {
+    if (this.photoFrame) cancelAnimationFrame(this.photoFrame);
     this.offTheme?.();
     if (this.rec) this.finishRecording(null, true);
     if (this.simFrame) cancelAnimationFrame(this.simFrame);
@@ -970,16 +971,26 @@ export default {
     },
 
     // the viewer's photos as round mini thumbnails; one hovered in the strip pops out
+    // the viewer's photos as round mini thumbnails; one hovered in the strip pops out. A batch
+    // (many photos on a few metres) becomes a short column beside its spot, each thumbnail
+    // with a line to a dot where it was taken, the rest of a big batch in a collector
+    // (``layoutPhotos``) - laid out again in screen space while the map moves.
     drawPhotos() {
       if (!this.photos.length || this.map.getSource("photos")) return;
-      this.photoData = { type: "FeatureCollection", features: this.photos.map((p) => ({
-        type: "Feature", geometry: { type: "Point", coordinates: [p.lon, p.lat] }, properties: { id: p.id } })) };
-      this.map.addSource("photos", { type: "geojson", data: this.photoData });
-      const icon = ["concat", "pth-", ["to-string", ["get", "id"]]];
+      const empty = { type: "FeatureCollection", features: [] };
+      this.map.addSource("photo-leaders", { type: "geojson", data: empty });
+      this.map.addSource("photo-dots", { type: "geojson", data: empty });
+      this.map.addSource("photos", { type: "geojson", data: empty });
+      const dark = darkBasemap(this.mapConfig);
+      this.map.addLayer({ id: "photos-leaders", type: "line", source: "photo-leaders",
+        paint: { "line-color": dark ? "#ECE6DA" : "#1f2937", "line-width": 1.2, "line-opacity": 0.55 } });
+      this.map.addLayer({ id: "photos-dots", type: "circle", source: "photo-dots",
+        paint: { "circle-radius": 3.5, "circle-color": dark ? "#ECE6DA" : "#1f2937",
+                 "circle-stroke-color": dark ? "#12110E" : "#ffffff", "circle-stroke-width": 1.5 } });
       this.map.addLayer({ id: "photos", type: "symbol", source: "photos",
-        layout: { "icon-image": icon, "icon-allow-overlap": true, "icon-size": 0.85 } });
+        layout: { "icon-image": ["get", "icon"], "icon-allow-overlap": true, "icon-size": 0.85 } });
       this.map.addLayer({ id: "photos-hover", type: "symbol", source: "photos", filter: ["==", ["get", "id"], -1],
-        layout: { "icon-image": icon, "icon-allow-overlap": true, "icon-size": 1.45 } });
+        layout: { "icon-image": ["get", "icon"], "icon-allow-overlap": true, "icon-size": 1.45 } });
       this.map.on("styleimagemissing", (e) => {
         const added = ensurePhotoImage(this.map, e.id, ({ id, data }) => {
           this.map.updateImage(id, data);
@@ -994,11 +1005,45 @@ export default {
       this.map.on("mouseleave", "photos", () => (this.map.getCanvas().style.cursor = ""));
       this.map.on("click", "photos", (e) => {
         const f = e.features?.[0];
-        if (f) this.$emit("photo", { id: f.properties.id });
+        if (f) this.$emit("photo", { id: f.properties.id }); // a collector: its first photo
       });
+      // in time order: a batch keeps the order it was taken in
+      this.photoOrder = [...this.photos];
+      this.map.on("move", () => {
+        if (this.photoFrame) return;
+        this.photoFrame = requestAnimationFrame(() => {
+          this.photoFrame = null;
+          this.layoutPhotoMarkers();
+        });
+      });
+      this.layoutPhotoMarkers();
       // hovering a photo in the strip (pathifier photo strip, plain DOM event)
       this.onStripHover = (e) => this.highlightPhoto(e.detail);
       document.addEventListener("pf-photo-hover", this.onStripHover);
+    },
+
+    layoutPhotoMarkers() {
+      if (!this.map?.getSource("photos")) return;
+      const pts = this.photoOrder.map((p) => {
+        const q = this.map.project([p.lon, p.lat]);
+        return { id: p.id, x: q.x, y: q.y };
+      });
+      const at = (x, y) => this.map.unproject([x, y]).toArray();
+      const markers = [], dots = [], leaders = [];
+      for (const m of layoutPhotos(pts)) {
+        const icon = m.kind === "more" ? `pcl-${m.ids[0]}-${m.ids[1] ?? m.ids[0]}-${m.ids.length}` : `pth-${m.id}`;
+        const pos = at(m.x, m.y);
+        markers.push({ type: "Feature", geometry: { type: "Point", coordinates: pos }, properties: { id: m.id, icon } });
+        for (const [x, y] of m.from) {
+          const spot = at(x, y);
+          dots.push({ type: "Feature", geometry: { type: "Point", coordinates: spot }, properties: {} });
+          leaders.push({ type: "Feature", geometry: { type: "LineString", coordinates: [spot, pos] }, properties: {} });
+        }
+      }
+      this.photoData = { type: "FeatureCollection", features: markers };
+      this.map.getSource("photos").setData(this.photoData);
+      this.map.getSource("photo-dots").setData({ type: "FeatureCollection", features: dots });
+      this.map.getSource("photo-leaders").setData({ type: "FeatureCollection", features: leaders });
     },
 
     highlightPhoto(id) {
