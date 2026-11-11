@@ -68,6 +68,12 @@ function lowerBound(arr, value) {
   return lo;
 }
 
+// hours on the time axis as 1:30
+function fmtHours(h) {
+  const m = Math.round(h * 60);
+  return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}`;
+}
+
 function fmtDuration(s) {
   const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60);
   return h ? `${h} h ${String(m).padStart(2, "0")} min` : `${m} min`;
@@ -180,6 +186,10 @@ export default {
         <q-btn-toggle v-model="metric" :options="metrics" no-caps unelevated dense rounded size="sm"
                       toggle-color="primary" color="white" text-color="grey-8" class="pf-metric-toggle" />
         <q-space />
+        <!-- the x axis: along the distance (default) or over the time (recorded tours only) -->
+        <q-btn-toggle v-if="hasTime" v-model="xMode" no-caps unelevated dense rounded size="sm"
+                      toggle-color="primary" color="white" text-color="grey-8" class="pf-x-toggle"
+                      :options="[{ label: 'Distanz', value: 'dist' }, { label: 'Zeit', value: 'time' }]" />
         <div v-if="segment" class="text-caption pf-muted">
           Auswahl: {{ segment }}
           <q-btn flat dense round size="xs" icon="close" @click="resetZoom" aria-label="Auswahl aufheben" />
@@ -197,6 +207,8 @@ export default {
     needsThumbnail: Boolean,
     photos: { type: Array, default: () => [] }, // [{id, lon, lat}] of the viewer's Immich photos
     pace: { type: Boolean, default: false }, // tempo as min/km (runners) instead of km/h
+    // cadence on foot: steps per minute (the watch records strides - one foot - per minute)
+    steps: { type: Boolean, default: false },
     title: { type: String, default: "" }, // name and date, shown in the simulation video
     // saved segments this tour rides A -> B: [{id, name, label, start (unix at A), elapsed_s}]
     known: { type: Array, default: () => [] },
@@ -205,7 +217,7 @@ export default {
   emits: ["thumbnail", "photo", "segment"],
 
   data() {
-    return { metrics: [], metric: "ele", segment: "", error: "", hasDem: false, threeD: false,
+    return { metrics: [], metric: "ele", xMode: "dist", hasTime: false, segment: "", error: "", hasDem: false, threeD: false,
       canSim: false, sim: null, speeds: SPEEDS, exaggeration: 1.5, simCam: loadSimCam(),
       simMetric: "ele", simMetricOptions: [], simProfile: null, exporting: null, recNote: null,
       recRange: { min: 0, max: 1 },
@@ -223,6 +235,7 @@ export default {
   watch: {
     simMetric() { if (this.sim) this.colorBy(); },
     metric() { this.renderChart(); },
+    xMode() { this.renderChart(); },
     pace() { this.renderChart(); },
     known() { this.drawKnown(); },
   },
@@ -266,7 +279,8 @@ export default {
     this.drawGeometry();
     this.canSim = streams.kind === "track" && streams.lat.length > 1;
     if (streams.kind === "track") {
-      this.metrics = METRICS.filter((m) => streams[m.key]?.some((v) => v != null)).map((m) => ({ label: m.label, value: m.key }));
+      this.metrics = METRICS.filter((m) => streams[m.key]?.some((v) => v != null))
+        .map((m) => ({ label: this.metricOf(m.key).label, value: m.key }));
       if (this.metrics.length && !this.metrics.find((m) => m.value === this.metric)) this.metric = this.metrics[0].value;
       if (this.metrics.length) {
         await this.$nextTick();
@@ -1012,11 +1026,24 @@ export default {
         : { type: "Feature", geometry: { type: "Point", coordinates: this.coords[idx] }, properties: {} });
     },
 
+    // a metric as shown: cadence on foot in steps per minute (x2), on a bike in U/min
+    metricOf(key) {
+      const m = METRICS.find((mm) => mm.key === key);
+      if (key !== "cadence") return { ...m, scale: 1 };
+      return this.steps ? { ...m, label: "Schrittfrequenz", unit: "Schritte/min", scale: 2 }
+        : { ...m, label: "Trittfrequenz", unit: "U/min", scale: 1 };
+    },
+
+    // x per point: km along the track, or hours since the start (the replay timeline's real
+    // time - gaps interpolated, never decreasing, so the cursor search stays valid)
     xValues() {
+      if (this.xMode === "time" && this.hasTime) return Array.from(this.tl.tReal, (t) => t / 3600);
       return this.streams.dist.map((d) => (d ?? 0) / 1000);
     },
 
     initChart() {
+      this.tl ??= timeline(this.streams);
+      this.hasTime = this.tl.timed;
       this.chart = window.echarts.init(this.$refs.chart, null, { renderer: "canvas" });
       this.chart.on("updateAxisPointer", (e) => {
         const info = e.axesInfo && e.axesInfo[0];
@@ -1031,16 +1058,18 @@ export default {
 
     renderChart() {
       if (!this.chart) return;
-      const m = METRICS.find((mm) => mm.key === this.metric);
+      const m = this.metricOf(this.metric);
       // dark mode: the same hues, lighter (dark blue or grey would sink into the background)
       const th = palette();
       const color = th.dark ? (DARK_METRIC[m.key] || th.muted) : m.color;
       const axis = { axisLine: { lineStyle: { color: th.border } }, axisLabel: { color: th.muted } };
       this.x = this.xValues();
+      const byTime = this.xMode === "time" && this.hasTime;
       // pace: minutes per km; below 2 km/h (standing) it would shoot to infinity - left out
       const pace = m.key === "speed" && this.pace;
       const toPace = (v) => (v != null && v >= 2 ? 60 / v : null);
-      const values = pace ? this.streams.speed.map(toPace) : this.streams[m.key];
+      const values = pace ? this.streams.speed.map(toPace)
+        : m.scale !== 1 ? this.streams[m.key].map((v) => (v == null ? null : v * m.scale)) : this.streams[m.key];
       const data = this.x.map((x, i) => [x, values[i]]);
       this.chart.setOption({
         animation: false,
@@ -1051,16 +1080,17 @@ export default {
           backgroundColor: th.surface, borderColor: th.border, textStyle: { color: th.ink },
           formatter: (p) => {
             const i = p[0].dataIndex, s = this.streams;
-            const lines = [`<b>${this.x[i].toFixed(2)} km</b>`];
+            const lines = [`<b>${((s.dist[i] ?? 0) / 1000).toFixed(2)} km</b>`];
             if (s.time[i] != null) {
               // elapsed and the time of day there (in the browser's zone, like all charts)
               const clock = s.start != null ? ` · ${CLOCK.format((s.start + s.time[i]) * 1000)} Uhr` : "";
               lines.push(fmtDuration(s.time[i]) + clock);
             }
-            for (const mm of METRICS) {
+            for (const base of METRICS) {
+              const mm = this.metricOf(base.key);
               if (s[mm.key]?.[i] == null) continue;
               if (mm.key === "speed" && this.pace) lines.push(`${mm.label}: ${fmtPace(toPace(s.speed[i]))}`);
-              else lines.push(`${mm.label}: ${Math.round(s[mm.key][i])} ${mm.unit}`);
+              else lines.push(`${mm.label}: ${Math.round(s[mm.key][i] * mm.scale)} ${mm.unit}`);
               if (mm.key === "ele") { // the incline there (over about ±50 m, as in the simulation)
                 const g = gradeAt(this.tl ??= timeline(s), s.dist[i] ?? 0);
                 if (g != null) lines.push(`Steigung: ${g > 0.05 ? "+" : ""}${g.toFixed(1).replace(".", ",")} %`);
@@ -1070,7 +1100,8 @@ export default {
           },
         },
         xAxis: { type: "value", min: 0, max: this.x[this.x.length - 1], ...axis, splitLine: { show: false },
-                 axisLabel: { color: th.muted, formatter: (v) => `${Number(v.toFixed(1)).toLocaleString("de-DE")} km` } },
+                 axisLabel: { color: th.muted, formatter: byTime ? (v) => `${fmtHours(v)} h`
+                   : (v) => `${Number(v.toFixed(1)).toLocaleString("de-DE")} km` } },
         yAxis: { type: "value", scale: true, name: pace ? "min/km" : m.unit, nameGap: 6,
                  nameTextStyle: { align: "right", color: th.muted }, inverse: pace, ...axis,
                  axisLabel: pace ? { color: th.muted, formatter: (v) => fmtPace(v, false) } : { color: th.muted },
@@ -1111,7 +1142,7 @@ export default {
         if (e == null || ref == null) { ref = e ?? ref; continue; }
         if (e - ref >= 5) { up += e - ref; ref = e; } else if (ref - e >= 5) ref = e;
       }
-      const parts = [`${(this.x[i1] - this.x[i0]).toFixed(2)} km`];
+      const parts = [`${(((s.dist[i1] ?? 0) - (s.dist[i0] ?? 0)) / 1000).toFixed(2)} km`];
       if (s.ele[i0] != null) parts.push(`${Math.round(up)} hm ↑`);
       if (s.time[i0] != null && s.time[i1] != null) parts.push(fmtDuration(s.time[i1] - s.time[i0]));
       this.segment = parts.join(" · ");

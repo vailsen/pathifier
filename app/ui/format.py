@@ -84,3 +84,15 @@ def clock(seconds: float | None) -> str:
     h, rest = divmod(round(seconds), 3600)
     m, s = divmod(rest, 60)
     return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
+# On foot, watches record the cadence as strides (one foot) per minute - Garmin shows steps,
+# twice that; on a bike it is pedal revolutions per minute (only with a cadence sensor).
+STEP_TYPES = frozenset({"hiking", "walking", "running", "trail_running"})
+
+
+def cadence(value: float | None, type_key: str | None) -> tuple[str, str]:
+    """(label, value) of an average cadence for this activity type."""
+    if (type_key or "") in STEP_TYPES:
+        return "Ø Schrittfrequenz", number(value * 2 if value is not None else None, "Schritte/min")
+    return "Ø Trittfrequenz", number(value, "U/min")

@@ -1,6 +1,6 @@
 // Run by tests/test_stats.py: the filter predicate shared by map and dashboard.
 import assert from "node:assert/strict";
-import { matchesFilter, typeInfo, monthIndex, niceMax, niceTop, tempoOf, tourShade, weatherText, weatherInfo } from "../../app/static/js/pathifier_data.js";
+import { matchesFilter, typeInfo, monthIndex, niceMax, niceTop, pickChip, tempoOf, tourShade, weatherText, weatherInfo } from "../../app/static/js/pathifier_data.js";
 
 const hike = { id: 1, kind: "track", type: "hiking", geom: "abc", name: "Rundweg & Gipfel",
                start: Date.UTC(2024, 5, 1) / 1000, dist: 12500, dur: 4 * 3600 };
@@ -81,3 +81,14 @@ assert.equal(weatherText(["clear", -3.6, -5, -1, 0, 0, 5, 9]), "-4 °C · Sonnig
 assert.equal(weatherText(null), "");
 assert.equal(weatherInfo("storm").icon, "thunderstorm");
 console.log("ok");
+
+// filter chips: all on -> the clicked one alone; then add/remove; the last one off -> all again
+{
+  const all = ["a", "b", "c"];
+  assert.deepEqual(pickChip(all, all, "b"), ["b"]);
+  assert.deepEqual(pickChip(["b"], all, "c"), ["b", "c"]);
+  assert.deepEqual(pickChip(["b", "c"], all, "b"), ["c"]);
+  assert.deepEqual(pickChip(["c"], all, "c"), all);
+  assert.deepEqual(pickChip(["b", "c"], all, "a"), ["b", "c", "a"]);
+  assert.deepEqual(pickChip([], all, "a"), ["a"]); // "Keine" first, then a click
+}

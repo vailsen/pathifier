@@ -8,7 +8,7 @@ import {
 } from "/static/js/pathifier_style.js";
 import {
   OverviewStore, decodePolyline, formatDate, formatDuration, matchesFilter, monthIndex, monthLabel, niceTop,
-  tempoOf, tourShade,
+  pickChip, tempoOf, tourShade,
   saveLastFilter, typeInfo, WEATHER, weatherText,
 } from "/static/js/pathifier_data.js";
 import { ensurePhotoImage } from "/static/js/pathifier_photos.js";
@@ -295,6 +295,8 @@ export default {
               <span class="pf-swatch" :style="{ background: t.color }"></span>
               <q-icon :name="t.icon" size="16px" class="q-mr-xs" :style="{ color: t.color }" />{{ t.name }}
             </q-chip>
+            <!-- recorded / planned / POIs are no activity types: set apart by a thin line -->
+            <div v-if="(planCount && planCount < trackCount) || poiCount" class="pf-chip-break" aria-hidden="true"></div>
             <template v-if="planCount && planCount < trackCount">
               <q-chip clickable dense size="md" class="pf-type-chip pf-rec-chip" :class="{ 'pf-type-chip--off': !showRecorded }"
                       :aria-pressed="showRecorded" @click="showRecorded = !showRecorded">
@@ -2105,9 +2107,7 @@ export default {
     },
 
     toggleWx(key) {
-      this.activeWx = this.activeWx.includes(key)
-        ? this.activeWx.filter((k) => k !== key)
-        : [...this.activeWx, key];
+      this.activeWx = pickChip(this.activeWx, this.presentWx.map((w) => w.key), key);
     },
 
     // every type on, or (all on) every type off - recorded/planned stay as they are
@@ -2117,9 +2117,7 @@ export default {
     },
 
     toggleType(key) {
-      this.activeTypes = this.activeTypes.includes(key)
-        ? this.activeTypes.filter((k) => k !== key)
-        : [...this.activeTypes, key];
+      this.activeTypes = pickChip(this.activeTypes, this.presentTypes.map((t) => t.key), key);
     },
 
     // ------------------------------------------------------------ map

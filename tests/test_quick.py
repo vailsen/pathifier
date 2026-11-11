@@ -166,3 +166,13 @@ async def test_smart_folder_favourites(user: User) -> None:
     await user.should_see("Filter 6")  # the favourite is the list now
     await user.should_not_see("Filter 0")
     assert [f.favorite for f in organise.list_smart_folders(get_db(), admin.id)].count(True) == 1
+
+
+def test_cadence_per_activity_type() -> None:
+    """On foot the watch's strides per minute are shown as steps (x2), on a bike as U/min."""
+    from app.ui import format as fmt
+
+    assert fmt.cadence(52, "hiking") == ("Ø Schrittfrequenz", "104 Schritte/min")
+    assert fmt.cadence(85, "running")[1] == "170 Schritte/min"
+    assert fmt.cadence(80, "cycling") == ("Ø Trittfrequenz", "80 U/min")
+    assert fmt.cadence(None, "running")[1] == "–"
