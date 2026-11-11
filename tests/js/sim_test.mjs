@@ -1,6 +1,6 @@
 // Run by tests/test_stats.py: replay timeline of the simulation and the race.
 import assert from "node:assert/strict";
-import { timeline, stateAt, indexAt, bearing, turnTowards, fmtClock, sliceStreams, directedSlice, gradeProfile, gradeClass, GRADES, scaleColor, valueRange, metricGradient, profilePaths, gradeAt, simRows, speedFor, fmtPace, SPEEDS } from "../../app/static/js/pathifier_sim.js";
+import { timeline, stateAt, indexAt, bearing, turnTowards, fmtClock, sliceStreams, directedSlice, gradeProfile, gradeClass, nearestSample, GRADES, scaleColor, valueRange, metricGradient, profilePaths, gradeAt, simRows, speedFor, fmtPace, SPEEDS } from "../../app/static/js/pathifier_sim.js";
 
 // 4 points, 100 m apart; a 10-minute stop between the 2nd and 3rd
 const s = { lat: [48, 48.0009, 48.0018, 48.0027], lon: [11, 11, 11, 11], dist: [0, 100, 200, 300],
@@ -85,11 +85,13 @@ console.log("ok");
 {
   const n = 21, dist = Array.from({ length: n }, (_, i) => i * 100);
   const ele = dist.map((d) => 500 + Math.max(0, d - 1000) * 0.1);
-  const prof = gradeProfile({ lat: dist.map(() => 48), lon: dist.map(() => 11), dist, ele });
+  const prof = gradeProfile({ lat: dist.map((d) => 48 + d / 111320), lon: dist.map(() => 11), dist, ele });
   assert.ok(prof.length > 100 && prof[0].d === 0 && prof[prof.length - 1].d === 2000);
   const at = (m) => prof.reduce((b, p) => (Math.abs(p.d - m) < Math.abs(b.d - m) ? p : b));
   assert.ok(Math.abs(at(500).grade) < 0.01 && Math.abs(at(1500).grade - 10) < 0.01);
   assert.ok(Math.abs(at(1500).ele - 550) < 0.01);
+  assert.ok(Math.abs(at(1500).lat - (48 + 1500 / 111320)) < 1e-9); // positions for the map hover
+  assert.ok(Math.abs(prof[nearestSample(prof, 48 + 1500 / 111320, 11.0001)].d - 1500) < 10);
   assert.equal(GRADES[gradeClass(at(1500).grade)].label, "10–15 %");
   assert.equal(GRADES[gradeClass(0)].label, "−2 bis 3 %");
   assert.equal(GRADES[gradeClass(-20)].label, "< −6 %");

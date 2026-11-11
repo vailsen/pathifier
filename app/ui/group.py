@@ -242,6 +242,8 @@ class GroupDialog:
                 self._date_bounds: tuple[int, int] | None = None
                 # the stretch's elevation and incline, on the focused tour (only with a segment)
                 self.profile = SegmentProfile().classes("w-full").mark("segment-profile")
+                # map and profile show each other's hovered position (browser events only)
+                self.map._props["channel"] = self.profile._props["channel"] = f"seg{self.map.id}"
                 self.profile.set_visibility(False)
                 self.chart = GroupChart().classes("w-full").mark("group-chart")
                 self.chart.on("select", lambda e: self.set_focus(e.args["id"]))

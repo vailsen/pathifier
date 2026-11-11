@@ -83,6 +83,8 @@ export default {
     picking: { type: String, default: null }, // "a" | "b" | null
     // saved segments the tours ride A -> B: [{id, name, label, a, b, via: [item ids on it]}]
     known: { type: Array, default: () => [] },
+    // hover shared with the segment's height profile (window events pf-seg-hover / -map-hover)
+    channel: { type: String, default: "" },
     mapConfig: Object,
     cacheKey: String,
     dataUrl: { type: String, default: "/api/overview" },
@@ -134,6 +136,7 @@ export default {
   },
 
   unmounted() {
+    window.removeEventListener("pf-seg-hover", this.onProfileHover);
     if (this.raceFrame) cancelAnimationFrame(this.raceFrame);
     this.resizeObserver?.disconnect();
     this.markers?.forEach((m) => m.remove());
@@ -172,6 +175,17 @@ export default {
       this.map.addLayer({ id: "segment-line", type: "line", source: "segment",
         layout: { "line-cap": "round", "line-join": "round" },
         paint: { "line-color": "#E8590C", "line-width": width(3) } });
+      // the position hovered on the height profile (or on the segment here)
+      this.map.addSource("seg-cursor", { type: "geojson", data: EMPTY });
+      this.map.addLayer({ id: "seg-cursor", type: "circle", source: "seg-cursor",
+        paint: { "circle-radius": 7, "circle-color": "#ffffff", "circle-stroke-color": "#1f2937", "circle-stroke-width": 3 } });
+      this.onProfileHover = (e) => {
+        if (e.detail?.channel !== this.channel) return;
+        this.drawCursor(e.detail.lat == null ? null : [e.detail.lon, e.detail.lat]);
+      };
+      window.addEventListener("pf-seg-hover", this.onProfileHover);
+      this.map.on("mousemove", (e) => this.hoverSegment(e));
+      this.map.on("mouseout", () => this.hoverSegment(null));
       // right on a tour line a click selects the tour: the band around it activates the segment
       const tight = ({ x, y }) => [[x - 3, y - 3], [x + 3, y + 3]];
       this.knownLayer = setupKnown(this.map, { before: "group-casing",
@@ -237,6 +251,27 @@ export default {
       this.knownLayer.set(features);
     },
 
+    drawCursor(lonlat) {
+      this.map?.getSource("seg-cursor")?.setData(lonlat ? { type: "FeatureCollection", features: [
+        { type: "Feature", geometry: { type: "Point", coordinates: lonlat }, properties: {} }] } : EMPTY);
+    },
+
+    // the pointer near the segment: that spot on the height profile (and a dot here)
+    hoverSegment(e) {
+      const part = this.segment?.b && !this.picking && !this.race ? this.segPart : null;
+      let pos = null;
+      if (e && part && part.length > 1) {
+        const hit = snap(part, [e.lngLat.lng, e.lngLat.lat]);
+        const px = hit && this.map.project(hit.pt);
+        if (px && Math.hypot(px.x - e.point.x, px.y - e.point.y) <= 14) pos = hit.pt;
+      }
+      if (!pos && !this.segHovering) return;
+      this.segHovering = !!pos;
+      this.drawCursor(pos);
+      window.dispatchEvent(new CustomEvent("pf-seg-map-hover", {
+        detail: { channel: this.channel, lat: pos ? pos[1] : null, lon: pos ? pos[0] : null } }));
+    },
+
     reference() {
       return this.line(this.focus) || this.line(this.ids[0]);
     },
@@ -263,7 +298,9 @@ export default {
       this.markers?.forEach((m) => m.remove());
       this.markers = [];
       const s = this.segment;
+      this.drawCursor(null);
       if (!s) {
+        this.segPart = null;
         this.map.getSource("segment").setData(EMPTY);
         return;
       }
@@ -277,6 +314,7 @@ export default {
       }
       const ref = this.reference();
       const part = ref && s.a && s.b ? slice(ref, snap(ref, [s.a[1], s.a[0]]), snap(ref, [s.b[1], s.b[0]])) : null;
+      this.segPart = part;
       this.map.getSource("segment").setData(part ? { type: "FeatureCollection", features: [
         { type: "Feature", geometry: { type: "LineString", coordinates: part }, properties: {} }] } : EMPTY);
     },

@@ -646,3 +646,9 @@ html:has(.pf-map-root), body:has(.pf-map-root) { overscroll-behavior-y: none; }
 .pf-fav-off { opacity: .35; }
 .pf-side-row:hover .pf-fav-off, .pf-fav-off:focus-visible { opacity: 1; }
 @media (pointer: coarse) { .pf-fav-off { opacity: .6; } }
+
+/* "Nur das zeigen" right on a Garmin year/month/type row, and the way back to all */
+.pf-node-focus { margin-left: auto; color: var(--pf-muted); opacity: .45; flex: none; }
+.q-tree__node-header:hover .pf-node-focus, .pf-node-focus:focus-visible { opacity: 1; }
+@media (pointer: coarse) { .pf-node-focus { opacity: .8; } }
+.pf-focus-row { background: var(--pf-accent-soft); border-radius: 10px; padding: 2px 2px 2px 10px; }

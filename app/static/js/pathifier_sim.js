@@ -264,36 +264,51 @@ export function gradeClass(g) {
   return k;
 }
 
-// An elevation profile with the incline: the stretch's distance (m from its start) and
-// elevation resampled every ``step`` metres (at most ~400 samples), the grade over about
-// ±``half`` metres around each sample. -> [{d, ele, grade}] (empty without elevations)
+// An elevation profile with the incline: the stretch's distance (m from its start), elevation
+// and position resampled every ``step`` metres (at most ~400 samples), the grade over about
+// ±``half`` metres around each sample. -> [{d, ele, grade, lat, lon}] (empty without elevations)
 export function gradeProfile(s, { half = 50, maxSamples = 400 } = {}) {
   const pts = [];
   for (let i = 0; i < s.lat.length; i++) {
-    if (s.dist[i] != null && s.ele?.[i] != null) pts.push([s.dist[i], s.ele[i]]);
+    if (s.dist[i] != null && s.ele?.[i] != null) pts.push([s.dist[i], s.ele[i], s.lat[i], s.lon[i]]);
   }
   if (pts.length < 2) return [];
   const d0 = pts[0][0], total = pts[pts.length - 1][0] - d0;
   if (total <= 0) return [];
   const step = Math.max(10, total / maxSamples);
-  const eleAt = (d) => { // linear between the recorded points
+  const at = (d) => { // linear between the recorded points: [ele, lat, lon]
     let lo = 0, hi = pts.length - 1;
     while (hi - lo > 1) {
       const mid = (lo + hi) >> 1;
       if (pts[mid][0] - d0 <= d) lo = mid; else hi = mid;
     }
-    const [da, ea] = pts[lo], [db, eb] = pts[hi];
-    return db > da ? ea + ((d + d0 - da) / (db - da)) * (eb - ea) : ea;
+    const a = pts[lo], b = pts[hi];
+    const f = b[0] > a[0] ? Math.min(1, Math.max(0, (d + d0 - a[0]) / (b[0] - a[0]))) : 0;
+    return [a[1] + f * (b[1] - a[1]), a[2] + f * (b[2] - a[2]), a[3] + f * (b[3] - a[3])];
+  };
+  const sample = (d, grade) => {
+    const [ele, lat, lon] = at(d);
+    return { d, ele, grade, lat, lon };
   };
   const out = [];
   for (let d = 0; d <= total + 1e-6; d += step) {
     const a = Math.max(0, d - half), b = Math.min(total, d + half);
-    out.push({ d, ele: eleAt(d), grade: b - a >= 20 ? ((eleAt(b) - eleAt(a)) / (b - a)) * 100 : 0 });
+    out.push(sample(d, b - a >= 20 ? ((at(b)[0] - at(a)[0]) / (b - a)) * 100 : 0));
   }
-  if (out[out.length - 1].d < total) {
-    out.push({ d: total, ele: eleAt(total), grade: out[out.length - 1].grade });
-  }
+  if (out[out.length - 1].d < total) out.push(sample(total, out[out.length - 1].grade));
   return out;
+}
+
+// the sample of a profile nearest to a position ([lat, lon]) -> index
+export function nearestSample(prof, lat, lon) {
+  const k = Math.cos((lat * Math.PI) / 180);
+  let best = -1, bestD = Infinity;
+  for (let i = 0; i < prof.length; i++) {
+    const dy = prof[i].lat - lat, dx = (prof[i].lon - lon) * k;
+    const d = dx * dx + dy * dy;
+    if (d < bestD) { bestD = d; best = i; }
+  }
+  return best;
 }
 
 // minutes per km as 5:23 (/km)
