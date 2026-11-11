@@ -311,6 +311,21 @@ export function nearestSample(prof, lat, lon) {
   return best;
 }
 
+// The streak along a selected tour (overview map): a line-gradient over line-progress -
+// transparent, a fading tail, the bright head at ``p`` (0..1, clamped)
+export function flowGradient(p, tail = 0.2) {
+  p = Math.min(1, Math.max(0, p || 0));
+  const clear = "rgba(255,255,255,0)", head = "rgba(255,255,255,1)";
+  const pts = [[0, clear]];
+  const a = p - tail, b = Math.min(p, 0.999);
+  if (a > 0.001) pts.push([a, clear]);
+  if (b > (pts[pts.length - 1][0] + 0.0005)) pts.push([b, head]);
+  const c = b + 0.004;
+  if (c < 1) pts.push([c, clear]);
+  pts.push([1, c < 1 ? clear : head]);
+  return ["interpolate", ["linear"], ["line-progress"], ...pts.flat()];
+}
+
 // minutes per km as 5:23 (/km)
 export function fmtPace(min, unit = true) {
   if (min == null) return "–";
