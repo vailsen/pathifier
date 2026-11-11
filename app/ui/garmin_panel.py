@@ -1,6 +1,7 @@
 """Garmin section of the drawer: connection, sync status and the virtual activity tree."""
 
 import asyncio
+import re
 import shutil
 import uuid
 from collections.abc import Callable
@@ -52,6 +53,12 @@ _HEADER = """
     <q-tooltip>freigegeben (nur ansehen)</q-tooltip>
   </q-icon>
   <q-icon v-if="props.node.hidden" name="visibility_off" size="14px" class="q-ml-xs pf-muted" />
+  <!-- a year, month, type ...: only its activities on the map (always there, also on touch) -->
+  <q-btn v-if="props.node.children" flat round dense size="xs" icon="filter_center_focus"
+         class="pf-node-focus" aria-label="Nur das auf der Karte zeigen"
+         @click.stop="$parent.$emit('node_focus', { id: props.node.id })" @mousedown.stop>
+    <q-tooltip>Nur das auf der Karte zeigen</q-tooltip>
+  </q-btn>
 </div>
 """.replace("DRAG_TYPE", DRAG_TYPE)
 
@@ -173,6 +180,17 @@ class GarminPanel:
                 ui.space()
                 self.multi = _button("checklist", "Mehrfachauswahl (z. B. zum Verknüpfen)",
                                      self.toggle_multi, "garmin-multi")  # fmt: skip
+            # while the map shows only some activities ("Nur das zeigen"): back to all of them
+            self.focus_row = ui.row().classes("w-full items-center no-wrap gap-1 pf-focus-row")
+            with self.focus_row:
+                ui.icon("filter_center_focus", size="xs").classes("text-primary")
+                self.focus_label = ui.label().classes("text-xs truncate flex-1 min-w-0")
+                ui.button("Alle zeigen", icon="close",
+                          on_click=lambda: self.map.run_method("clearFocus")).props(
+                    "flat dense no-caps size=sm").classes("text-primary").mark(
+                    "garmin-focus-clear")  # fmt: skip
+            self.focus_row.set_visibility(False)
+            self.map.on("focus", self._on_map_focus)
             self.actions = ui.row().classes("w-full items-center gap-0 no-wrap pf-selection-bar")
             self.actions.mark("garmin-actions")
             self.tree = ui.tree([], node_key="id", label_key="label", on_select=self._on_select)
@@ -180,6 +198,7 @@ class GarminPanel:
             self.tree.add_slot("default-header", _HEADER)
             self.tree.on_expand(self._on_expand)
             self.tree.on_tick(self._on_tick)
+            self.tree.on("node_focus", lambda e: self._focus_node(str(e.args.get("id", ""))))
             self.tree._props["tick-strategy"] = "none"
             self.tree.mark("garmin-tree")
             self.empty = ui.label().classes("text-xs pf-muted")
@@ -364,6 +383,32 @@ class GarminPanel:
         if ids:
             self.map.focus(ids, label)
 
+    def _focus_node(self, node: str) -> None:
+        """A year, month, type ... of the tree: only its activities on the map."""
+        if self.data is None:
+            return
+        ids = self._node_items(node)
+        if not ids:
+            ui.notify("Darin ist keine Aktivität mit Strecke.")
+            return
+        label = re.sub(r"\s*\(\d+\)$", "", self._node_label(node))  # without the count
+        self._focus(ids, f"Garmin · {label}" if label else "Garmin")
+
+    def _node_label(self, node: str) -> str:
+        stack = list(self.tree._props.get("nodes") or [])
+        while stack:
+            n = stack.pop()
+            if n.get("id") == node:
+                return str(n.get("label", ""))
+            stack.extend(n.get("children") or [])
+        return ""
+
+    def _on_map_focus(self, e: events.GenericEventArguments) -> None:
+        """The map's focus (set here, in the library or on the map; ended there or here)."""
+        args = e.args if isinstance(e.args, dict) else {}
+        self.focus_label.text = f"Nur: {args.get('label') or 'Auswahl'}"
+        self.focus_row.set_visibility(bool(args.get("on")))
+
     def clear_selection(self) -> None:
         if self.selected is None:
             return
@@ -456,12 +501,14 @@ class GarminPanel:
     def _render_actions(self) -> None:
         self.actions.clear()
         item_id = self._selected_item()
-        self.actions.set_visibility(self.selected is not None or bool(self.ticked))
+        # a year, month, type ...: no card - its focus button sits right on the row
+        single = self._selected_item() is not None or self._selected_no_track() is not None
+        self.actions.set_visibility(single or bool(self.ticked))
         if self.data is None:
             return
         with self.actions:
             self._action_buttons(item_id)
-            if self.selected is not None or self.ticked:
+            if single or self.ticked:
                 _button("close", "Auswahl aufheben", self.drop_selection, "garmin-close")
 
     def drop_selection(self) -> None:
@@ -528,12 +575,6 @@ class GarminPanel:
             )
             _button("open_in_full", "Details", lambda: open_activity(self.user, aid),
                     "garmin-activity-details")  # fmt: skip
-        elif self.selected:  # a year, month or type: everything below it
-            node = self.selected
-            ui.label("Auswahl").classes("text-xs flex-1 min-w-0 pf-selection-label")
-            _button("filter_center_focus", "Nur das auf der Karte zeigen",
-                    lambda: self._focus(self._node_items(node), "Garmin-Auswahl"),
-                    "garmin-focus-node")  # fmt: skip
 
     # ------------------------------------------------------------ actions
 

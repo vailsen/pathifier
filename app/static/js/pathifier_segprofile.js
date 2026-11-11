@@ -1,7 +1,9 @@
 // Elevation profile of a segment (A -> B) on one tour that rides it, the area below the curve
 // coloured by the incline (steep = red). The streams come over HTTP (/api/items/<id>, cached
-// by the browser); Python only passes the tour's id and A/B.
-import { GRADES, gradeClass, gradeProfile, sliceStreams } from "/static/js/pathifier_sim.js";
+// by the browser); Python only passes the tour's id and A/B. Hovering is shared with the group
+// map of the same dialog (``channel``) by window events, no server round trip:
+// pf-seg-hover (profile -> map) and pf-seg-map-hover (map -> profile), {channel, lat, lon}.
+import { GRADES, gradeClass, gradeProfile, nearestSample, sliceStreams } from "/static/js/pathifier_sim.js";
 import { onThemeChange, palette } from "/static/js/pathifier_theme.js";
 
 let echartsPromise = null;
@@ -37,6 +39,7 @@ export default {
     itemId: { type: Number, default: null },
     a: { type: Array, default: null }, // [lat, lon]
     b: { type: Array, default: null },
+    channel: { type: String, default: "" },
   },
 
   data() {
@@ -55,16 +58,62 @@ export default {
     this.resizeObserver = new ResizeObserver(() => this.chart?.resize());
     this.resizeObserver.observe(this.$refs.chart);
     this.offTheme = onThemeChange(() => this.render());
+    // the profile's pointer -> the position on the map
+    this.chart.on("updateAxisPointer", (e) => {
+      const km = e.axesInfo?.[0]?.value;
+      if (km == null || !this.profile) return;
+      const i = this.indexAt(km);
+      if (i === this.lastSent) return;
+      this.lastSent = i;
+      const p = this.profile[i];
+      this.send({ lat: p.lat, lon: p.lon });
+    });
+    this.chart.getZr().on("globalout", () => {
+      this.lastSent = null;
+      this.send(null);
+    });
+    // a position on the map -> the profile's pointer
+    this.onMapHover = (e) => {
+      if (e.detail?.channel !== this.channel || !this.profile || !this.chart) return;
+      if (e.detail.lat == null) {
+        this.chart.dispatchAction({ type: "hideTip" });
+        this.chart.dispatchAction({ type: "updateAxisPointer", currTrigger: "leave" });
+        return;
+      }
+      const i = nearestSample(this.profile, e.detail.lat, e.detail.lon);
+      const series = this.seriesOf?.[gradeClass(this.profile[i].grade)];
+      if (i < 0 || series == null) return;
+      this.lastSent = i; // no echo back to the map
+      this.chart.dispatchAction({ type: "showTip", seriesIndex: series, dataIndex: i });
+    };
+    window.addEventListener("pf-seg-map-hover", this.onMapHover);
     this.load();
   },
 
   unmounted() {
+    window.removeEventListener("pf-seg-map-hover", this.onMapHover);
+    this.send(null);
     this.offTheme?.();
     this.resizeObserver?.disconnect();
     this.chart?.dispose();
   },
 
   methods: {
+    send(pos) {
+      window.dispatchEvent(new CustomEvent("pf-seg-hover", { detail: { channel: this.channel, ...(pos || { lat: null }) } }));
+    },
+
+    // the sample at km along the stretch (samples are evenly spaced)
+    indexAt(km) {
+      const prof = this.profile, d = km * 1000;
+      let lo = 0, hi = prof.length - 1;
+      while (hi - lo > 1) {
+        const mid = (lo + hi) >> 1;
+        if (prof[mid].d <= d) lo = mid; else hi = mid;
+      }
+      return d - prof[lo].d < prof[hi].d - d ? lo : hi;
+    },
+
     async load() {
       const token = (this.token = (this.token || 0) + 1);
       this.profile = null;
@@ -108,6 +157,9 @@ export default {
       const cls = prof.map((p) => gradeClass(p.grade));
       const used = new Set(cls);
       this.classes = GRADES.filter((_, k) => used.has(k));
+      // grade class -> index of its series (only the classes that occur are series)
+      this.seriesOf = {};
+      GRADES.forEach((_, k) => { if (used.has(k)) this.seriesOf[k] = Object.keys(this.seriesOf).length; });
       const eles = prof.map((p) => p.ele);
       const lo = Math.min(...eles), hi = Math.max(...eles);
       const pad = Math.max(5, (hi - lo) * 0.1);

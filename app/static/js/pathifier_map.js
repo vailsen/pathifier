@@ -420,7 +420,7 @@ export default {
     hiddenSources: { type: Array, default: () => [] }, // "library" / "garmin" switched off
   },
 
-  emits: ["select", "open", "group", "loaded", "save-filter", "save-place", "view-prefs", "photo"],
+  emits: ["select", "open", "group", "loaded", "save-filter", "save-place", "view-prefs", "photo", "focus"],
 
   data() {
     return {
@@ -546,6 +546,10 @@ export default {
     activeWx() { this.scheduleFilter(); },
     tempRange() { this.scheduleFilter(); },
     hiddenSources() { if (this.store) this.rebuild(false); },
+    // "Nur das zeigen" on or off: the sidebar shows its own "Alle zeigen" meanwhile
+    focus(v, old) {
+      if (!!v !== !!old || v?.label !== old?.label) this.$emit("focus", { on: !!v, label: v?.label || "" });
+    },
     // the phone sheet keeps a dragged height while open; closed and reopened it is full again
     panelOpen(open) {
       if (open) return;

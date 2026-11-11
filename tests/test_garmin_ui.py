@@ -58,6 +58,28 @@ async def test_connect_with_mfa_and_sync(fake_garmin: FakeServer, user: User) ->
     years = [n["label"] for n in tree._props["nodes"]]
     assert years and all("(" in y for y in years)  # e.g. "2023 (5)"
 
+    # "Nur das zeigen" right on a year: only its activities on the map; the map reports the
+    # focus back and the sidebar offers "Alle zeigen" until it ends
+    from app.ui.components.map import OverviewMap
+
+    with user:
+        [omap] = list(ElementFilter(kind=OverviewMap))
+    calls: list = []
+    real = omap.run_method
+    omap.run_method = lambda name, *args: calls.append((name, args))  # type: ignore[method-assign]
+    year = tree._props["nodes"][0]
+    user.find(marker="garmin-tree").trigger("node_focus", {"id": year["id"]})
+    [(name, (ids, label))] = calls
+    assert name == "focusOn" and ids and label == "Garmin · " + year["label"].split(" (")[0]
+    await user.should_not_see(marker="garmin-focus-clear")
+    user.find(kind=OverviewMap).trigger("focus", {"on": True, "label": label})
+    await user.should_see(marker="garmin-focus-clear")
+    user.find(marker="garmin-focus-clear").click()
+    assert calls[-1][0] == "clearFocus"
+    user.find(kind=OverviewMap).trigger("focus", {"on": False, "label": ""})
+    await user.should_not_see(marker="garmin-focus-clear")
+    omap.run_method = real  # type: ignore[method-assign]
+
     # a hidden activity is found again with "… ausgeblendete zeigen" (all groups open)
     from app.library.organise import Target, update_hidden
 
