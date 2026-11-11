@@ -34,6 +34,7 @@ from app.ui.export_dialog import download_dialog
 from app.ui.format import km as fmt_km
 from app.ui.garmin_share import garmin_share_dialog
 from app.ui.group import open_group, open_segment
+from app.ui.menus import icon_item
 
 ACCEPT = ".gpx,.kml,.kmz,.geojson,.json,.zip"
 _ERRORS = (ops.OpsError, PathError, OSError, Forbidden, ValueError)
@@ -84,14 +85,14 @@ _NODE_HEADER = """
            :class="'pf-node-act pf-node-act-' + a"
            :icon="a === 'h' ? (props.node.hidden ? 'visibility' : 'visibility_off')
                   : ({ s: 'palette', r: 'edit', c: 'content_copy', d: 'delete',
-                       u: 'link_off' })[a]"
+                       u: 'link_off', f: 'share' })[a]"
            :aria-label="a === 'h' ? (props.node.hidden ? 'Einblenden' : 'Ausblenden')
                         : ({ s: 'Stil', r: 'Umbenennen', c: 'Duplizieren', d: 'Löschen',
-                             u: 'Verknüpfung entfernen' })[a]"
+                             u: 'Verknüpfung entfernen', f: 'Freigabe ändern' })[a]"
            @click.stop="$parent.$emit('node_action', { id: props.node.id, action: a })">
       <q-tooltip>{{ a === 'h' ? (props.node.hidden ? 'Einblenden' : 'Ausblenden')
                     : ({ s: 'Stil', r: 'Umbenennen', c: 'Duplizieren', d: 'Löschen',
-                         u: 'Verknüpfung entfernen' })[a] }}
+                         u: 'Verknüpfung entfernen', f: 'Freigabe ändern' })[a] }}
       </q-tooltip>
     </q-btn>
   </span>
@@ -144,6 +145,28 @@ def _icon_button(icon: str, tip: str, on_click: Callable, mark: str | None = Non
     if mark:
         b.mark(mark)
     return b
+
+
+SHORTLIST = 5  # without favourites: this many of a sidebar list, the rest under "Alle …"
+
+
+def _shortlist(entries: list, expanded: bool) -> list:
+    """What a sidebar list shows: everything once expanded, else the favourites - or, without
+    any, the first few."""
+    if expanded:
+        return list(entries)
+    favorites = [e for e in entries if e.favorite]
+    return favorites or list(entries[:SHORTLIST])
+
+
+def _more_button(
+    shown: int, total: int, expanded: bool, noun: str, toggle: Callable, mark: str
+) -> None:
+    if not expanded and shown >= total:
+        return
+    ui.button("Weniger anzeigen" if expanded else f"Alle {total} {noun}", on_click=toggle).props(
+        "flat dense no-caps size=sm"
+    ).classes("text-primary").mark(mark)
 
 
 def _section(icon: str, title: str) -> ui.row:
@@ -199,7 +222,13 @@ class LibraryPanel:
             self.progress_row.set_visibility(False)
 
             self.conflict_box = ui.column().classes("w-full gap-1")
-            self.actions = ui.row().classes("w-full items-center gap-0 no-wrap")
+            # the selection's actions, right above the tree that holds it (own or shared)
+            self.actions_home = ui.element("div").classes("w-full")
+            with self.actions_home:
+                self.actions = ui.row().classes(
+                    "w-full items-center gap-0 no-wrap pf-selection-bar"
+                )
+                self.actions.mark("library-actions")
             self.actions.set_visibility(False)
             self.error_label = ui.label().classes("text-xs text-negative")
             self.error_label.set_visibility(False)
@@ -218,6 +247,10 @@ class LibraryPanel:
             self.shared_box = ui.column().classes("w-full gap-1 mt-3")
             with self.shared_box:
                 _section("folder_shared", "Geteilt")
+                ui.label(
+                    "Was andere mit dir teilen und was du freigibst – antippen für die Aktionen"
+                ).classes("text-xs pf-muted -mt-1")
+                self.actions_shared = ui.element("div").classes("w-full")
                 self.shared_tree = self._make_tree("shared-tree")
 
             with below if below is not None else host, ui.column().classes("w-full gap-1 mt-3"):
@@ -488,13 +521,19 @@ class LibraryPanel:
         links = [t for t in links if not t.share_root]
         paths = [t for t in targets if t.kind not in ("item", "link")]
         hidden = all(self.nodes_by_id.get(k, {}).get("hidden") for k, _ in selection)
+        in_shared = all(k.startswith(SHARED_PREFIX) for k, _ in selection)
+        host = self.actions_shared if in_shared else self.actions_home
+        if self.actions.parent_slot is None or self.actions.parent_slot.parent is not host:
+            self.actions.move(host)
         with self.actions:
             if single:
                 node = self.nodes_by_id.get(selection[0][0], {})
                 label = node.get("display") or node.get("label", "")
-                ui.label(label).classes("text-xs pf-muted truncate flex-1 min-w-0")
+                ui.label(label).classes("text-xs truncate flex-1 min-w-0 pf-selection-label")
             else:
-                ui.label(f"{len(targets)} ausgewählt").classes("text-xs pf-muted flex-1 min-w-0")
+                ui.label(f"{len(targets)} ausgewählt").classes(
+                    "text-xs flex-1 min-w-0 pf-selection-label"
+                )
             if single and single.item_id is not None:
                 _icon_button("open_in_full", "Details", lambda: self.on_open(single.item_id),
                              "action-details")  # fmt: skip
@@ -572,14 +611,21 @@ class LibraryPanel:
                     "delete", "Löschen", lambda: self.delete_dialog(paths), "action-delete"
                 )
                 b.props("color=negative").classes(remove="text-grey-8")
+            _icon_button("close", "Auswahl aufheben", self.drop_selection, "action-close")
+
+    def drop_selection(self) -> None:
+        if self.ticked:
+            self.toggle_multi()  # off: clears the ticks
+        else:
+            self.clear_selection()
 
     def _quick_actions(self, t: NodeTarget) -> str:
         """Buttons next to a node on hover: h(ide), s(tyle), r(ename), c(opy a POI), d(elete).
         An item inside a multi-item file can be deleted from a GPX file (rewritten)."""
         writable = can_write(t.perm)
         if t.kind == "link":  # a linked Garmin activity: never renamed or deleted from here
-            if t.share_root:  # shared directly: nothing to unlink
-                return "hs" if t.owner_id == self.user.id else "h"
+            if t.share_root:  # shared directly: nothing to unlink, the share can be changed
+                return "hsf" if t.owner_id == self.user.id else "h"
             return "hsu" if t.owner_id == self.user.id else "h"  # others': only via a share
         acts = "h" + ("s" if writable else "")
         if t.kind != "item" and writable and t.rel_path:
@@ -591,6 +637,8 @@ class LibraryPanel:
                 acts += "d"
         elif writable and t.rel_path and (t.perm == "owner" or not t.share_root):
             acts += "d"
+        if t.share_root and t.perm == "owner" and t.kind in ("folder", "file"):
+            acts += "f"  # the own share at the top of "Geteilt": who it is shared with
         return acts
 
     def on_node_action(self, e: events.GenericEventArguments) -> None:
@@ -610,6 +658,12 @@ class LibraryPanel:
             self.duplicate_poi(target)
         elif action == "u":
             self.unlink([target])
+        elif action == "f" and target.kind == "link":
+            node = self.nodes_by_id.get(key, {})
+            garmin_share_dialog(self.db, self.user, [target.item_id or 0],
+                                node.get("display") or node.get("label", ""))  # fmt: skip
+        elif action == "f":
+            self.share_dialog(target)
         elif action == "d" and target.kind == "item":
             self.delete_item_dialog([target])
         elif action == "d":
@@ -733,10 +787,12 @@ class LibraryPanel:
 
     # ------------------------------------------------------------ groups and segments
 
-    GROUPS_SHOWN = 5
+    GROUPS_SHOWN = SHORTLIST
 
     groups_expanded = False  # "Alle … Gruppen" stays open across reloads until collapsed
     groups_show_hidden = False  # hidden groups are left out of the list unless asked for
+    segments_expanded = False  # "Alle … Abschnitte"
+    smart_expanded = False  # "Alle … Smart Folders"
 
     def _render_groups(self, show_all: bool | None = None) -> None:
         if show_all is not None:
@@ -754,9 +810,9 @@ class LibraryPanel:
                     "Ähnliche Touren (z. B. der Arbeitsweg) werden automatisch gruppiert, "
                     "sobald es mindestens drei davon gibt."
                 ).classes("text-xs pf-muted")
-            for g in rows if show_all else rows[: self.GROUPS_SHOWN]:
+            for g in _shortlist(rows, show_all):
                 gid = g.id
-                with ui.row().classes("w-full items-center no-wrap gap-0") as row:
+                with ui.row().classes("w-full items-center no-wrap gap-0 pf-side-row") as row:
                     b = ui.button(f"{g.name} · {g.count}",
                                   icon="call_merge" if g.parts else "repeat",
                                   on_click=lambda g=gid: self.open_group(g, None))  # fmt: skip
@@ -767,6 +823,7 @@ class LibraryPanel:
                         b.tooltip(f"Zusammengeführt aus {g.parts + 1} Gruppen")
                     if g.hidden:
                         b.classes("pf-node-hidden")
+                    self._star("group", g)
                     with (
                         ui.button(icon="more_vert")
                         .props("flat round dense size=sm")
@@ -774,40 +831,39 @@ class LibraryPanel:
                         .mark(f"group-menu-{gid}"),
                         ui.menu(),
                     ):
-                        ui.menu_item("Auf der Karte zeigen",
-                                     lambda g=gid: self.map.run_method("fitGroup", g))  # fmt: skip
-                        ui.menu_item("Nur diese Gruppe zeigen",
-                                     lambda g=gid, n=g.name: self.map.focus_group(g, n)
-                                     ).mark(f"group-focus-{gid}")  # fmt: skip
-                        ui.menu_item(
-                            "Umbenennen", lambda g=gid, n=g.name: self._rename_group(g, n)
+                        icon_item("Auf der Karte zeigen", "zoom_in_map",
+                                  lambda g=gid: self.map.run_method("fitGroup", g))  # fmt: skip
+                        icon_item("Nur diese Gruppe zeigen", "filter_center_focus",
+                                  lambda g=gid, n=g.name: self.map.focus_group(g, n)
+                                  ).mark(f"group-focus-{gid}")  # fmt: skip
+                        icon_item(
+                            "Umbenennen", "edit", lambda g=gid, n=g.name: self._rename_group(g, n)
                         ).mark(f"group-rename-{gid}")
                         hide_label = "Einblenden" if g.hidden else "Ausblenden"
-                        ui.menu_item(
-                            hide_label, lambda g=gid, h=g.hidden: self._hide_group(g, not h)
+                        icon_item(
+                            hide_label,
+                            "visibility" if g.hidden else "visibility_off",
+                            lambda g=gid, h=g.hidden: self._hide_group(g, not h),
                         ).mark(f"group-hide-{gid}")
                         if len(every) > 1:
-                            ui.menu_item(
+                            icon_item(
                                 "Zusammenführen mit …",
+                                "merge",
                                 lambda g=gid, n=g.name: self._merge_group(g, n, every),
                             ).mark(f"group-merge-{gid}")
                         if g.parts:
-                            ui.menu_item(
-                                "Zusammenführung aufheben", lambda g=gid: self._unmerge_group(g)
+                            icon_item(
+                                "Zusammenführung aufheben",
+                                "call_split",
+                                lambda g=gid: self._unmerge_group(g),
                             ).mark(f"group-unmerge-{gid}")
                 # hovering highlights the group on the map - in the browser, no server round trip
                 map_js = f"getElement({self.map.id})"
                 row.on("mouseenter", js_handler=f"() => {map_js}.hoverGroup({gid})")
                 row.on("mouseleave", js_handler=f"() => {map_js}.hoverGroup(null)")
             with ui.row().classes("w-full items-center gap-0"):
-                if len(rows) > self.GROUPS_SHOWN:
-                    more = ui.button(
-                        "Weniger anzeigen" if show_all else f"Alle {len(rows)} Gruppen",
-                        on_click=lambda: self._render_groups(not show_all),
-                    )
-                    more.props("flat dense no-caps size=sm").classes("text-primary").mark(
-                        "groups-more"
-                    )
+                _more_button(len(_shortlist(rows, show_all)), len(rows), show_all, "Gruppen",
+                             lambda: self._render_groups(not show_all), "groups-more")  # fmt: skip
                 if hidden_n:
 
                     def flip() -> None:
@@ -822,11 +878,46 @@ class LibraryPanel:
                     ui.button(label, icon="visibility_off", on_click=flip).props(
                         "flat dense no-caps size=sm"
                     ).classes("text-grey-7").mark("groups-hidden")
-            for seg in segments:
-                ui.button(f"{seg.name} · {fmt_km(seg.distance_m)}", icon="flag",
-                          on_click=lambda sid=seg.id: self.open_segment(sid)).props(
-                    "flat dense no-caps align=left").classes("w-full text-grey-9").mark(
-                    f"segment-{seg.id}")  # fmt: skip
+            seg_all = self.segments_expanded
+            for seg in _shortlist(segments, seg_all):
+                with ui.row().classes("w-full items-center no-wrap gap-0 pf-side-row"):
+                    ui.button(
+                        f"{seg.name} · {fmt_km(seg.distance_m)}",
+                        icon="flag",
+                        on_click=lambda sid=seg.id: self.open_segment(sid),
+                    ).props("flat dense no-caps align=left").classes(
+                        "flex-1 min-w-0 text-grey-9 pf-group-btn"
+                    ).mark(f"segment-{seg.id}")
+                    self._star("segment", seg)
+
+            def flip_segments() -> None:
+                self.segments_expanded = not self.segments_expanded
+                self._render_groups()
+
+            _more_button(len(_shortlist(segments, seg_all)), len(segments), seg_all, "Abschnitte",
+                         flip_segments, "segments-more")  # fmt: skip
+
+    def _star(self, kind: str, entry) -> None:
+        """The favourite star of a group, segment or smart folder (``entry.favorite``)."""
+        on = entry.favorite
+        b = ui.button(icon="star" if on else "star_border",
+                      on_click=lambda: self._favorite(kind, entry.id, not on))  # fmt: skip
+        b.props("flat round dense size=sm").classes("pf-fav-on" if on else "pf-fav-off")
+        b.mark(f"{kind}-fav-{entry.id}")
+        b.tooltip("Aus den Favoriten nehmen" if on else "Favorit: immer in der Liste zeigen")
+
+    def _favorite(self, kind: str, key: int, on: bool) -> None:
+        """Star a group, segment or smart folder: favourites are what the sidebar lists."""
+        if kind == "group":
+            groups.set_group_favorite(self.db, self.user, key, on)
+        elif kind == "segment":
+            groups.set_segment_favorite(self.db, self.user, key, on)
+        else:
+            organise.set_smart_favorite(self.db, self.user.id, key, on)
+        if kind == "smart":
+            self._render_smart_folders()
+        else:
+            self._render_groups()
 
     def save_place_dialog(self, place: dict, *, duplicate: bool = False) -> None:
         """A place from the search (or a copy of a POI) as a POI: into a new GPX file or an
@@ -1027,22 +1118,32 @@ class LibraryPanel:
                 ui.label(
                     "Filter auf der Karte setzen und „Als Smart Folder speichern“ wählen."
                 ).classes("text-xs pf-muted")
-            for sf in folders:
-                with ui.row().classes("w-full items-center no-wrap gap-0"):
+            expanded = self.smart_expanded
+            for sf in _shortlist(folders, expanded):
+                with ui.row().classes("w-full items-center no-wrap gap-0 pf-side-row"):
                     b = ui.button(
                         sf.name, icon=sf.icon, on_click=lambda f=sf: self.map.apply_filter(f.filter)
                     )
                     b.props("flat dense no-caps align=left").classes(
-                        "flex-1 min-w-0 text-grey-9"
+                        "flex-1 min-w-0 text-grey-9 pf-group-btn"
                     ).mark(f"smart-{sf.id}")
+                    self._star("smart", sf)
                     with (
                         ui.button(icon="more_vert")
                         .props("flat round dense size=sm")
                         .classes("text-grey-7")
                     ):
                         with ui.menu():
-                            ui.menu_item("Umbenennen", lambda f=sf: self._rename_smart(f))
-                            ui.menu_item("Löschen", lambda f=sf: self._delete_smart(f))
+                            icon_item("Umbenennen", "edit", lambda f=sf: self._rename_smart(f))
+                            icon_item("Löschen", "delete", lambda f=sf: self._delete_smart(f),
+                                      negative=True)  # fmt: skip
+
+            def flip() -> None:
+                self.smart_expanded = not self.smart_expanded
+                self._render_smart_folders()
+
+            shown = len(_shortlist(folders, expanded))
+            _more_button(shown, len(folders), expanded, "Smart Folders", flip, "smart-more")
 
     def save_smart_dialog(self, filter_: dict) -> None:
         async def save(name: str) -> bool:

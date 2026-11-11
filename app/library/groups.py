@@ -43,6 +43,7 @@ class Group:
     hidden: bool
     count: int
     parts: int = 0  # groups merged into this one by hand (0: not merged)
+    favorite: bool = False  # listed in the sidebar (the rest under "Alle …")
 
 
 @dataclass(frozen=True)
@@ -53,11 +54,12 @@ class Segment:
     b: tuple[float, float]
     distance_m: float
     series_id: int | None
+    favorite: bool = False
 
 
 # a shown group (merged parts resolved): name, hidden flag, tour count and number of parts
 GROUP_SQL = (
-    "SELECT s.id, s.name, s.hidden, "
+    "SELECT s.id, s.name, s.hidden, s.favorite, "
     "(SELECT count(*) FROM merged_members x WHERE x.series_id = s.id) AS n, "
     "(SELECT count(*) FROM series p WHERE p.merged_into = s.id) AS parts FROM series s "
 )
@@ -66,7 +68,8 @@ GROUP_SQL = (
 def _group(row: sqlite3.Row | None) -> Group | None:
     if row is None:
         return None
-    return Group(row["id"], row["name"], bool(row["hidden"]), row["n"], row["parts"])
+    return Group(row["id"], row["name"], bool(row["hidden"]), row["n"], row["parts"],
+                 bool(row["favorite"]))  # fmt: skip
 
 
 def group_of(conn: sqlite3.Connection, user_id: int, item_id: int) -> Group | None:
@@ -222,6 +225,7 @@ def list_segments(conn: sqlite3.Connection, user_id: int) -> list[Segment]:
             (r["b_lat"], r["b_lon"]),
             r["distance_m"],
             r["series_id"],
+            bool(r["favorite"]),
         )
         for r in conn.execute(
             "SELECT * FROM segments WHERE owner_id = ? ORDER BY name COLLATE NOCASE", (user_id,)
@@ -262,6 +266,22 @@ def save_segment(
             "series_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
             (user.id, name, a[0], a[1], b[0], b[1], distance_m, series_id),
         ).fetchone()[0]
+
+
+def set_group_favorite(db: Database, user: User, series_id: int, on: bool) -> None:
+    with db.transaction() as conn:
+        conn.execute(
+            "UPDATE series SET favorite = ? WHERE id = ? AND owner_id = ?",
+            (int(on), series_id, user.id),
+        )
+
+
+def set_segment_favorite(db: Database, user: User, segment_id: int, on: bool) -> None:
+    with db.transaction() as conn:
+        conn.execute(
+            "UPDATE segments SET favorite = ? WHERE id = ? AND owner_id = ?",
+            (int(on), segment_id, user.id),
+        )
 
 
 def rename_segment(db: Database, user: User, segment_id: int, name: str) -> None:

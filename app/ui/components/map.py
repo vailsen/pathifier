@@ -156,6 +156,21 @@ class GroupChart(ui.element, component=JS_DIR / "pathifier_groupchart.js"):
         self.update()
 
 
+class SegmentProfile(ui.element, component=JS_DIR / "pathifier_segprofile.js"):
+    """Elevation profile of a segment A -> B on one tour, coloured by incline. Only the tour's
+    id and A/B go over the websocket; the streams come over HTTP."""
+
+    def show(self, item_id: int | None, a: list | None, b: list | None) -> None:
+        if (self._props.get("itemId"), self._props.get("a"), self._props.get("b")) == (
+            item_id,
+            a,
+            b,
+        ):
+            return
+        self._props.update(itemId=item_id, a=a, b=b)
+        self.update()
+
+
 def user_map_config(user_id: int) -> dict:
     """The map config (basemap + DEM) for this user's map source."""
     with get_db().connect() as conn:

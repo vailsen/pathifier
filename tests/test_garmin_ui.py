@@ -154,7 +154,8 @@ async def test_connect_with_mfa_and_sync(fake_garmin: FakeServer, user: User) ->
             break
         await asyncio.sleep(0.05)
     node = next(n for n in shared._props["nodes"] if n["id"] == f"s|g:{solo}")
-    assert node["acts"] == "hs"  # nothing to unlink, rename or delete
+    # nothing to unlink, rename or delete - but the share can be changed right there
+    assert node["acts"] == "hsf"
     user.find(marker="garmin-share").click()
     user.find(marker="garmin-share-remove").click()
     await user.should_see("Noch nicht freigegeben.")

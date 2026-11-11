@@ -173,7 +173,8 @@ class GarminPanel:
                 ui.space()
                 self.multi = _button("checklist", "Mehrfachauswahl (z. B. zum Verknüpfen)",
                                      self.toggle_multi, "garmin-multi")  # fmt: skip
-            self.actions = ui.row().classes("w-full items-center gap-0 no-wrap")
+            self.actions = ui.row().classes("w-full items-center gap-0 no-wrap pf-selection-bar")
+            self.actions.mark("garmin-actions")
             self.tree = ui.tree([], node_key="id", label_key="label", on_select=self._on_select)
             self.tree.classes("w-full text-sm").props("dense no-transition selected-color=primary")
             self.tree.add_slot("default-header", _HEADER)
@@ -459,66 +460,80 @@ class GarminPanel:
         if self.data is None:
             return
         with self.actions:
-            if self.ticked:
-                ticked = list(self.ticked)
-                ui.label(f"{len(ticked)} ausgewählt").classes("text-xs pf-muted flex-1 min-w-0")
-                _button("filter_center_focus", "Nur diese auf der Karte zeigen",
-                        lambda: self._focus([self.data.twins.get(i, i) for i in ticked],
-                                            f"{len(ticked)} Aktivitäten"),
-                        "garmin-focus-ticked")  # fmt: skip
-                _button("link", "In einen Ordner der Bibliothek verknüpfen",
-                        lambda: self.link_dialog(ticked), "garmin-link")  # fmt: skip
-                _button("visibility_off", "Ausblenden",
-                        lambda: [self._hide_item(i, True) for i in ticked],
-                        "garmin-hide-ticked")  # fmt: skip
-                _button("share", "Freigeben (nur ansehen)",
-                        lambda: garmin_share_dialog(self.db, self.user, ticked,
-                                                    f"{len(ticked)} Aktivitäten"),
-                        "garmin-share-ticked")  # fmt: skip
-                return
-            if item_id is not None and item_id in self.data.by_id:
-                a = self.data.by_id[item_id]
-                ui.label(a.name).classes("text-xs pf-muted truncate flex-1 min-w-0")
-                _button("open_in_full", "Details", lambda: self.on_open(item_id), "garmin-details")
-                _button("filter_center_focus", "Nur diese auf der Karte zeigen",
-                        lambda: self._focus([self.data.twins.get(item_id, item_id)], a.name),
-                        "garmin-focus")  # fmt: skip
-                _button("visibility" if a.hidden else "visibility_off",
-                        "Einblenden" if a.hidden else "Ausblenden",
-                        lambda: self._hide_item(a.item_id, not a.hidden),
-                        "garmin-hide")  # fmt: skip
-                if a.twin:
-                    twin = self.data.twins[item_id]
-                    _button("library_books", "Ist in der Bibliothek – dort öffnen",
-                            lambda: self.on_open(twin), "garmin-twin")  # fmt: skip
-                    _button("swap_horiz", "Bibliothekskopie durch eine Verknüpfung ersetzen",
-                            lambda: self.replace_copy_dialog(item_id),
-                            "garmin-replace-copy")  # fmt: skip
-                else:
-                    _button("link", "In einen Ordner der Bibliothek verknüpfen (keine Kopie)",
-                            lambda: self.link_dialog([item_id]), "garmin-link")  # fmt: skip
-                _button("share", "Freigeben (nur ansehen)",
-                        lambda: garmin_share_dialog(self.db, self.user, [item_id], a.name),
-                        "garmin-share")  # fmt: skip
-                _button("download", "Herunterladen (GPX oder Garmin-Strecke)",
-                        lambda: download_dialog(item_id), "garmin-download")  # fmt: skip
-                if self.garmin.status(self.user.id).connected:
-                    _button("cloud_sync", "Von Garmin neu laden (mit Änderungen aus Garmin "
-                            "Connect, z. B. gekürzt)", lambda: self._refetch(a.file_id),
-                            "garmin-refetch")  # fmt: skip
-            elif (aid := self._selected_no_track()) is not None:
-                act = next((x for x in self.data.no_track if x.activity_id == aid), None)
-                ui.label(act.name if act else "").classes(
-                    "text-xs pf-muted truncate flex-1 min-w-0"
-                )
-                _button("open_in_full", "Details", lambda: open_activity(self.user, aid),
-                        "garmin-activity-details")  # fmt: skip
-            elif self.selected:  # a year, month or type: everything below it
-                node = self.selected
-                ui.label("Auswahl").classes("text-xs pf-muted flex-1 min-w-0")
-                _button("filter_center_focus", "Nur das auf der Karte zeigen",
-                        lambda: self._focus(self._node_items(node), "Garmin-Auswahl"),
-                        "garmin-focus-node")  # fmt: skip
+            self._action_buttons(item_id)
+            if self.selected is not None or self.ticked:
+                _button("close", "Auswahl aufheben", self.drop_selection, "garmin-close")
+
+    def drop_selection(self) -> None:
+        if self.ticked:
+            self.toggle_multi()  # off: clears the ticks
+        else:
+            self.clear_selection()
+
+    def _action_buttons(self, item_id: int | None) -> None:
+        assert self.data is not None
+        if self.ticked:
+            ticked = list(self.ticked)
+            ui.label(f"{len(ticked)} ausgewählt").classes(
+                "text-xs flex-1 min-w-0 pf-selection-label"
+            )
+            _button("filter_center_focus", "Nur diese auf der Karte zeigen",
+                    lambda: self._focus([self.data.twins.get(i, i) for i in ticked],
+                                        f"{len(ticked)} Aktivitäten"),
+                    "garmin-focus-ticked")  # fmt: skip
+            _button("link", "In einen Ordner der Bibliothek verknüpfen",
+                    lambda: self.link_dialog(ticked), "garmin-link")  # fmt: skip
+            _button("visibility_off", "Ausblenden",
+                    lambda: [self._hide_item(i, True) for i in ticked],
+                    "garmin-hide-ticked")  # fmt: skip
+            _button("share", "Freigeben (nur ansehen)",
+                    lambda: garmin_share_dialog(self.db, self.user, ticked,
+                                                f"{len(ticked)} Aktivitäten"),
+                    "garmin-share-ticked")  # fmt: skip
+            return
+        if item_id is not None and item_id in self.data.by_id:
+            a = self.data.by_id[item_id]
+            ui.label(a.name).classes("text-xs truncate flex-1 min-w-0 pf-selection-label")
+            _button("open_in_full", "Details", lambda: self.on_open(item_id), "garmin-details")
+            _button("filter_center_focus", "Nur diese auf der Karte zeigen",
+                    lambda: self._focus([self.data.twins.get(item_id, item_id)], a.name),
+                    "garmin-focus")  # fmt: skip
+            _button("visibility" if a.hidden else "visibility_off",
+                    "Einblenden" if a.hidden else "Ausblenden",
+                    lambda: self._hide_item(a.item_id, not a.hidden),
+                    "garmin-hide")  # fmt: skip
+            if a.twin:
+                twin = self.data.twins[item_id]
+                _button("library_books", "Ist in der Bibliothek – dort öffnen",
+                        lambda: self.on_open(twin), "garmin-twin")  # fmt: skip
+                _button("swap_horiz", "Bibliothekskopie durch eine Verknüpfung ersetzen",
+                        lambda: self.replace_copy_dialog(item_id),
+                        "garmin-replace-copy")  # fmt: skip
+            else:
+                _button("link", "In einen Ordner der Bibliothek verknüpfen (keine Kopie)",
+                        lambda: self.link_dialog([item_id]), "garmin-link")  # fmt: skip
+            _button("share", "Freigeben (nur ansehen)",
+                    lambda: garmin_share_dialog(self.db, self.user, [item_id], a.name),
+                    "garmin-share")  # fmt: skip
+            _button("download", "Herunterladen (GPX oder Garmin-Strecke)",
+                    lambda: download_dialog(item_id), "garmin-download")  # fmt: skip
+            if self.garmin.status(self.user.id).connected:
+                _button("cloud_sync", "Von Garmin neu laden (mit Änderungen aus Garmin "
+                        "Connect, z. B. gekürzt)", lambda: self._refetch(a.file_id),
+                        "garmin-refetch")  # fmt: skip
+        elif (aid := self._selected_no_track()) is not None:
+            act = next((x for x in self.data.no_track if x.activity_id == aid), None)
+            ui.label(act.name if act else "").classes(
+                "text-xs truncate flex-1 min-w-0 pf-selection-label"
+            )
+            _button("open_in_full", "Details", lambda: open_activity(self.user, aid),
+                    "garmin-activity-details")  # fmt: skip
+        elif self.selected:  # a year, month or type: everything below it
+            node = self.selected
+            ui.label("Auswahl").classes("text-xs flex-1 min-w-0 pf-selection-label")
+            _button("filter_center_focus", "Nur das auf der Karte zeigen",
+                    lambda: self._focus(self._node_items(node), "Garmin-Auswahl"),
+                    "garmin-focus-node")  # fmt: skip
 
     # ------------------------------------------------------------ actions
 

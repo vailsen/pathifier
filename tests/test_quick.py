@@ -133,3 +133,36 @@ async def test_drawer_width_is_kept_per_user(user: User) -> None:
     with user:
         [drawer] = list(ElementFilter(kind=ui.left_drawer))
     assert drawer._props["width"] == 455
+
+
+def test_sidebar_shortlist() -> None:
+    """Favourites only - without any the first five; everything once expanded."""
+    from types import SimpleNamespace as NS
+
+    from app.ui.library_panel import _shortlist
+
+    entries = [NS(id=i, favorite=i in (3, 7)) for i in range(8)]
+    assert [e.id for e in _shortlist(entries, False)] == [3, 7]
+    assert len(_shortlist(entries, True)) == 8
+    plain = [NS(id=i, favorite=False) for i in range(8)]
+    assert [e.id for e in _shortlist(plain, False)] == [0, 1, 2, 3, 4]
+
+
+async def test_smart_folder_favourites(user: User) -> None:
+    from app.library import organise
+
+    await login(user)
+    await user.should_see("Bibliothek", retries=30)
+    admin = users.list_users(get_db())[0]
+    ids = [organise.save_smart_folder(get_db(), admin.id, f"Filter {i}", {}) for i in range(7)]
+    await user.open("/")
+    await user.should_see("Filter 4", retries=30)
+    await user.should_not_see("Filter 5")  # without favourites: the first five
+    await user.should_see("Alle 7 Smart Folders")
+    user.find(marker="smart-more").click()
+    await user.should_see("Filter 6")
+    user.find(marker=f"smart-fav-{ids[6]}").click()
+    user.find(marker="smart-more").click()  # "Weniger anzeigen"
+    await user.should_see("Filter 6")  # the favourite is the list now
+    await user.should_not_see("Filter 0")
+    assert [f.favorite for f in organise.list_smart_folders(get_db(), admin.id)].count(True) == 1
