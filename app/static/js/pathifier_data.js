@@ -89,6 +89,15 @@ export function niceTop(v) {
   return Math.ceil(v / step - 1e-9) * step;
 }
 
+// A click on a filter chip (types, weather). All on: only the clicked one stays (people pick
+// what they look for, not what to leave out); then each click adds or removes one; the last
+// one switched off brings all back (an empty filter would show nothing).
+export function pickChip(active, all, key) {
+  if (active.length === all.length && all.includes(key)) return [key];
+  const next = active.includes(key) ? active.filter((k) => k !== key) : [...active, key];
+  return next.length ? next : [...all];
+}
+
 // average speed of a recorded tour in km/h (over the moving time, else the whole time);
 // planned routes have no tempo
 export function tempoOf(it) {

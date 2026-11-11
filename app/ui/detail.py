@@ -51,7 +51,7 @@ def _stats(item, planned: bool, pace: bool = False) -> None:
         if item["hr_avg"] is not None:
             _stat("Ø / max Puls", f"{round(item['hr_avg'])} / {fmt.number(item['hr_max'], 'bpm')}")
         if item["cadence_avg"] is not None:
-            _stat("Ø Kadenz", fmt.number(item["cadence_avg"], "rpm"))
+            _stat(*fmt.cadence(item["cadence_avg"], item["type_key"]))
         if item["power_avg"] is not None:
             _stat("Ø Leistung", fmt.number(item["power_avg"], "W"))
         if item["calories"] is not None:
@@ -392,6 +392,8 @@ async def open_detail(
                 .on("photo", on_photo)
             )
             view._props["pace"] = pace
+            # cadence on foot as steps per minute (twice the recorded strides), else U/min
+            view._props["steps"] = (item["type_key"] or "") in fmt.STEP_TYPES
             if is_track and not planned and item["owner_id"] == user.id:
                 # saved segments (private) this tour rides A -> B: lightly on the map
 
