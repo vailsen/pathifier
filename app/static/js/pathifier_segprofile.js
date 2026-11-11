@@ -1,0 +1,147 @@
+// Elevation profile of a segment (A -> B) on one tour that rides it, the area below the curve
+// coloured by the incline (steep = red). The streams come over HTTP (/api/items/<id>, cached
+// by the browser); Python only passes the tour's id and A/B.
+import { GRADES, gradeClass, gradeProfile, sliceStreams } from "/static/js/pathifier_sim.js";
+import { onThemeChange, palette } from "/static/js/pathifier_theme.js";
+
+let echartsPromise = null;
+function loadEcharts() {
+  if (window.echarts) return Promise.resolve(window.echarts);
+  echartsPromise ??= new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = "/static/vendor/echarts/echarts.common.min.js";
+    s.onload = () => resolve(window.echarts);
+    s.onerror = reject;
+    document.head.appendChild(s);
+  });
+  return echartsPromise;
+}
+
+const NUM = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 1 });
+
+export default {
+  template: `
+  <div class="pf-seg-profile">
+    <div class="pf-seg-profile-head">
+      <span class="pf-filter-label">Höhenprofil</span>
+      <span v-if="info" class="pf-muted">{{ info }}</span>
+    </div>
+    <div v-if="note" class="pf-muted text-sm q-py-sm">{{ note }}</div>
+    <div v-show="!note" ref="chart" class="pf-seg-profile-canvas"></div>
+    <div v-if="classes.length && !note" class="pf-seg-profile-legend">
+      <span v-for="c in classes" :key="c.label"><i :style="{ background: c.color }"></i>{{ c.label }}</span>
+    </div>
+  </div>`,
+
+  props: {
+    itemId: { type: Number, default: null },
+    a: { type: Array, default: null }, // [lat, lon]
+    b: { type: Array, default: null },
+  },
+
+  data() {
+    return { info: "", note: "", classes: [] };
+  },
+
+  watch: {
+    itemId() { this.load(); },
+    a() { this.load(); },
+    b() { this.load(); },
+  },
+
+  async mounted() {
+    const echarts = await loadEcharts();
+    this.chart = echarts.init(this.$refs.chart, null, { renderer: "canvas" });
+    this.resizeObserver = new ResizeObserver(() => this.chart?.resize());
+    this.resizeObserver.observe(this.$refs.chart);
+    this.offTheme = onThemeChange(() => this.render());
+    this.load();
+  },
+
+  unmounted() {
+    this.offTheme?.();
+    this.resizeObserver?.disconnect();
+    this.chart?.dispose();
+  },
+
+  methods: {
+    async load() {
+      const token = (this.token = (this.token || 0) + 1);
+      this.profile = null;
+      if (!this.itemId || !this.a || !this.b) {
+        this.note = "";
+        this.render();
+        return;
+      }
+      let streams = null;
+      try {
+        const res = await fetch(`/api/items/${this.itemId}`, { credentials: "same-origin" });
+        if (res.ok) streams = await res.json();
+      } catch (e) {
+        /* shown as a note below */
+      }
+      if (token !== this.token) return; // another tour or segment meanwhile
+      const part = streams?.kind === "track" ? sliceStreams(streams, this.a, this.b) : null;
+      const prof = part ? gradeProfile(part) : [];
+      this.note = prof.length < 2 ? "Für diesen Abschnitt gibt es keine Höhendaten." : "";
+      this.profile = prof.length < 2 ? null : prof;
+      this.render();
+    },
+
+    render() {
+      if (!this.chart) return;
+      const prof = this.profile;
+      if (!prof) {
+        this.chart.clear();
+        this.info = "";
+        this.classes = [];
+        return;
+      }
+      const th = palette();
+      let up = 0, max = 0;
+      for (let i = 1; i < prof.length; i++) up += Math.max(0, prof[i].ele - prof[i - 1].ele);
+      for (const p of prof) max = Math.max(max, p.grade);
+      const km = prof[prof.length - 1].d / 1000;
+      const net = prof[prof.length - 1].ele - prof[0].ele;
+      const avg = km > 0 ? (net / (km * 1000)) * 100 : 0;
+      this.info = `${NUM.format(km)} km · ↑ ${Math.round(up)} hm · Ø ${NUM.format(avg)} % · max ${NUM.format(max)} %`;
+      const cls = prof.map((p) => gradeClass(p.grade));
+      const used = new Set(cls);
+      this.classes = GRADES.filter((_, k) => used.has(k));
+      const eles = prof.map((p) => p.ele);
+      const lo = Math.min(...eles), hi = Math.max(...eles);
+      const pad = Math.max(5, (hi - lo) * 0.1);
+      this.chart.setOption({
+        animation: false,
+        grid: { left: 48, right: 12, top: 8, bottom: 24 },
+        tooltip: {
+          trigger: "axis", backgroundColor: th.surface, borderColor: th.border, textStyle: { color: th.ink },
+          formatter: (ps) => {
+            const v = ps.find((p) => p.value?.[1] != null)?.value;
+            return v ? `${NUM.format(v[0])} km<br>${Math.round(v[1])} m · <b>${NUM.format(v[2])} %</b>` : "";
+          },
+        },
+        xAxis: {
+          type: "value", min: 0, max: km, axisLabel: { color: th.muted, formatter: (v) => `${NUM.format(v)} km` },
+          splitLine: { show: false },
+        },
+        yAxis: {
+          type: "value", min: Math.floor(lo - pad), max: Math.ceil(hi + pad),
+          axisLabel: { color: th.muted, formatter: (v) => `${Math.round(v)} m` },
+          splitLine: { lineStyle: { color: th.grid } },
+        },
+        // one series per incline class, gaps elsewhere: each stretch in its colour (a point
+        // belongs to its own class and closes the stretch before it, so they join up)
+        series: GRADES.map((g, k) => ({
+          type: "line", showSymbol: false, connectNulls: false, z: 2,
+          lineStyle: { width: 2, color: g.color }, itemStyle: { color: g.color },
+          areaStyle: { color: g.color, opacity: 0.5 },
+          data: prof.map((p, i) => {
+            const own = cls[i] === k || (i > 0 && cls[i - 1] === k);
+            return [p.d / 1000, own ? p.ele : null, Math.round(p.grade * 10) / 10];
+          }),
+        })).filter((_, k) => used.has(k)),
+      }, true);
+    },
+  },
+};

@@ -279,6 +279,7 @@ export default {
           <q-btn-dropdown v-if="loops.length > 1" flat dense no-caps :label="loop ? loop.name : ''" class="pf-loop-pick">
             <q-list dense>
               <q-item v-for="g in loops" :key="g.id" clickable v-close-popup @click="loopId = g.id">
+                <q-item-section avatar><q-icon name="repeat" size="18px" /></q-item-section>
                 <q-item-section>{{ g.name }}</q-item-section>
                 <q-item-section side>{{ g.points.length }}×</q-item-section>
               </q-item>

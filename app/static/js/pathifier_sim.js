@@ -246,6 +246,56 @@ export function gradeAt(tl, d, half = 50) {
   return ((tl.ele[j] - tl.ele[i]) / run) * 100;
 }
 
+// Incline classes for elevation profiles (percent, from below; colours from the validated
+// palettes, no violet): steep downhill blue, downhill grey, flat green, then amber to dark red.
+export const GRADES = [
+  { min: -Infinity, color: "#2A78D6", label: "< −6 %" },
+  { min: -6, color: "#8A847A", label: "−6 bis −2 %" },
+  { min: -2, color: "#1BAF7A", label: "−2 bis 3 %" },
+  { min: 3, color: "#EDA100", label: "3–6 %" },
+  { min: 6, color: "#EB6834", label: "6–10 %" },
+  { min: 10, color: "#E34948", label: "10–15 %" },
+  { min: 15, color: "#B3261E", label: "≥ 15 %" },
+];
+
+export function gradeClass(g) {
+  let k = 0;
+  for (let i = 0; i < GRADES.length; i++) if (g >= GRADES[i].min) k = i;
+  return k;
+}
+
+// An elevation profile with the incline: the stretch's distance (m from its start) and
+// elevation resampled every ``step`` metres (at most ~400 samples), the grade over about
+// ±``half`` metres around each sample. -> [{d, ele, grade}] (empty without elevations)
+export function gradeProfile(s, { half = 50, maxSamples = 400 } = {}) {
+  const pts = [];
+  for (let i = 0; i < s.lat.length; i++) {
+    if (s.dist[i] != null && s.ele?.[i] != null) pts.push([s.dist[i], s.ele[i]]);
+  }
+  if (pts.length < 2) return [];
+  const d0 = pts[0][0], total = pts[pts.length - 1][0] - d0;
+  if (total <= 0) return [];
+  const step = Math.max(10, total / maxSamples);
+  const eleAt = (d) => { // linear between the recorded points
+    let lo = 0, hi = pts.length - 1;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (pts[mid][0] - d0 <= d) lo = mid; else hi = mid;
+    }
+    const [da, ea] = pts[lo], [db, eb] = pts[hi];
+    return db > da ? ea + ((d + d0 - da) / (db - da)) * (eb - ea) : ea;
+  };
+  const out = [];
+  for (let d = 0; d <= total + 1e-6; d += step) {
+    const a = Math.max(0, d - half), b = Math.min(total, d + half);
+    out.push({ d, ele: eleAt(d), grade: b - a >= 20 ? ((eleAt(b) - eleAt(a)) / (b - a)) * 100 : 0 });
+  }
+  if (out[out.length - 1].d < total) {
+    out.push({ d: total, ele: eleAt(total), grade: out[out.length - 1].grade });
+  }
+  return out;
+}
+
 // minutes per km as 5:23 (/km)
 export function fmtPace(min, unit = true) {
   if (min == null) return "–";

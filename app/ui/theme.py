@@ -72,6 +72,7 @@ _CSS = f"""
   --pf-warn-border: #E9B6A8;
   --pf-good: #2F6B4F;
   --pf-caution: #9A5B00;
+  --pf-star: #D08C00;
   --pf-bad: #B3261E;
   --pf-orange-text: #B4641A;
   color-scheme: light;
@@ -98,6 +99,7 @@ body.body--dark {{
   --pf-warn-border: #6B3A30;
   --pf-good: {DARK_ACCENT};
   --pf-caution: #E3A84F;
+  --pf-star: #F0B44A;
   --pf-bad: #F2877E;
   --pf-orange-text: #EBA061;
   /* Quasar's brand colours are set inline on <body> (ui.colors): the lighter green wins */

@@ -13,6 +13,7 @@ from app.auth.users import User, UserError
 from app.config import get_settings
 from app.db import get_db
 from app.ui.layout import frame
+from app.ui.menus import icon_item
 
 
 def _still_admin() -> bool:
@@ -227,22 +228,26 @@ def _user_row(target: User, me: User, refresh: Callable[[], None]) -> None:
                     ui.label(f"seit {target.created_at[:10]}").classes("text-xs pf-muted")
             with ui.button(icon="more_vert").props("flat round").classes("text-grey-8"):
                 with ui.menu():
-                    ui.menu_item("Passwort setzen", lambda: _password_dialog(target, refresh))
+                    icon_item(
+                        "Passwort setzen", "password", lambda: _password_dialog(target, refresh)
+                    )
                     if not is_me and users_repo.has_password(db, target.id):
-                        ui.menu_item(
-                            "Link zum Zurücksetzen", lambda: _reset_link_dialog(target)
+                        icon_item(
+                            "Link zum Zurücksetzen", "link", lambda: _reset_link_dialog(target)
                         ).mark(f"reset-link-{target.username}")
                     if not is_me:
-                        ui.menu_item(
+                        icon_item(
                             "Admin-Recht entziehen" if target.is_admin else "Zum Admin machen",
+                            "remove_moderator" if target.is_admin else "admin_panel_settings",
                             lambda: _run_action(
                                 lambda: users_repo.set_admin(db, target.id, not target.is_admin),
                                 "Rechte geändert.",
                                 refresh,
                             ),
                         )
-                        ui.menu_item(
+                        icon_item(
                             "Deaktivieren" if target.is_active else "Aktivieren",
+                            "person_off" if target.is_active else "person",
                             lambda: _run_action(
                                 lambda: users_repo.set_active(db, target.id, not target.is_active),
                                 "Status geändert.",
@@ -250,8 +255,11 @@ def _user_row(target: User, me: User, refresh: Callable[[], None]) -> None:
                             ),
                         )
                         ui.separator()
-                        ui.menu_item("Löschen …", lambda: _delete_dialog(target, refresh)).classes(
-                            "text-negative"
+                        icon_item(
+                            "Löschen …",
+                            "delete",
+                            lambda: _delete_dialog(target, refresh),
+                            negative=True,
                         ).mark(f"delete-{target.username}")
 
 

@@ -81,6 +81,13 @@ async def test_library_tours_form_a_group(db: Database, commutes: users.User) ->
     bob = users.create_user(db, "bob", PW)
     with pytest.raises(Forbidden):
         groups.set_member_visibility(db, bob, group.id, None, set())
+    # a favourite (listed in the sidebar) stays one when the groups are computed again
+    groups.set_group_favorite(db, commutes, group.id, True)
+    groups.set_group_favorite(db, bob, group.id, False)  # not bob's: nothing happens
+    with db.transaction() as conn:
+        detect_series(conn, commutes.id, 1)
+    with db.connect() as conn:
+        assert [g.favorite for g in groups.list_groups(conn, commutes.id)] == [True]
 
 
 async def test_segment_efforts_show_progress(db: Database, commutes: users.User) -> None:
@@ -117,6 +124,10 @@ async def test_segment_efforts_show_progress(db: Database, commutes: users.User)
         [seg] = groups.list_segments(conn, commutes.id)
         assert groups.list_segments(conn, bob.id) == []
     assert seg.name == "Kirchberg-Anstieg" and seg.a == a and seg.series_id == group.id
+    assert not seg.favorite
+    groups.set_segment_favorite(db, commutes, sid, True)
+    with db.connect() as conn:
+        assert groups.get_segment(conn, commutes.id, sid).favorite
     with pytest.raises(ValueError):
         groups.save_segment(db, commutes, "  ", a, b, ref, None)
     # the group's list offers only segments its tours pass, wherever they were drawn

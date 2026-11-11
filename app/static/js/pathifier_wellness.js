@@ -139,6 +139,7 @@ export default {
             </q-item>
             <q-separator />
             <q-item clickable v-close-popup :disable="!hiddenKeys.length" @click="showAll">
+              <q-item-section avatar><q-icon name="visibility" size="18px" /></q-item-section>
               <q-item-section>Alle zeigen</q-item-section>
             </q-item>
           </q-list>

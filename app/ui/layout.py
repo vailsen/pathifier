@@ -13,6 +13,7 @@ from app.auth import session
 from app.auth.users import User
 from app.config import get_settings
 from app.db import get_db
+from app.ui.menus import icon_item
 from app.ui.theme import apply_colors
 
 
@@ -31,14 +32,16 @@ def _user_menu(user: User) -> None:
         with ui.menu().props("anchor='bottom right' self='top right'"):
             ui.item(user.username).props("dense").classes("text-weight-medium pf-muted")
             ui.separator()
-            ui.menu_item("Konto", lambda: ui.navigate.to("/account"))
+            icon_item("Konto", "manage_accounts", lambda: ui.navigate.to("/account"))
             if user.is_admin:
-                ui.menu_item("Benutzerverwaltung", lambda: ui.navigate.to("/admin/users"))
-                ui.menu_item("System", lambda: ui.navigate.to("/admin/system")).mark("nav-system")
+                icon_item("Benutzerverwaltung", "group", lambda: ui.navigate.to("/admin/users"))
+                icon_item("System", "monitor_heart", lambda: ui.navigate.to("/admin/system")).mark(
+                    "nav-system"
+                )
             # forward-auth without a logout URL: the next request would log in again anyway
             if session.login_via() != "header" or get_settings().auth_logout_url:
                 ui.separator()
-                ui.menu_item("Abmelden", _logout).mark("logout")
+                icon_item("Abmelden", "logout", _logout).mark("logout")
 
 
 # Dragging the drawer's right edge: the width follows the pointer in the browser (NiceGUI's

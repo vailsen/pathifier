@@ -292,16 +292,22 @@ class SmartFolder:
     name: str
     icon: str
     filter: dict
+    favorite: bool = False
 
 
 def list_smart_folders(db: Database, user_id: int) -> list[SmartFolder]:
     with db.connect() as conn:
         rows = conn.execute(
-            "SELECT id, name, icon, filter_json FROM smart_folders WHERE owner_id = ? "
+            "SELECT id, name, icon, filter_json, favorite FROM smart_folders WHERE owner_id = ? "
             "ORDER BY sort_order, name COLLATE NOCASE",
             (user_id,),
         ).fetchall()
-    return [SmartFolder(r["id"], r["name"], r["icon"], json.loads(r["filter_json"])) for r in rows]
+    return [
+        SmartFolder(
+            r["id"], r["name"], r["icon"], json.loads(r["filter_json"]), bool(r["favorite"])
+        )
+        for r in rows
+    ]
 
 
 def save_smart_folder(db: Database, user_id: int, name: str, filter_: dict) -> int:
@@ -322,6 +328,14 @@ def rename_smart_folder(db: Database, user_id: int, folder_id: int, name: str) -
         conn.execute(
             "UPDATE smart_folders SET name = ? WHERE id = ? AND owner_id = ?",
             (name.strip()[:80], folder_id, user_id),
+        )
+
+
+def set_smart_favorite(db: Database, user_id: int, folder_id: int, on: bool) -> None:
+    with db.connect() as conn:
+        conn.execute(
+            "UPDATE smart_folders SET favorite = ? WHERE id = ? AND owner_id = ?",
+            (int(on), folder_id, user_id),
         )
 
 

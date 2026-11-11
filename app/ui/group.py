@@ -20,7 +20,7 @@ from app.library import groups
 from app.library.organise import Forbidden, update_series
 from app.library.service import get_library_service
 from app.ui import format as fmt
-from app.ui.components.map import GroupChart, GroupMap, user_map_config
+from app.ui.components.map import GroupChart, GroupMap, SegmentProfile, user_map_config
 
 OnOpen = Callable[[int], Awaitable[None] | None]
 
@@ -240,6 +240,9 @@ class GroupDialog:
                     self.date_label = ui.label().classes("text-sm pf-muted whitespace-nowrap")
                 self.date_row.set_visibility(False)
                 self._date_bounds: tuple[int, int] | None = None
+                # the stretch's elevation and incline, on the focused tour (only with a segment)
+                self.profile = SegmentProfile().classes("w-full").mark("segment-profile")
+                self.profile.set_visibility(False)
                 self.chart = GroupChart().classes("w-full").mark("group-chart")
                 self.chart.on("select", lambda e: self.set_focus(e.args["id"]))
                 self._sorted_for: str | None = None
@@ -380,6 +383,12 @@ class GroupDialog:
     def render(self) -> None:
         s = self.state
         seg_on = bool(s.segment and s.segment.get("b"))
+        # the profile on the focused tour - or the first one that rides it
+        on_it = s.focus if s.focus in s.efforts else next(iter(s.efforts), None)
+        self.profile.set_visibility(seg_on and on_it is not None)
+        if seg_on and on_it is not None:
+            assert s.segment
+            self.profile.show(on_it, list(s.segment["a"]), list(s.segment["b"]))
         cols = SEGMENT_COLS if seg_on else TOUR_COLS
         # with a segment: only the tours that ride it from A to B (not the way back)
         rows = [r for r in s.rows if r["id"] in s.efforts] if seg_on else s.rows
