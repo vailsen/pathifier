@@ -67,6 +67,16 @@ def test_training_load() -> None:
     assert result.stdout.strip() == "ok"
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_photo_batches_layout() -> None:
+    """Photo batches on the detail map (pathifier_photos.js): a short column + a collector."""
+    result = subprocess.run(
+        ["node", str(ROOT / "js" / "photos_test.mjs")], capture_output=True, text=True, timeout=60
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ok"
+
+
 async def test_stats_page(user: User, library: Path) -> None:  # noqa: F811
     await logged_in(user)
     await scan()
