@@ -10,8 +10,9 @@ assert.deepEqual(out.map((m) => [m.kind, m.id, m.x, m.y, m.from.length]), [["pho
 out = layoutPhotos([{ id: 1, x: 100, y: 100 }, { id: 2, x: 104, y: 98 }, { id: 3, x: 101, y: 103 }]);
 assert.deepEqual(out.map((m) => m.id), [1, 2, 3]);
 const cx = (100 + 104 + 101) / 3, cy = (100 + 98 + 103) / 3;
-assert.ok(out.every((m) => m.kind === "photo" && m.x === cx + 32 && m.from.length === 1));
-assert.deepEqual(out.map((m) => Math.round(m.y - cy)), [-34, 0, 34]); // centred on the batch, 34 px apart
+assert.ok(out.every((m) => m.kind === "photo" && m.x === cx + 28 && m.from.length === 1));
+assert.deepEqual(out.map((m) => Math.round(m.y - cy)), [-26, 0, 26]); // centred, overlapping by ~1/5
+assert.deepEqual(out.map((m) => m.z), [0, 1, 2]); // each later one on top
 
 // twenty in a batch: four thumbnails and a collector for the other sixteen
 const batch = Array.from({ length: 20 }, (_, i) => ({ id: i + 1, x: 50 + (i % 3), y: 50 }));
@@ -30,14 +31,16 @@ out = layoutPhotos(Array.from({ length: 6 }, (_, i) => ({ id: i + 1, x: 300, y: 
 assert.equal(out.length, 5);
 assert.equal(out.filter((m) => m.kind === "more").length, 1);
 // a lone photo where a column would land: it joins the batch instead of hiding under it
-out = layoutPhotos([{ id: 1, x: 0, y: 0 }, { id: 2, x: 2, y: 2 }, { id: 3, x: 34, y: 0 }]);
+out = layoutPhotos([{ id: 1, x: 0, y: 0 }, { id: 2, x: 2, y: 2 }, { id: 3, x: 30, y: 0 }]);
 assert.equal(new Set(out.map((m) => m.x)).size, 1);
 // no two markers overlap
 const big = Array.from({ length: 40 }, (_, i) => ({ id: i + 1, x: (i * 37) % 120, y: (i * 53) % 150 }));
 const ms = layoutPhotos(big);
 for (let i = 0; i < ms.length; i++) {
   for (let j = i + 1; j < ms.length; j++) {
-    assert.ok(Math.abs(ms[i].x - ms[j].x) >= 34 || Math.abs(ms[i].y - ms[j].y) >= 34, `overlap ${i} ${j}`);
+    // only within a column do markers overlap (by design); columns and lone photos never
+    const same = ms[i].x === ms[j].x && ms[i].from.length && ms[j].from.length;
+    assert.ok(same || Math.abs(ms[i].x - ms[j].x) >= 26 || Math.abs(ms[i].y - ms[j].y) >= 26, `overlap ${i} ${j}`);
   }
 }
 console.log("ok");

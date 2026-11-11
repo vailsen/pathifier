@@ -987,8 +987,10 @@ export default {
       this.map.addLayer({ id: "photos-dots", type: "circle", source: "photo-dots",
         paint: { "circle-radius": 3.5, "circle-color": dark ? "#ECE6DA" : "#1f2937",
                  "circle-stroke-color": dark ? "#12110E" : "#ffffff", "circle-stroke-width": 1.5 } });
+      // in a column each later thumbnail lies on top of the one above (they overlap a little)
       this.map.addLayer({ id: "photos", type: "symbol", source: "photos",
-        layout: { "icon-image": ["get", "icon"], "icon-allow-overlap": true, "icon-size": 0.85 } });
+        layout: { "icon-image": ["get", "icon"], "icon-allow-overlap": true, "icon-size": 0.85,
+                  "symbol-sort-key": ["get", "z"] } });
       this.map.addLayer({ id: "photos-hover", type: "symbol", source: "photos", filter: ["==", ["get", "id"], -1],
         layout: { "icon-image": ["get", "icon"], "icon-allow-overlap": true, "icon-size": 1.45 } });
       this.map.on("styleimagemissing", (e) => {
@@ -1033,7 +1035,7 @@ export default {
       for (const m of layoutPhotos(pts)) {
         const icon = m.kind === "more" ? `pcl-${m.ids[0]}-${m.ids[1] ?? m.ids[0]}-${m.ids.length}` : `pth-${m.id}`;
         const pos = at(m.x, m.y);
-        markers.push({ type: "Feature", geometry: { type: "Point", coordinates: pos }, properties: { id: m.id, icon } });
+        markers.push({ type: "Feature", geometry: { type: "Point", coordinates: pos }, properties: { id: m.id, icon, z: m.z } });
         for (const [x, y] of m.from) {
           const spot = at(x, y);
           dots.push({ type: "Feature", geometry: { type: "Point", coordinates: spot }, properties: {} });

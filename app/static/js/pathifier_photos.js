@@ -135,7 +135,10 @@ export function ensurePhotoImage(map, id, onReady) {
 // points [{id, x, y}] (in time order) -> [{kind: "photo"|"more", id, ids, x, y, from}]
 // where (x, y) is the marker and ``from`` the true spots it stands for (with a line each,
 // only when the marker moved).
-export function layoutPhotos(points, { radius = 26, max = 5, step = 34, dx = 32, size = 34 } = {}) {
+// A thumbnail on the detail map is ~31 px across (44 px image at icon-size 0.85): ``step`` 26
+// lets each overlap the one above by about a fifth - a compact column, every photo still
+// recognisable (each later one lies on top, see the layer's symbol-sort-key).
+export function layoutPhotos(points, { radius = 26, max = 5, step = 26, dx = 28, size = 26 } = {}) {
   // batches: photos within ``radius`` of each other, chained (a long walk-and-shoot row too)
   const parent = points.map((_, i) => i);
   const root = (i) => (parent[i] === i ? i : (parent[i] = root(parent[i])));
@@ -184,18 +187,18 @@ export function layoutPhotos(points, { radius = 26, max = 5, step = 34, dx = 32,
   for (const g of groups) {
     if (g.members.length === 1) {
       const p = g.members[0];
-      out.push({ kind: "photo", id: p.id, ids: [p.id], x: p.x, y: p.y, from: [] });
+      out.push({ kind: "photo", id: p.id, ids: [p.id], x: p.x, y: p.y, from: [], z: 0 });
       continue;
     }
     const n = g.members.length;
     const shown = n <= max ? g.members : g.members.slice(0, max - 1);
     shown.forEach((p, k) => {
-      out.push({ kind: "photo", id: p.id, ids: [p.id], x: g.cx, y: g.top + k * step, from: [[p.x, p.y]] });
+      out.push({ kind: "photo", id: p.id, ids: [p.id], x: g.cx, y: g.top + k * step, from: [[p.x, p.y]], z: k });
     });
     if (n > max) {
       const rest = g.members.slice(max - 1);
       out.push({ kind: "more", id: rest[0].id, ids: rest.map((p) => p.id), x: g.cx,
-                 y: g.top + (max - 1) * step, from: rest.map((p) => [p.x, p.y]) });
+                 y: g.top + (max - 1) * step, from: rest.map((p) => [p.x, p.y]), z: max });
     }
   }
   return out;
