@@ -75,6 +75,15 @@ Jede Phase endet mit einem lauffähigen, deploybaren Stand.
 - [x] Satellit/Luftbild als Hintergrund, Relief und Höhenlinien über jedem Hintergrund (alle Karten)
 - ⚠️ Online-Luftbilder (Esri) aus der Entwicklungsumgebung nicht erreichbar; geprüft mit lokalem Test-Luftbild
 
+## Phase 8 – Routenplaner
+Plan: `docs/ROUTING.md`
+- [x] R0 – Fundament und Admin: Env-Admin, BRouter-Container, Regionen, Freischalten, Spikes
+- [x] R1 – Manueller Planer: Punkte setzen/einfügen/ziehen, alle Profile, Höhenprofil, Speichern, Export, Handy
+- [x] R2 – Persönliche Auswertung: Raster bekannter Strecken, Kacheln, Dauer aus eigenem Tempo
+- [x] R3 – Rundtour-Generator: Länge, Höhenmeter, Richtung, Alternativen
+- [x] R4 – Steuerung: Neu ↔ Bekannt, Kachel-Modi
+- [ ] R5 – Feintuning (gemerkte Profilwahl erledigt; Garmin-Spike offen); Garmin-Strecken-Upload nur, wenn ein kurzer Spike zeigt, dass es geht (sonst GPX/FIT-Export)
+
 ## Name
 Entschieden: **Pathifier** (*path* = Weg und Dateipfad). Stand der Prüfung:
 - PyPI frei, keine GitHub-Repos mit diesem Namen im Karten-/Tracking-Umfeld

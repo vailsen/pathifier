@@ -10,3 +10,21 @@ services:
     volumes:
       - ./data:/data
     # user: "1000:1000"   # match the owner of ./data (e.g. NFS export)
+
+  # Route planner engine (optional): docker compose --profile routing up -d
+  # No published port: Pathifier reaches it at http://brouter:17777.
+  # Map data and profiles live under ./data/routing and are written by Pathifier.
+  brouter:
+    profiles: ["routing"]
+    build: ./docker/brouter
+    image: pathifier-brouter:1.7.10
+    container_name: pathifier-brouter
+    restart: unless-stopped
+    environment:
+      PUID: "1000"            # same user as the pathifier container
+      PGID: "1000"
+      BROUTER_THREADS: "4"
+      BROUTER_XMX: "1g"
+    volumes:
+      - ./data/routing/segments:/segments4
+      - ./data/routing/profiles:/profiles2

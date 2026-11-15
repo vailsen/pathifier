@@ -19,6 +19,7 @@ from app.library.duplicates import find_duplicates
 from app.library.organise import Forbidden
 from app.library.paths import PathError
 from app.library.service import get_library_service
+from app.routing.service import get_routing_service
 from app.ui import format as fmt
 from app.ui.activity_detail import GARMIN_ACTIVITY_URL, metrics_for_item
 from app.ui.components.map import DetailView, user_map_config
@@ -460,6 +461,13 @@ async def open_detail(
                 ).props("flat dense no-caps").classes("self-start -mt-2").tooltip(
                     "Als GPX oder als Garmin-Strecke (FIT)"
                 ).mark("detail-course")
+                if get_routing_service().enabled():
+                    ui.button(
+                        "Als Vorlage planen", icon="alt_route",
+                        on_click=lambda: ui.navigate.to(f"/plan?item={item_id}"),
+                    ).props("flat dense no-caps").classes("self-start -mt-2").tooltip(
+                        "Eine neue Route nach dieser Tour planen"
+                    ).mark("detail-plan")  # fmt: skip
                 if writable:
                     options = {"": "aus der Datei", **{t.key: t.name for t in ACTIVITY_TYPES}}
                     current = item["type_key"] if item["type_override"] else ""

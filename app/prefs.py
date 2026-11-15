@@ -211,3 +211,20 @@ def map_theme(conn: sqlite3.Connection, user_id: int) -> str:
 def set_map_theme(conn: sqlite3.Connection, user_id: int, value: object) -> None:
     if value in MAP_THEMES:
         set_pref(conn, user_id, "map_theme", value)
+
+
+def plan(conn: sqlite3.Connection, user_id: int) -> dict:
+    """Route planner: last profile and the parameters per profile ({profile, options: {p: {}}})."""
+    raw = _load(conn, user_id).get("plan")
+    if not isinstance(raw, dict):
+        return {"profile": None, "options": {}}
+    options = raw.get("options") if isinstance(raw.get("options"), dict) else {}
+    return {"profile": raw.get("profile") if isinstance(raw.get("profile"), str) else None,
+            "options": {k: v for k, v in options.items() if isinstance(v, dict)}}  # fmt: skip
+
+
+def set_plan(conn: sqlite3.Connection, user_id: int, profile: str, options: dict) -> None:
+    current = plan(conn, user_id)
+    current["profile"] = profile
+    current["options"][profile] = options
+    set_pref(conn, user_id, "plan", current)

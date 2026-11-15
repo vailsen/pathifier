@@ -6,7 +6,18 @@ import sys
 from nicegui import app, core, ui
 
 from app import lifecycle, pwa
-from app.api import activities, export, geocode, health, immich, items, overview, tiles, wellness
+from app.api import (
+    activities,
+    export,
+    geocode,
+    health,
+    immich,
+    items,
+    overview,
+    routing,
+    tiles,
+    wellness,
+)
 from app.auth import routes as auth_routes
 from app.auth.bootstrap import bootstrap_admin
 from app.auth.forward import ForwardAuthMiddleware
@@ -20,12 +31,15 @@ from app.integrations.immich_sync import get_immich_service
 from app.integrations.weather_sync import get_weather_service
 from app.jobs import install_log_buffer
 from app.library.service import get_library_service
+from app.routing.service import get_routing_service
 from app.ui.pages import (  # noqa: F401  (registers pages)
     account,
+    admin_routing,
     admin_system,
     admin_users,
     home,
     login,
+    plan,
     reset,
     stats,
     vr,
@@ -55,10 +69,12 @@ def startup(settings: Settings) -> None:
     get_immich_service().start()
     get_backup_service().start()
     get_weather_service().start()
+    get_routing_service().start()
 
 
 async def shutdown() -> None:
     get_backup_service().stop()
+    get_routing_service().stop()
     get_weather_service().stop()
     get_immich_service().stop()
     get_garmin_service().stop()
@@ -66,6 +82,7 @@ async def shutdown() -> None:
     await get_immich_service().client.close()
     await get_geocoder().close()
     await get_weather_service().client.close()
+    await get_routing_service().close()
 
 
 def main() -> None:
@@ -91,6 +108,7 @@ def main() -> None:
     lifecycle.register(app, settings)
     wellness.register(app)
     activities.register(app)
+    routing.register(app)
     app.add_middleware(ForwardAuthMiddleware)
     app.add_middleware(RevalidateCodeMiddleware)
     app.on_startup(_keep_pings_short)

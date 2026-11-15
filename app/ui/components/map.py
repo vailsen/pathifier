@@ -32,6 +32,9 @@ class OverviewMap(ui.element, component=JS_DIR / "pathifier_map.js"):
         self._props["mapConfig"] = map_config
         self._props["cacheKey"] = cache_key
         self._props["photosUrl"] = photos_url  # empty: no Immich, no photo layer toggle
+        from app.routing.service import get_routing_service
+
+        self._props["planning"] = get_routing_service().enabled()
 
     def _save_view(self, e) -> None:
         if self.user_id is None:
@@ -200,3 +203,37 @@ class VrView(ui.element, component=JS_DIR / "pathifier_vr.js"):
         self._props["mapConfig"] = map_config
         self._props["heading"] = heading
         self._props["simId"] = sim_id
+
+
+class RegionMap(ui.element, component=JS_DIR / "pathifier_regions.js"):
+    """Admin: BRouter's rd5 tiles on a map (route planner). Event ``toggle`` ({name})."""
+
+    def __init__(self, *, map_config: dict, readonly: bool = False) -> None:
+        super().__init__()
+        self._props["mapConfig"] = map_config
+        self._props["readonly"] = readonly
+
+    def show(self, available: dict[str, int | None], tiles: list[dict]) -> None:
+        """``available``: name -> size on brouter.de; ``tiles``: [{name, state}]."""
+        self._props["available"] = available
+        self._props["tiles"] = tiles
+        self.update()
+
+
+class Planner(ui.element, component=JS_DIR / "pathifier_planner.js"):
+    """Route planner (/plan). Everything runs in the browser over /api/route and /api/plans.
+    Events: ``close``, ``saved`` ({id})."""
+
+    def __init__(
+        self, *, map_config: dict, plan_id: int | None = None,
+        start: tuple[float, float] | None = None, end: tuple[float, float] | None = None,
+        loop: bool = False, profile: str | None = None,
+    ) -> None:  # fmt: skip
+        super().__init__()
+        self._props["mapConfig"] = map_config
+        self._props["planId0"] = plan_id
+        self._props["start"] = list(start) if start else None
+        self._props["end"] = list(end) if end else None
+        self._props["loopStart"] = loop
+        self._props["profile0"] = profile
+        self._props["template"] = None  # {points, loop, profile} from a tour

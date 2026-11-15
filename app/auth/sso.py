@@ -6,7 +6,8 @@ Connect) into a local ``User``, creating or linking the account as configured.
 - An existing local account with the same username is linked: Authelia and Pathifier are run
   by the same admin, and the forward-auth header only carries the username anyway.
 - ``PATHIFIER_AUTH_ADMIN_GROUP`` makes the admin flag follow group membership, except that the
-  last active admin is never demoted (the local bootstrap admin stays a way back in).
+  last active admin and the ``PATHIFIER_ADMIN_USER`` account are never demoted (the local
+  bootstrap admin stays a way back in).
 - Deactivated accounts stay locked out, whatever the identity provider says.
 """
 
@@ -15,6 +16,7 @@ import sqlite3
 import time
 from dataclasses import dataclass, field
 
+from app.auth.bootstrap import env_admin_name
 from app.auth.users import _COLUMNS, NO_PASSWORD, User, UserError, normalize_username
 from app.config import Settings
 from app.db import Database
@@ -90,7 +92,10 @@ def resolve(db: Database, settings: Settings, ident: Identity) -> User:
         if ident.subject and row["external_id"] is None:
             conn.execute("UPDATE users SET external_id = ? WHERE id = ?", (ident.subject, user_id))
         if wants_admin is not None and bool(row["is_admin"]) != wants_admin:
-            if wants_admin or _other_active_admins(conn, user_id) > 0:
+            if not wants_admin and row["username"] == env_admin_name(settings):
+                log.info("„%s“ ist nicht in %s, bleibt aber Admin (PATHIFIER_ADMIN_USER)",
+                         row["username"], settings.auth_admin_group)  # fmt: skip
+            elif wants_admin or _other_active_admins(conn, user_id) > 0:
                 conn.execute(
                     "UPDATE users SET is_admin = ? WHERE id = ?", (int(wants_admin), user_id)
                 )

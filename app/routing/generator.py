@@ -1,0 +1,463 @@
+"""Round-trip generator (docs/ROUTING.md §7): length, climbing, direction / via points,
+new <-> known, explorer tiles. The router is injected (``route_fn(points) -> Route``), so the
+search is tested against tests/brouter_fake.py.
+
+1. Probe (direction "any" or a climbing target): 8 coarse loops, one per compass direction ->
+   detour factor and metres of climbing per km per direction.
+2. Candidates: 2-4 via points on an ellipse through the start (centre towards the direction,
+   radius = length / (2π · detour factor)), varied in rotation, stretch and point count; fixed
+   via points stay; "known" snaps via points onto frequently ridden cells, "tiles" puts missing
+   explorer tiles in as via points.
+3. Route each candidate (one request with all points), 4. score, 5. refine the best (radius
+   scaled by target/actual, local jitter), 6. return 3-5 *different* alternatives.
+"""
+
+import asyncio
+import math
+import random
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+
+from app.routing import codec, tiles
+from app.routing.brouter import Route, RouteError, distance_m
+from app.routing.known import KnownGrid
+
+Point = tuple[float, float]
+RouteFn = Callable[[list[Point]], Awaitable[Route]]
+
+BUDGET = 60  # BRouter requests per run
+PARALLEL = 4
+PROBE_DIRECTIONS = 8
+ROUNDS = 3
+PER_ROUND = 10
+RESULTS = 4
+MAX_OVERLAP = 0.5
+DETOUR = 1.3  # initial guess: route length / ellipse circumference
+BACK_CELL_M = 50.0
+
+# score weights (lower = better); kept here and fixed by the tests
+W = {"length": 10.0, "ascent": 4.0, "back": 6.0, "cost": 1.0, "novelty": 3.0, "tiles": 2.0,
+     "direction": 2.0}  # fmt: skip
+
+# climbing classes: metres per km (foot / bike)
+ASCENT_CLASSES = {
+    "foot": {"low": (0, 20), "mid": (20, 50), "high": (50, 120)},
+    "bike": {"low": (0, 7), "mid": (7, 14), "high": (14, 30)},
+}
+COMPASS = {"N": 0, "NO": 45, "O": 90, "SO": 135, "S": 180, "SW": 225, "W": 270, "NW": 315}
+
+
+class GeneratorError(ValueError):
+    pass
+
+
+@dataclass
+class GenRequest:
+    start: Point
+    length_m: float
+    end: Point | None = None  # A -> B with a wished length
+    ascent: str | float | None = None  # None | "low" | "mid" | "high" | metres
+    direction: float | None = None  # degrees (0 = north), None = any
+    via: list[Point] = field(default_factory=list)  # fixed direction points (max 3)
+    novelty: int = 0  # -2 only known ... +2 only new
+    tiles: str = "off"  # off | new | square
+    sport: str = "foot"  # foot | bike (climbing classes)
+    seed: int = 0
+
+
+@dataclass
+class Candidate:
+    points: list[Point]  # start, vias, end (= start for a loop)
+    via: list[Point]
+    route: Route | None = None
+    length: float = 0.0
+    ascent: float = 0.0
+    known_frac: float = 0.0
+    new_tiles: int = 0
+    back: float = 0.0
+    score: float = math.inf
+    cells: frozenset = frozenset()
+    radius: float = 0.0
+    bearing: float = 0.0
+
+
+@dataclass
+class Result:
+    via: list[Point]
+    length_m: float
+    ascent_m: float
+    known_frac: float
+    new_tiles: int
+    coords: list[tuple]
+    notes: list[str]
+
+    def as_dict(self) -> dict:
+        enc = codec.encode_coords([c[:2] for c in self.coords])
+        return {"via": [list(p) for p in self.via], "length_m": round(self.length_m),
+                "ascent_m": round(self.ascent_m), "known_pct": round(self.known_frac * 100),
+                "new_tiles": self.new_tiles, "notes": self.notes,
+                "lon": enc["lon"], "lat": enc["lat"]}  # fmt: skip
+
+
+# ------------------------------------------------------------------ geometry helpers
+
+
+def offset(p: Point, bearing_deg: float, dist: float) -> Point:
+    """Point ``dist`` metres from ``p`` towards ``bearing`` (local flat approximation)."""
+    b = math.radians(bearing_deg)
+    dlat = dist * math.cos(b) / 111320
+    dlon = dist * math.sin(b) / (111320 * math.cos(math.radians(p[1])))
+    return (p[0] + dlon, p[1] + dlat)
+
+
+def bearing(a: Point, b: Point) -> float:
+    dx = (b[0] - a[0]) * math.cos(math.radians(a[1]))
+    dy = b[1] - a[1]
+    return math.degrees(math.atan2(dx, dy)) % 360
+
+
+def angle_diff(a: float, b: float) -> float:
+    return abs((a - b + 180) % 360 - 180)
+
+
+def ellipse_points(start: Point, heading: float, radius: float, n: int, stretch: float,
+                   rotate: float = 0.0) -> list[Point]:  # fmt: skip
+    """``n`` via points on an ellipse through ``start`` whose centre lies ``radius`` metres
+    towards ``heading``; ``stretch`` scales the axis along the heading."""
+    out = []
+    for k in range(1, n + 1):
+        phi = math.radians(180 + rotate + k * 360 / (n + 1))  # start is at 180°
+        along = radius + radius * stretch * math.cos(phi)  # from the start along heading
+        across = radius * math.sin(phi)
+        p = offset(start, heading, along)
+        out.append(offset(p, heading + 90, across))
+    return out
+
+
+def cells_of(coords: list[tuple]) -> list[tuple[int, int]]:
+    out = []
+    for c in coords:
+        y = math.floor(c[1] * 111320 / BACK_CELL_M)
+        x = math.floor(c[0] * 111320 * math.cos(math.radians(c[1])) / BACK_CELL_M)
+        out.append((x, y))
+    return out
+
+
+def backtrack(coords: list[tuple]) -> float:
+    """Share of the route through cells it already passed (out-and-back, stubs), excluding
+    the cells right at the start (a loop starts and ends there)."""
+    if len(coords) < 4:
+        return 0.0
+    from app.routing.known import sample_line
+
+    lat, lon, _ = sample_line([c[:2] for c in coords], 25.0)
+    cells = cells_of(list(zip(lon, lat, strict=True)))
+    first: dict[tuple[int, int], int] = {}
+    repeat = 0
+    near_start = set(cells[:6]) | set(cells[-6:])
+    for i, c in enumerate(cells):
+        j = first.setdefault(c, i)
+        if j != i and i - j > 8 and c not in near_start:
+            repeat += 1
+    return repeat / len(cells)
+
+
+# ------------------------------------------------------------------ the search
+
+
+class Generator:
+    def __init__(self, req: GenRequest, route_fn: RouteFn, grid: KnownGrid | None = None,
+                 explored: set[int] | None = None, *, budget: int = BUDGET,
+                 progress: Callable[[float, str], None] | None = None,
+                 cancel: asyncio.Event | None = None) -> None:  # fmt: skip
+        if req.length_m < 1000:
+            raise GeneratorError("Mindestens 1 km.")
+        if len(req.via) > 3:
+            raise GeneratorError("Höchstens 3 Richtungspunkte.")
+        self.req = req
+        self.route_fn = route_fn
+        self.grid = grid or KnownGrid.empty()
+        self.explored = explored or set()
+        self.budget = budget
+        self.used = 0
+        self.progress = progress or (lambda f, m: None)
+        self.cancel = cancel or asyncio.Event()
+        self.rng = random.Random(req.seed)
+        self.sem = asyncio.Semaphore(PARALLEL)
+        self.detour: dict[float, float] = {}
+        self.climb: dict[float, float] = {}  # metres per km per probe direction
+        self.tile_targets: list[Point] = self._tile_targets()
+
+    # ---------------------------------------------------------------- targets
+
+    def ascent_target(self) -> float | None:
+        a = self.req.ascent
+        if a is None or a == "any":
+            return None
+        if isinstance(a, int | float):
+            return float(a)
+        lo, hi = ASCENT_CLASSES.get(self.req.sport, ASCENT_CLASSES["foot"])[a]
+        return (lo + hi) / 2 * self.req.length_m / 1000
+
+    def _tile_targets(self) -> list[Point]:
+        """Centres of missing explorer tiles to collect (in reach of the loop)."""
+        if self.req.tiles == "off":
+            return []
+        r = self.req.length_m / (2 * math.pi * DETOUR)
+        if self.req.tiles == "square":
+            keys = tiles.square_gaps(self.explored, self.req.start, radius=8)
+        else:
+            cx, cy = (math.floor(v) for v in tiles.tile_xy(*self.req.start))
+            span = max(1, int(2 * r / 1500) + 1)
+            keys = [tiles.tile_key(x, y) for x in range(cx - span, cx + span + 1)
+                    for y in range(cy - span, cy + span + 1)
+                    if tiles.tile_key(x, y) not in self.explored]  # fmt: skip
+        out = []
+        for k in keys:
+            w, s, e, n = tiles.tile_bounds(k // tiles.N, k % tiles.N)
+            c = ((w + e) / 2, (s + n) / 2)
+            if distance_m(self.req.start, c) <= 2.2 * r:
+                out.append(c)
+        return out
+
+    # ---------------------------------------------------------------- routing
+
+    async def _route(self, cand: Candidate) -> Candidate:
+        if self.used >= self.budget or self.cancel.is_set():
+            return cand
+        self.used += 1
+        async with self.sem:
+            try:
+                cand.route = await self.route_fn(cand.points)
+            except RouteError:
+                cand.route = None
+        if cand.route is not None:
+            self._measure(cand)
+        return cand
+
+    def _measure(self, c: Candidate) -> None:
+        r = c.route
+        assert r is not None
+        coords = [x[:2] for x in r.coords]
+        c.length = r.length_m or codec.path_length(r.coords)
+        c.ascent, _ = codec.climb(r.coords)
+        known_m, total = self.grid.known_length(coords)
+        c.known_frac = known_m / total if total else 0.0
+        c.new_tiles = len(tiles.line_tiles(coords) - self.explored)
+        c.back = backtrack(r.coords)
+        c.cells = frozenset(cells_of(coords[:: max(1, len(coords) // 400)]))
+
+    def score(self, c: Candidate, best_cost_km: float) -> float:
+        req = self.req
+        if c.route is None:
+            return math.inf
+        s = W["length"] * abs(c.length - req.length_m) / req.length_m
+        target = self.ascent_target()
+        if target is not None:
+            s += W["ascent"] * abs(c.ascent - target) / max(target, 100.0)
+        s += W["back"] * c.back
+        cost_km = c.route.cost / max(1.0, c.length / 1000)
+        if best_cost_km > 0:
+            s += W["cost"] * min(2.0, cost_km / best_cost_km - 1)
+        if req.novelty > 0:
+            s += W["novelty"] * req.novelty / 2 * c.known_frac
+        elif req.novelty < 0:
+            s += W["novelty"] * -req.novelty / 2 * (1 - c.known_frac)
+        if req.tiles != "off" and self.tile_targets:
+            s -= W["tiles"] * min(1.0, c.new_tiles / max(1, len(self.tile_targets)))
+        if req.direction is not None and req.end is None:
+            lons = [p[0] for p in c.route.coords]
+            lats = [p[1] for p in c.route.coords]
+            centre = (sum(lons) / len(lons), sum(lats) / len(lats))
+            if distance_m(req.start, centre) > 50:
+                s += W["direction"] * angle_diff(bearing(req.start, centre), req.direction) / 180
+        return s
+
+    # ---------------------------------------------------------------- candidates
+
+    def _close(self, via: list[Point]) -> list[Point]:
+        end = self.req.end or self.req.start
+        return [self.req.start, *via, end]
+
+    def _snap_known(self, p: Point, radius: float) -> Point:
+        """Move a via point onto the nearest frequently ridden cell (prefer known)."""
+        d = radius * 0.35 / 111320
+        cells = self.grid.frequent_cells((p[0] - 2 * d, p[1] - d, p[0] + 2 * d, p[1] + d), 2)
+        if not cells:
+            return p
+        best = min(cells, key=lambda c: distance_m(p, (c[0], c[1])) / math.log2(1 + c[2]))
+        return (best[0], best[1])
+
+    def _with_fixed(self, via: list[Point]) -> list[Point]:
+        """Fixed direction points replace the generated via points nearest in angle; the
+        order follows the angle around the start."""
+        if not self.req.via:
+            return via
+        out = list(via)
+        for f in self.req.via:
+            if not out:
+                out.append(f)
+                continue
+            fb = bearing(self.req.start, f)
+            k = min(range(len(out)), key=lambda i: angle_diff(bearing(self.req.start, out[i]), fb))
+            out[k] = f
+        ref = bearing(self.req.start, out[0]) if out else 0
+        return sorted(out, key=lambda p: (bearing(self.req.start, p) - ref) % 360)
+
+    def _with_tiles(self, via: list[Point]) -> list[Point]:
+        if not self.tile_targets:
+            return via
+        out = list(via)
+        for k in range(len(out)):
+            if self.rng.random() < 0.6:
+                vb = bearing(self.req.start, out[k])
+                near = [t for t in self.tile_targets
+                        if angle_diff(bearing(self.req.start, t), vb) < 50]  # fmt: skip
+                if near:
+                    out[k] = min(near, key=lambda t: distance_m(t, out[k]))
+        return out
+
+    def _heading(self) -> float:
+        req = self.req
+        if req.end is not None:
+            return bearing(req.start, req.end)
+        if req.direction is not None:
+            return req.direction + self.rng.uniform(-30, 30)
+        if req.via:
+            xs = [p[0] for p in req.via]
+            ys = [p[1] for p in req.via]
+            return bearing(req.start, (sum(xs) / len(xs), sum(ys) / len(ys))) + self.rng.uniform(
+                -20, 20
+            )
+        if self.climb and self.ascent_target() is not None:
+            want = self.ascent_target() / (req.length_m / 1000)
+            ranked = sorted(self.climb, key=lambda d: abs(self.climb[d] - want))
+            return ranked[self.rng.randrange(min(3, len(ranked)))] + self.rng.uniform(-20, 20)
+        return self.rng.uniform(0, 360)
+
+    def candidate(self, heading: float | None = None, radius: float | None = None) -> Candidate:
+        req = self.req
+        heading = self._heading() if heading is None else heading
+        detour = self.detour.get(round(heading / 45) * 45 % 360, DETOUR)
+        if req.end is not None:
+            # A -> B: via points off the straight line so that the way gets the wished length
+            d = distance_m(req.start, req.end)
+            want = max(d, req.length_m / detour)
+            h = math.sqrt(max(0.0, (want / 2) ** 2 - (d / 2) ** 2))
+            side = self.rng.choice((-1, 1))
+            n = self.rng.choice((1, 2))
+            via = []
+            for k in range(1, n + 1):
+                t = k / (n + 1)
+                mid = (req.start[0] + (req.end[0] - req.start[0]) * t,
+                       req.start[1] + (req.end[1] - req.start[1]) * t)  # fmt: skip
+                via.append(offset(mid, heading + 90 * side, h * self.rng.uniform(0.7, 1.2)))
+            r = h
+        else:
+            r = radius or req.length_m / (2 * math.pi * detour)
+            n = self.rng.choice((2, 3, 3, 4))
+            via = ellipse_points(req.start, heading, r, n, self.rng.uniform(0.75, 1.3),
+                                 self.rng.uniform(-25, 25))  # fmt: skip
+        via = self._with_fixed(via)
+        via = self._with_tiles(via)
+        if req.novelty < 0:
+            via = [self._snap_known(p, r) for p in via]
+        return Candidate(self._close(via), via, radius=r, bearing=heading)
+
+    def jitter(self, c: Candidate, scale: float) -> Candidate:
+        """Refine: scale the loop towards the wished length and move via points a little."""
+        req = self.req
+        fixed = set(req.via)
+        via = []
+        for p in c.via:
+            if p in fixed:
+                via.append(p)
+                continue
+            b = bearing(req.start, p)
+            d = distance_m(req.start, p) * scale
+            q = offset(req.start, b + self.rng.uniform(-8, 8), d * self.rng.uniform(0.92, 1.08))
+            via.append(q)
+        return Candidate(self._close(via), via, radius=c.radius * scale, bearing=c.bearing)
+
+    # ---------------------------------------------------------------- run
+
+    async def probe(self) -> None:
+        req = self.req
+        r = req.length_m / (2 * math.pi * DETOUR) * 0.6
+        heads = [k * 360 / PROBE_DIRECTIONS for k in range(PROBE_DIRECTIONS)]
+        cands = [Candidate(self._close(ellipse_points(req.start, h, r, 2, 1.0)), [], radius=r,
+                           bearing=h) for h in heads]  # fmt: skip
+        done = await asyncio.gather(*(self._route(c) for c in cands))
+        for h, c in zip(heads, done, strict=True):
+            if c.route is None or not c.length:
+                continue
+            ideal = 2 * math.pi * r
+            self.detour[h] = max(1.0, min(3.0, c.length / ideal))
+            self.climb[h] = c.ascent / (c.length / 1000)
+
+    async def run(self) -> list[Result]:
+        req = self.req
+        if req.end is None and (req.direction is None or self.ascent_target() is not None):
+            self.progress(0.05, "Gegend erkunden …")
+            await self.probe()
+        pool: list[Candidate] = []
+        for rnd in range(ROUNDS):
+            if self.cancel.is_set() or self.used >= self.budget:
+                break
+            if rnd == 0 or not pool:
+                cands = [self.candidate() for _ in range(PER_ROUND)]
+            else:
+                best = sorted(pool, key=lambda c: c.score)[:4]
+                cands = []
+                for b in best:
+                    scale = req.length_m / b.length if b.length else 1.0
+                    scale = max(0.6, min(1.6, scale)) ** 0.85
+                    cands += [self.jitter(b, scale) for _ in range(PER_ROUND // 4 + 1)]
+            remaining = self.budget - self.used
+            cands = cands[: max(0, remaining)]
+            self.progress(0.15 + 0.8 * rnd / ROUNDS, f"Runde {rnd + 1}: {len(cands)} Varianten")
+            done = [c for c in await asyncio.gather(*(self._route(c) for c in cands))
+                    if c.route is not None]  # fmt: skip
+            pool += done
+            best_cost = min((c.route.cost / max(1.0, c.length / 1000) for c in pool),
+                            default=0.0)  # fmt: skip
+            for c in pool:
+                c.score = self.score(c, best_cost)
+        self.progress(0.98, "Auswahl …")
+        return self.pick(pool)
+
+    def pick(self, pool: list[Candidate]) -> list[Result]:
+        chosen: list[Candidate] = []
+        for c in sorted(pool, key=lambda c: c.score):
+            if not math.isfinite(c.score):
+                break
+            if all(len(c.cells & o.cells) / max(1, min(len(c.cells), len(o.cells))) < MAX_OVERLAP
+                   for o in chosen):  # fmt: skip
+                chosen.append(c)
+            if len(chosen) >= RESULTS:
+                break
+        return [self.result(c) for c in chosen]
+
+    def result(self, c: Candidate) -> Result:
+        """Honest about what was reached: notes where the result misses a wish."""
+        req = self.req
+        notes = []
+        dev = (c.length - req.length_m) / req.length_m
+        if abs(dev) > 0.1:
+            notes.append(
+                f"{c.length / 1000:.1f} km statt {req.length_m / 1000:.0f} km".replace(".", ",")
+            )
+        target = self.ascent_target()
+        if target is not None and abs(c.ascent - target) > max(80.0, 0.25 * target):
+            more = (
+                "mehr gibt die Gegend nicht her"
+                if c.ascent < target
+                else "flacher geht es hier nicht"
+            )
+            notes.append(f"{round(c.ascent)} hm statt {round(target)} – {more}")
+        if req.novelty >= 1 and c.known_frac > 0.5:
+            notes.append(f"{round(c.known_frac * 100)} % auf bekannten Wegen")
+        if req.novelty <= -1 and c.known_frac < 0.5:
+            notes.append(f"nur {round(c.known_frac * 100)} % auf bekannten Wegen")
+        assert c.route is not None
+        return Result(c.via, c.length, c.ascent, c.known_frac, c.new_tiles, c.route.coords, notes)

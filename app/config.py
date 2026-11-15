@@ -28,6 +28,8 @@ DEFAULT_ROUTES_URL = "https://tile.waymarkedtrails.org/{kind}/{z}/{x}/{y}.png"
 DEFAULT_ROUTES_ATTRIBUTION = (
     '<a href="https://waymarkedtrails.org" target="_blank">Waymarked Trails</a> (CC BY-SA)'
 )
+# BRouter's map data (rd5, 5°x5° tiles, rebuilt weekly from OSM)
+DEFAULT_ROUTING_SEGMENTS_URL = "https://brouter.de/brouter/segments4/"
 AUTH_MODES = ("local", "header", "oidc")
 GEOCODERS = ("photon", "nominatim", "off")
 OIDC_TOKEN_AUTH = ("client_secret_basic", "client_secret_post")
@@ -102,6 +104,13 @@ class Settings:
     backup_interval_s: int = 24 * 3600
     backup_keep: int = 7
     backup_dir_override: Path | None = None
+    # route planner (docs/ROUTING.md): BRouter's map data and profiles live in volumes shared
+    # with the BRouter container; the address itself is set by the admin in the UI
+    routing_segments_dir_override: Path | None = None
+    routing_profiles_dir_override: Path | None = None
+    brouter_url: str | None = None  # only pre-fills the admin page
+    routing_segments_url: str = DEFAULT_ROUTING_SEGMENTS_URL
+    routing_check_interval_s: int = 7 * 24 * 3600  # weekly check for newer map data
 
     @property
     def db_path(self) -> Path:
@@ -129,6 +138,14 @@ class Settings:
     @property
     def cache_dir(self) -> Path:
         return self.data_dir / "cache"
+
+    @property
+    def routing_segments_dir(self) -> Path:
+        return self.routing_segments_dir_override or self.data_dir / "routing" / "segments"
+
+    @property
+    def routing_profiles_dir(self) -> Path:
+        return self.routing_profiles_dir_override or self.data_dir / "routing" / "profiles"
 
     def derive_secret(self, purpose: str) -> str:
         """Derive an independent secret for one purpose, so the root key is never used twice."""
@@ -266,6 +283,18 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         backup_dir_override=Path(env["PATHIFIER_BACKUP_DIR"]).resolve()
         if env.get("PATHIFIER_BACKUP_DIR")
         else None,
+        routing_segments_dir_override=Path(env["PATHIFIER_ROUTING_SEGMENTS_DIR"]).resolve()
+        if env.get("PATHIFIER_ROUTING_SEGMENTS_DIR")
+        else None,
+        routing_profiles_dir_override=Path(env["PATHIFIER_ROUTING_PROFILES_DIR"]).resolve()
+        if env.get("PATHIFIER_ROUTING_PROFILES_DIR")
+        else None,
+        brouter_url=_url(env, "PATHIFIER_BROUTER_URL"),
+        routing_segments_url=(
+            _url(env, "PATHIFIER_ROUTING_SEGMENTS_URL") or DEFAULT_ROUTING_SEGMENTS_URL.rstrip("/")
+        )
+        + "/",
+        routing_check_interval_s=_int(env, "PATHIFIER_ROUTING_CHECK_INTERVAL", 7 * 24 * 3600),
         geocoder=_choice(env, "PATHIFIER_GEOCODER", GEOCODERS),
         photon_url=_url(env, "PATHIFIER_PHOTON_URL") or "https://photon.komoot.io",
         nominatim_url=_url(env, "PATHIFIER_NOMINATIM_URL") or "https://nominatim.openstreetmap.org",

@@ -5,6 +5,8 @@ from starlette.responses import RedirectResponse
 from app.auth import session
 from app.db import get_db
 from app.integrations.immich_sync import get_immich_service, photos_of_day
+from app.routing import plans
+from app.routing.service import get_routing_service
 from app.ui.components.map import OverviewMap, user_geocoder, user_map_config
 from app.ui.detail import open_detail
 from app.ui.garmin_panel import GarminPanel
@@ -12,6 +14,7 @@ from app.ui.group import open_group
 from app.ui.layout import frame
 from app.ui.library_panel import LibraryPanel
 from app.ui.photos import open_viewer
+from app.ui.plans_panel import PlansPanel
 
 
 @ui.page("/", title="Pathifier")
@@ -42,6 +45,8 @@ def home_page(request: Request) -> RedirectResponse | None:
             await open_detail(user, item_id, on_saved=overview.refresh)
 
         assert drawer_slot is not None
+        with get_db().connect() as conn:
+            show_plans = get_routing_service().enabled() or bool(plans.list_plans(conn, user.id))
         with drawer_slot:
             # the two data sources side by side as tabs; smart folders and groups (both span
             # library and Garmin) below them
@@ -52,6 +57,11 @@ def home_page(request: Request) -> RedirectResponse | None:
             ):
                 lib_tab = ui.tab("library", "Bibliothek", icon="folder").mark("tab-library")
                 garmin_tab = ui.tab("garmin", "Garmin", icon="watch").mark("tab-garmin")
+                plans_tab = (
+                    ui.tab("plans", "Routen", icon="alt_route").mark("tab-plans")
+                    if show_plans
+                    else None
+                )
             # dragging a Garmin activity over the library tab opens it (to drop it on a folder)
             for tab in (lib_tab, garmin_tab):
                 tab.on("dragenter", js_handler="(e) => e.currentTarget.click()")
@@ -64,6 +74,12 @@ def home_page(request: Request) -> RedirectResponse | None:
                     pass
                 with ui.tab_panel(garmin_tab).classes("p-0 pt-2") as garmin_host:
                     pass
+                if plans_tab is not None:
+                    with ui.tab_panel(plans_tab).classes("p-0"):
+                        PlansPanel(user, overview, lambda: ui.context.client.layout)
+                    tabs.on_value_change(
+                        lambda e: overview.run_method("showPlans", e.value == "plans")
+                    )
             below = ui.column().classes("w-full gap-0")
             with lib_host:
                 panel = LibraryPanel(user, overview, on_open=open_item, below=below)

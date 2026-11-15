@@ -15,6 +15,7 @@ from app.config import get_settings, local_tz
 from app.db import get_db
 from app.jobs import Job
 from app.library.service import get_library_service
+from app.routing.service import get_routing_service
 from app.ui.layout import frame
 
 REFRESH_S = 5
@@ -134,11 +135,18 @@ def _kpis(s: SystemStatus) -> None:
              service.last_error or (_plural(len(s.backups), "Kopie", "Kopien")
                                     if newest else "noch nie gesichert"),
              bool(backup_old or service.last_error)),
+            _routing_kpi(),
         ):  # fmt: skip
             with ui.element("div").classes("pf-kpi" + (" pf-kpi--warn" if warn else "")):
                 ui.label(label).classes("pf-kpi-label")
                 ui.label(value).classes("pf-kpi-value")
                 ui.label(sub).classes("pf-kpi-sub")
+
+
+def _routing_kpi() -> tuple[str, str, str, bool]:
+    state, text = get_routing_service().status_line()
+    value = {"off": "aus", "ok": "bereit", "error": "Fehler"}[state]
+    return "Routenplaner", value, text, state == "error"
 
 
 def _jobs(s: SystemStatus, names: dict[int, str]) -> None:

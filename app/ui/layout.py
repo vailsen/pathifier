@@ -13,6 +13,7 @@ from app.auth import session
 from app.auth.users import User
 from app.config import get_settings
 from app.db import get_db
+from app.routing.service import get_routing_service
 from app.ui.menus import icon_item
 from app.ui.theme import apply_colors
 
@@ -38,6 +39,9 @@ def _user_menu(user: User) -> None:
                 icon_item("System", "monitor_heart", lambda: ui.navigate.to("/admin/system")).mark(
                     "nav-system"
                 )
+                icon_item(
+                    "Routenplaner", "alt_route", lambda: ui.navigate.to("/admin/routing")
+                ).mark("nav-routing")
             # forward-auth without a logout URL: the next request would log in again anyway
             if session.login_via() != "header" or get_settings().auth_logout_url:
                 ui.separator()
@@ -154,5 +158,9 @@ def frame(user: User, *, title: str | None = None, nav: bool = False) -> Iterato
             ui.button(icon="insights", on_click=lambda: ui.navigate.to("/stats")).props(
                 "flat round"
             ).classes("text-grey-8").tooltip("Statistik").mark("nav-stats")
+            if get_routing_service().enabled():
+                ui.button(icon="alt_route", on_click=lambda: ui.navigate.to("/plan")).props(
+                    "flat round"
+                ).classes("text-grey-8").tooltip("Route planen").mark("nav-plan")
         _user_menu(user)
     yield slot

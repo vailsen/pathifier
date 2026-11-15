@@ -1,0 +1,295 @@
+"""Saved routes ("Meine Routen", docs/ROUTING.md §6.6, §8): waypoints, profile and parameters in
+``plans`` (what the user maintains), the computed line as GPX under
+``/data/users/<u>/plans/<id>.gpx`` (app-written, like ``garmin/``). Routes are not library items:
+no statistics, tiles, groups or dedup. The server builds the geometry itself from the legs
+(no trust in client geometry)."""
+
+import json
+import math
+import os
+import sqlite3
+import time
+from dataclasses import dataclass
+from itertools import pairwise
+from pathlib import Path
+from xml.sax.saxutils import escape, quoteattr
+
+from shapely.geometry import LineString
+
+from app.config import Settings
+from app.routing import codec, profiles
+from app.routing.service import MAX_LEGS, RoutingService
+
+NAME_MAX = 120
+NOTES_MAX = 4000
+OVERVIEW_TOLERANCE_DEG = 0.0001  # ~10 m, like the tour overview
+COLOR_RE_CHARS = set("#0123456789abcdefABCDEF")
+
+
+class PlanError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class Waypoint:
+    lon: float
+    lat: float
+    name: str | None = None
+    straight: bool = False  # the leg *from* this point is a beeline
+
+    def as_dict(self) -> dict:
+        d: dict = {"lon": self.lon, "lat": self.lat}
+        if self.name:
+            d["name"] = self.name
+        if self.straight:
+            d["straight"] = True
+        return d
+
+
+def parse_waypoints(raw) -> list[Waypoint]:
+    if not isinstance(raw, list) or not 2 <= len(raw) <= MAX_LEGS + 1:
+        raise PlanError(f"Eine Route braucht 2 bis {MAX_LEGS + 1} Punkte.")
+    out = []
+    for w in raw:
+        try:
+            lon, lat = float(w["lon"]), float(w["lat"])
+        except (KeyError, TypeError, ValueError) as e:
+            raise PlanError("Ungültiger Wegpunkt.") from e
+        if not (-180 <= lon <= 180 and -85 <= lat <= 85) or math.isnan(lon + lat):
+            raise PlanError("Wegpunkt außerhalb der Karte.")
+        name = str(w.get("name") or "").strip()[:NAME_MAX] or None
+        out.append(Waypoint(round(lon, 6), round(lat, 6), name, bool(w.get("straight"))))
+    return out
+
+
+def leg_list(wps: list[Waypoint], loop: bool) -> list[tuple[tuple, tuple, bool]]:
+    pts = [*wps, wps[0]] if loop else wps
+    return [((a.lon, a.lat), (b.lon, b.lat), a.straight) for a, b in pairwise(pts)]
+
+
+def join_legs(legs: list[dict]) -> list[tuple]:
+    coords: list[tuple] = []
+    for leg in legs:
+        c = codec.decode_coords(leg)
+        coords.extend(c if not coords else c[1:])
+    return coords
+
+
+# ------------------------------------------------------------------ revision (ETag)
+
+
+def bump_rev(conn: sqlite3.Connection, owner_id: int) -> int:
+    row = conn.execute(
+        "INSERT INTO app_meta (key, value) VALUES (?, '1') "
+        "ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT) "
+        "RETURNING value",
+        (f"plans_rev:{owner_id}",),
+    ).fetchone()
+    return int(row[0])
+
+
+def get_rev(conn: sqlite3.Connection, owner_id: int) -> int:
+    row = conn.execute(
+        "SELECT value FROM app_meta WHERE key = ?", (f"plans_rev:{owner_id}",)
+    ).fetchone()
+    return int(row[0]) if row else 0
+
+
+# ------------------------------------------------------------------ files
+
+
+def plans_dir(settings: Settings, username: str) -> Path:
+    return settings.users_dir / username / "plans"
+
+
+def gpx_path(settings: Settings, username: str, plan_id: int) -> Path:
+    return plans_dir(settings, username) / f"{plan_id}.gpx"
+
+
+def to_gpx(name: str, profile: str, coords: list[tuple], wps: list[Waypoint]) -> bytes:
+    type_key = profiles.get(profile).type_key if profile in profiles.PROFILES else None
+    out = ['<?xml version="1.0" encoding="UTF-8"?>\n'
+           '<gpx version="1.1" creator="Pathifier" xmlns="http://www.topografix.com/GPX/1/1">\n'
+           f"  <metadata><name>{escape(name)}</name></metadata>\n"]  # fmt: skip
+    for i, w in enumerate(wps):
+        label = w.name or ("Start" if i == 0 else "Ziel" if i == len(wps) - 1 else f"Punkt {i}")
+        out.append(f"  <wpt lat={quoteattr(f'{w.lat:.6f}')} lon={quoteattr(f'{w.lon:.6f}')}>"
+                   f"<name>{escape(label)}</name></wpt>\n")  # fmt: skip
+    out.append(f"  <trk>\n    <name>{escape(name)}</name>\n")
+    if type_key:
+        out.append(f"    <type>{escape(type_key)}</type>\n")
+    out.append("    <trkseg>\n")
+    for c in coords:
+        line = f"      <trkpt lat={quoteattr(f'{c[1]:.6f}')} lon={quoteattr(f'{c[0]:.6f}')}>"
+        if len(c) > 2 and c[2] is not None:
+            line += f"<ele>{c[2]:.1f}</ele>"
+        out.append(line + "</trkpt>\n")
+    out.append("    </trkseg>\n  </trk>\n</gpx>\n")
+    return "".join(out).encode()
+
+
+def _write_atomic(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".gpx.tmp")
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
+
+
+# ------------------------------------------------------------------ CRUD
+
+_LIST_COLS = (
+    "id, name, profile, loop, length_m, ascent_m, descent_m, duration_s, color, favorite, "
+    "min_lon, min_lat, max_lon, max_lat, created_at, updated_at"
+)
+
+
+def list_plans(conn: sqlite3.Connection, owner_id: int) -> list[dict]:
+    rows = conn.execute(
+        f"SELECT {_LIST_COLS} FROM plans WHERE owner_id = ? ORDER BY updated_at DESC", (owner_id,)
+    )
+    return [dict(r) for r in rows]
+
+
+def get_plan(conn: sqlite3.Connection, owner_id: int, plan_id: int) -> dict | None:
+    row = conn.execute(
+        "SELECT * FROM plans WHERE id = ? AND owner_id = ?", (plan_id, owner_id)
+    ).fetchone()
+    if row is None:
+        return None
+    d = dict(row)
+    d["waypoints"] = json.loads(d.pop("waypoints_json"))
+    d["options"] = json.loads(d.pop("options_json") or "{}")
+    d["generator"] = json.loads(d.pop("generator_json")) if d.get("generator_json") else None
+    d["loop"] = bool(d["loop"])
+    d["favorite"] = bool(d["favorite"])
+    return d
+
+
+def _color(raw) -> str | None:
+    c = str(raw or "").strip()
+    return c if c and len(c) in (4, 7) and c[0] == "#" and set(c) <= COLOR_RE_CHARS else None
+
+
+async def save_plan(
+    conn_factory, settings: Settings, service: RoutingService, owner_id: int, username: str,
+    data: dict, plan_id: int | None = None,
+) -> dict:  # fmt: skip
+    """Create or update a route from {name, profile, options, waypoints, loop, color, notes,
+    generator}. The line is routed (from the leg cache) and written as GPX."""
+    name = str(data.get("name") or "").strip()[:NAME_MAX] or "Route"
+    profile = str(data.get("profile") or "")
+    prof = profiles.get(profile)  # ProfileError for unknown keys
+    options = profiles.clean_options(prof, data.get("options"))
+    wps = parse_waypoints(data.get("waypoints"))
+    loop = bool(data.get("loop"))
+    legs = await service.legs(profile, options, leg_list(wps, loop))
+    bad = [i for i, leg in enumerate(legs) if not leg["ok"]]
+    if bad:
+        raise PlanError(f"Abschnitt {bad[0] + 1} lässt sich nicht berechnen: "
+                        f"{legs[bad[0]]['message']}")  # fmt: skip
+    coords = join_legs(legs)
+    ascent, descent = codec.climb(coords)
+    length = sum(leg["dist_m"] for leg in legs)
+    duration = sum(leg["time_s"] for leg in legs)
+    lons, lats = [c[0] for c in coords], [c[1] for c in coords]
+    generator = data.get("generator")
+    now = int(time.time())
+    values = {
+        "name": name, "profile": profile, "options_json": json.dumps(options),
+        "waypoints_json": json.dumps([w.as_dict() for w in wps]), "loop": int(loop),
+        "generator_json": json.dumps(generator) if isinstance(generator, dict) else None,
+        "length_m": round(length, 1), "ascent_m": round(ascent, 1),
+        "descent_m": round(descent, 1), "duration_s": round(duration, 1),
+        "min_lon": min(lons), "min_lat": min(lats), "max_lon": max(lons), "max_lat": max(lats),
+        "color": _color(data.get("color")),
+        "notes": str(data.get("notes") or "")[:NOTES_MAX] or None, "updated_at": now,
+    }  # fmt: skip
+    with conn_factory() as conn:
+        if plan_id is None:
+            cols = ", ".join([*values, "owner_id", "created_at"])
+            marks = ", ".join("?" * (len(values) + 2))
+            plan_id = conn.execute(
+                f"INSERT INTO plans ({cols}) VALUES ({marks}) RETURNING id",
+                (*values.values(), owner_id, now),
+            ).fetchone()[0]
+        else:
+            sets = ", ".join(f"{k} = ?" for k in values)
+            cur = conn.execute(
+                f"UPDATE plans SET {sets} WHERE id = ? AND owner_id = ?",
+                (*values.values(), plan_id, owner_id),
+            )
+            if cur.rowcount == 0:
+                raise PlanError("Route nicht gefunden.")
+        bump_rev(conn, owner_id)
+        _write_atomic(gpx_path(settings, username, plan_id), to_gpx(name, profile, coords, wps))
+        return get_plan(conn, owner_id, plan_id)
+
+
+def update_meta(conn: sqlite3.Connection, owner_id: int, plan_id: int, data: dict) -> bool:
+    """Rename, notes, colour, favourite - without rerouting."""
+    sets, args = [], []
+    if "name" in data:
+        sets.append("name = ?")
+        args.append(str(data["name"] or "").strip()[:NAME_MAX] or "Route")
+    if "notes" in data:
+        sets.append("notes = ?")
+        args.append(str(data["notes"] or "")[:NOTES_MAX] or None)
+    if "color" in data:
+        sets.append("color = ?")
+        args.append(_color(data["color"]))
+    if "favorite" in data:
+        sets.append("favorite = ?")
+        args.append(int(bool(data["favorite"])))
+    if not sets:
+        return False
+    cur = conn.execute(
+        f"UPDATE plans SET {', '.join(sets)}, updated_at = ? WHERE id = ? AND owner_id = ?",
+        (*args, int(time.time()), plan_id, owner_id),
+    )
+    if cur.rowcount:
+        bump_rev(conn, owner_id)
+    return bool(cur.rowcount)
+
+
+def delete_plan(
+    conn: sqlite3.Connection, settings: Settings, owner_id: int, username: str, plan_id: int
+) -> bool:
+    cur = conn.execute("DELETE FROM plans WHERE id = ? AND owner_id = ?", (plan_id, owner_id))
+    if not cur.rowcount:
+        return False
+    bump_rev(conn, owner_id)
+    gpx_path(settings, username, plan_id).unlink(missing_ok=True)
+    return True
+
+
+def read_coords(path: Path) -> list[tuple[float, float, float | None]]:
+    """Track points of a saved route's GPX (written by ``to_gpx``)."""
+    from app.ingest.xmlsafe import parse_xml
+
+    root = parse_xml(path)
+    ns = {"g": "http://www.topografix.com/GPX/1/1"}
+    out = []
+    for pt in root.iterfind(".//g:trkpt", ns):
+        ele = pt.find("g:ele", ns)
+        out.append((float(pt.get("lon")), float(pt.get("lat")),
+                    float(ele.text) if ele is not None and ele.text else None))  # fmt: skip
+    return out
+
+
+def overview(conn: sqlite3.Connection, settings: Settings, owner_id: int,
+             username: str) -> list[dict]:  # fmt: skip
+    """Simplified lines of all own routes for the overview map (quantized, delta-coded)."""
+    out = []
+    for p in list_plans(conn, owner_id):
+        path = gpx_path(settings, username, p["id"])
+        if not path.exists():
+            continue
+        coords = read_coords(path)
+        if len(coords) >= 2:
+            line = LineString([c[:2] for c in coords]).simplify(OVERVIEW_TOLERANCE_DEG)
+            coords = list(line.coords)
+        enc = codec.encode_coords([(c[0], c[1]) for c in coords])
+        out.append({"id": p["id"], "name": p["name"], "profile": p["profile"],
+                    "color": p["color"], "length_m": p["length_m"], "ascent_m": p["ascent_m"],
+                    "lon": enc["lon"], "lat": enc["lat"]})  # fmt: skip
+    return out
