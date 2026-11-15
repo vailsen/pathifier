@@ -5,7 +5,8 @@ FakeBRouter produces plausible routes: a slightly zig-zagging line between the p
 location. Conventions for error cases:
 - a point with lon >= 100: outside the loaded data (400 ``datafile … not found``)
 - a point with lat <= -80: no route (400 ``no track found``)
-- an unknown profile: 500 with an empty body (as BRouter 1.7.10)
+- an unknown profile, or a non-numeric ``profile:<var>`` value: 500 with an empty body
+  (as BRouter 1.7.10: "ParseException … For input string: \"false\"")
 """
 
 import json
@@ -74,6 +75,12 @@ class FakeBRouter:
                 return httpx.Response(400, text=f"datafile {tile_name(lon, lat)}.rd5 not found\n")
         if q.get("profile") not in self.profiles:
             return httpx.Response(500, content=b"")
+        for k, v in q.items():
+            if k.startswith("profile:"):
+                try:
+                    float(v)
+                except ValueError:
+                    return httpx.Response(500, content=b"")
         if any(lat <= -80 for _, lat in points):
             return httpx.Response(400, text="no track found at pass=0\n")
         return httpx.Response(200, json=self.route(points, q["profile"]))

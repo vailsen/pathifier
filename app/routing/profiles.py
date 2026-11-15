@@ -3,6 +3,7 @@
 Each planner profile names a BRouter profile plus fixed and user-settable variables. BRouter
 takes variables marked ``%name%`` in a profile straight from the request
 (``profile:<name>=<value>``, verified in the R0 spike), so parameters need no generated files.
+Values must be numbers: booleans are ``1``/``0`` (BRouter 1.7.10 fails on ``true``/``false``).
 Only profiles that BRouter does not ship (community profiles, R1) are written into the shared
 profile folder (or uploaded to a BRouter on another host).
 
@@ -16,7 +17,7 @@ from dataclasses import dataclass, field
 class Param:
     var: str  # the BRouter variable
     label: str  # UI text (German)
-    choices: tuple[tuple[str, str], ...]  # (value, label); the first is the default
+    choices: tuple[tuple[str, str], ...]  # (number, label); the first is the default
 
 
 @dataclass(frozen=True)
@@ -31,8 +32,7 @@ class Profile:
     params: tuple[Param, ...] = ()
 
 
-_ELEVATION = Param("consider_elevation", "Höhenmeter",
-                   (("false", "neutral"), ("true", "meiden")))  # fmt: skip
+_ELEVATION = Param("consider_elevation", "Höhenmeter", (("0", "neutral"), ("1", "meiden")))
 
 PROFILES: dict[str, Profile] = {
     p.key: p
@@ -56,10 +56,8 @@ PROFILES: dict[str, Profile] = {
             "cycling",
             "cycling",
             params=(
-                Param("avoid_unsafe", "Hauptstraßen", (("false", "egal"), ("true", "meiden"))),
-                Param(
-                    "consider_elevation", "Höhenmeter", (("true", "meiden"), ("false", "neutral"))
-                ),
+                Param("avoid_unsafe", "Hauptstraßen", (("0", "egal"), ("1", "meiden"))),
+                Param("consider_elevation", "Höhenmeter", (("1", "meiden"), ("0", "neutral"))),
             ),
         ),
     )
@@ -86,6 +84,7 @@ def clean_options(profile: Profile, options: dict | None) -> dict[str, str]:
     out = defaults(profile)
     for p in profile.params:
         value = str((options or {}).get(p.var, out[p.var])).lower()
+        value = {"true": "1", "false": "0"}.get(value, value)
         if value in {v for v, _ in p.choices}:
             out[p.var] = value
     return out

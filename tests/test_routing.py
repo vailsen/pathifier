@@ -82,7 +82,7 @@ def test_is_newer() -> None:
 
 async def test_route_parses_geometry_metrics_and_tags(client: BRouterClient,
                                                       fake: FakeBRouter) -> None:  # fmt: skip
-    route = await client.route([A, B], "trekking", params={"profile:avoid_unsafe": "true"})
+    route = await client.route([A, B], "trekking", params={"profile:avoid_unsafe": "1"})
     straight = brouter.distance_m(A, B)
     assert 1.1 * straight < route.length_m < 1.6 * straight
     assert route.coords[0][:2] == A and route.coords[-1][:2] == B
@@ -93,7 +93,7 @@ async def test_route_parses_geometry_metrics_and_tags(client: BRouterClient,
     assert route.snap_m == (0.0, 0.0)
     q = fake.requests[-1]
     assert q["lonlats"] == "11.400000,47.260000|11.450000,47.280000"
-    assert q["profile"] == "trekking" and q["profile:avoid_unsafe"] == "true"
+    assert q["profile"] == "trekking" and q["profile:avoid_unsafe"] == "1"
     await client.close()
 
 
@@ -148,11 +148,11 @@ def test_profile_request_params() -> None:
     name, params = profiles.request_params("hike")
     assert name == "hiking-mountain"
     assert params["profile:SAC_scale_limit"] == "2"  # fixed: hiking = up to T2
-    assert params["profile:consider_elevation"] == "false"
+    assert params["profile:consider_elevation"] == "0"
     name, params = profiles.request_params("bike", {"avoid_unsafe": "TRUE", "bogus": "1",
                                                     "consider_elevation": "maybe"})  # fmt: skip
     assert name == "trekking"
-    assert params == {"profile:avoid_unsafe": "true", "profile:consider_elevation": "true"}
+    assert params == {"profile:avoid_unsafe": "1", "profile:consider_elevation": "1"}
     with pytest.raises(profiles.ProfileError):
         profiles.request_params("ski")
 
@@ -301,3 +301,15 @@ async def test_admin_page_is_admin_only(fakes, user) -> None:
     await user.should_see("Bibliothek", retries=30)
     await user.open("/admin/routing")
     await user.should_not_see("BRouter-Adresse")
+
+
+async def test_profile_params_are_accepted_by_brouter(client: BRouterClient) -> None:
+    """BRouter takes only numbers for profile:<var> (the fake refuses the rest like it)."""
+    for key in profiles.PROFILES:
+        for options in ({}, {p.var: p.choices[-1][0] for p in profiles.get(key).params}):
+            name, params = profiles.request_params(key, options)
+            assert all(v.replace(".", "").isdigit() for v in params.values()), params
+            assert (await client.route([A, B], name, params=params)).length_m > 0
+    with pytest.raises(RouteError) as e:
+        await client.route([A, B], "trekking", params={"profile:avoid_unsafe": "true"})
+    assert e.value.kind == "profile"
