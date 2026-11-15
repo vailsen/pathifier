@@ -96,6 +96,17 @@ Auf Mobile: Vollbild-Dialog, die Abschnitte liegen gestapelt untereinander.
 - **Gruppen** verwaltet der Admin.
 - Pro User: Garmin-Verbindung, Immich-Token, Kartenquelle, Anzeigeeinstellungen.
 
+## 7a. Routenplaner (optional, vom Admin freigeschaltet)
+
+Details und Umsetzungsplan: `docs/ROUTING.md`.
+
+- Eigener Planungs-Workflow (`/plan`): Start, Ziel, Zwischenpunkte; Zwischenpunkt per Klick auf die Route einfügen und ziehen (Neuberechnung nach dem Loslassen); Undo/Redo; am Handy gleichwertig.
+- Profile: Wandern, Bergwandern, Laufen, Trailrunning, Rad, Rennrad, Gravel, MTB (BRouter auf dem Server, offizielle Radrouten und Belag berücksichtigt).
+- Rundtour-Generator mit Vorgabe von Länge, Höhenmetern und Richtung bzw. Richtungspunkten; Neu ↔ Bekannt; fehlende Kacheln einsammeln.
+- Persönliche Auswertung: % neu, neue Kacheln, Dauer aus dem eigenen Tempo, Belag, Höhenprofil.
+- Gespeicherte Routen getrennt von der Bibliothek, jederzeit bearbeitbar; Export GPX, FIT-Course, Garmin-Strecke.
+- Keine Navigation.
+
 ## 8. Nicht-funktionale Anforderungen
 
 - Erste Kartenanzeige mit dem vollen Mengengerüst bei 10 Mbit Server-Upload: Ziel < 5 s, danach aus dem Browser-Cache.
