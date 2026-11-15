@@ -721,3 +721,13 @@ html:has(.pf-map-root), body:has(.pf-map-root) { overscroll-behavior-y: none; }
 .pf-planner--narrow .pf-planner-toast { bottom: 240px; }
 .pf-planner--narrow .pf-planner-chart { height: 110px; }
 .pf-sheet-grip { width: 36px; height: 4px; border-radius: 2px; background: var(--pf-border); margin: 0 auto 6px; }
+.pf-planner-gen { margin-top: 8px; border-top: 1px solid var(--pf-border); padding-top: 4px; }
+.pf-planner--narrow .pf-planner-gen { border-top: 0; margin-top: 0; }
+.pf-planner-compass { display: flex; flex-wrap: wrap; gap: 0; }
+.pf-planner-alt { display: flex; align-items: center; gap: 8px; padding: 6px; margin-top: 4px; border-radius: 8px;
+  border: 1px solid var(--pf-border); cursor: pointer; font-size: 13px; }
+.pf-planner-alt > i { width: 6px; align-self: stretch; border-radius: 3px; flex: none; }
+.pf-planner-alt--hover, .pf-planner-alt:hover { background: var(--pf-soft); }
+.pf-planner-alt-note { color: var(--pf-orange-text); }
+.pf-plan-gen-pin { color: var(--pf-accent); cursor: pointer; text-shadow: 0 0 3px #fff; }
+.pf-plan-gen-pin .material-icons { font-size: 26px; }

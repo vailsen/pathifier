@@ -1,0 +1,131 @@
+"""Round-trip generator runs as background jobs (docs/ROUTING.md §7.2): at most one per user,
+at most ``max_jobs`` at once, progress by polling, cancellable."""
+
+import asyncio
+import itertools
+import logging
+import time
+from dataclasses import dataclass, field
+from functools import lru_cache
+
+from nicegui import background_tasks
+
+from app.jobs import jobs
+from app.routing import profiles
+from app.routing.generator import Generator, GeneratorError, GenRequest
+from app.routing.personal import get_personal
+from app.routing.service import RoutingService, get_routing_service
+
+log = logging.getLogger(__name__)
+
+KEEP_S = 600  # finished runs stay pollable this long
+AVOID_WEIGHT = {1: 8.0, 2: 30.0}  # polyline cost weight for "neu" (+1) / "nur neu" (+2)
+
+
+class JobLimit(RuntimeError):
+    pass
+
+
+@dataclass
+class GenJob:
+    id: int
+    owner_id: int
+    progress: float = 0.0
+    message: str = "Start …"
+    results: list[dict] | None = None
+    error: str | None = None
+    done: bool = False
+    finished_at: float | None = None
+    cancel: asyncio.Event = field(default_factory=asyncio.Event)
+
+    def as_dict(self) -> dict:
+        return {"id": self.id, "progress": round(self.progress, 2), "message": self.message,
+                "done": self.done, "error": self.error, "results": self.results}  # fmt: skip
+
+
+class GeneratorJobs:
+    def __init__(self, service: RoutingService) -> None:
+        self.service = service
+        self.jobs: dict[int, GenJob] = {}
+        self._ids = itertools.count(1)
+
+    def _prune(self) -> None:
+        now = time.time()
+        for k in [
+            k for k, j in self.jobs.items() if j.done and now - (j.finished_at or 0) > KEEP_S
+        ]:
+            del self.jobs[k]
+
+    def running(self) -> list[GenJob]:
+        return [j for j in self.jobs.values() if not j.done]
+
+    def start(self, owner_id: int, profile: str, options: dict, req: GenRequest) -> GenJob:
+        self._prune()
+        mine = [j for j in self.running() if j.owner_id == owner_id]
+        for j in mine:  # a new search replaces the user's running one
+            j.cancel.set()
+        others = [j for j in self.running() if j.owner_id != owner_id]
+        if len(others) >= self.service.config().max_jobs:
+            raise JobLimit("Gerade laufen zu viele Vorschläge. Bitte gleich noch einmal.")
+        profiles.get(profile)
+        job = GenJob(next(self._ids), owner_id)
+        self.jobs[job.id] = job
+        background_tasks.create(self._run(job, profile, options, req), name=f"generate-{job.id}")
+        return job
+
+    def get(self, owner_id: int, job_id: int) -> GenJob | None:
+        job = self.jobs.get(job_id)
+        return job if job is not None and job.owner_id == owner_id else None
+
+    async def _run(self, job: GenJob, profile: str, options: dict, req: GenRequest) -> None:
+        def progress(f: float, msg: str) -> None:
+            job.progress, job.message = f, msg
+
+        try:
+            with jobs.track("generate", "Rundtour vorschlagen", job.owner_id) as tracked:
+                mine = await get_personal().get(job.owner_id)
+                params: dict[str, str] = {}
+                if req.novelty > 0:
+                    r = req.length_m / 2
+                    d = r / 111320
+                    bbox = (req.start[0] - 2 * d, req.start[1] - d, req.start[0] + 2 * d,
+                            req.start[1] + d)  # fmt: skip
+                    lines = mine.hot_polylines(bbox)
+                    if lines:
+                        w = AVOID_WEIGHT[min(2, req.novelty)]
+                        params["polylines"] = "|".join(
+                            ",".join(f"{lon:.5f},{lat:.5f}" for lon, lat in line) + f",{w:g}"
+                            for line in lines
+                        )
+
+                async def route_fn(points):
+                    return await self.service.route_points(profile, options, points,
+                                                           params=dict(params))  # fmt: skip
+
+                gen = Generator(req, route_fn, mine.grid, mine.explored, progress=progress,
+                                cancel=job.cancel)  # fmt: skip
+                results = await gen.run()
+                job.results = [r.as_dict() for r in results]
+                tracked.message = f"{len(results)} Vorschläge, {gen.used} Anfragen"
+                if job.cancel.is_set():
+                    job.message = "Abgebrochen"
+                elif not results:
+                    job.error = (
+                        "Keine passende Runde gefunden. Andere Länge oder Richtung probieren."
+                    )
+                else:
+                    job.message = "Fertig"
+        except GeneratorError as e:
+            job.error = str(e)
+        except Exception as e:  # the planner must get an answer
+            log.exception("Generator failed")
+            job.error = f"Fehler: {e}"
+        finally:
+            job.progress = 1.0
+            job.done = True
+            job.finished_at = time.time()
+
+
+@lru_cache(maxsize=1)
+def get_generator_jobs() -> GeneratorJobs:
+    return GeneratorJobs(get_routing_service())

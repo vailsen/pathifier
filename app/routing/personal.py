@@ -10,12 +10,17 @@ import time
 from dataclasses import dataclass, field
 from functools import lru_cache
 
+from shapely.geometry import LineString
+
 from app.db import Database, get_db
 from app.ingest.geometry import decode_polyline
 from app.jobs import jobs
 from app.library import repo
 from app.routing import known, pace, tiles
 from app.routing.known import KnownGrid
+
+HOT_TOLERANCE_DEG = 0.0005  # ~50 m: enough to steer BRouter away, few points in the URL
+HOT_MAX_POINTS = 2000
 
 
 @dataclass
@@ -24,7 +29,32 @@ class Personal:
     grid: KnownGrid
     explored: set[int]
     paces: dict[str, pace.Pace]
+    lines: list[list[tuple[float, float]]] = field(default_factory=list)  # ~50 m simplified
     built_at: float = field(default_factory=time.time)
+
+    def hot_polylines(
+        self, bbox: tuple[float, float, float, float], max_points: int = HOT_MAX_POINTS
+    ) -> list[list[tuple[float, float]]]:
+        """Own tours inside a box as polylines for BRouter's weighted ``polylines`` (prefer new
+        ways, §7.4). Only the parts inside the box; at most ``max_points`` points (URL size)."""
+        w, s, e, n = bbox
+        out, used = [], 0
+        for line in self.lines:
+            part: list[tuple[float, float]] = []
+            for p in line:
+                if w <= p[0] <= e and s <= p[1] <= n:
+                    part.append(p)
+                    continue
+                if len(part) >= 2:
+                    out.append(part)
+                    used += len(part)
+                part = []
+            if len(part) >= 2:
+                out.append(part)
+                used += len(part)
+            if used >= max_points:
+                break
+        return out
 
     def analyze(self, coords) -> dict:
         """Known metres and newly entered explorer tiles along a line [(lon, lat), ...]."""
@@ -41,10 +71,13 @@ def _build(owner_id: int, db: Database) -> Personal:
     geoms = [r["geom_overview"] for r in rows]
     grid = known.build(geoms)
     explored: set[int] = set()
+    lines = []
     for g in geoms:
-        pts = decode_polyline(g)
-        tiles.line_tiles([(p[1], p[0]) for p in pts], explored)
-    return Personal(rev, grid, explored, paces)
+        pts = [(p[1], p[0]) for p in decode_polyline(g)]
+        tiles.line_tiles(pts, explored)
+        if len(pts) >= 2:
+            lines.append([tuple(c) for c in LineString(pts).simplify(HOT_TOLERANCE_DEG).coords])
+    return Personal(rev, grid, explored, paces, lines)
 
 
 class PersonalCache:

@@ -98,6 +98,7 @@ export default {
       <div class="pf-planner-body" v-show="!narrow || sheetOpen">
         <q-tabs v-if="narrow" v-model="tab" dense no-caps active-color="primary" indicator-color="primary" class="q-mb-sm">
           <q-tab name="route" label="Route" />
+          <q-tab name="suggest" label="Vorschlag" />
           <q-tab name="profile" label="Profil" />
         </q-tabs>
 
@@ -115,6 +116,65 @@ export default {
                             :options="q.choices.map(c => ({ label: c.label, value: c.value }))"
                             @update:model-value="setOption(q.var, $event)" />
             </div>
+          </div>
+        </div>
+
+        <div v-show="!narrow || tab === 'profile'">
+          <q-toggle dense size="sm" label="Bekannte Wege meiden" :model-value="avoidKnown" @update:model-value="setAvoidKnown"
+                    class="q-mt-xs pf-plan-avoid"><q-tooltip>Wege deiner Touren werden teurer, BRouter sucht Neues</q-tooltip></q-toggle>
+        </div>
+
+        <!-- round-trip generator (§7) -->
+        <div v-show="!narrow || tab === 'suggest'" class="pf-planner-gen">
+          <q-expansion-item v-if="!narrow" dense switch-toggle-side v-model="genOpen" icon="auto_awesome" label="Rundtour vorschlagen"
+                            header-class="pf-planner-gen-head" class="pf-plan-gen" />
+          <div v-show="narrow || genOpen" class="q-pt-xs">
+            <div class="pf-planner-param"><span class="pf-muted">Länge</span>
+              <q-input dense outlined type="number" v-model.number="gen.km" suffix="km" style="width: 110px" class="pf-plan-gen-km" /></div>
+            <q-slider dense :min="Math.log(3)" :max="Math.log(300)" :step="0.01" :model-value="Math.log(Math.max(3, gen.km || 3))"
+                      @update:model-value="gen.km = Math.round(Math.exp($event))" />
+            <div class="pf-planner-param"><span class="pf-muted">Höhenmeter</span>
+              <q-btn-toggle dense no-caps unelevated size="sm" toggle-color="primary" v-model="gen.ascent"
+                            :options="[{label: 'egal', value: 'any'}, {label: 'wenig', value: 'low'}, {label: 'mittel', value: 'mid'}, {label: 'viel', value: 'high'}]" /></div>
+            <div class="pf-filter-label q-mt-xs">Richtung</div>
+            <div class="pf-planner-compass">
+              <q-chip v-for="d in ['egal', 'N', 'NO', 'O', 'SO', 'S', 'SW', 'W', 'NW']" :key="d" dense clickable
+                      :color="gen.direction === d ? 'primary' : undefined" :text-color="gen.direction === d ? 'white' : undefined"
+                      @click="gen.direction = d">{{ d }}</q-chip>
+            </div>
+            <div class="row items-center q-gutter-xs">
+              <q-btn flat dense no-caps size="sm" :icon="picking ? 'done' : 'add_location'" :color="picking ? 'primary' : undefined"
+                     :label="picking ? 'Fertig' : 'Richtungspunkte setzen'" @click="togglePicking" class="pf-plan-gen-via" />
+              <span v-if="gen.via.length" class="pf-muted text-xs">{{ gen.via.length }} / 3
+                <q-btn flat round dense size="xs" icon="close" @click="gen.via = []; drawGenVia()" /></span>
+            </div>
+            <div class="pf-planner-param"><span class="pf-muted">Neu ↔ Bekannt</span>
+              <q-btn-toggle dense no-caps unelevated size="sm" toggle-color="primary" v-model="gen.novelty"
+                            :options="[{label: 'nur bek.', value: -2}, {label: 'bekannt', value: -1}, {label: 'egal', value: 0}, {label: 'neu', value: 1}, {label: 'nur neu', value: 2}]" /></div>
+            <div class="pf-planner-param"><span class="pf-muted">Kacheln</span>
+              <q-btn-toggle dense no-caps unelevated size="sm" toggle-color="primary" v-model="gen.tiles"
+                            :options="[{label: 'aus', value: 'off'}, {label: 'neue mitnehmen', value: 'new'}, {label: 'Quadrat erweitern', value: 'square'}]" /></div>
+            <div class="row items-center q-gutter-xs q-mt-xs">
+              <q-btn unelevated no-caps color="primary" icon="auto_awesome" :label="genJob ? 'Sucht …' : 'Vorschlagen'"
+                     :loading="!!genJob" @click="generate()" class="pf-plan-generate" />
+              <q-btn v-if="genJob" flat dense no-caps label="Abbrechen" @click="cancelGenerate" />
+              <q-btn v-if="genResults.length && !genJob" flat dense no-caps icon="casino" label="Neu würfeln" @click="generate(true)" />
+            </div>
+            <q-linear-progress v-if="genJob" :value="genProgress" color="primary" class="q-mt-xs" />
+            <div v-if="genMessage" class="pf-muted text-xs q-mt-xs">{{ genMessage }}</div>
+            <div class="pf-muted text-xs q-mt-xs" v-if="!wps.length">Start = erster Punkt auf der Karte (oder die Kartenmitte).</div>
+            <div class="pf-muted text-xs q-mt-xs" v-else-if="!loop && wps.length >= 2">Von Start zu Ziel mit Wunschlänge (Umweg).</div>
+            <div v-for="(r, k) in genResults" :key="k" class="pf-planner-alt" :class="{ 'pf-planner-alt--hover': genHover === k }"
+                 @mouseenter="genHover = k; drawAlternatives()" @mouseleave="genHover = null; drawAlternatives()" @click="adopt(k)">
+              <i :style="{ background: ALT_COLORS[k % ALT_COLORS.length] }"></i>
+              <div class="col">
+                <b>{{ fmtKm(r.length_m) }} · ↑ {{ r.ascent_m }} m</b>
+                <div class="pf-muted text-xs">{{ r.known_pct }} % bekannt · {{ r.new_tiles }} neue Kacheln</div>
+                <div v-for="n in r.notes" :key="n" class="text-xs pf-planner-alt-note">{{ n }}</div>
+              </div>
+              <q-btn flat dense no-caps size="sm" label="Übernehmen" class="pf-plan-adopt" />
+            </div>
+            <div class="pf-muted text-xs q-mt-xs" v-if="genResults.length">Länge ±5–10 %, Höhenmeter so genau, wie die Gegend es zulässt.</div>
           </div>
         </div>
 
@@ -231,7 +291,10 @@ export default {
       planId: this.planId0, dirty: false, busy: false, saving: false, canUndo: false, canRedo: false,
       menu: null, hint: "", toast: null, narrow: NARROW.matches, sheetOpen: false, tab: "route",
       profileOpen: true, profileInfo: "", band: [], hasProfile: false, errors: [], badPoints: new Set(),
-      paces: null, showTiles: true,
+      paces: null, showTiles: true, avoidKnown: false,
+      genOpen: false, gen: { km: 20, ascent: "any", direction: "egal", via: [], novelty: 0, tiles: "off", seed: 0 },
+      genJob: null, genProgress: 0, genMessage: "", genResults: [], genHover: null, picking: false,
+      ALT_COLORS: ["#2A78D6", "#EB6834", "#1BAF7A", "#E87BA4", "#1F5F99"],
     };
   },
 
@@ -359,9 +422,18 @@ export default {
       this.map.addSource("plan", { type: "geojson", data: EMPTY });
       this.map.addSource("plan-cursor", { type: "geojson", data: EMPTY });
       this.map.addSource("plan-tiles", { type: "geojson", data: EMPTY });
+      this.map.addSource("plan-alts", { type: "geojson", data: EMPTY });
       // explorer tiles the route would add (below the route)
       this.map.addLayer({ id: "plan-tiles-fill", type: "fill", source: "plan-tiles", paint: { "fill-color": "#EDA100", "fill-opacity": 0.18 } });
       this.map.addLayer({ id: "plan-tiles-line", type: "line", source: "plan-tiles", paint: { "line-color": "#EDA100", "line-width": 1, "line-opacity": 0.7 } });
+      // generator alternatives: muted, the hovered one stronger
+      this.map.addLayer({ id: "plan-alts", type: "line", source: "plan-alts", layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": ["get", "color"], "line-width": ["case", ["get", "hover"], 6, 3.5],
+                 "line-opacity": ["case", ["get", "hover"], 0.95, 0.6] } });
+      this.map.on("click", "plan-alts", (e) => {
+        const f = e.features?.[0];
+        if (f) { e.preventDefault(); this.adopt(f.properties.k); }
+      });
       this.map.addLayer({ id: "plan-casing", type: "line", source: "plan", filter: ["==", ["get", "state"], "ok"],
         layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-width": width(3) } });
       this.map.addLayer({ id: "plan-line", type: "line", source: "plan", filter: ["==", ["get", "state"], "ok"],
@@ -411,6 +483,114 @@ export default {
       }) });
     },
     toggleTiles() { this.showTiles = !this.showTiles; this.drawTiles(); },
+
+    fmtKm,
+
+    // ---------------------------------------------------------------- generator
+    setAvoidKnown(v) { this.snapshot(); this.avoidKnown = v; this.afterChange(); },
+
+    togglePicking() {
+      this.picking = !this.picking;
+      this.hint = this.picking ? "Bis zu 3 Richtungspunkte antippen" : "";
+    },
+
+    drawGenVia() {
+      (this.viaMarkers || []).forEach((m) => m.remove());
+      this.viaMarkers = this.gen.via.map(([lon, lat], k) => {
+        const el = document.createElement("div");
+        el.className = "pf-plan-gen-pin";
+        el.innerHTML = '<span class="material-icons">navigation</span>';
+        el.title = `Richtungspunkt ${k + 1} (antippen entfernt)`;
+        el.addEventListener("click", (e) => { e.stopPropagation(); this.gen.via.splice(k, 1); this.drawGenVia(); });
+        return new maplibregl.Marker({ element: el }).setLngLat([lon, lat]).addTo(this.map);
+      });
+    },
+
+    async generate(reroll = false) {
+      if (reroll) this.gen.seed += 1;
+      const c = this.map.getCenter();
+      const start = this.wps.length ? [this.wps[0].lon, this.wps[0].lat] : [c.lng, c.lat];
+      // a route with start and destination (no round trip): A -> B with the wished length
+      const end = !this.loop && this.wps.length >= 2 ? [this.wps.at(-1).lon, this.wps.at(-1).lat] : null;
+      this.genEnd = end;
+      this.genResults = [];
+      this.drawAlternatives();
+      this.genMessage = "";
+      this.picking = false;
+      this.hint = "";
+      try {
+        const r = await api("POST", "/api/route/generate", {
+          profile: this.profile, options: this.options, start, end, length_m: (this.gen.km || 10) * 1000,
+          ascent: this.gen.ascent, direction: this.gen.direction === "egal" ? null : this.gen.direction,
+          via: this.gen.via, novelty: this.gen.novelty, tiles: this.gen.tiles, seed: this.gen.seed,
+        });
+        this.genJob = r.job;
+        this.genStart = start;
+        this.pollGenerate(r.job);
+      } catch (e) {
+        this.genMessage = e.message;
+      }
+    },
+
+    async pollGenerate(job) {
+      while (this.genJob === job) {
+        await new Promise((r) => setTimeout(r, 500));
+        let d;
+        try { d = await api("GET", `/api/route/generate/${job}`); } catch (e) { this.genMessage = e.message; break; }
+        if (this.genJob !== job) return;
+        this.genProgress = d.progress;
+        this.genMessage = d.error || d.message;
+        if (d.done) {
+          this.genResults = d.results || [];
+          this.genMessage = d.error || (this.genResults.length ? "Antippen übernimmt eine Runde." : d.message);
+          this.drawAlternatives(true);
+          break;
+        }
+      }
+      if (this.genJob === job) this.genJob = null;
+    },
+
+    async cancelGenerate() {
+      const job = this.genJob;
+      this.genJob = null;
+      this.genMessage = "Abgebrochen";
+      if (job) try { await api("DELETE", `/api/route/generate/${job}`); } catch (e) { /* gone already */ }
+    },
+
+    drawAlternatives(fit = false) {
+      const src = this.map?.getSource("plan-alts");
+      if (!src) return;
+      const undelta = (v) => { let a = 0; return v.map((d) => (a += d)); };
+      const features = this.genResults.map((r, k) => {
+        const lon = undelta(r.lon), lat = undelta(r.lat);
+        return { type: "Feature", properties: { k, color: this.ALT_COLORS[k % this.ALT_COLORS.length], hover: this.genHover === k },
+                 geometry: { type: "LineString", coordinates: lon.map((x, i) => [x / 1e5, lat[i] / 1e5]) } };
+      });
+      src.setData({ type: "FeatureCollection", features });
+      if (fit && features.length) {
+        const all = features.flatMap((f) => f.geometry.coordinates);
+        const xs = all.map((c) => c[0]), ys = all.map((c) => c[1]);
+        this.map.fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]], { padding: 60 });
+      }
+    },
+
+    adopt(k) {
+      const r = this.genResults[k];
+      if (!r) return;
+      const start = this.genStart;
+      this.snapshot();
+      const end = this.genEnd ? [{ lon: this.genEnd[0], lat: this.genEnd[1] }] : [];
+      this.wps = [{ lon: start[0], lat: start[1] }, ...r.via.map(([lon, lat]) => ({ lon, lat })), ...end];
+      this.loop = !this.genEnd;
+      this.generator = { ...this.gen, length_m: (this.gen.km || 10) * 1000 };
+      this.genResults = [];
+      this.genHover = null;
+      this.drawAlternatives();
+      this.gen.via = [];
+      this.drawGenVia();
+      if (this.narrow) this.tab = "route";
+      this.afterChange();
+    },
 
     // ---------------------------------------------------------------- markers
     dotClass(i) {
@@ -485,7 +665,13 @@ export default {
         return this.map.queryRenderedFeatures(box, { layers: ["plan-hit"] })[0] || null;
       };
       this.map.on("click", (e) => {
-        if (this.dragging) return;
+        if (this.dragging || e.defaultPrevented) return;
+        if (this.picking) {
+          if (this.gen.via.length < 3) this.gen.via.push([e.lngLat.lng, e.lngLat.lat]);
+          if (this.gen.via.length >= 3) this.togglePicking();
+          this.drawGenVia();
+          return;
+        }
         if (this.menu) { this.menu = null; return; }
         const hit = lineAt(e.point);
         if (hit && this.wps.length >= 2) {
@@ -620,7 +806,7 @@ export default {
     setLoop(v) { this.snapshot(); this.loop = v; this.afterChange(); },
 
     // ---------------------------------------------------------------- state, undo
-    state() { return { wps: this.wps, loop: this.loop, profile: this.profile, options: this.options }; },
+    state() { return { wps: this.wps, loop: this.loop, profile: this.profile, options: this.options, avoidKnown: this.avoidKnown }; },
     snapshot() {
       this.undoStack.push(this.state());
       this.canUndo = true;
@@ -642,6 +828,7 @@ export default {
       this.loop = s.loop;
       this.options = s.options;
       this.profile = s.profile;
+      this.avoidKnown = !!s.avoidKnown;
       this.canUndo = this.undoStack.canUndo();
       this.canRedo = this.undoStack.canRedo();
       this.dirty = true;
@@ -669,6 +856,8 @@ export default {
     // phone back: menu -> sheet -> leave (asks when there are unsaved changes)
     back() {
       if (this.menu) { this.menu = null; return true; }
+      if (this.picking) { this.togglePicking(); return true; }
+      if (this.genResults.length) { this.genResults = []; this.drawAlternatives(); return true; }
       if (this.narrow && this.sheetOpen) { this.sheetOpen = false; return true; }
       if (this.dirty) { this.close(); return true; }
       return false;
@@ -725,7 +914,7 @@ export default {
     // ---------------------------------------------------------------- routing
     async recompute() {
       const pairs = legPairs(this.wps, this.loop);
-      const prefix = `${this.profile}:${JSON.stringify(this.options)}`;
+      const prefix = `${this.profile}:${JSON.stringify(this.options)}:${this.avoidKnown ? 1 : 0}`;
       const legs = pairs.map((pair) => this.legCache.get(legKey(prefix, pair)) || null);
       this.legs = legs;
       this.updateBad();
@@ -735,7 +924,7 @@ export default {
       this.busy = true;
       try {
         const res = await api("POST", "/api/route/legs", {
-          profile: this.profile, options: this.options, legs: missing.map(([p]) => p),
+          profile: this.profile, options: this.options, legs: missing.map(([p]) => p), avoid_known: this.avoidKnown,
         });
         res.legs.forEach((raw, k) => {
           const leg = Object.freeze(decodeLeg(raw)); // big arrays: keep them out of Vue's reactivity

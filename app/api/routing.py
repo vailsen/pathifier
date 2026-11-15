@@ -20,6 +20,8 @@ from app.library.ops import sanitize_name
 from app.library.paths import PathError, library_root, normalize_rel, resolve_rel
 from app.library.service import get_library_service
 from app.routing import codec, pace, plans, profiles
+from app.routing.generator import COMPASS, GeneratorError, GenRequest
+from app.routing.genjobs import JobLimit, get_generator_jobs
 from app.routing.personal import get_personal
 from app.routing.profiles import ProfileError
 from app.routing.service import MAX_LEGS, RoutingConfigError, get_routing_service
@@ -108,13 +110,20 @@ def register(app: FastAPI) -> None:
         try:
             prof = profiles.get(profile)
             options = profiles.clean_options(prof, data.get("options"))
-            result = await get_routing_service().legs(profile, options, legs)
+            mine = await get_personal().get(user.id)
+            kw = {}
+            if data.get("avoid_known"):  # "Bekannte Wege meiden" (§7.4)
+                lons = [p[0] for leg in legs for p in leg[:2]]
+                lats = [p[1] for leg in legs for p in leg[:2]]
+                pad = 0.05
+                bbox = (min(lons) - pad, min(lats) - pad, max(lons) + pad, max(lats) + pad)
+                kw = {"polylines": mine.hot_polylines(bbox), "weight": 8.0}
+            result = await get_routing_service().legs(profile, options, legs, **kw)
         except (ProfileError, RoutingConfigError) as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
         if data.get("remember", True):
             with get_db().transaction() as conn:
                 prefs.set_plan(conn, user.id, profile, options)
-        mine = await get_personal().get(user.id)
         out = []
         for leg in result:
             if leg["ok"]:
@@ -141,6 +150,59 @@ def register(app: FastAPI) -> None:
         user = require_user()
         _require_enabled()
         return _json_response(request, profile_list(user.id))
+
+    @app.post("/api/route/generate", include_in_schema=False)
+    async def route_generate(request: Request) -> Response:
+        user = require_user()
+        _require_enabled()
+        data = await _json(request)
+        profile = str(data.get("profile") or "")
+        try:
+            prof = profiles.get(profile)
+            options = profiles.clean_options(prof, data.get("options"))
+            direction = data.get("direction")
+            if isinstance(direction, str):
+                direction = COMPASS.get(direction.upper())
+            ascent = data.get("ascent")
+            if ascent not in (None, "any", "low", "mid", "high"):
+                ascent = float(ascent)
+            req = GenRequest(
+                start=_point(data.get("start")),
+                end=_point(data["end"]) if data.get("end") else None,
+                length_m=float(data.get("length_m") or 0),
+                ascent=None if ascent == "any" else ascent,
+                direction=float(direction) if direction is not None else None,
+                via=[_point(p) for p in (data.get("via") or [])][:3],
+                novelty=max(-2, min(2, int(data.get("novelty") or 0))),
+                tiles=data.get("tiles") if data.get("tiles") in ("off", "new", "square") else "off",
+                sport="foot" if prof.type_key in pace.FOOT else "bike",
+                seed=int(data.get("seed") or 0),
+            )
+            if not 1000 <= req.length_m <= 300_000:
+                raise GeneratorError("Länge zwischen 1 und 300 km.")
+            job = get_generator_jobs().start(user.id, profile, options, req)
+        except (ProfileError, GeneratorError, ValueError, TypeError) as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
+        except JobLimit as e:
+            raise HTTPException(status_code=429, detail=str(e)) from e
+        return _json_response(request, {"job": job.id})
+
+    @app.get("/api/route/generate/{job_id}", include_in_schema=False)
+    async def route_generate_poll(request: Request, job_id: int) -> Response:
+        user = require_user()
+        job = get_generator_jobs().get(user.id, job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Unbekannter Vorschlag")
+        return _json_response(request, job.as_dict())
+
+    @app.delete("/api/route/generate/{job_id}", include_in_schema=False)
+    async def route_generate_cancel(job_id: int) -> Response:
+        user = require_user()
+        job = get_generator_jobs().get(user.id, job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Unbekannter Vorschlag")
+        job.cancel.set()
+        return Response(status_code=204)
 
     # ------------------------------------------------------------------ saved routes
 

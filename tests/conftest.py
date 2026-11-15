@@ -77,6 +77,9 @@ def _clear_caches() -> None:
     from app.routing.service import get_routing_service
 
     get_personal.cache_clear()
+    from app.routing.genjobs import get_generator_jobs
+
+    get_generator_jobs.cache_clear()
 
     if get_routing_service.cache_info().currsize:
         get_routing_service().stop()
