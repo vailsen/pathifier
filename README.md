@@ -94,6 +94,34 @@ erscheint „Zum Beenden erneut zurück“ – erst ein zweites Zurück binnen 2
 Der Container läuft als UID/GID 1000 (Build-Args `UID`/`GID` oder `user:` in `compose.yaml`
 an den Besitzer von `./data` anpassen, wichtig bei NFS).
 
+### Routenplaner aktivieren (optional)
+
+Der Routenplaner nutzt [BRouter](https://github.com/abrensch/brouter) als Routing-Dienst. Er läuft als
+eigener Container im compose-Profil `routing`, nur im internen Docker-Netz (kein veröffentlichter Port):
+
+```bash
+docker compose --profile routing up -d --build
+```
+
+Danach als Admin im Benutzermenü **Routenplaner** öffnen:
+1. BRouter-Adresse `http://brouter:17777` eintragen, „Verbindung prüfen“.
+2. Regionen wählen (Karte oder Voreinstellungen wie *DACH*) und „Laden“. Die Kartendaten (rd5, je
+   5° × 5°, DACH ≈ 900 MB) kommen von brouter.de, liegen unter `./data/routing/segments` und werden
+   wöchentlich auf Neuerungen geprüft. BRouter nutzt neue Dateien sofort, ohne Neustart.
+3. „Routenplaner für alle freischalten“.
+
+BRouter braucht etwa 1 GB RAM (`BROUTER_XMX` in `compose.yaml`; dazu `BROUTER_THREADS` ≈ Kerne).
+`PUID`/`PGID` müssen zum User des Pathifier-Containers passen, weil beide `./data/routing` nutzen.
+BRouter auf einem anderen Host geht auch (Adresse eintragen); die Regionen werden dann dort verwaltet.
+
+| Variable | Default | Zweck |
+|---|---|---|
+| `PATHIFIER_BROUTER_URL` | – | Vorbelegung der Adresse in der Admin-Seite |
+| `PATHIFIER_ROUTING_SEGMENTS_DIR` | `/data/routing/segments` | rd5-Ablage (gemeinsam mit BRouter) |
+| `PATHIFIER_ROUTING_PROFILES_DIR` | `/data/routing/profiles` | Profile (gemeinsam mit BRouter) |
+| `PATHIFIER_ROUTING_SEGMENTS_URL` | `https://brouter.de/brouter/segments4/` | Quelle der Kartendaten |
+| `PATHIFIER_ROUTING_CHECK_INTERVAL` | `604800` | Prüfung auf neuere Kartendaten in s (0 = aus) |
+
 ## Bibliothek
 
 In der Seitenleiste liegen **Bibliothek** und **Garmin** als Reiter nebeneinander; Smart Folders sowie Gruppen & Abschnitte stehen darunter (sie umfassen beide). Wählt die Karte eine Tour, wechselt der Reiter zu ihrer Quelle; zieht man eine Garmin-Aktivität über den Reiter „Bibliothek“, öffnet er sich zum Ablegen.

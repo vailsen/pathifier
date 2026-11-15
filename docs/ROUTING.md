@@ -140,9 +140,14 @@ je Kachel), mit dem Hinweis „Segmente werden auf dem BRouter-Host verwaltet“
 ## 4. BRouter-Anbindung
 
 ### 4.1 Container
-- `docker/brouter/Dockerfile`: JRE-Slim plus BRouter-Release-ZIP (Version und SHA-256 gepinnt).
-  Start: `java -Xmx2g -cp brouter.jar btools.server.RouteServer /segments4 /profiles2 /customprofiles 17777 <threads>`.
-  ⚠ prüfen: genaue Kommandozeile der gepinnten Version, Thread-Zahl (≈ Kerne).
+- `docker/brouter/Dockerfile`: `eclipse-temurin:21-jre-alpine` plus BRouter-Release-ZIP 1.7.10
+  (Version und SHA-256 gepinnt). Start (✔ R0):
+  `java -Xmx${BROUTER_XMX} -Xms128m -DmaxRunningTime=60 -DuseRFCMimeType=false -cp brouter.jar
+  btools.server.RouteServer /segments4 /profiles2 /customprofiles 17777 ${BROUTER_THREADS}`.
+  Vorgaben `BROUTER_XMX=1g`, `BROUTER_THREADS=4` (LXC mit 4 Kernen / 4 GB; `-Xmx2g` war für 2 GB RAM
+  zu viel). Der Entrypoint kopiert bei jedem Start BRouters Standardprofile **und `lookups.dat`** (muss
+  zur jar-Version passen) nach `/profiles2` und läuft danach als `PUID:PGID` (= User von Pathifier,
+  1000), damit beide Container dieselben Dateien schreiben bzw. lesen können.
 - `compose.yaml`: Dienst `brouter` im compose-Profil `routing` (`docker compose --profile routing up`),
   nur im internen Netz, **kein** veröffentlichter Port. Zwei gemeinsame Volumes, die Pathifier beschreibt
   und BRouter liest: `./data/routing/segments:/segments4` (Kartendaten) und
@@ -154,7 +159,14 @@ je Kachel), mit dem Hinweis „Segmente werden auf dem BRouter-Host verwaltet“
   plus bei Bedarf `nogos`, `polylines`, `polygons` (gewichtete Sperren, §7.4).
 - Aus der GeoJSON-Antwort: Koordinaten `[lon, lat, ele]`, Properties `track-length`, `filtered ascend`,
   `total-time`, `cost`, `messages` (Tabelle pro Abschnitt mit `WayTags` → Belag/Wegtyp/Radroute).
-  ⚠ prüfen: Spaltennamen der gepinnten Version.
+  ✔ R0 (1.7.10): Kopfzeile `Longitude, Latitude, Elevation, Distance, CostPerKm, ElevCost, TurnCost,
+  NodeCost, InitialCost, WayTags, NodeTags, Time, Energy`; Lon/Lat als Ganzzahl in 1e-6°, jede Zeile
+  *beendet* einen Abschnitt mit gleichen Way-Tags (`highway=track surface=gravel …`). Zusätzlich
+  `plain-ascend`, `total-energy`, `times` (Zeit je Punkt) und `creator` (`BRouter-1.7.10`).
+- ✔ R0, Fehlerbilder: Punkt außerhalb der geladenen Daten → 400 `datafile E30_N45.rd5 not found`;
+  unbekanntes Profil → 500 mit leerem Body. **Punkte weit weg von Wegen lehnt BRouter nicht ab**, er
+  hängt sie an den nächsten Weg (auch km entfernt). Der Client liefert deshalb `snap_m` (Abstand
+  gewünschter Punkt ↔ Routenanfang/-ende); ab einer Schwelle zeigt die UI „Kein Weg in der Nähe“ (R1).
 - Fehler sauber abbilden: *Punkt nicht routbar / außerhalb der geladenen Daten* → `RouteError("unmapped",
   index)`, *kein Weg* → `RouteError("no_route")`, Timeout/Verbindung → `RouteError("unavailable")`.
   Die UI zeigt diese Fälle verständlich an (§6.2).
@@ -172,16 +184,20 @@ Ergebnis und Antwortzeit landen im Status (Admin-Seite, System-Seite).
 - Dateinamen nach BRouter-Schema `E10_N45.rd5` (linke untere Ecke, 5°-Raster; West/Süd als `W`/`S`).
 - Download nach `<name>.rd5.part`, danach atomares `rename`. Eine Datei nach der anderen,
   Fortschritt über `jobs.track`.
-- ⚠ prüfen (kleiner Test): Rechnet der laufende BRouter mit einer frisch geladenen bzw. ersetzten rd5 sofort,
-  oder erst nach einem Neustart des Containers? Falls erst nach Neustart: nach dem Laden Hinweis
-  „BRouter neu starten“ in der Admin-Seite (Pathifier startet keine Container).
+- ✔ R0: Der laufende BRouter rechnet mit einer frisch geladenen **und** mit einer per `rename`
+  ersetzten rd5 sofort, ohne Neustart. Kein Hinweis nötig.
+- Kachelliste mit Größe und Datum: eine Anfrage an das Verzeichnis-Listing von brouter.de (gecacht,
+  1 Tag); die wöchentliche Prüfung nutzt `HEAD` (`Last-Modified`/`ETag`) je gewählter Kachel.
 - Stand je Datei (`Last-Modified`, Größe, geladen am) in `routing_segments` (§8).
 
 ### 4.5 Profile (`app/routing/profiles.py`, `app/routing/profiles/*.brf`)
-Pathifier liefert **Profilvorlagen** mit. Die Parameter (Hauptstraßen meiden, Belag …) werden in die
-Vorlage eingesetzt, das Ergebnis heißt nach seinem Inhalt (`pf-gravel-<hash>.brf`).
+**✔ R0, geändert:** BRouter übernimmt Variablen, die im Profil mit `%name%` markiert sind, direkt aus
+der Anfrage (`profile:<name>=<value>`, z. B. `profile:SAC_scale_limit=2`). Parameter brauchen deshalb
+**keine erzeugten Profil-Dateien**: Ein Planer-Profil ist ein BRouter-Profil plus feste und
+einstellbare Variablen (`profiles.request_params`). Das gilt auch für BRouter auf einem anderen Host.
+Dateien braucht es nur noch für Profile, die BRouter nicht mitliefert (Community-Profile, R1):
 
-- **Normalfall (BRouter aus unserer compose):** Pathifier schreibt die erzeugten Profile direkt in das
+- **Normalfall (BRouter aus unserer compose):** Pathifier schreibt solche Profile direkt in das
   gemeinsame Profil-Verzeichnis (`PATHIFIER_ROUTING_PROFILES_DIR`, atomar) und nutzt sie per Name.
   Nichts wird hochgeladen, nichts verschwindet.
 - **Nur bei BRouter auf einem anderen Host:** Upload per `POST /brouter/profile` (Antwort: `profileid`).
@@ -197,7 +213,7 @@ Vorlage eingesetzt, das Ergebnis heißt nach seinem Inhalt (`pf-gravel-<hash>.br
 
 | Schlüssel | UI-Name | Basis | FIT-Sport | Typ (Tempo/Farbe) |
 |---|---|---|---|---|
-| `hike` | Wandern | hiking, `sac_scale` ≤ T2 | hiking | Wandern |
+| `hike` | Wandern | hiking-mountain, `SAC_scale_limit=2` (BRouter hat kein `hiking.brf`) | hiking | Wandern |
 | `mountain` | Bergwandern | hiking-mountain, ≤ T4 | hiking | Bergwandern/Wandern |
 | `run` | Laufen | hiking, befestigt bevorzugt | running | Laufen |
 | `trail` | Trailrunning | hiking, Pfade bevorzugt | running/trail | Trailrunning/Laufen |
@@ -206,7 +222,7 @@ Vorlage eingesetzt, das Ergebnis heißt nach seinem Inhalt (`pf-gravel-<hash>.br
 | `gravel` | Gravel | trekking, Schotter bevorzugt | cycling/gravel | Gravel |
 | `mtb` | MTB | `mtb:scale`-basiert | cycling/mountain | MTB |
 
-**Parameter pro Profil** (in der UI als wenige verständliche Schalter, intern als `assign`-Variablen):
+**Parameter pro Profil** (in der UI als wenige verständliche Schalter, intern als `%…%`-Variablen):
 Hauptstraßen meiden, Radwege/-routen bevorzugen (Rad, Rennrad, Gravel), Belag (nur fest … alles),
 max. Schwierigkeit (`sac_scale` bzw. `mtb:scale`), Höhenmeter *meiden / neutral / suchen*
 (Uphill-Kosten). Die Wahl wird pro User und Profil gemerkt (`prefs`).
@@ -425,8 +441,10 @@ es zulässt. Richtung zuverlässig.
 ### 7.4 Steuerung über BRouter-Sperren (Phase 4)
 - **Neues bevorzugen** zusätzlich direkt im Routing: die häufigsten bekannten Abschnitte im Suchbereich
   als **gewichtete** `polylines`-Sperren (Kosten-Aufschlag, keine harte Sperre).
-  ⚠ prüfen: Syntax und Wirkung des Gewichts in der gepinnten Version, maximale URL-Länge bzw.
-  POST-Variante. Ausweichlösung: nur über die Bewertung (§7.2) steuern.
+  ✔ R0: `polylines=lon,lat,lon,lat,…[,gewicht]|…` (ungerade Zahlenanzahl = letzte Zahl ist das
+  Gewicht). Ohne Gewicht bzw. mit sehr großem Gewicht wird die Linie gemieden, mit kleinem Gewicht
+  (z. B. 5) steigen nur die Kosten (Route bleibt, wenn es keine gute Alternative gibt). URLs bis
+  ~57 KB (3000 Sperren) wurden problemlos angenommen; eine POST-Variante ist nicht nötig.
 - **Bekanntes bevorzugen**: BRouter kennt keine Bonus-Wege. Steuerung über Zwischenpunkte auf häufigen
   Zellen (§7.2 Schritt 2) plus Bewertung. Das ist eine bewusste Grenze. Echte Kantenbevorzugung
   (Map-Matching + andere Engine) ist nicht Teil dieses Plans.
@@ -549,6 +567,10 @@ abgeschlossen.
   Fortschritt, wöchentliche Prüfung, Freischalten. Status auf `/admin/system`.
 - **Spikes** (Ergebnisse in diesen Plan zurückschreiben): rd5 ohne Neustart? `messages`-Spalten?
   Gewichtete `polylines`? URL-Länge? Herkunft/Lizenz der gewählten Profile?
+- ✔ **Erledigt** (Spike-Ergebnisse stehen bei §4.1, §4.2, §4.4, §4.5, §7.4): rd5 ohne Neustart ja,
+  Spalten bekannt, gewichtete `polylines` wirken, URL-Länge unkritisch. R0 nutzt nur BRouters eigene
+  Profile (`trekking`, `hiking-mountain`; BRouter ist MIT-lizenziert). Herkunft/Lizenz der
+  Community-Profile ist beim Hinzufügen in R1 zu prüfen.
 
 ### Phase R1 – Manueller Planer
 - `/api/route/legs` inkl. Codec und Leg-Cache.
@@ -592,9 +614,9 @@ abgeschlossen.
 | Thema | Risiko | Ausweichlösung |
 |---|---|---|
 | Garmin-Course-Endpoints | inoffiziell, unbekannt, können brechen | Upload entfällt, GPX/FIT-Export reicht |
-| rd5-Nachladen | BRouter erkennt neue Dateien evtl. erst nach Neustart | Hinweis in der Admin-Seite |
+| rd5-Nachladen | ✔ geprüft: neue und ersetzte Dateien gelten sofort | – |
 | Profile bei BRouter auf anderem Host | hochgeladene Profile räumt BRouter weg | automatisch neu hochladen und wiederholen |
-| Gewichtete Sperren | Syntax/Grenzen (URL-Länge) | Steuerung nur über Bewertung |
+| Gewichtete Sperren | ✔ geprüft: Gewicht wirkt, URL bis ~57 KB ok | Steuerung nur über Bewertung |
 | Höhendaten | SRTM in BRouter weicht vom App-DEM ab | Höhen aus App-DEM nachsampeln |
 | Generator-Qualität | Stummel, Hin-und-zurück, Gegenden ohne Höhenmeter | Bewertung + ehrliche Anzeige, mehrere Alternativen |
 | Last | Generator flutet BRouter | Semaphor, Budget, `max_jobs` |

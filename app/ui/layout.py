@@ -38,6 +38,9 @@ def _user_menu(user: User) -> None:
                 icon_item("System", "monitor_heart", lambda: ui.navigate.to("/admin/system")).mark(
                     "nav-system"
                 )
+                icon_item(
+                    "Routenplaner", "alt_route", lambda: ui.navigate.to("/admin/routing")
+                ).mark("nav-routing")
             # forward-auth without a logout URL: the next request would log in again anyway
             if session.login_via() != "header" or get_settings().auth_logout_url:
                 ui.separator()

@@ -77,7 +77,7 @@ Jede Phase endet mit einem lauffähigen, deploybaren Stand.
 
 ## Phase 8 – Routenplaner (geplant)
 Plan: `docs/ROUTING.md`
-- [ ] R0 – Fundament und Admin: Env-Admin, BRouter-Container, Regionen, Freischalten, Spikes
+- [x] R0 – Fundament und Admin: Env-Admin, BRouter-Container, Regionen, Freischalten, Spikes
 - [ ] R1 – Manueller Planer: Punkte setzen/einfügen/ziehen, alle Profile, Höhenprofil, Speichern, Export, Handy
 - [ ] R2 – Persönliche Auswertung: Raster bekannter Strecken, Kacheln, Dauer aus eigenem Tempo
 - [ ] R3 – Rundtour-Generator: Länge, Höhenmeter, Richtung, Alternativen

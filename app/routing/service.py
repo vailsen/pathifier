@@ -1,0 +1,320 @@
+"""RoutingService: the route planner's runtime settings (admin), BRouter health, map tiles.
+
+The admin sets the BRouter address, picks map regions and unlocks the feature for everyone
+(docs/ROUTING.md §3). Settings live in ``routing_config`` (one row), tile state in
+``routing_segments``. Map tiles are downloaded one after another in the background
+(``jobs.track``) and checked for updates weekly.
+"""
+
+import asyncio
+import json
+import logging
+import time
+from dataclasses import dataclass
+from functools import lru_cache
+
+from nicegui import background_tasks
+
+from app.config import Settings, get_settings
+from app.db import Database, get_db
+from app.jobs import jobs
+from app.routing import brouter
+from app.routing.brouter import BRouterClient, Health, RouteError
+from app.routing.segments import Remote, SegmentError, SegmentStore, is_newer, valid_name
+
+log = logging.getLogger(__name__)
+
+BROUTER_THREADS = 4  # matches BROUTER_THREADS in compose.yaml
+
+
+class RoutingConfigError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class RoutingConfig:
+    enabled: bool
+    brouter_url: str | None
+    tiles: tuple[str, ...]
+    max_jobs: int
+    updated_at: int | None
+
+
+@dataclass(frozen=True)
+class TileState:
+    name: str
+    selected: bool
+    loaded: bool
+    size: int | None  # local size if loaded, else brouter.de's
+    loaded_at: int | None
+    last_modified: str | None
+    error: str | None
+    progress: float | None  # 0..1 while downloading
+    queued: bool
+
+
+def _normalize_url(url: str | None) -> str | None:
+    url = (url or "").strip().rstrip("/")
+    if not url:
+        return None
+    if not url.startswith(("http://", "https://")):
+        url = "http://" + url  # "brouter:17777" or a bare IP
+    return url
+
+
+class RoutingService:
+    def __init__(self, db: Database, settings: Settings, store: SegmentStore | None = None):
+        self.db = db
+        self.settings = settings
+        self.store = store or SegmentStore(
+            settings.routing_segments_dir, settings.routing_segments_url
+        )
+        self.health: Health | None = None
+        self.progress: dict[str, tuple[int, int | None]] = {}
+        self.queue: list[str] = []
+        self._sync_lock = asyncio.Lock()
+        self._client: BRouterClient | None = None
+        self._stale: list[BRouterClient] = []
+        self._tasks: list[asyncio.Task] = []
+
+    # ------------------------------------------------------------------ config
+
+    def config(self) -> RoutingConfig:
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT enabled, brouter_url, tiles_json, max_jobs, updated_at "
+                "FROM routing_config WHERE id = 1"
+            ).fetchone()
+        if row is None:  # the migration inserts it; be robust anyway
+            return RoutingConfig(False, None, (), 2, None)
+        try:
+            tiles = tuple(t for t in json.loads(row["tiles_json"]) if valid_name(t))
+        except (TypeError, ValueError):
+            tiles = ()
+        return RoutingConfig(bool(row["enabled"]), row["brouter_url"], tiles, row["max_jobs"],
+                             row["updated_at"])  # fmt: skip
+
+    def _update(self, **values) -> None:
+        cols = ", ".join(f"{k} = ?" for k in values)
+        with self.db.transaction() as conn:
+            conn.execute(
+                f"UPDATE routing_config SET {cols}, updated_at = ? WHERE id = 1",
+                (*values.values(), int(time.time())),
+            )
+
+    def enabled(self) -> bool:
+        """The feature gate (§3.3): unlocked by the admin *and* an address set."""
+        cfg = self.config()
+        return cfg.enabled and bool(cfg.brouter_url)
+
+    def set_url(self, url: str | None) -> str | None:
+        url = _normalize_url(url)
+        self._update(brouter_url=url)
+        if self._client is not None and (url is None or self._client.base_url != url):
+            self._stale.append(self._client)  # closed with the service (may be mid-request)
+            self._client = None
+        self.health = None
+        if url is None:
+            self._update(enabled=0)
+        return url
+
+    def set_tiles(self, tiles: list[str] | tuple[str, ...]) -> tuple[str, ...]:
+        clean = tuple(sorted({t for t in tiles if valid_name(t)}))
+        self._update(tiles_json=json.dumps(list(clean)))
+        return clean
+
+    def can_enable(self) -> str | None:
+        """Why the feature cannot be unlocked yet (None = it can)."""
+        cfg = self.config()
+        if not cfg.brouter_url:
+            return "Erst die BRouter-Adresse eintragen."
+        if self.health is None or not self.health.ok:
+            return "Erst die Verbindung erfolgreich prüfen."
+        if self.store.writable():
+            if not self.store.local():
+                return "Erst mindestens eine Region laden."
+        elif self.health.version is None:  # BRouter elsewhere: a test route must succeed
+            return "BRouter antwortet, hat aber keine Kartendaten für die Testroute."
+        return None
+
+    def set_enabled(self, on: bool) -> None:
+        if on and (why := self.can_enable()):
+            raise RoutingConfigError(why)
+        self._update(enabled=int(on))
+        log.info("Routenplaner %s", "freigeschaltet" if on else "abgeschaltet")
+
+    # ------------------------------------------------------------------ BRouter
+
+    def client(self) -> BRouterClient:
+        url = self.config().brouter_url
+        if not url:
+            raise RouteError("unavailable", "Keine BRouter-Adresse eingetragen.")
+        if self._client is None or self._client.base_url != url:
+            self._client = BRouterClient(url, concurrency=BROUTER_THREADS)
+        return self._client
+
+    async def check(self) -> Health:
+        """Test route in the first loaded (or selected) tile; result kept for the UI."""
+        cfg = self.config()
+        if not cfg.brouter_url:
+            self.health = Health(False, "Keine Adresse eingetragen.", checked_at=time.time())
+            return self.health
+        local = sorted(self.store.local())
+        tile = (local or list(cfg.tiles) or [None])[0]
+        self.health = await brouter.check(self.client(), tile)
+        return self.health
+
+    def status_line(self) -> tuple[str, str]:
+        """(state, text) for the system page: off | ok | error."""
+        cfg = self.config()
+        if not cfg.enabled:
+            return "off", "nicht freigeschaltet" if cfg.brouter_url else "nicht eingerichtet"
+        if self.health is not None and not self.health.ok:
+            return "error", self.health.message
+        n = len(self.store.local())
+        return "ok", f"freigeschaltet · {n} {'Region' if n == 1 else 'Regionen'}"
+
+    # ------------------------------------------------------------------ tiles
+
+    def tile_states(self, catalogue: dict[str, Remote] | None = None) -> list[TileState]:
+        cfg = self.config()
+        local = self.store.local()
+        with self.db.connect() as conn:
+            rows = {r["name"]: r for r in conn.execute("SELECT * FROM routing_segments")}
+        names = sorted(set(cfg.tiles) | set(local) | set(self.progress) | set(self.queue))
+        out = []
+        for n in names:
+            row = rows.get(n)
+            done = self.progress.get(n)
+            remote = (catalogue or {}).get(n)
+            out.append(TileState(
+                name=n,
+                selected=n in cfg.tiles,
+                loaded=n in local,
+                size=local[n].size if n in local else (remote.size if remote else None),
+                loaded_at=row["loaded_at"] if row
+                else (int(local[n].mtime) if n in local else None),
+                last_modified=row["last_modified"] if row else None,
+                error=row["error"] if row else None,
+                progress=(done[0] / done[1]) if done and done[1] else (0.0 if done else None),
+                queued=n in self.queue,
+            ))  # fmt: skip
+        return out
+
+    def remove_tile(self, name: str) -> None:
+        """Deselect and delete a tile (the UI asks first)."""
+        cfg = self.config()
+        self.set_tiles([t for t in cfg.tiles if t != name])
+        if self.store.writable():
+            self.store.delete(name)
+        with self.db.transaction() as conn:
+            conn.execute("DELETE FROM routing_segments WHERE name = ?", (name,))
+
+    def _record(self, name: str, meta: Remote | None, error: str | None) -> None:
+        with self.db.transaction() as conn:
+            if meta is None:
+                conn.execute(
+                    "INSERT INTO routing_segments (name, error) VALUES (?, ?) "
+                    "ON CONFLICT(name) DO UPDATE SET error = excluded.error",
+                    (name, error),
+                )
+            else:
+                conn.execute(
+                    "INSERT OR REPLACE INTO routing_segments "
+                    "(name, size, last_modified, etag, loaded_at, error) VALUES (?, ?, ?, ?, ?, ?)",
+                    (name, meta.size, meta.stamp, meta.etag, int(time.time()), None),
+                )
+
+    async def sync_tiles(self, *, check_updates: bool = False) -> tuple[int, int]:
+        """Download selected tiles that are missing (and, with ``check_updates``, newer ones).
+        Returns (loaded, failed). One run at a time; a second call waits for the first."""
+        async with self._sync_lock:
+            if not self.store.writable():
+                return 0, 0
+            cfg = self.config()
+            local = self.store.local()
+            todo = [t for t in cfg.tiles if t not in local]
+            if check_updates:
+                with self.db.connect() as conn:
+                    rows = {r["name"]: r for r in conn.execute("SELECT * FROM routing_segments")}
+                for t in cfg.tiles:
+                    if t not in local:
+                        continue
+                    try:
+                        remote = await self.store.head(t)
+                    except SegmentError as e:
+                        log.info("Update check %s: %s", t, e)
+                        continue
+                    row = rows.get(t)
+                    if row is None or is_newer(remote, row["last_modified"], row["etag"]):
+                        todo.append(t)
+            if not todo:
+                return 0, 0
+            self.queue = list(todo)
+            loaded = failed = 0
+            label = "Kartendaten aktualisieren" if check_updates else "Kartendaten laden"
+            with jobs.track("routing", label) as job:
+                for name in todo:
+                    self.queue.remove(name)
+                    self.progress[name] = (0, None)
+
+                    def step(done: int, total: int | None, name=name, k=loaded + failed) -> None:
+                        self.progress[name] = (done, total)
+                        pct = f" {done * 100 // total} %" if total else ""
+                        job.message = f"{name}{pct} ({k + 1}/{len(todo)})"
+
+                    try:
+                        meta = await self.store.download(name, step)
+                    except SegmentError as e:
+                        log.warning("Kartendaten %s: %s", name, e)
+                        self._record(name, None, str(e))
+                        failed += 1
+                    else:
+                        self._record(name, meta, None)
+                        loaded += 1
+                    finally:
+                        self.progress.pop(name, None)
+                job.message = f"{loaded} geladen" + (f", {failed} fehlgeschlagen" if failed else "")
+                job.ok = failed == 0
+            self.queue = []
+            return loaded, failed
+
+    def request_sync(self, *, check_updates: bool = False) -> None:
+        background_tasks.create(self.sync_tiles(check_updates=check_updates), name="routing-sync")
+
+    def syncing(self) -> bool:
+        return self._sync_lock.locked()
+
+    # ------------------------------------------------------------------ lifecycle
+
+    async def _periodic(self) -> None:
+        await asyncio.sleep(300)
+        while True:
+            try:
+                if self.config().tiles:
+                    await self.sync_tiles(check_updates=True)
+                if self.config().brouter_url:
+                    await self.check()
+            except Exception:
+                log.exception("Routing check failed")
+            await asyncio.sleep(self.settings.routing_check_interval_s)
+
+    def start(self) -> None:
+        if self.settings.routing_check_interval_s > 0:
+            self._tasks.append(background_tasks.create(self._periodic(), name="routing-periodic"))
+
+    def stop(self) -> None:
+        for t in self._tasks:
+            t.cancel()
+        self._tasks.clear()
+
+    async def close(self) -> None:
+        for c in [*self._stale, *([self._client] if self._client else [])]:
+            await c.close()
+        self._stale.clear()
+        self._client = None
+
+
+@lru_cache(maxsize=1)
+def get_routing_service() -> RoutingService:
+    return RoutingService(get_db(), get_settings())

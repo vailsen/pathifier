@@ -200,3 +200,18 @@ class VrView(ui.element, component=JS_DIR / "pathifier_vr.js"):
         self._props["mapConfig"] = map_config
         self._props["heading"] = heading
         self._props["simId"] = sim_id
+
+
+class RegionMap(ui.element, component=JS_DIR / "pathifier_regions.js"):
+    """Admin: BRouter's rd5 tiles on a map (route planner). Event ``toggle`` ({name})."""
+
+    def __init__(self, *, map_config: dict, readonly: bool = False) -> None:
+        super().__init__()
+        self._props["mapConfig"] = map_config
+        self._props["readonly"] = readonly
+
+    def show(self, available: dict[str, int | None], tiles: list[dict]) -> None:
+        """``available``: name -> size on brouter.de; ``tiles``: [{name, state}]."""
+        self._props["available"] = available
+        self._props["tiles"] = tiles
+        self.update()
