@@ -13,6 +13,7 @@ from app.auth import session
 from app.auth.users import User
 from app.config import get_settings
 from app.db import get_db
+from app.routing.service import get_routing_service
 from app.ui.menus import icon_item
 from app.ui.theme import apply_colors
 
@@ -157,5 +158,9 @@ def frame(user: User, *, title: str | None = None, nav: bool = False) -> Iterato
             ui.button(icon="insights", on_click=lambda: ui.navigate.to("/stats")).props(
                 "flat round"
             ).classes("text-grey-8").tooltip("Statistik").mark("nav-stats")
+            if get_routing_service().enabled():
+                ui.button(icon="alt_route", on_click=lambda: ui.navigate.to("/plan")).props(
+                    "flat round"
+                ).classes("text-grey-8").tooltip("Route planen").mark("nav-plan")
         _user_menu(user)
     yield slot

@@ -13,7 +13,7 @@ from app.db import get_db
 from app.routing import brouter, codec, plans
 from app.routing.service import get_routing_service
 from tests.brouter_fake import FakeBRouter
-from tests.test_api import logged_in
+from tests.test_api import library, logged_in  # noqa: F401  (fixture)
 
 ROOT = Path(__file__).parent
 VECTORS = ROOT / "fixtures" / "plan_codec.json"
@@ -197,3 +197,47 @@ async def test_plans_are_private_and_validated(fake: FakeBRouter, user: User) ->
     r = await http.post("/api/plans", json={"profile": "hike", "waypoints": [
         {"lon": A[0], "lat": A[1]}, {"lon": 120.0, "lat": 47.0}]})  # fmt: skip
     assert r.status_code == 422 and "Außerhalb" in r.json()["detail"]
+
+
+# ------------------------------------------------------------------ pages
+
+
+async def test_plan_page_gate_and_entry(fake: FakeBRouter, user: User) -> None:
+    await logged_in(user)
+    await user.open("/plan")
+    await user.should_see("Der Routenplaner ist nicht freigeschaltet.")
+    enable()
+    await user.open("/plan?start=11.4,47.26&profile=bike")
+    await user.should_see(marker="planner")
+    await user.should_see(marker="nav-plan")
+    await user.open("/plan/999")  # not mine / missing: a new plan instead
+    await user.should_see(marker="planner")
+
+
+async def test_routes_tab_lists_saved_plans(fake: FakeBRouter, user: User) -> None:
+    await ready(user)
+    body = {"name": "Hausrunde", "profile": "bike",
+            "waypoints": [{"lon": A[0], "lat": A[1]}, {"lon": B[0], "lat": B[1]}]}  # fmt: skip
+    p = (await user.http_client.post("/api/plans", json=body)).json()
+    await user.open("/")
+    await user.should_see(marker="tab-plans")
+    user.find(marker="tab-plans").click()
+    await user.should_see("Hausrunde")
+    await user.should_see(marker=f"plan-{p['id']}")
+
+
+async def test_tour_as_template(fake: FakeBRouter, user: User, library) -> None:  # noqa: F811
+    from app.ui.pages.plan import template_from_item
+    from tests.test_api import scan
+
+    await ready(user)
+    await scan()
+    with get_db().connect() as conn:
+        item_id = conn.execute("SELECT id FROM items WHERE kind = 'track' LIMIT 1").fetchone()[0]
+    from app.auth import users
+
+    me = users.list_users(get_db())[0]
+    t = template_from_item(me, item_id)
+    assert t is not None and 2 <= len(t["points"]) <= 8
+    bob = users.create_user(get_db(), "bob", "bob-password-1")
+    assert template_from_item(bob, item_id) is None  # not visible to bob

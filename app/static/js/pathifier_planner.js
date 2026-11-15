@@ -1,0 +1,874 @@
+// Route planner (docs/ROUTING.md §6): full-screen map, waypoints, legs routed by BRouter via
+// /api/route/legs, elevation profile, save/export. Everything interactive runs here in the
+// browser (rule 2): one server call per released point, never per mouse move. Python only
+// opens the page (plan id, start/end) and navigates away on "close".
+import * as maplibregl from "/static/vendor/maplibre/maplibre-gl.mjs";
+import {
+  LAYERS_DEFAULT, applyLayers, darkBasemap, layerMenu, loadPrefs, loadStyle, savePrefs, setupOverlays,
+} from "/static/js/pathifier_style.js";
+import { GRADES, gradeClass, gradeProfile, nearestSample } from "/static/js/pathifier_sim.js";
+import { onThemeChange, palette } from "/static/js/pathifier_theme.js";
+import {
+  SURFACES, UndoStack, addPoint, decodeLeg, fmtDuration, fmtKm, insertIndex, insertPoint, legKey, legPairs,
+  makeEnd, makeStart, maxGrade, movePoint, nearestOnLegs, removePoint, reversePoints, routeProfile, setPoint,
+} from "/static/js/pathifier_plangeo.js";
+
+const EMPTY = { type: "FeatureCollection", features: [] };
+const NARROW = window.matchMedia("(max-width: 760px)");
+const COARSE = window.matchMedia("(pointer: coarse)");
+const NUM = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 1 });
+const ERROR_TEXT = {
+  unmapped: "Außerhalb der geladenen Regionen oder kein Weg in der Nähe",
+  no_route: "Kein Weg zwischen den Punkten gefunden",
+  profile: "Profil wird vom Routing-Dienst nicht unterstützt",
+  unavailable: "Routing-Dienst nicht erreichbar",
+};
+
+let echartsPromise = null;
+function loadEcharts() {
+  if (window.echarts) return Promise.resolve(window.echarts);
+  echartsPromise ??= new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = "/static/vendor/echarts/echarts.common.min.js";
+    s.onload = () => resolve(window.echarts);
+    s.onerror = reject;
+    document.head.appendChild(s);
+  });
+  return echartsPromise;
+}
+
+async function api(method, url, body) {
+  const res = await fetch(url, {
+    method, credentials: "same-origin",
+    headers: body ? { "Content-Type": "application/json" } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  let data = null;
+  try { data = res.status === 204 ? null : await res.json(); } catch (e) { /* no JSON */ }
+  if (!res.ok) throw new Error(data?.detail || `HTTP ${res.status}`);
+  return data;
+}
+
+export default {
+  template: `
+  <div class="pf-planner" :class="{ 'pf-planner--narrow': narrow, 'pf-planner--sheet-open': narrow && sheetOpen }">
+    <div ref="map" class="pf-planner-map"></div>
+    <div class="pf-map-tools pf-planner-tools">${layerMenu("md")}</div>
+
+    <div v-if="hint" class="pf-pick-hint pf-planner-hint">{{ hint }}</div>
+    <div v-if="toast" class="pf-planner-toast" :class="'pf-planner-toast--' + toast.kind">{{ toast.text }}</div>
+
+    <!-- marker / line / map menus -->
+    <div v-if="menu" class="pf-planner-menu" :style="{ left: menu.x + 'px', top: menu.y + 'px' }" @click.stop>
+      <template v-if="menu.kind === 'marker'">
+        <div class="pf-planner-menu-title">{{ wpLabel(menu.index) }}</div>
+        <q-btn flat dense no-caps align="left" icon="delete" label="Entfernen" @click="removeAt(menu.index)" class="pf-plan-menu-remove" />
+        <q-btn v-if="menu.index !== 0" flat dense no-caps align="left" icon="flag" label="Als Start" @click="asStart(menu.index)" />
+        <q-btn v-if="!loop && menu.index !== wps.length - 1" flat dense no-caps align="left" icon="sports_score" label="Als Ziel" @click="asEnd(menu.index)" />
+        <q-btn v-if="menu.index < wps.length - 1 || loop" flat dense no-caps align="left"
+               :icon="wps[menu.index].straight ? 'route' : 'straight'"
+               :label="wps[menu.index].straight ? 'Wieder routen' : 'Luftlinie bis zum nächsten Punkt'" @click="toggleStraight(menu.index)" />
+        <q-btn flat dense no-caps align="left" icon="edit" label="Name" @click="renamePoint(menu.index)" />
+      </template>
+      <template v-else-if="menu.kind === 'line'">
+        <q-btn flat dense no-caps align="left" icon="add_location_alt" label="Zwischenpunkt einfügen" @click="insertFromMenu" class="pf-plan-menu-insert" />
+      </template>
+      <template v-else>
+        <q-btn flat dense no-caps align="left" icon="flag" label="Start hier" @click="startHere" />
+        <q-btn flat dense no-caps align="left" icon="sports_score" label="Ziel hier" @click="endHere" />
+        <q-btn v-if="wps.length >= 2" flat dense no-caps align="left" icon="add_location_alt" label="Zwischenpunkt hier" @click="viaHere" />
+        <q-btn flat dense no-caps align="left" icon="loop" label="Rundtour von hier" @click="loopHere" />
+      </template>
+    </div>
+
+    <!-- side panel (desktop) / bottom sheet (phone) -->
+    <div class="pf-planner-panel" ref="panel">
+      <div class="pf-planner-sheet-head" @click="narrow && (sheetOpen = !sheetOpen)">
+        <div v-if="narrow" class="pf-sheet-grip"></div>
+        <div class="row items-center no-wrap q-gutter-x-sm">
+          <q-icon :name="currentProfile ? currentProfile.icon : 'route'" size="sm" color="primary" />
+          <b class="pf-planner-summary">{{ summary }}</b>
+          <q-space />
+          <q-spinner v-if="busy" size="18px" color="primary" />
+          <q-btn v-if="!narrow" flat round dense icon="close" @click.stop="close" aria-label="Planer schließen" class="pf-plan-close" />
+        </div>
+      </div>
+      <div class="pf-planner-body" v-show="!narrow || sheetOpen">
+        <q-tabs v-if="narrow" v-model="tab" dense no-caps active-color="primary" indicator-color="primary" class="q-mb-sm">
+          <q-tab name="route" label="Route" />
+          <q-tab name="profile" label="Profil" />
+        </q-tabs>
+
+        <div v-show="!narrow || tab === 'profile'">
+          <div class="pf-filter-label">Profil</div>
+          <div class="pf-planner-profiles">
+            <q-chip v-for="p in profiles" :key="p.key" clickable dense :icon="p.icon" :selected="profile === p.key"
+                    :color="profile === p.key ? 'primary' : undefined" :text-color="profile === p.key ? 'white' : undefined"
+                    @click="setProfile(p.key)" :class="'pf-plan-profile-' + p.key">{{ p.label }}</q-chip>
+          </div>
+          <div v-if="currentProfile && currentProfile.params.length" class="q-mt-xs">
+            <div v-for="q in currentProfile.params" :key="q.var" class="pf-planner-param">
+              <span class="pf-muted">{{ q.label }}</span>
+              <q-btn-toggle dense no-caps unelevated size="sm" toggle-color="primary" :model-value="options[q.var]"
+                            :options="q.choices.map(c => ({ label: c.label, value: c.value }))"
+                            @update:model-value="setOption(q.var, $event)" />
+            </div>
+          </div>
+        </div>
+
+        <div v-show="!narrow || tab === 'route'">
+          <div class="row items-center q-mt-sm q-gutter-xs">
+            <q-btn flat dense round icon="undo" :disable="!canUndo" @click="undo" aria-label="Rückgängig" class="pf-plan-undo"><q-tooltip>Rückgängig (Strg+Z)</q-tooltip></q-btn>
+            <q-btn flat dense round icon="redo" :disable="!canRedo" @click="redo" aria-label="Wiederholen" class="pf-plan-redo"><q-tooltip>Wiederholen</q-tooltip></q-btn>
+            <q-btn flat dense round icon="swap_horiz" :disable="wps.length < 2" @click="reverse" aria-label="Richtung umkehren"><q-tooltip>Richtung umkehren</q-tooltip></q-btn>
+            <q-btn flat dense round icon="delete_sweep" :disable="!wps.length" @click="clearAll" aria-label="Route leeren"><q-tooltip>Route leeren</q-tooltip></q-btn>
+            <q-space />
+            <q-toggle dense size="sm" label="Rundtour" :model-value="loop" @update:model-value="setLoop" class="pf-plan-loop" />
+          </div>
+
+          <div v-if="!wps.length" class="pf-muted text-sm q-my-sm">
+            Auf die Karte tippen: erster Punkt = Start, zweiter = Ziel. Auf die Linie tippen fügt einen Zwischenpunkt ein,
+            Punkte lassen sich ziehen. Rechtsklick bzw. langes Drücken öffnet das Menü.
+          </div>
+          <div v-else class="pf-planner-wps">
+            <div v-for="(w, i) in wps" :key="i" class="pf-planner-wp" :class="{ 'pf-planner-wp--bad': badPoints.has(i) }"
+                 @mouseenter="hoverWp(i)" @mouseleave="hoverWp(null)">
+              <span class="pf-planner-wp-dot" :class="dotClass(i)">{{ dotText(i) }}</span>
+              <span class="pf-planner-wp-name" @click="flyTo(i)">{{ wpLabel(i) }}</span>
+              <q-icon v-if="w.straight && (i < wps.length - 1 || loop)" name="straight" size="xs" class="pf-muted"><q-tooltip>Luftlinie zum nächsten Punkt</q-tooltip></q-icon>
+              <q-btn flat dense round size="xs" icon="arrow_upward" :disable="i === 0" @click="moveUp(i)" aria-label="Nach oben" />
+              <q-btn flat dense round size="xs" icon="close" @click="removeAt(i)" aria-label="Entfernen" />
+            </div>
+          </div>
+          <div v-if="errors.length" class="pf-planner-errors">
+            <div v-for="(e, k) in errors" :key="k" class="text-negative text-sm">{{ e }}</div>
+          </div>
+
+          <div v-if="stats" class="pf-planner-stats">
+            <div><span class="pf-muted">Länge</span><b>{{ stats.length }}</b></div>
+            <div><span class="pf-muted">Aufstieg</span><b>↑ {{ stats.ascent }}</b></div>
+            <div><span class="pf-muted">Abstieg</span><b>↓ {{ stats.descent }}</b></div>
+            <div><span class="pf-muted">Dauer</span><b>{{ stats.duration }}</b><q-tooltip v-if="stats.durationNote">{{ stats.durationNote }}</q-tooltip></div>
+            <div><span class="pf-muted">Höchster Punkt</span><b>{{ stats.maxEle }}</b></div>
+            <div><span class="pf-muted">Max. Steigung</span><b>{{ stats.maxGrade }}</b></div>
+          </div>
+          <div v-if="stats && stats.surfaces.length" class="pf-planner-surfaces">
+            <div class="pf-planner-surface-bar">
+              <i v-for="s in stats.surfaces" :key="s.key" :style="{ width: s.pct + '%', background: s.color }"></i>
+            </div>
+            <div class="pf-planner-surface-legend">
+              <span v-for="s in stats.surfaces" :key="s.key"><i :style="{ background: s.color }"></i>{{ s.label }} {{ s.pct }} %</span>
+            </div>
+            <div v-if="stats.cycle" class="pf-muted text-xs">{{ stats.cycle }} auf Radrouten</div>
+          </div>
+
+          <div class="pf-planner-save q-mt-sm">
+            <q-input dense outlined v-model="name" label="Name" class="pf-plan-name" />
+            <div class="row q-gutter-xs q-mt-xs">
+              <q-btn unelevated no-caps color="primary" icon="save" :label="planId ? 'Speichern' : 'Route speichern'"
+                     :disable="!canSave" :loading="saving" @click="save" class="pf-plan-save" />
+              <q-btn-dropdown flat no-caps icon="download" label="Export" :disable="!planId || dirty" class="pf-plan-export">
+                <q-list dense>
+                  <q-item clickable v-close-popup :href="'/api/plans/' + planId + '/course'" tag="a">
+                    <q-item-section avatar><q-icon name="watch" /></q-item-section>
+                    <q-item-section>FIT-Course (Garmin)</q-item-section>
+                  </q-item>
+                  <q-item clickable v-close-popup :href="'/api/plans/' + planId + '/gpx'" tag="a">
+                    <q-item-section avatar><q-icon name="description" /></q-item-section>
+                    <q-item-section>GPX</q-item-section>
+                  </q-item>
+                  <q-item clickable v-close-popup @click="toLibrary">
+                    <q-item-section avatar><q-icon name="library_add" /></q-item-section>
+                    <q-item-section>Als GPX in die Bibliothek</q-item-section>
+                  </q-item>
+                </q-list>
+              </q-btn-dropdown>
+            </div>
+            <div v-if="planId && dirty" class="pf-muted text-xs q-mt-xs">Export nach dem Speichern.</div>
+          </div>
+          <div v-if="narrow" class="row q-mt-sm"><q-btn flat no-caps icon="close" label="Planer schließen" @click="close" /></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- elevation profile -->
+    <div class="pf-planner-profile" v-show="hasProfile && (!narrow || !sheetOpen)" :class="{ 'pf-planner-profile--closed': !profileOpen }">
+      <div class="pf-planner-profile-head" @click="profileOpen = !profileOpen">
+        <q-icon :name="profileOpen ? 'expand_more' : 'expand_less'" size="xs" />
+        <span class="pf-filter-label">Höhenprofil</span>
+        <span class="pf-muted text-xs">{{ profileInfo }}</span>
+      </div>
+      <div v-show="profileOpen" ref="chart" class="pf-planner-chart"></div>
+      <div v-show="profileOpen" class="pf-planner-band">
+        <i v-for="(b, k) in band" :key="k" :style="{ left: b.left + '%', width: b.width + '%', background: b.color }"></i>
+      </div>
+    </div>
+  </div>`,
+
+  props: {
+    mapConfig: Object,
+    planId0: { type: Number, default: null },
+    start: { type: Array, default: null }, // [lon, lat]
+    end: { type: Array, default: null },
+    loopStart: { type: Boolean, default: false },
+    profile0: { type: String, default: null },
+    template: { type: Object, default: null }, // {points: [[lon, lat]], loop, profile} from a tour
+  },
+
+  emits: ["close", "saved"],
+
+  data() {
+    return {
+      offer: { satellite: false, dem: false }, layers: { ...LAYERS_DEFAULT },
+      profiles: [], profile: null, options: {}, wps: [], loop: false, legs: [], name: "",
+      planId: this.planId0, dirty: false, busy: false, saving: false, canUndo: false, canRedo: false,
+      menu: null, hint: "", toast: null, narrow: NARROW.matches, sheetOpen: false, tab: "route",
+      profileOpen: true, profileInfo: "", band: [], hasProfile: false, errors: [], badPoints: new Set(),
+    };
+  },
+
+  computed: {
+    currentProfile() { return this.profiles.find((p) => p.key === this.profile) || null; },
+    route() { return routeProfile(this.legs); },
+    stats() {
+      const r = this.route;
+      if (!this.legs.some((l) => l && l.ok)) return null;
+      const total = r.total || 1;
+      const surfaces = SURFACES.map((s) => ({ ...s, pct: Math.round((r.surfaces[s.key] / total) * 100) }))
+        .filter((s) => s.pct > 0);
+      return {
+        length: fmtKm(r.total), ascent: `${Math.round(r.ascent)} m`, descent: `${Math.round(r.descent)} m`,
+        duration: fmtDuration(this.duration(r)), durationNote: "Schätzung nach Profil (eigenes Tempo folgt)",
+        maxEle: r.maxEle != null ? `${Math.round(r.maxEle)} m` : "–",
+        maxGrade: r.maxEle != null ? `${NUM.format(maxGrade(r))} %` : "–",
+        surfaces, cycle: r.cycle > 100 ? fmtKm(r.cycle) : "",
+      };
+    },
+    summary() {
+      const r = this.route;
+      if (!this.stats) return this.wps.length ? "Route wird berechnet …" : "Neue Route";
+      return `${fmtKm(r.total)} · ↑ ${Math.round(r.ascent)} m · ${fmtDuration(this.duration(r))}`;
+    },
+    canSave() { return this.wps.length >= 2 && !this.busy && this.legs.length && this.legs.every((l) => l && l.ok); },
+  },
+
+  watch: {
+    legs() { this.drawRoute(); this.renderProfile(); },
+    wps() { this.drawMarkers(); },
+  },
+
+  async mounted() {
+    this.undoStack = new UndoStack();
+    this.legCache = new Map();
+    this.markers = [];
+    this.layers = loadPrefs("pf-plan-layers", this.layers);
+    this.onNarrow = () => { this.narrow = NARROW.matches; };
+    NARROW.addEventListener("change", this.onNarrow);
+    this.onKey = (e) => this.key(e);
+    window.addEventListener("keydown", this.onKey);
+    this.onBack = (e) => { if (this.back()) e.preventDefault(); };
+    window.addEventListener("pf-back", this.onBack);
+    this.onUnload = (e) => { if (this.dirty) { e.preventDefault(); e.returnValue = ""; } };
+    window.addEventListener("beforeunload", this.onUnload);
+    this.onDocClick = () => { this.menu = null; };
+    document.addEventListener("click", this.onDocClick);
+
+    const { style } = await loadStyle(this.mapConfig);
+    this.map = new maplibregl.Map({
+      container: this.$refs.map, style, center: this.start || [10.5, 47.8], zoom: this.start ? 13 : 6,
+      attributionControl: { compact: true }, dragRotate: false, doubleClickZoom: false,
+    });
+    this.map.touchZoomRotate.disableRotation();
+    this.map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
+    this.map.addControl(new maplibregl.GeolocateControl({ trackUserLocation: false }), "top-right");
+    this.map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-left");
+    this.resizeObserver = new ResizeObserver(() => { this.map?.resize(); this.chart?.resize(); });
+    this.resizeObserver.observe(this.$el);
+    await new Promise((r) => (this.map.loaded() ? r() : this.map.once("load", r)));
+    this.addLayers();
+    this.offer = await setupOverlays(this.map, this.mapConfig, "plan-casing");
+    applyLayers(this.map, this.mapConfig, this.layers);
+    this.bindMap();
+    this.offTheme = onThemeChange(() => { this.paintRoute(); this.renderProfile(); });
+
+    try {
+      const prof = await api("GET", "/api/route/profiles");
+      this.profiles = prof.profiles;
+      const want = this.profile0 || this.template?.profile;
+      this.setProfileQuiet(want && prof.profiles.some((p) => p.key === want) ? want : prof.profile);
+    } catch (e) {
+      this.say(`Profile nicht ladbar: ${e.message}`, "bad");
+    }
+    if (this.planId) {
+      await this.loadPlan(this.planId);
+    } else if (this.template?.points?.length >= 2) {
+      this.wps = this.template.points.map(([lon, lat]) => ({ lon, lat }));
+      this.loop = !!this.template.loop;
+      const lons = this.wps.map((w) => w.lon), lats = this.wps.map((w) => w.lat);
+      this.map.fitBounds([[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]], { padding: 60, duration: 0 });
+      this.dirty = true;
+      this.recompute();
+    } else if (this.start) {
+      this.wps = [{ lon: this.start[0], lat: this.start[1] }];
+      if (this.end) this.wps.push({ lon: this.end[0], lat: this.end[1] });
+      this.loop = this.loopStart;
+      this.recompute();
+    } else if (this.end) {
+      this.wps = [{ lon: this.end[0], lat: this.end[1] }];
+      this.hint = "Start antippen – das Ziel ist gesetzt";
+      this.endFirst = true;
+      this.map.jumpTo({ center: this.end, zoom: 13 });
+    }
+    this.drawMarkers();
+  },
+
+  unmounted() {
+    NARROW.removeEventListener("change", this.onNarrow);
+    window.removeEventListener("keydown", this.onKey);
+    window.removeEventListener("pf-back", this.onBack);
+    window.removeEventListener("beforeunload", this.onUnload);
+    document.removeEventListener("click", this.onDocClick);
+    this.offTheme?.();
+    this.resizeObserver?.disconnect();
+    this.markers.forEach((m) => m.remove());
+    this.chart?.dispose();
+    this.map?.remove();
+  },
+
+  methods: {
+    // ---------------------------------------------------------------- map layers
+    setLayer(key, value) {
+      this.layers = { ...this.layers, [key]: value };
+      savePrefs("pf-plan-layers", this.layers);
+      applyLayers(this.map, this.mapConfig, this.layers);
+    },
+
+    addLayers() {
+      const width = (extra = 0) => ["interpolate", ["linear"], ["zoom"], 8, 2.5 + extra, 15, 5.5 + extra];
+      this.map.addSource("plan", { type: "geojson", data: EMPTY });
+      this.map.addSource("plan-cursor", { type: "geojson", data: EMPTY });
+      this.map.addLayer({ id: "plan-casing", type: "line", source: "plan", filter: ["==", ["get", "state"], "ok"],
+        layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-width": width(3) } });
+      this.map.addLayer({ id: "plan-line", type: "line", source: "plan", filter: ["==", ["get", "state"], "ok"],
+        layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-width": width() } });
+      // dasharray is not data-driven: own layers for pending/straight and failed legs
+      this.map.addLayer({ id: "plan-pending", type: "line", source: "plan", filter: ["in", ["get", "state"], ["literal", ["pending", "straight"]]],
+        paint: { "line-width": width(-0.5), "line-dasharray": [1.5, 1.5] } });
+      this.map.addLayer({ id: "plan-error", type: "line", source: "plan", filter: ["==", ["get", "state"], "error"],
+        paint: { "line-width": width(-0.5), "line-color": "#E34948", "line-dasharray": [1, 1.5] } });
+      // wide invisible line: easier to hit (more on touch)
+      this.map.addLayer({ id: "plan-hit", type: "line", source: "plan", paint: { "line-width": COARSE.matches ? 28 : 16, "line-opacity": 0 } });
+      this.map.addLayer({ id: "plan-cursor", type: "circle", source: "plan-cursor",
+        paint: { "circle-radius": 6, "circle-color": "#fff", "circle-stroke-width": 3, "circle-stroke-color": "#1f2937" } });
+      this.paintRoute();
+    },
+
+    paintRoute() {
+      if (!this.map?.getLayer("plan-line")) return;
+      const p = palette();
+      const dark = darkBasemap(this.mapConfig);
+      this.map.setPaintProperty("plan-casing", "line-color", dark ? "#12110E" : "#ffffff");
+      this.map.setPaintProperty("plan-line", "line-color", p.accent);
+      this.map.setPaintProperty("plan-pending", "line-color", p.accent);
+    },
+
+    drawRoute() {
+      const src = this.map?.getSource("plan");
+      if (!src) return;
+      const pairs = legPairs(this.wps, this.loop);
+      const features = pairs.map((pair, i) => {
+        const leg = this.legs[i];
+        let state = "pending", coords = [pair[0], pair[1]];
+        if (leg && leg.ok) { state = leg.straight ? "straight" : "ok"; coords = leg.coords.map((c) => [c[0], c[1]]); }
+        else if (leg && !leg.ok) state = "error";
+        return { type: "Feature", properties: { leg: i, state }, geometry: { type: "LineString", coordinates: coords } };
+      });
+      src.setData({ type: "FeatureCollection", features });
+    },
+
+    // ---------------------------------------------------------------- markers
+    dotClass(i) {
+      if (i === 0) return "pf-dot-start";
+      if (i === this.wps.length - 1 && !this.loop) return "pf-dot-end";
+      return "pf-dot-via";
+    },
+    dotText(i) {
+      if (i === 0) return "";
+      if (i === this.wps.length - 1 && !this.loop) return "";
+      return String(i);
+    },
+    wpLabel(i) {
+      const w = this.wps[i];
+      if (!w) return "";
+      if (w.name) return w.name;
+      if (i === 0) return this.loop ? "Start / Ziel" : "Start";
+      if (i === this.wps.length - 1 && !this.loop) return "Ziel";
+      return `Zwischenpunkt ${i}`;
+    },
+
+    drawMarkers() {
+      if (!this.map) return;
+      this.markers.forEach((m) => m.remove());
+      this.markers = this.wps.map((w, i) => {
+        const el = document.createElement("div");
+        el.className = `pf-plan-marker ${this.dotClass(i)}${this.badPoints.has(i) ? " pf-plan-marker--bad" : ""}`;
+        el.dataset.index = i;
+        const icon = i === 0 ? "flag" : i === this.wps.length - 1 && !this.loop ? "sports_score" : "";
+        el.innerHTML = icon ? `<span class="material-icons">${icon}</span>` : `<span>${i}</span>`;
+        el.title = this.wpLabel(i) + (this.badPoints.has(i) ? " – kein Weg in der Nähe" : "");
+        // touch: the marker sits above the finger while dragging
+        const m = new maplibregl.Marker({ element: el, draggable: true, anchor: "center" })
+          .setLngLat([w.lon, w.lat]).addTo(this.map);
+        m.on("dragstart", () => { this.menu = null; this.dragging = true; el.classList.add("pf-plan-marker--drag"); });
+        m.on("dragend", () => {
+          el.classList.remove("pf-plan-marker--drag");
+          setTimeout(() => { this.dragging = false; }, 50);
+          const ll = m.getLngLat();
+          // after MapLibre finished its own mouseup (rebuilding markers inside it breaks it)
+          setTimeout(() => this.change(movePoint(this.wps, i, [ll.lng, ll.lat])), 0);
+        });
+        el.addEventListener("click", (e) => {
+          e.stopPropagation();
+          if (this.dragging) return;
+          const r = this.$el.getBoundingClientRect(), b = el.getBoundingClientRect();
+          this.menu = { kind: "marker", index: i, ...this.menuPos(b.right - r.left + 4, b.top - r.top) };
+        });
+        return m;
+      });
+    },
+
+    hoverWp(i) {
+      this.markers.forEach((m, k) => m.getElement().classList.toggle("pf-plan-marker--hover", k === i));
+    },
+
+    flyTo(i) {
+      const w = this.wps[i];
+      if (w) this.map.easeTo({ center: [w.lon, w.lat], zoom: Math.max(this.map.getZoom(), 13) });
+    },
+
+    menuPos(x, y) {
+      const r = this.$el.getBoundingClientRect();
+      return { x: Math.min(x, r.width - 230), y: Math.min(y, r.height - 200) };
+    },
+
+    // ---------------------------------------------------------------- map interaction
+    bindMap() {
+      const tol = COARSE.matches ? 24 : 10;
+      const lineAt = (point) => {
+        const box = [[point.x - tol, point.y - tol], [point.x + tol, point.y + tol]];
+        return this.map.queryRenderedFeatures(box, { layers: ["plan-hit"] })[0] || null;
+      };
+      this.map.on("click", (e) => {
+        if (this.dragging) return;
+        if (this.menu) { this.menu = null; return; }
+        const hit = lineAt(e.point);
+        if (hit && this.wps.length >= 2) {
+          this.menu = { kind: "line", lngLat: [e.lngLat.lng, e.lngLat.lat], ...this.menuPos(e.point.x + 8, e.point.y - 10) };
+          return;
+        }
+        const ll = [e.lngLat.lng, e.lngLat.lat];
+        if (this.endFirst) {  // "Route hierher": the destination came first
+          this.endFirst = false;
+          this.hint = "";
+          this.change([{ lon: ll[0], lat: ll[1] }, ...this.wps]);
+          return;
+        }
+        if (this.loop && this.wps.length >= 2) {
+          // a round trip: a new point goes before the return to the start
+          this.change(insertPoint(this.wps, this.wps.length, ll));
+          return;
+        }
+        this.change(addPoint(this.wps, ll));
+      });
+      this.map.on("contextmenu", (e) => {
+        e.preventDefault();
+        this.menu = { kind: "map", lngLat: [e.lngLat.lng, e.lngLat.lat], ...this.menuPos(e.point.x + 8, e.point.y) };
+      });
+      // long press on touch = context menu
+      let pressTimer = null, pressStart = null;
+      this.map.on("touchstart", (e) => {
+        if (e.originalEvent.touches.length !== 1) { clearTimeout(pressTimer); return; }
+        pressStart = e.point;
+        pressTimer = setTimeout(() => {
+          this.menu = { kind: "map", lngLat: [e.lngLat.lng, e.lngLat.lat], ...this.menuPos(e.point.x + 8, e.point.y - 40) };
+        }, 550);
+      });
+      const cancel = (e) => {
+        if (!pressStart || !e?.point || Math.hypot(e.point.x - pressStart.x, e.point.y - pressStart.y) > 8) clearTimeout(pressTimer);
+      };
+      this.map.on("touchmove", cancel);
+      this.map.on("touchend", () => clearTimeout(pressTimer));
+      // desktop: grab the line and drag = new point right away
+      this.map.on("mousedown", "plan-hit", (e) => {
+        if (e.originalEvent.button !== 0 || this.wps.length < 2) return;
+        if (e.originalEvent.target?.closest?.(".pf-plan-marker")) return; // dragging a marker
+        e.preventDefault();
+        const startPt = e.point;
+        let ghost = null;
+        const move = (ev) => {
+          if (!ghost && Math.hypot(ev.point.x - startPt.x, ev.point.y - startPt.y) < 5) return;
+          if (!ghost) {
+            const el = document.createElement("div");
+            el.className = "pf-plan-marker pf-dot-via pf-plan-marker--drag";
+            ghost = new maplibregl.Marker({ element: el }).setLngLat(ev.lngLat).addTo(this.map);
+            this.map.dragPan.disable();
+          }
+          ghost.setLngLat(ev.lngLat);
+        };
+        const up = (ev) => {
+          this.map.off("mousemove", move);
+          this.map.dragPan.enable();
+          if (!ghost) return;  // a plain click: handled by "click" (menu)
+          ghost.remove();
+          this.dragging = true;
+          setTimeout(() => { this.dragging = false; }, 50);
+          const idx = insertIndex(this.legCoords(), [e.lngLat.lng, e.lngLat.lat]);
+          if (idx != null) setTimeout(() => this.change(insertPoint(this.wps, idx, [ev.lngLat.lng, ev.lngLat.lat])), 0);
+        };
+        this.map.on("mousemove", move);
+        this.map.once("mouseup", up);
+      });
+      this.map.on("mouseenter", "plan-hit", () => { this.map.getCanvas().style.cursor = "copy"; });
+      this.map.on("mouseleave", "plan-hit", () => { this.map.getCanvas().style.cursor = ""; this.sendHover(null); });
+      this.map.on("mousemove", "plan-hit", (e) => this.sendHover([e.lngLat.lng, e.lngLat.lat]));
+    },
+
+    legCoords() {
+      return legPairs(this.wps, this.loop).map((pair, i) => {
+        const leg = this.legs[i];
+        return leg && leg.ok ? leg.coords : [pair[0], pair[1]];
+      });
+    },
+
+    insertFromMenu() {
+      const ll = this.menu.lngLat;
+      this.menu = null;
+      const hit = nearestOnLegs(this.legCoords(), ll);
+      if (!hit) return;
+      this.change(insertPoint(this.wps, hit.leg + 1, hit.pt));
+    },
+    startHere() {
+      const ll = this.menu.lngLat;
+      this.menu = null;
+      const w = { lon: ll[0], lat: ll[1] };
+      this.change(this.wps.length ? [w, ...this.wps.slice(this.wps.length === 1 ? 0 : 1)] : [w]);
+    },
+    endHere() {
+      const ll = this.menu.lngLat;
+      this.menu = null;
+      const w = { lon: ll[0], lat: ll[1] };
+      if (!this.wps.length) { this.wps = [w]; this.endFirst = true; this.hint = "Start antippen – das Ziel ist gesetzt"; return; }
+      if (this.loop) this.loop = false;
+      this.change(this.wps.length === 1 ? [...this.wps, w] : [...this.wps.slice(0, -1), w]);
+    },
+    viaHere() {
+      const ll = this.menu.lngLat;
+      this.menu = null;
+      const idx = insertIndex(this.legCoords(), ll) ?? this.wps.length - 1;
+      this.change(insertPoint(this.wps, idx, ll));
+    },
+    loopHere() {
+      const ll = this.menu.lngLat;
+      this.menu = null;
+      this.loop = true;
+      this.change([{ lon: ll[0], lat: ll[1] }, ...this.wps.slice(1)]);
+    },
+
+    removeAt(i) { this.menu = null; this.change(removePoint(this.wps, i)); },
+    asStart(i) { this.menu = null; this.change(makeStart(this.wps, i)); },
+    asEnd(i) { this.menu = null; this.change(makeEnd(this.wps, i)); },
+    toggleStraight(i) { this.menu = null; this.change(setPoint(this.wps, i, { straight: !this.wps[i].straight })); },
+    renamePoint(i) {
+      this.menu = null;
+      const name = window.prompt("Name des Punkts", this.wps[i].name || "");
+      if (name !== null) this.change(setPoint(this.wps, i, { name: name.trim() || undefined }));
+    },
+    moveUp(i) {
+      if (i <= 0) return;
+      const w = this.wps.slice();
+      [w[i - 1], w[i]] = [w[i], w[i - 1]];
+      this.change(w);
+    },
+    reverse() { this.change(reversePoints(this.wps, this.loop)); },
+    clearAll() { this.change([]); },
+    setLoop(v) { this.snapshot(); this.loop = v; this.afterChange(); },
+
+    // ---------------------------------------------------------------- state, undo
+    state() { return { wps: this.wps, loop: this.loop, profile: this.profile, options: this.options }; },
+    snapshot() {
+      this.undoStack.push(this.state());
+      this.canUndo = true;
+      this.canRedo = false;
+    },
+    change(wps) {
+      this.snapshot();
+      this.wps = wps;
+      this.afterChange();
+    },
+    afterChange() {
+      this.dirty = true;
+      this.hint = "";
+      this.recompute();
+    },
+    restore(s) {
+      if (!s) return;
+      this.wps = s.wps;
+      this.loop = s.loop;
+      this.options = s.options;
+      this.profile = s.profile;
+      this.canUndo = this.undoStack.canUndo();
+      this.canRedo = this.undoStack.canRedo();
+      this.dirty = true;
+      this.recompute();
+    },
+    undo() { this.restore(this.undoStack.undo(this.state())); },
+    redo() { this.restore(this.undoStack.redo(this.state())); },
+
+    key(e) {
+      const tag = (e.target?.tagName || "").toLowerCase();
+      if (tag === "input" || tag === "textarea") return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (e.shiftKey) this.redo(); else this.undo();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") {
+        e.preventDefault();
+        this.redo();
+      } else if (e.key === "Escape") {
+        this.menu = null;
+      } else if ((e.key === "Delete" || e.key === "Backspace") && this.menu?.kind === "marker") {
+        this.removeAt(this.menu.index);
+      }
+    },
+
+    // phone back: menu -> sheet -> leave (asks when there are unsaved changes)
+    back() {
+      if (this.menu) { this.menu = null; return true; }
+      if (this.narrow && this.sheetOpen) { this.sheetOpen = false; return true; }
+      if (this.dirty) { this.close(); return true; }
+      return false;
+    },
+
+    close() {
+      if (this.dirty && this.wps.length && !window.confirm("Ungespeicherte Änderungen verwerfen?")) return;
+      this.dirty = false;
+      this.$emit("close");
+    },
+
+    say(text, kind = "info", ms = 3500) {
+      this.toast = { text, kind };
+      clearTimeout(this.toastTimer);
+      this.toastTimer = setTimeout(() => { this.toast = null; }, ms);
+    },
+
+    // ---------------------------------------------------------------- profiles
+    setProfileQuiet(key) {
+      this.profile = key;
+      const p = this.currentProfile;
+      this.options = p ? { ...p.options } : {};
+    },
+    setProfile(key) {
+      if (key === this.profile) return;
+      this.snapshot();
+      this.setProfileQuiet(key);
+      this.afterChange();
+    },
+    setOption(v, value) {
+      this.snapshot();
+      this.options = { ...this.options, [v]: value };
+      const p = this.currentProfile;
+      if (p) p.options = { ...this.options };
+      this.afterChange();
+    },
+
+    duration(r) {
+      // R1: BRouter's time for bikes, profile speed + DIN 33466 for walking (own pace: R2)
+      if (this.paceSeconds) return this.paceSeconds(r);
+      const p = this.currentProfile;
+      if (!p) return r.time;
+      if (["cycling", "mtb"].includes(p.type)) return r.time || (r.total / (p.speed / 3.6));
+      const horiz = r.total / 1000 / p.speed, vert = r.ascent / 300 + r.descent / 500;
+      return 3600 * (Math.max(horiz, vert) + Math.min(horiz, vert) / 2);
+    },
+
+    // ---------------------------------------------------------------- routing
+    async recompute() {
+      const pairs = legPairs(this.wps, this.loop);
+      const prefix = `${this.profile}:${JSON.stringify(this.options)}`;
+      const legs = pairs.map((pair) => this.legCache.get(legKey(prefix, pair)) || null);
+      this.legs = legs;
+      this.updateBad();
+      const missing = pairs.map((p, i) => [p, i]).filter(([, i]) => !legs[i]);
+      if (!missing.length || !this.profile) return;
+      const token = (this.token = (this.token || 0) + 1);
+      this.busy = true;
+      try {
+        const res = await api("POST", "/api/route/legs", {
+          profile: this.profile, options: this.options, legs: missing.map(([p]) => p),
+        });
+        res.legs.forEach((raw, k) => {
+          const leg = Object.freeze(decodeLeg(raw)); // big arrays: keep them out of Vue's reactivity
+          const [pair] = missing[k];
+          if (leg.ok) this.legCache.set(legKey(prefix, pair), leg);
+          if (token === this.token) legs[missing[k][1]] = leg;
+        });
+        if (token === this.token) {
+          this.legs = legs.slice();
+          this.updateBad();
+        }
+      } catch (e) {
+        if (token === this.token) this.say(`Routing fehlgeschlagen: ${e.message}`, "bad");
+      } finally {
+        if (token === this.token) this.busy = false;
+      }
+    },
+
+    updateBad() {
+      const bad = new Set(), errors = [];
+      const n = this.wps.length;
+      this.legs.forEach((leg, i) => {
+        if (!leg) return;
+        const a = i, b = (i + 1) % n;
+        if (!leg.ok) {
+          if (leg.index === 0) bad.add(a); else if (leg.index === 1) bad.add(b); else { bad.add(a); bad.add(b); }
+          errors.push(`${this.wpLabel(a)} → ${this.wpLabel(b)}: ${ERROR_TEXT[leg.error] || leg.message}`);
+        } else {
+          for (const f of leg.far || []) bad.add(f === 0 ? a : b);
+        }
+      });
+      if (this.legs.some((l) => l && l.ok && l.far?.length)) errors.push("Rote Punkte: kein Weg in der Nähe, die Route beginnt am nächsten Weg.");
+      this.badPoints = bad;
+      this.errors = errors;
+      this.drawMarkers();
+    },
+
+    // ---------------------------------------------------------------- saving
+    async loadPlan(id) {
+      try {
+        const p = await api("GET", `/api/plans/${id}`);
+        this.name = p.name;
+        this.loop = p.loop;
+        this.setProfileQuiet(p.profile);
+        this.options = { ...this.options, ...p.options };
+        this.wps = p.waypoints;
+        this.generator = p.generator;
+        const lons = this.wps.map((w) => w.lon), lats = this.wps.map((w) => w.lat);
+        this.map.fitBounds([[p.min_lon ?? Math.min(...lons), p.min_lat ?? Math.min(...lats)],
+          [p.max_lon ?? Math.max(...lons), p.max_lat ?? Math.max(...lats)]], { padding: 60, duration: 0 });
+        await this.recompute();
+        this.dirty = false;
+      } catch (e) {
+        this.say(`Route nicht ladbar: ${e.message}`, "bad");
+      }
+    },
+
+    async save() {
+      if (!this.canSave) return;
+      this.saving = true;
+      const body = { name: this.name || "Route", profile: this.profile, options: this.options, waypoints: this.wps,
+        loop: this.loop, generator: this.generator || null };
+      try {
+        const p = this.planId ? await api("PUT", `/api/plans/${this.planId}`, body) : await api("POST", "/api/plans", body);
+        this.planId = p.id;
+        this.name = p.name;
+        this.dirty = false;
+        history.replaceState(history.state, "", `/plan/${p.id}`);
+        this.say("Gespeichert.", "good");
+        this.$emit("saved", { id: p.id });
+      } catch (e) {
+        this.say(`Speichern fehlgeschlagen: ${e.message}`, "bad", 6000);
+      } finally {
+        this.saving = false;
+      }
+    },
+
+    async toLibrary() {
+      const folder = window.prompt("In welchen Bibliotheksordner? (leer = oberste Ebene)", "");
+      if (folder === null) return;
+      try {
+        const r = await api("POST", `/api/plans/${this.planId}/library`, { folder });
+        this.say(`Kopie angelegt: ${r.path}`, "good");
+      } catch (e) {
+        this.say(`Nicht möglich: ${e.message}`, "bad");
+      }
+    },
+
+    // ---------------------------------------------------------------- elevation profile
+    async renderProfile() {
+      const r = this.route;
+      const streams = { lat: r.lat, lon: r.lon, dist: r.dist, ele: r.ele };
+      const prof = r.ele.some((v) => v != null) ? gradeProfile(streams, { maxSamples: 500 }) : [];
+      this.prof = prof;
+      this.hasProfile = prof.length >= 2;
+      const total = r.total || 1;
+      this.band = r.sections.map((s) => ({ left: (s.from / total) * 100, width: Math.max(0.2, ((s.to - s.from) / total) * 100),
+                                            color: SURFACES[s.surface]?.color || SURFACES[0].color }));
+      if (!this.hasProfile) { this.chart?.clear(); return; }
+      if (!this.chart) {
+        const echarts = await loadEcharts();
+        if (!this.$refs.chart) return;
+        this.chart = echarts.init(this.$refs.chart, null, { renderer: "canvas" });
+        this.chart.on("updateAxisPointer", (e) => {
+          const km = e.axesInfo?.[0]?.value;
+          if (km == null || !this.prof?.length) return;
+          const p = this.prof[Math.min(this.prof.length - 1, Math.max(0, Math.round((km * 1000) / (this.prof[1].d || 1))))];
+          this.setCursor(p ? [p.lon, p.lat] : null);
+        });
+        this.chart.getZr().on("globalout", () => this.setCursor(null));
+      }
+      const th = palette();
+      const cls = prof.map((p) => gradeClass(p.grade));
+      const used = new Set(cls);
+      this.seriesOf = {};
+      GRADES.forEach((_, k) => { if (used.has(k)) this.seriesOf[k] = Object.keys(this.seriesOf).length; });
+      const eles = prof.map((p) => p.ele);
+      const lo = Math.min(...eles), hi = Math.max(...eles), pad = Math.max(5, (hi - lo) * 0.1);
+      const km = prof[prof.length - 1].d / 1000;
+      this.profileInfo = `${NUM.format(km)} km · ${Math.round(lo)}–${Math.round(hi)} m`;
+      const marks = r.marks.slice(1, -1).map((d) => ({ xAxis: d / 1000 }));
+      this.chart.setOption({
+        animation: false,
+        grid: { left: 46, right: 12, top: 8, bottom: 22 },
+        tooltip: {
+          trigger: "axis", backgroundColor: th.surface, borderColor: th.border, textStyle: { color: th.ink },
+          formatter: (ps) => {
+            const v = ps.find((p) => p.value?.[1] != null)?.value;
+            if (!v) return "";
+            const sec = r.sections.find((s) => v[0] * 1000 >= s.from && v[0] * 1000 <= s.to);
+            const surf = sec ? ` · ${SURFACES[sec.surface]?.label}` : "";
+            return `${NUM.format(v[0])} km<br>${Math.round(v[1])} m · <b>${NUM.format(v[2])} %</b>${surf}`;
+          },
+        },
+        xAxis: { type: "value", min: 0, max: km, axisLabel: { color: th.muted, formatter: (v) => `${NUM.format(v)} km` }, splitLine: { show: false } },
+        yAxis: { type: "value", min: Math.floor(lo - pad), max: Math.ceil(hi + pad),
+                 axisLabel: { color: th.muted, formatter: (v) => `${Math.round(v)} m` }, splitLine: { lineStyle: { color: th.grid } } },
+        series: GRADES.map((g, k) => ({
+          type: "line", showSymbol: false, connectNulls: false, z: 2,
+          lineStyle: { width: 2, color: g.color }, itemStyle: { color: g.color }, areaStyle: { color: g.color, opacity: 0.45 },
+          markLine: k === [...used][0] && marks.length ? { silent: true, symbol: "none", lineStyle: { color: th.muted, type: "dashed" }, label: { show: false }, data: marks } : undefined,
+          data: prof.map((p, i) => [p.d / 1000, cls[i] === k || (i > 0 && cls[i - 1] === k) ? p.ele : null, Math.round(p.grade * 10) / 10]),
+        })).filter((_, k) => used.has(k)),
+      }, true);
+    },
+
+    setCursor(lonlat) {
+      const src = this.map?.getSource("plan-cursor");
+      if (!src) return;
+      src.setData(lonlat ? { type: "FeatureCollection", features: [{ type: "Feature", properties: {}, geometry: { type: "Point", coordinates: lonlat } }] } : EMPTY);
+    },
+
+    // map -> profile pointer
+    sendHover(lonlat) {
+      if (!this.chart || !this.prof?.length) return;
+      if (!lonlat) {
+        this.chart.dispatchAction({ type: "hideTip" });
+        this.setCursor(null);
+        return;
+      }
+      const i = nearestSample(this.prof, lonlat[1], lonlat[0]);
+      const series = this.seriesOf?.[gradeClass(this.prof[i]?.grade)];
+      if (i < 0 || series == null) return;
+      this.chart.dispatchAction({ type: "showTip", seriesIndex: series, dataIndex: i });
+      this.setCursor([this.prof[i].lon, this.prof[i].lat]);
+    },
+  },
+};

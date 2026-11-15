@@ -655,3 +655,69 @@ html:has(.pf-map-root), body:has(.pf-map-root) { overscroll-behavior-y: none; }
 
 /* filter chips: activity types apart from recorded/planned/POIs */
 .pf-chip-break { flex-basis: 100%; height: 1px; margin: 2px 0; background: var(--pf-border); opacity: .6; }
+
+/* ---------------------------------------------------------------- route planner (/plan) */
+.pf-planner { position: absolute; inset: 0; overflow: hidden; background: var(--pf-soft); }
+.pf-planner-map { position: absolute; inset: 0; }
+.pf-planner-tools { top: 160px; }
+.pf-planner-hint { top: 12px; }
+.pf-planner-panel { position: absolute; top: 10px; left: 10px; bottom: 10px; width: 340px; z-index: 3;
+  background: var(--pf-surface); color: var(--pf-text); border: 1px solid var(--pf-border); border-radius: 12px;
+  box-shadow: 0 2px 12px rgba(0,0,0,.12); display: flex; flex-direction: column; overflow: hidden; }
+.pf-planner-sheet-head { padding: 10px 12px; border-bottom: 1px solid var(--pf-border); }
+.pf-planner-summary { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pf-planner-body { padding: 8px 12px 12px; overflow-y: auto; flex: 1; }
+.pf-planner-profiles { display: flex; flex-wrap: wrap; gap: 2px; }
+.pf-planner-param { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 4px 0;
+  font-size: 13px; flex-wrap: wrap; }
+.pf-planner-wps { margin: 6px 0; display: flex; flex-direction: column; gap: 2px; }
+.pf-planner-wp { display: flex; align-items: center; gap: 6px; padding: 2px 4px; border-radius: 8px; font-size: 13px; }
+.pf-planner-wp:hover { background: var(--pf-soft); }
+.pf-planner-wp--bad .pf-planner-wp-name { color: var(--pf-bad); }
+.pf-planner-wp-name { flex: 1; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pf-planner-wp-dot { width: 20px; height: 20px; border-radius: 50%; display: inline-flex; align-items: center;
+  justify-content: center; font-size: 11px; font-weight: 600; color: #fff; flex: none; }
+.pf-dot-start { background: #008300; }
+.pf-dot-end { background: #1f2937; }
+.pf-dot-via { background: var(--pf-accent); }
+.pf-planner-errors { margin: 4px 0; }
+.pf-planner-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; margin-top: 8px; }
+.pf-planner-stats > div { display: flex; flex-direction: column; font-size: 12px; }
+.pf-planner-stats b { font-size: 15px; }
+.pf-planner-surfaces { margin-top: 8px; }
+.pf-planner-surface-bar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--pf-soft); }
+.pf-planner-surface-legend { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 11px; margin-top: 4px; }
+.pf-planner-surface-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 3px; }
+.pf-planner-menu { position: absolute; z-index: 6; background: var(--pf-surface); color: var(--pf-text);
+  border: 1px solid var(--pf-border); border-radius: 10px; box-shadow: 0 4px 16px rgba(0,0,0,.18);
+  display: flex; flex-direction: column; padding: 4px; min-width: 210px; }
+.pf-planner-menu-title { font-size: 12px; padding: 4px 8px; color: var(--pf-muted); }
+.pf-planner-toast { position: absolute; left: 50%; transform: translateX(-50%); bottom: 190px; z-index: 7;
+  background: #1f2937; color: #fff; padding: 8px 14px; border-radius: 999px; font-size: 13px; max-width: 90%; }
+.pf-planner-toast--bad { background: #B3261E; }
+.pf-planner-toast--good { background: #1C4D34; }
+.pf-planner-profile { position: absolute; left: 360px; right: 10px; bottom: 10px; z-index: 2;
+  background: var(--pf-surface); border: 1px solid var(--pf-border); border-radius: 12px; padding: 4px 8px 6px;
+  box-shadow: 0 2px 12px rgba(0,0,0,.12); }
+.pf-planner-profile-head { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.pf-planner-chart { height: 140px; width: 100%; }
+.pf-planner-band { position: relative; height: 6px; margin: 2px 12px 0 46px; border-radius: 3px; overflow: hidden;
+  background: var(--pf-soft); }
+.pf-planner-band i { position: absolute; top: 0; bottom: 0; }
+.pf-plan-marker { width: 26px; height: 26px; border-radius: 50%; border: 2px solid #fff; color: #fff;
+  display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; cursor: grab;
+  box-shadow: 0 1px 4px rgba(0,0,0,.35); }
+.pf-plan-marker .material-icons { font-size: 16px; }
+.pf-plan-marker--bad { background: #E34948 !important; }
+.pf-plan-marker--hover { transform: scale(1.25); }
+.pf-plan-marker--drag { cursor: grabbing; box-shadow: 0 6px 14px rgba(0,0,0,.4); }
+@media (pointer: coarse) {
+  .pf-plan-marker { width: 32px; height: 32px; }
+  .pf-plan-marker--drag { margin-top: -36px; } /* above the finger while dragging */
+}
+.pf-planner--narrow .pf-planner-panel { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 72%;
+  border-radius: 16px 16px 0 0; }
+.pf-planner--narrow .pf-planner-profile { left: 8px; right: 8px; bottom: 64px; }
+.pf-planner--narrow .pf-planner-toast { bottom: 240px; }
+.pf-planner--narrow .pf-planner-chart { height: 110px; }
+.pf-sheet-grip { width: 36px; height: 4px; border-radius: 2px; background: var(--pf-border); margin: 0 auto 6px; }

@@ -424,6 +424,7 @@ export default {
     geocoder: { type: String, default: "photon" }, // photon | nominatim | off (place search)
     viewPrefs: { type: Object, default: null }, // the user's display settings (all devices)
     hiddenSources: { type: Array, default: () => [] }, // "library" / "garmin" switched off
+    planning: { type: Boolean, default: false }, // route planner unlocked: "Route von hier planen"
   },
 
   emits: ["select", "open", "group", "loaded", "save-filter", "save-place", "view-prefs", "photo", "focus"],
@@ -1568,6 +1569,24 @@ export default {
       row.className = "pf-item-popup-row";
       row.append(save, circle);
       box.append(where, row);
+      if (this.planning) {
+        // route planner (docs/ROUTING.md §6.1): a new page, the planner has its own workspace
+        const plan = document.createElement("div");
+        plan.className = "pf-item-popup-row";
+        const at = `${lngLat.lng.toFixed(6)},${lngLat.lat.toFixed(6)}`;
+        for (const [label, query, cls] of [["Route von hier", "start", "pf-plan-from"], ["Route hierher", "end", "pf-plan-to"]]) {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = `pf-popup-group ${cls}`;
+          const i = document.createElement("i");
+          i.className = "material-icons";
+          i.textContent = "alt_route";
+          b.append(i, document.createTextNode(label));
+          b.addEventListener("click", () => { window.location.href = `/plan?${query}=${at}`; });
+          plan.append(b);
+        }
+        box.append(plan);
+      }
       this.popup = new maplibregl.Popup({ closeButton: true, maxWidth: "260px", offset: 6 })
         .setLngLat(lngLat).setDOMContent(box).addTo(this.map);
     },
@@ -2422,6 +2441,62 @@ export default {
 
     // "only show this": a tour, a group, a folder ... alone on the map; "Alle zeigen" (or Esc)
     // brings everything back and the view from before
+    // saved routes ("Meine Routen") as hollow lines; on while the sidebar's "Routen" tab is open
+    async showPlans(on) {
+      this.plansOn = on;
+      if (!this.map) return;
+      if (!this.map.getSource("plans")) {
+        this.map.addSource("plans", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+        const width = ["interpolate", ["linear"], ["zoom"], 8, 3, 15, 7];
+        this.map.addLayer({ id: "track-plans-casing", type: "line", source: "plans",
+          layout: { "line-cap": "round", "line-join": "round", visibility: "none" },
+          paint: { "line-color": ["coalesce", ["get", "color"], "#2F6B4F"], "line-width": width } });
+        this.map.addLayer({ id: "track-plans", type: "line", source: "plans",
+          layout: { "line-cap": "round", "line-join": "round", visibility: "none" },
+          paint: { "line-color": "#ffffff", "line-width": ["interpolate", ["linear"], ["zoom"], 8, 1, 15, 3] } });
+        this.map.on("click", "track-plans-casing", (e) => {
+          const f = e.features?.[0];
+          if (!f) return;
+          this.popup?.remove();
+          const box = document.createElement("div");
+          const t = document.createElement("div");
+          t.className = "pf-popup-title";
+          t.textContent = f.properties.name;
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "pf-popup-details pf-plan-edit";
+          b.textContent = "Bearbeiten";
+          b.addEventListener("click", () => { window.location.href = `/plan/${f.properties.id}`; });
+          box.append(t, b);
+          this.popup = new maplibregl.Popup({ maxWidth: "240px", offset: 6 }).setLngLat(e.lngLat).setDOMContent(box).addTo(this.map);
+        });
+      }
+      const vis = on ? "visible" : "none";
+      for (const id of ["track-plans-casing", "track-plans"]) this.map.setLayoutProperty(id, "visibility", vis);
+      if (!on) return;
+      try {
+        const res = await fetch("/api/plans/overview", { credentials: "same-origin" });
+        if (!res.ok) return;
+        const { plans } = await res.json();
+        const undelta = (v) => { let a = 0; return v.map((d) => (a += d)); };
+        this.planBounds = {};
+        const features = plans.map((p) => {
+          const lon = undelta(p.lon), lat = undelta(p.lat);
+          const coords = lon.map((x, i) => [x / 1e5, lat[i] / 1e5]);
+          this.planBounds[p.id] = coords.reduce((b, c) => [Math.min(b[0], c[0]), Math.min(b[1], c[1]), Math.max(b[2], c[0]), Math.max(b[3], c[1])],
+            [Infinity, Infinity, -Infinity, -Infinity]);
+          return { type: "Feature", properties: { id: p.id, name: p.name, color: p.color }, geometry: { type: "LineString", coordinates: coords } };
+        });
+        this.map.getSource("plans").setData({ type: "FeatureCollection", features });
+      } catch (e) { /* offline: no planned routes */ }
+    },
+
+    async focusPlan(id) {
+      if (!this.plansOn) await this.showPlans(true);
+      const b = this.planBounds?.[id];
+      if (b && isFinite(b[0])) this.map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 60, maxZoom: 15 });
+    },
+
     focusOn(ids, label, photos = null, fit = true) {
       const known = ids.filter((i) => this.items.has(i));
       if (!known.length && !photos?.length) return;

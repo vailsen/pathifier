@@ -39,6 +39,7 @@ from app.ui.pages import (  # noqa: F401  (registers pages)
     admin_users,
     home,
     login,
+    plan,
     reset,
     stats,
     vr,
