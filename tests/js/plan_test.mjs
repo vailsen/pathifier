@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import {
   encodeCoords, decodeCoords, decodeLeg, legPairs, legKey, addPoint, insertPoint, movePoint, removePoint,
   reversePoints, makeStart, makeEnd, nearestOnLegs, insertIndex, UndoStack, routeProfile, maxGrade, fmtKm,
-  fmtDuration, haversine,
+  fmtDuration, haversine, paceSeconds,
 } from "../../app/static/js/pathifier_plangeo.js";
 
 // shared codec vectors with Python (app/routing/codec.py)
@@ -95,4 +95,12 @@ assert.equal(fmtKm(2345), "2,35 km");
 assert.equal(fmtDuration(9000), "2:30 h");
 assert.equal(fmtDuration(600), "10 min");
 assert.ok(Math.abs(haversine([0, 0], [0, 1]) - 111195) < 1);
+// personal: known metres and new tiles from the server legs
+const k1 = decodeLeg({ ok: true, ...encodeCoords([[0, 0], [0.001, 0]]), dist_m: 111, sections: [], known_m: 50, new_tiles: [1, 2] });
+const k2 = decodeLeg({ ok: true, ...encodeCoords([[0.001, 0], [0.002, 0]]), dist_m: 111, sections: [], known_m: 11, new_tiles: [2, 3] });
+const pk = routeProfile([k1, k2]);
+assert.equal(pk.known, 61);
+assert.deepEqual([...pk.newTiles].sort(), [1, 2, 3]);
+assert.equal(routeProfile([k1, leg1]).known, null); // a leg without personal data: unknown
+assert.equal(Math.round(paceSeconds({ v: 1, k_up: 10, k_down: 0 }, 1000, 100, 50)), 2000);
 console.log("plan ok");

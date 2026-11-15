@@ -73,7 +73,10 @@ def _clear_caches() -> None:
     from app.integrations.geocode import get_geocoder
 
     get_geocoder.cache_clear()
+    from app.routing.personal import get_personal
     from app.routing.service import get_routing_service
+
+    get_personal.cache_clear()
 
     if get_routing_service.cache_info().currsize:
         get_routing_service().stop()

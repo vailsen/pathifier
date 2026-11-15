@@ -10,8 +10,10 @@ import { GRADES, gradeClass, gradeProfile, nearestSample } from "/static/js/path
 import { onThemeChange, palette } from "/static/js/pathifier_theme.js";
 import {
   SURFACES, UndoStack, addPoint, decodeLeg, fmtDuration, fmtKm, insertIndex, insertPoint, legKey, legPairs,
-  makeEnd, makeStart, maxGrade, movePoint, nearestOnLegs, removePoint, reversePoints, routeProfile, setPoint,
+  makeEnd, makeStart, maxGrade, movePoint, nearestOnLegs, paceSeconds, removePoint, reversePoints, routeProfile,
+  setPoint,
 } from "/static/js/pathifier_plangeo.js";
+import { tileBounds, tileX, tileY } from "/static/js/pathifier_explore.js";
 
 const EMPTY = { type: "FeatureCollection", features: [] };
 const NARROW = window.matchMedia("(max-width: 760px)");
@@ -151,6 +153,11 @@ export default {
             <div><span class="pf-muted">Dauer</span><b>{{ stats.duration }}</b><q-tooltip v-if="stats.durationNote">{{ stats.durationNote }}</q-tooltip></div>
             <div><span class="pf-muted">Höchster Punkt</span><b>{{ stats.maxEle }}</b></div>
             <div><span class="pf-muted">Max. Steigung</span><b>{{ stats.maxGrade }}</b></div>
+            <div v-if="stats.newPct != null"><span class="pf-muted">Neu für dich</span><b class="pf-plan-new">{{ stats.newPct }} %</b></div>
+            <div v-if="stats.newTiles != null"><span class="pf-muted">Neue Kacheln</span>
+              <b class="pf-plan-tiles">{{ stats.newTiles }}
+                <q-btn v-if="stats.newTiles" flat round dense size="xs" :icon="showTiles ? 'visibility' : 'visibility_off'"
+                       @click="toggleTiles" aria-label="Neue Kacheln zeigen" /></b></div>
           </div>
           <div v-if="stats && stats.surfaces.length" class="pf-planner-surfaces">
             <div class="pf-planner-surface-bar">
@@ -224,6 +231,7 @@ export default {
       planId: this.planId0, dirty: false, busy: false, saving: false, canUndo: false, canRedo: false,
       menu: null, hint: "", toast: null, narrow: NARROW.matches, sheetOpen: false, tab: "route",
       profileOpen: true, profileInfo: "", band: [], hasProfile: false, errors: [], badPoints: new Set(),
+      paces: null, showTiles: true,
     };
   },
 
@@ -238,10 +246,12 @@ export default {
         .filter((s) => s.pct > 0);
       return {
         length: fmtKm(r.total), ascent: `${Math.round(r.ascent)} m`, descent: `${Math.round(r.descent)} m`,
-        duration: fmtDuration(this.duration(r)), durationNote: "Schätzung nach Profil (eigenes Tempo folgt)",
+        duration: fmtDuration(this.duration(r)), durationNote: this.paceNote(),
         maxEle: r.maxEle != null ? `${Math.round(r.maxEle)} m` : "–",
         maxGrade: r.maxEle != null ? `${NUM.format(maxGrade(r))} %` : "–",
         surfaces, cycle: r.cycle > 100 ? fmtKm(r.cycle) : "",
+        newPct: r.known != null && r.total > 0 ? Math.max(0, Math.round((1 - r.known / r.total) * 100)) : null,
+        newTiles: r.known != null ? r.newTiles.size : null,
       };
     },
     summary() {
@@ -253,7 +263,7 @@ export default {
   },
 
   watch: {
-    legs() { this.drawRoute(); this.renderProfile(); },
+    legs() { this.drawRoute(); this.renderProfile(); this.drawTiles(); },
     wps() { this.drawMarkers(); },
   },
 
@@ -291,6 +301,7 @@ export default {
     this.bindMap();
     this.offTheme = onThemeChange(() => { this.paintRoute(); this.renderProfile(); });
 
+    api("GET", "/api/route/personal").then((d) => { this.paces = d.paces; }).catch(() => {});
     try {
       const prof = await api("GET", "/api/route/profiles");
       this.profiles = prof.profiles;
@@ -347,6 +358,10 @@ export default {
       const width = (extra = 0) => ["interpolate", ["linear"], ["zoom"], 8, 2.5 + extra, 15, 5.5 + extra];
       this.map.addSource("plan", { type: "geojson", data: EMPTY });
       this.map.addSource("plan-cursor", { type: "geojson", data: EMPTY });
+      this.map.addSource("plan-tiles", { type: "geojson", data: EMPTY });
+      // explorer tiles the route would add (below the route)
+      this.map.addLayer({ id: "plan-tiles-fill", type: "fill", source: "plan-tiles", paint: { "fill-color": "#EDA100", "fill-opacity": 0.18 } });
+      this.map.addLayer({ id: "plan-tiles-line", type: "line", source: "plan-tiles", paint: { "line-color": "#EDA100", "line-width": 1, "line-opacity": 0.7 } });
       this.map.addLayer({ id: "plan-casing", type: "line", source: "plan", filter: ["==", ["get", "state"], "ok"],
         layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-width": width(3) } });
       this.map.addLayer({ id: "plan-line", type: "line", source: "plan", filter: ["==", ["get", "state"], "ok"],
@@ -385,6 +400,17 @@ export default {
       });
       src.setData({ type: "FeatureCollection", features });
     },
+
+    drawTiles() {
+      const src = this.map?.getSource("plan-tiles");
+      if (!src) return;
+      const keys = this.showTiles ? [...this.route.newTiles] : [];
+      src.setData({ type: "FeatureCollection", features: keys.map((k) => {
+        const [w, s, e, n] = tileBounds(tileX(k), tileY(k));
+        return { type: "Feature", properties: {}, geometry: { type: "Polygon", coordinates: [[[w, s], [e, s], [e, n], [w, n], [w, s]]] } };
+      }) });
+    },
+    toggleTiles() { this.showTiles = !this.showTiles; this.drawTiles(); },
 
     // ---------------------------------------------------------------- markers
     dotClass(i) {
@@ -680,9 +706,15 @@ export default {
       this.afterChange();
     },
 
+    paceNote() {
+      const own = this.paces?.[this.profile];
+      const label = this.currentProfile?.label || "";
+      return own?.tours ? `Dein Tempo beim ${label} (aus ${own.tours} Touren)` : "Schätzung (zu wenige eigene Touren)";
+    },
     duration(r) {
-      // R1: BRouter's time for bikes, profile speed + DIN 33466 for walking (own pace: R2)
-      if (this.paceSeconds) return this.paceSeconds(r);
+      // own pace (app/routing/pace.py), else BRouter's time for bikes / DIN 33466 on foot
+      const own = this.paces?.[this.profile];
+      if (own) return paceSeconds(own, r.total, r.ascent, r.descent);
       const p = this.currentProfile;
       if (!p) return r.time;
       if (["cycling", "mtb"].includes(p.type)) return r.time || (r.total / (p.speed / 3.6));

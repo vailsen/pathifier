@@ -19,7 +19,8 @@ from app.ingest.pipeline import parse_path
 from app.library.ops import sanitize_name
 from app.library.paths import PathError, library_root, normalize_rel, resolve_rel
 from app.library.service import get_library_service
-from app.routing import plans, profiles
+from app.routing import codec, pace, plans, profiles
+from app.routing.personal import get_personal
 from app.routing.profiles import ProfileError
 from app.routing.service import MAX_LEGS, RoutingConfigError, get_routing_service
 
@@ -113,7 +114,27 @@ def register(app: FastAPI) -> None:
         if data.get("remember", True):
             with get_db().transaction() as conn:
                 prefs.set_plan(conn, user.id, profile, options)
-        return _json_response(request, {"legs": result})
+        mine = await get_personal().get(user.id)
+        out = []
+        for leg in result:
+            if leg["ok"]:
+                coords = [c[:2] for c in codec.decode_coords(leg)]
+                leg = {**leg, **mine.analyze(coords)}  # per user: never into the shared cache
+            out.append(leg)
+        return _json_response(request, {"legs": out})
+
+    @app.get("/api/route/personal", include_in_schema=False)
+    async def route_personal(request: Request) -> Response:
+        """Own pace per planner profile and the explorer status (for durations, % new)."""
+        user = require_user()
+        _require_enabled()
+        mine = await get_personal().get(user.id)
+        paces = {}
+        for p in profiles.PROFILES.values():
+            own = mine.paces.get(p.type_key)
+            paces[p.key] = (own or pace.default_pace(p.type_key, p.speed_kmh)).as_dict()
+        return _json_response(request, {"paces": paces, "tours": mine.grid.tours,
+                                        "explored": len(mine.explored)})  # fmt: skip
 
     @app.get("/api/route/profiles", include_in_schema=False)
     async def route_profiles(request: Request) -> Response:

@@ -46,6 +46,7 @@ export function decodeLeg(leg) {
   return {
     ok: true, coords: decodeCoords(leg), dist: leg.dist_m, ascent: leg.ascent_m, descent: leg.descent_m,
     time: leg.time_s, sections: leg.sections || [], straight: !!leg.straight, far: leg.far || [],
+    known: leg.known_m ?? null, newTiles: leg.new_tiles || [],
   };
 }
 
@@ -199,7 +200,8 @@ export class UndoStack {
 // cycle (metres on cycle routes), maxEle, minEle, straight (metres as beeline)}
 export function routeProfile(legs) {
   const dist = [], ele = [], lon = [], lat = [], sections = [], marks = [0];
-  let total = 0, ascent = 0, descent = 0, time = 0, straight = 0;
+  let total = 0, ascent = 0, descent = 0, time = 0, straight = 0, known = 0, knownOk = true;
+  const newTiles = new Set();
   for (const leg of legs) {
     if (!leg || !leg.ok) { marks.push(total); continue; }
     const base = dist.length;
@@ -225,6 +227,8 @@ export function routeProfile(legs) {
     descent += leg.descent || 0;
     time += leg.time || 0;
     if (leg.straight) straight += leg.dist || 0;
+    if (leg.known == null) knownOk = false; else known += leg.known;
+    for (const t of leg.newTiles || []) newTiles.add(t);
     marks.push(total);
   }
   const surfaces = Object.fromEntries(SURFACES.map((s) => [s.key, 0]));
@@ -233,10 +237,11 @@ export function routeProfile(legs) {
     surfaces[SURFACES[s.surface]?.key || "unknown"] += s.to - s.from;
     if (s.flags & F_CYCLE_ROUTE) cycle += s.to - s.from;
   }
-  const known = ele.filter((v) => v != null);
+  const withEle = ele.filter((v) => v != null);
   return {
     dist, ele, lon, lat, sections, marks, total, ascent, descent, time, surfaces, cycle, straight,
-    maxEle: known.length ? Math.max(...known) : null, minEle: known.length ? Math.min(...known) : null,
+    known: knownOk ? known : null, newTiles,
+    maxEle: withEle.length ? Math.max(...withEle) : null, minEle: withEle.length ? Math.min(...withEle) : null,
   };
 }
 
@@ -256,6 +261,11 @@ export function maxGrade(profile, window = 100) {
     }
   }
   return best;
+}
+
+// duration with a pace model {v, k_up, k_down} (app/routing/pace.py)
+export function paceSeconds(p, dist, ascent, descent) {
+  return (dist + p.k_up * ascent + p.k_down * descent) / p.v;
 }
 
 export function fmtKm(m) {
