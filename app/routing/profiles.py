@@ -7,7 +7,7 @@ Values must be numbers: booleans are ``1``/``0`` (BRouter 1.7.10 fails on ``true
 Only profiles that BRouter does not ship (community profiles, R1) are written into the shared
 profile folder (or uploaded to a BRouter on another host).
 
-R0 has ``hike`` and ``bike``; the others follow in R1.
+All profiles use BRouter's stock profiles (MIT, shipped with BRouter 1.7.10).
 """
 
 from dataclasses import dataclass, field
@@ -27,16 +27,28 @@ class Profile:
     icon: str  # Material icon
     brouter: str  # BRouter profile name (stock profiles ship with BRouter)
     type_key: str  # activity type (app/ingest/types.py): pace unit, colour
-    fit_sport: str  # FIT course export
+    fit_sport: str  # FIT course export (an activity type key, see app/ingest/export.py)
+    speed_kmh: float  # for straight legs and fallback durations
     fixed: dict[str, str] = field(default_factory=dict)
     params: tuple[Param, ...] = ()
 
 
 _ELEVATION = Param("consider_elevation", "Höhenmeter", (("0", "neutral"), ("1", "meiden")))
+_HIKING_ROUTES = Param("hiking_routes_preference", "Wanderwege",
+                       (("0.2", "egal"), ("1.0", "bevorzugen")))  # fmt: skip
+_WET = Param("iswet", "Nasse Wege", (("0", "egal"), ("1", "meiden")))
+
+
+def _sac(default: str) -> Param:
+    levels = (("1", "T1"), ("2", "T2"), ("3", "T3"), ("4", "T4"), ("5", "T5"))
+    return Param("SAC_scale_limit", "Max. Schwierigkeit",
+                 tuple(sorted(levels, key=lambda c: c[0] != default)))  # fmt: skip
+
 
 PROFILES: dict[str, Profile] = {
     p.key: p
     for p in (
+        # BRouter has no plain hiking.brf: hiking-mountain with a SAC limit does both
         Profile(
             "hike",
             "Wandern",
@@ -44,9 +56,46 @@ PROFILES: dict[str, Profile] = {
             "hiking-mountain",
             "hiking",
             "hiking",
-            # hiking-mountain limited to T2 (mountain hiking, R1, allows up to T4)
+            4.0,
             fixed={"SAC_scale_limit": "2", "SAC_scale_preferred": "1"},
-            params=(_ELEVATION,),
+            params=(_ELEVATION, _HIKING_ROUTES, _WET),
+        ),
+        Profile(
+            "mountain",
+            "Bergwandern",
+            "landscape",
+            "hiking-mountain",
+            "hiking",
+            "hiking",
+            3.0,
+            fixed={"SAC_scale_preferred": "2"},
+            params=(_sac("4"), _ELEVATION, _HIKING_ROUTES),
+        ),
+        Profile(
+            "run",
+            "Laufen",
+            "directions_run",
+            "hiking-mountain",
+            "running",
+            "running",
+            10.0,
+            fixed={
+                "SAC_scale_limit": "1",
+                "SAC_scale_preferred": "0",
+                "hiking_routes_preference": "0",
+            },
+            params=(_ELEVATION, _WET),
+        ),
+        Profile(
+            "trail",
+            "Trailrunning",
+            "directions_run",
+            "hiking-mountain",
+            "trail_running",
+            "trail_running",
+            8.0,
+            fixed={"SAC_scale_preferred": "2"},
+            params=(_sac("3"), _ELEVATION),
         ),
         Profile(
             "bike",
@@ -55,11 +104,50 @@ PROFILES: dict[str, Profile] = {
             "trekking",
             "cycling",
             "cycling",
+            18.0,
             params=(
                 Param("avoid_unsafe", "Hauptstraßen", (("0", "egal"), ("1", "meiden"))),
+                Param(
+                    "stick_to_cycleroutes",
+                    "Radrouten",
+                    (("0", "bevorzugen"), ("1", "nur Radrouten")),
+                ),
                 Param("consider_elevation", "Höhenmeter", (("1", "meiden"), ("0", "neutral"))),
             ),
         ),
+        Profile(
+            "road",
+            "Rennrad",
+            "pedal_bike",
+            "fastbike-lowtraffic",
+            "cycling",
+            "cycling",
+            25.0,
+            params=(
+                Param(
+                    "consider_traffic",
+                    "Verkehr meiden",
+                    (("1", "sehr"), ("0.5", "etwas"), ("0", "egal")),
+                ),
+                Param("consider_elevation", "Höhenmeter", (("1", "meiden"), ("0", "neutral"))),
+            ),
+        ),
+        Profile(
+            "gravel",
+            "Gravel",
+            "terrain",
+            "gravel",
+            "cycling",
+            "cycling",
+            18.0,
+            params=(
+                Param("prefer_unpaved_paths", "Schotter", (("1", "bevorzugen"), ("0", "egal"))),
+                Param("prefer_cycle_routes", "Radrouten", (("0", "egal"), ("1", "bevorzugen"))),
+                Param("avoid_steep_inclines", "Steile Rampen", (("0", "egal"), ("1", "meiden"))),
+                Param("avoid_towns", "Orte", (("0", "egal"), ("1", "meiden"))),
+            ),
+        ),
+        Profile("mtb", "MTB", "pedal_bike", "mtb", "mtb", "mtb", 12.0),
     )
 }
 

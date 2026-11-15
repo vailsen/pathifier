@@ -152,7 +152,11 @@ def test_profile_request_params() -> None:
     name, params = profiles.request_params("bike", {"avoid_unsafe": "TRUE", "bogus": "1",
                                                     "consider_elevation": "maybe"})  # fmt: skip
     assert name == "trekking"
-    assert params == {"profile:avoid_unsafe": "1", "profile:consider_elevation": "1"}
+    assert params == {
+        "profile:avoid_unsafe": "1",
+        "profile:consider_elevation": "1",
+        "profile:stick_to_cycleroutes": "0",
+    }
     with pytest.raises(profiles.ProfileError):
         profiles.request_params("ski")
 

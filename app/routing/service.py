@@ -7,9 +7,11 @@ The admin sets the BRouter address, picks map regions and unlocks the feature fo
 """
 
 import asyncio
+import hashlib
 import json
 import logging
 import time
+from collections import OrderedDict
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -18,13 +20,19 @@ from nicegui import background_tasks
 from app.config import Settings, get_settings
 from app.db import Database, get_db
 from app.jobs import jobs
-from app.routing import brouter
+from app.routing import brouter, codec, profiles
 from app.routing.brouter import BRouterClient, Health, RouteError
 from app.routing.segments import Remote, SegmentError, SegmentStore, is_newer, valid_name
 
 log = logging.getLogger(__name__)
 
 BROUTER_THREADS = 4  # matches BROUTER_THREADS in compose.yaml
+MAX_LEGS = 60  # per request / per saved route
+LEG_CACHE_SIZE = 5000
+FAR_LIMIT_M = 250  # BRouter snapped a point further than this onto a way: "Kein Weg in der Nähe"
+STAMP_TTL_S = 30
+
+Point = tuple[float, float]
 
 
 class RoutingConfigError(ValueError):
@@ -75,6 +83,8 @@ class RoutingService:
         self._sync_lock = asyncio.Lock()
         self._client: BRouterClient | None = None
         self._stale: list[BRouterClient] = []
+        self._leg_cache: OrderedDict[tuple, dict] = OrderedDict()
+        self._stamp: tuple[float, str] = (0.0, "")
         self._tasks: list[asyncio.Task] = []
 
     # ------------------------------------------------------------------ config
@@ -173,6 +183,67 @@ class RoutingService:
             return "error", self.health.message
         n = len(self.store.local())
         return "ok", f"freigeschaltet · {n} {'Region' if n == 1 else 'Regionen'}"
+
+    # ------------------------------------------------------------------ legs
+
+    def _data_stamp(self) -> str:
+        """Changes when map data changes (part of the leg cache key)."""
+        now = time.time()
+        if now - self._stamp[0] > STAMP_TTL_S:
+            local = self.store.local()
+            raw = "|".join(f"{n}:{int(f.mtime)}" for n, f in sorted(local.items()))
+            self._stamp = (now, hashlib.sha1(raw.encode()).hexdigest()[:12])
+        return self._stamp[1]
+
+    async def legs(
+        self,
+        profile: str,
+        options: dict | None,
+        legs: list[tuple[Point, Point, bool]],
+        *,
+        polylines: list[list[Point]] | None = None,
+        weight: float | None = None,
+    ) -> list[dict]:
+        """Route each leg (a -> b; ``straight`` = beeline). Failed legs come back as
+        ``{"ok": False, "error": kind, "message": …, "index": 0|1|None}``. Cached per leg."""
+        if len(legs) > MAX_LEGS:
+            raise RoutingConfigError(f"Höchstens {MAX_LEGS} Abschnitte.")
+        prof = profiles.get(profile)
+        name, params = profiles.request_params(profile, options)
+        if polylines:
+            w = "" if weight is None else f",{weight:g}"
+            params["polylines"] = "|".join(
+                ",".join(f"{lon:.5f},{lat:.5f}" for lon, lat in line) + w for line in polylines
+            )
+        extra = hashlib.sha1(json.dumps(params, sort_keys=True).encode()).hexdigest()[:12]
+        stamp = self._data_stamp()
+
+        async def one(a: Point, b: Point, straight: bool) -> dict:
+            if straight:
+                return codec.straight_leg(a, b, prof.speed_kmh)
+            key = (name, extra, stamp, *(round(v, 6) for v in (*a, *b)))
+            if (hit := self._leg_cache.get(key)) is not None:
+                self._leg_cache.move_to_end(key)
+                return hit
+            try:
+                route = await self.client().route([a, b], name, params=params)
+            except RouteError as e:
+                return {"ok": False, "error": e.kind, "message": str(e), "index": e.index}
+            leg = codec.leg_from_route(route, FAR_LIMIT_M)
+            self._leg_cache[key] = leg
+            while len(self._leg_cache) > LEG_CACHE_SIZE:
+                self._leg_cache.popitem(last=False)
+            return leg
+
+        return list(await asyncio.gather(*(one(a, b, s) for a, b, s in legs)))
+
+    async def route_points(
+        self, profile: str, options: dict | None, points: list[Point], **kw
+    ) -> brouter.Route:
+        """One BRouter request through all points (the generator's candidates)."""
+        name, params = profiles.request_params(profile, options)
+        params.update(kw.pop("params", {}) or {})
+        return await self.client().route(points, name, params=params, **kw)
 
     # ------------------------------------------------------------------ tiles
 
