@@ -210,6 +210,9 @@ async def test_plan_page_gate_and_entry(fake: FakeBRouter, user: User) -> None:
     await user.open("/plan?start=11.4,47.26&profile=bike")
     await user.should_see(marker="planner")
     await user.should_see(marker="nav-plan")
+    # the overview map underneath gets the user's tour cache and settings (own tours + filter)
+    props = user.find(marker="planner").elements.pop()._props
+    assert props["cacheKey"].startswith("u") and "viewPrefs" in props and "hiddenSources" in props
     await user.open("/plan/999")  # not mine / missing: a new plan instead
     await user.should_see(marker="planner")
 

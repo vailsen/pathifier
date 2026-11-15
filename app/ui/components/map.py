@@ -227,10 +227,18 @@ class Planner(ui.element, component=JS_DIR / "pathifier_planner.js"):
     def __init__(
         self, *, map_config: dict, plan_id: int | None = None,
         start: tuple[float, float] | None = None, end: tuple[float, float] | None = None,
-        loop: bool = False, profile: str | None = None,
+        loop: bool = False, profile: str | None = None, user_id: int | None = None,
+        geocoder: str = "photon",
     ) -> None:  # fmt: skip
         super().__init__()
         self._props["mapConfig"] = map_config
+        # the overview map underneath (plan mode): own tours, their filter, explorer tiles
+        self._props["cacheKey"] = f"u{user_id}" if user_id is not None else "anon"
+        self._props["geocoder"] = geocoder
+        if user_id is not None:
+            with get_db().connect() as conn:
+                self._props["viewPrefs"] = prefs.map_view(conn, user_id)
+                self._props["hiddenSources"] = prefs.hidden_sources(conn, user_id)
         self._props["planId0"] = plan_id
         self._props["start"] = list(start) if start else None
         self._props["end"] = list(end) if end else None

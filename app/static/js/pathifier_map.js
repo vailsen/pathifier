@@ -117,7 +117,7 @@ export default {
         nächstgrößere fehlen. Antippen: zum Quadrat.</q-tooltip>
     </div>
 
-    <div class="pf-search" :class="{ 'pf-search--beside': panelOpen }" @keydown.down.prevent="moveHit(1)"
+    <div class="pf-search" :class="{ 'pf-search--beside': panelOpen && !planMode, 'pf-search--plan': planMode, 'pf-search--plan-beside': planMode && panelOpen }" @keydown.down.prevent="moveHit(1)"
          @keydown.up.prevent="moveHit(-1)" @keydown.esc="clearSearch">
       <q-input v-model="query" dense outlined rounded bg-color="white" class="pf-search-input"
                :placeholder="geocoder === 'off' ? 'Tour suchen' : 'Ort oder Tour suchen'"
@@ -175,6 +175,19 @@ export default {
 
     <div class="pf-map-tools">
       ${layerMenu("md", { vary: true, poiNames: true })}
+      <!-- planner: the own tours as orientation, filtered like on the overview -->
+      <q-btn v-if="planMode" round dense unelevated :color="toursOn ? 'primary' : 'white'"
+             :text-color="toursOn ? 'white' : 'grey-9'" icon="history" class="pf-tool-tours" aria-label="Meine Touren">
+        <q-tooltip>Meine Touren auf der Karte</q-tooltip>
+        <q-menu anchor="top left" self="top right" :offset="[6, 0]">
+          <div class="pf-layer-menu column q-pa-sm">
+            <q-toggle dense size="sm" label="Meine Touren zeigen" :model-value="toursOn" @update:model-value="setToursOn" class="pf-tours-on" />
+            <q-btn flat dense no-caps align="left" icon="tune" :label="'Filter · ' + filteredCount" class="q-mt-xs pf-tours-filter"
+                   v-close-popup @click="setToursOn(true); panelOpen = true" />
+            <div class="pf-menu-note">Typ, Zeitraum, Länge … wie auf der Übersicht</div>
+          </div>
+        </q-menu>
+      </q-btn>
       <!-- tours as lines, as a heatmap or as discovered tiles (both replace the lines) -->
       <q-btn round dense unelevated :color="overlay !== 'lines' ? 'primary' : 'white'"
              :text-color="overlay !== 'lines' ? 'white' : 'grey-9'" :icon="overlay === 'explore' ? 'grid_on' : 'local_fire_department'"
@@ -191,7 +204,7 @@ export default {
         </q-menu>
       </q-btn>
       <!-- Immich photos: on/off and which ones (not a filter: they never narrow the tours) -->
-      <q-btn v-if="photosUrl" round dense unelevated :color="photosOn ? 'primary' : 'white'"
+      <q-btn v-if="photosUrl && !planMode" round dense unelevated :color="photosOn ? 'primary' : 'white'"
              :text-color="photosOn ? 'white' : 'grey-9'" :icon="photoKind === 'all' ? 'photo_library' : 'photo_camera'"
              class="pf-tool-photos" aria-label="Fotos">
         <q-tooltip>Fotos (Immich)</q-tooltip>
@@ -210,11 +223,11 @@ export default {
           </div>
         </q-menu>
       </q-btn>
-      <q-btn round dense unelevated :color="circle ? 'primary' : 'white'" :text-color="circle ? 'white' : 'grey-9'"
+      <q-btn v-if="!planMode" round dense unelevated :color="circle ? 'primary' : 'white'" :text-color="circle ? 'white' : 'grey-9'"
              icon="radar" class="pf-tool-circle" @click="circle ? closeCircle() : startCircle()" aria-label="Umkreis">
         <q-tooltip>Umkreis: welche Touren durch einen Kreis führen – Kreis ziehen und in der Größe ändern</q-tooltip></q-btn>
       <!-- 3D: the terrain on this map, or the tours in view as a 3D model (also in VR) -->
-      <q-btn round dense unelevated :color="prefs.threeD && hasDem ? 'primary' : 'white'"
+      <q-btn v-if="!planMode" round dense unelevated :color="prefs.threeD && hasDem ? 'primary' : 'white'"
              :text-color="prefs.threeD && hasDem ? 'white' : 'grey-9'" icon="view_in_ar" class="pf-tool-3d" aria-label="3D">
         <q-tooltip>3D-Gelände, 3D-Modell und VR</q-tooltip>
         <q-menu anchor="top left" self="top right" :offset="[6, 0]">
@@ -235,10 +248,10 @@ export default {
       </q-btn>
     </div>
 
-    <q-btn v-if="!panelOpen" class="pf-panel-toggle" color="primary" rounded icon="tune"
+    <q-btn v-if="!panelOpen && !planMode" class="pf-panel-toggle" color="primary" rounded icon="tune"
            :label="'Filter · ' + filteredCount" no-caps @click="panelOpen = true" />
 
-    <div ref="panel" class="pf-panel" :class="{ 'pf-panel--open': panelOpen }">
+    <div ref="panel" class="pf-panel" :class="{ 'pf-panel--open': panelOpen, 'pf-panel--plan': planMode }">
       <div class="pf-panel-grip" aria-hidden="true"></div>
       <div class="pf-panel-head">
         <div>
@@ -399,7 +412,7 @@ export default {
       <q-btn flat dense no-caps size="sm" icon="close" label="Alle zeigen" @click="clearFocus" class="pf-focus-clear" />
     </div>
 
-    <div v-if="selected" class="pf-info">
+    <div v-if="selected && !planMode" class="pf-info">
       <div class="pf-info-head">
         <q-icon :name="selected.icon" :style="{ color: selected.color }" size="22px" />
         <div class="pf-info-title">{{ selected.name || 'Ohne Titel' }}</div>
@@ -425,9 +438,12 @@ export default {
     viewPrefs: { type: Object, default: null }, // the user's display settings (all devices)
     hiddenSources: { type: Array, default: () => [] }, // "library" / "garmin" switched off
     planning: { type: Boolean, default: false }, // route planner unlocked: "Route von hier planen"
+    // inside the planner: tours only as orientation (no popups, selection, photos, circle, 3D),
+    // filter panel closed until asked for, own map settings and view; emits "ready" with the map
+    planMode: { type: Boolean, default: false },
   },
 
-  emits: ["select", "open", "group", "loaded", "save-filter", "save-place", "view-prefs", "photo", "focus"],
+  emits: ["select", "open", "group", "loaded", "save-filter", "save-place", "view-prefs", "photo", "focus", "ready"],
 
   data() {
     return {
@@ -437,7 +453,8 @@ export default {
       offer: { satellite: false, dem: false },
       prefs: { threeD: false, exaggeration: 1.5, heat: false, explore: false, ...LAYERS_DEFAULT },
       exploreInfo: null, // {tiles, square, cluster} while the explorer tiles are on
-      panelOpen: WIDE.matches,
+      panelOpen: WIDE.matches && !this.planMode,
+      toursOn: true, // planner only: the own tours shown at all
       total: 0,
       hasItems: false, // anything at all, hidden or not (the empty hint is only for no data)
       poiCount: 0,
@@ -498,6 +515,9 @@ export default {
   },
 
   computed: {
+    prefsKey() {
+      return this.planMode ? `pf-map-${this.cacheKey}-plan` : `pf-map-${this.cacheKey}`;
+    },
     layers() {
       return { base: this.prefs.base, relief: this.prefs.relief, contours: this.prefs.contours,
                vary: this.prefs.vary !== false, poiNames: !!this.prefs.poiNames,
@@ -620,6 +640,8 @@ export default {
     this.prefs = loadPrefs(`pf-map-${this.cacheKey}`, this.prefs);
     // the user's settings from the server win over this browser's (same on every device)
     if (this.viewPrefs?.map) this.prefs = { ...this.prefs, ...this.viewPrefs.map };
+    // the planner starts from them but keeps its own changes (heatmap, tiles, 3D) apart
+    if (this.planMode) this.prefs = { ...loadPrefs(this.prefsKey, this.prefs), threeD: false };
     const { style, ok } = await loadStyle(this.mapConfig);
     this.basemapMissing = !ok;
     const view = this.savedView();
@@ -651,12 +673,15 @@ export default {
     // phone browsers may report a desktop width while the page loads: the filter panel follows
     // the real breakpoint, so on a phone it ends up closed with its button visible
     this.onWide = (e) => {
-      this.panelOpen = e.matches;
+      this.panelOpen = e.matches && !this.planMode;
       // the sheet's dragged height is a phone thing; the side panel sizes itself
       if (this.$refs.panel) this.$refs.panel.style.height = !e.matches && this.sheetHeight ? `${this.sheetHeight}px` : "";
     };
     WIDE.addEventListener("change", this.onWide);
     if (!WIDE.matches) this.panelOpen = false;
+    if (this.planMode) {
+      try { this.toursOn = localStorage.getItem(`pf-plan-tours-${this.cacheKey}`) !== "0"; } catch (e) { /* default on */ }
+    }
     this.bindSheetSwipe();
     // the icon font before the first POI images, so they are drawn complete right away
     await Promise.race([document.fonts.load('44px "Material Icons"', "place"), new Promise((r) => setTimeout(r, 1500))]).catch(() => {});
@@ -673,15 +698,23 @@ export default {
     this.addPhotoLayers();
     this.addHeatLayers();
     this.addExploreLayers();
-    this.bindEvents();
+    if (!this.planMode) this.bindEvents();
     this.offer = await setupOverlays(this.map, this.mapConfig, "tracks-casing");
     this.applyPoiNames();
     this.hasDem = this.offer.dem;
     applyLayers(this.map, this.mapConfig, this.layers);
     if (this.hasDem && this.prefs.threeD) setTerrain(this.map, true, this.prefs.exaggeration);
-    await this.load(!view, dataPromise);
+    // the planner shows its route, not all tours: it never fits the map to them
+    if (this.planMode) this.$emit("ready", this.map);
+    await this.load(!view && !this.planMode, dataPromise);
     const chips = this.viewPrefs?.chips;
-    if (chips) {
+    if (chips && this.planMode) {
+      const off = new Set(chips.hiddenTypes || []);
+      this.activeTypes = this.presentTypes.map((t) => t.key).filter((k) => !off.has(k));
+      this.showPois = false; // POIs only clutter the planning map
+      this.showRecorded = chips.rec !== false;
+      this.showPlanned = chips.plan !== false;
+    } else if (chips) {
       const off = new Set(chips.hiddenTypes || []);
       this.activeTypes = this.presentTypes.map((t) => t.key).filter((k) => !off.has(k));
       this.showPois = chips.pois !== false;
@@ -1084,8 +1117,14 @@ export default {
     // ------------------------------------------------------------ display modes
 
     // display settings go to the server (debounced), so every device of the user shows the same
+    setToursOn(on) {
+      this.toursOn = on;
+      try { localStorage.setItem(`pf-plan-tours-${this.cacheKey}`, on ? "1" : "0"); } catch (e) { /* convenience */ }
+      this.scheduleFilter();
+    },
+
     persistView() {
-      if (!this.viewReady) return;
+      if (!this.viewReady || this.planMode) return;
       clearTimeout(this.viewTimer);
       this.viewTimer = setTimeout(() => {
         const active = new Set(this.activeTypes);
@@ -1111,7 +1150,7 @@ export default {
 
     toggle(key) {
       this.prefs[key] = !this.prefs[key];
-      savePrefs(`pf-map-${this.cacheKey}`, this.prefs);
+      savePrefs(this.prefsKey, this.prefs);
       this.persistView();
       if (key === "threeD") setTerrain(this.map, this.prefs.threeD, this.prefs.exaggeration);
       else if (key === "heat") this.applyHeat();
@@ -1121,7 +1160,7 @@ export default {
     setOverlay(v) {
       this.prefs.heat = v === "heat";
       this.prefs.explore = v === "explore";
-      savePrefs(`pf-map-${this.cacheKey}`, this.prefs);
+      savePrefs(this.prefsKey, this.prefs);
       this.persistView();
       this.applyHeat();
       this.applyExplore();
@@ -1146,7 +1185,7 @@ export default {
     // base map (map/satellite) and elevation overlays (relief, contour lines)
     setLayer(key, value) {
       this.prefs[key] = value;
-      savePrefs(`pf-map-${this.cacheKey}`, this.prefs);
+      savePrefs(this.prefsKey, this.prefs);
       this.persistView();
       if (key === "vary") this.rebuild(false);
       else if (key === "poiNames") this.applyPoiNames();
@@ -1154,7 +1193,7 @@ export default {
     },
 
     applyExaggeration() {
-      savePrefs(`pf-map-${this.cacheKey}`, this.prefs);
+      savePrefs(this.prefsKey, this.prefs);
       this.persistView();
       if (this.prefs.threeD) this.map.setTerrain({ source: "dem", exaggeration: this.prefs.exaggeration });
     },
@@ -2008,6 +2047,8 @@ export default {
         trackFilter = ["all", ["==", ["get", "kind"], "track"], only];
         poi = ["all", ["==", ["get", "kind"], "poi"], only];
       }
+      const hideAll = this.planMode && !this.toursOn;
+      if (hideAll) trackFilter = poi = ["==", ["get", "id"], -1];
       for (const id of ["tracks-casing", "tracks-hover", "tracks-hit"]) this.map.setFilter(id, trackFilter);
       this.map.setFilter("tracks-planned", ["all", trackFilter, ["==", ["get", "plan"], true]]);
       for (const p of PATTERNS) {
@@ -2020,7 +2061,7 @@ export default {
       for (const it of this.items.values()) {
         const ok = this.focusSet ? this.focusSet.has(it.id)
           : this.matches(it, f) && (!inCircle || inCircle.has(it.id));
-        if (!this.isOff(it) && !it.dup && ok) list.push(this.entries.get(it.id));
+        if (!hideAll && !this.isOff(it) && !it.dup && ok) list.push(this.entries.get(it.id));
       }
       list.sort((a, b) => (b.start ?? -Infinity) - (a.start ?? -Infinity));
       // tours first (they matter most), POIs below - each under its own heading
@@ -2723,6 +2764,7 @@ export default {
     },
 
     saveView() {
+      if (this.planMode) return; // the planner moves around its route: the overview keeps its view
       try {
         const c = this.map.getCenter();
         localStorage.setItem(`pf-view-${this.cacheKey}`, JSON.stringify({ center: [c.lng, c.lat], zoom: this.map.getZoom() }));

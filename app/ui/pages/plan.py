@@ -9,7 +9,7 @@ from app.auth import session
 from app.db import get_db
 from app.routing import plans
 from app.routing.service import get_routing_service
-from app.ui.components.map import Planner, user_map_config
+from app.ui.components.map import Planner, user_geocoder, user_map_config
 from app.ui.layout import frame
 
 
@@ -80,6 +80,7 @@ def _page(request: Request, plan_id: int | None) -> RedirectResponse | None:
         planner = Planner(
             map_config=user_map_config(me.id), plan_id=plan_id, start=_lonlat(q.get("start")),
             end=_lonlat(q.get("end")), loop=q.get("loop") == "1", profile=q.get("profile"),
+            user_id=me.id, geocoder=user_geocoder(me.id),
         ).classes("absolute inset-0").mark("planner")  # fmt: skip
         if template:
             planner._props["template"] = template
