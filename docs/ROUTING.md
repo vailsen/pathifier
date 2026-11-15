@@ -621,8 +621,12 @@ abgeschlossen.
   - Speichern läuft über `POST/PUT /api/plans` (HTTP statt NiceGUI-Handler). Der Server routet die Legs
     selbst (Leg-Cache), Client-Geometrie wird nicht übernommen.
   - Reverse-Geocoding der Wegpunktnamen entfällt; Namen setzt man per Marker-Menü.
-  - Hintergrund-Ebenen „Meine Touren“/„Häufigkeit“ im Planer fehlen noch; Kacheln: der Planer zeigt die
-    *neuen* Kacheln der Route.
+  - Unter dem Planer liegt die Übersichtskarte im Plan-Modus (`planMode` von `pathifier_map.js`): eigene
+    Touren mit dem vollen Filter (Typ, Zeitraum, Länge …), Heatmap („Häufigkeit“), entdeckte Kacheln,
+    Ebenen, Ortssuche und Standort kommen von dort. Keine Popups/Auswahl/Fotos/Umkreis/3D im Planer;
+    eigene Ebenen-Einstellungen (`pf-map-<key>-plan`), die Ansicht der Übersicht bleibt unberührt.
+    Zusätzlich zeigt der Planer die *neuen* Kacheln der Route.
+  - Rundtour-Vorschlag: Höhenmeter als Zahl (leer = egal) statt wenig/mittel/viel.
   - „Als Vorlage planen“ nimmt Start, Ziel und 6 Punkte entlang der Tour (Rundtour, wenn Start ≈ Ziel).
   - Geplante Routen auf der Übersichtskarte erscheinen, solange der Reiter „Routen“ offen ist (kein
     eigener Eintrag im Ebenenmenü).

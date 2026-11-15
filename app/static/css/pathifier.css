@@ -659,7 +659,6 @@ html:has(.pf-map-root), body:has(.pf-map-root) { overscroll-behavior-y: none; }
 /* ---------------------------------------------------------------- route planner (/plan) */
 .pf-planner { position: absolute; inset: 0; overflow: hidden; background: var(--pf-soft); }
 .pf-planner-map { position: absolute; inset: 0; }
-.pf-planner-tools { top: 160px; }
 .pf-planner-hint { top: 12px; }
 .pf-planner-panel { position: absolute; top: 10px; left: 10px; bottom: 10px; width: 340px; z-index: 3;
   background: var(--pf-surface); color: var(--pf-text); border: 1px solid var(--pf-border); border-radius: 12px;
@@ -731,3 +730,17 @@ html:has(.pf-map-root), body:has(.pf-map-root) { overscroll-behavior-y: none; }
 .pf-planner-alt-note { color: var(--pf-orange-text); }
 .pf-plan-gen-pin { color: var(--pf-accent); cursor: pointer; text-shadow: 0 0 3px #fff; }
 .pf-plan-gen-pin .material-icons { font-size: 26px; }
+
+/* planner: the overview map underneath in plan mode - its filter beside the planner panel,
+   the place search above the map next to it (phone: as on the overview) */
+@media (min-width: 800px) {
+  .pf-planner .pf-panel--plan { left: 362px; }
+  .pf-planner .pf-search--plan { left: 362px; width: 300px; }
+  .pf-planner .pf-search--plan-beside { left: 724px; }
+  .pf-planner .pf-planner-hint { top: 62px; }
+  .pf-planner .pf-explore-info { top: 14px; bottom: auto; right: 60px; } /* the profile sits at the bottom */
+}
+@media (max-width: 799px) {
+  .pf-planner .pf-panel--plan { z-index: 8; } /* over the planner sheet while open */
+  .pf-planner .pf-planner-hint { top: 100px; }
+}

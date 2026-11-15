@@ -3,9 +3,8 @@
 // browser (rule 2): one server call per released point, never per mouse move. Python only
 // opens the page (plan id, start/end) and navigates away on "close".
 import * as maplibregl from "/static/vendor/maplibre/maplibre-gl.mjs";
-import {
-  LAYERS_DEFAULT, applyLayers, darkBasemap, layerMenu, loadPrefs, loadStyle, savePrefs, setupOverlays,
-} from "/static/js/pathifier_style.js";
+import OverviewMap from "/static/js/pathifier_map.js";
+import { darkBasemap } from "/static/js/pathifier_style.js";
 import { GRADES, gradeClass, gradeProfile, nearestSample } from "/static/js/pathifier_sim.js";
 import { onThemeChange, palette } from "/static/js/pathifier_theme.js";
 import {
@@ -54,8 +53,10 @@ async function api(method, url, body) {
 export default {
   template: `
   <div class="pf-planner" :class="{ 'pf-planner--narrow': narrow, 'pf-planner--sheet-open': narrow && sheetOpen }">
-    <div ref="map" class="pf-planner-map"></div>
-    <div class="pf-map-tools pf-planner-tools">${layerMenu("md")}</div>
+    <!-- the overview map in plan mode underneath: own tours + their filter, heatmap and explorer
+         tiles, map layers, place search and "my position" come from there -->
+    <overview-map ref="base" class="pf-planner-map" plan-mode :map-config="mapConfig" :cache-key="cacheKey"
+                  :view-prefs="viewPrefs" :hidden-sources="hiddenSources" :geocoder="geocoder" @ready="onBaseReady" />
 
     <div v-if="hint" class="pf-pick-hint pf-planner-hint">{{ hint }}</div>
     <div v-if="toast" class="pf-planner-toast" :class="'pf-planner-toast--' + toast.kind">{{ toast.text }}</div>
@@ -133,9 +134,10 @@ export default {
               <q-input dense outlined type="number" v-model.number="gen.km" suffix="km" style="width: 110px" class="pf-plan-gen-km" /></div>
             <q-slider dense :min="Math.log(3)" :max="Math.log(300)" :step="0.01" :model-value="Math.log(Math.max(3, gen.km || 3))"
                       @update:model-value="gen.km = Math.round(Math.exp($event))" />
-            <div class="pf-planner-param"><span class="pf-muted">Höhenmeter</span>
-              <q-btn-toggle dense no-caps unelevated size="sm" toggle-color="primary" v-model="gen.ascent"
-                            :options="[{label: 'egal', value: 'any'}, {label: 'wenig', value: 'low'}, {label: 'mittel', value: 'mid'}, {label: 'viel', value: 'high'}]" /></div>
+            <div class="pf-planner-param"><span class="pf-muted">Höhenmeter
+                <span v-if="ascentPerKm != null" class="text-xs"> · ≈ {{ ascentPerKm }} hm/km</span></span>
+              <q-input dense outlined type="number" min="0" step="50" v-model.number="gen.ascent" placeholder="egal"
+                       suffix="hm" clearable style="width: 130px" class="pf-plan-gen-asc" /></div>
             <div class="pf-filter-label q-mt-xs">Richtung</div>
             <div class="pf-planner-compass">
               <q-chip v-for="d in ['egal', 'N', 'NO', 'O', 'SO', 'S', 'SW', 'W', 'NW']" :key="d" dense clickable
@@ -272,8 +274,14 @@ export default {
     </div>
   </div>`,
 
+  components: { OverviewMap },
+
   props: {
     mapConfig: Object,
+    cacheKey: String, // the overview's data cache (shared: the tours load from IndexedDB)
+    viewPrefs: { type: Object, default: null },
+    hiddenSources: { type: Array, default: () => [] },
+    geocoder: { type: String, default: "photon" },
     planId0: { type: Number, default: null },
     start: { type: Array, default: null }, // [lon, lat]
     end: { type: Array, default: null },
@@ -286,19 +294,21 @@ export default {
 
   data() {
     return {
-      offer: { satellite: false, dem: false }, layers: { ...LAYERS_DEFAULT },
       profiles: [], profile: null, options: {}, wps: [], loop: false, legs: [], name: "",
       planId: this.planId0, dirty: false, busy: false, saving: false, canUndo: false, canRedo: false,
       menu: null, hint: "", toast: null, narrow: NARROW.matches, sheetOpen: false, tab: "route",
       profileOpen: true, profileInfo: "", band: [], hasProfile: false, errors: [], badPoints: new Set(),
       paces: null, showTiles: true, avoidKnown: false,
-      genOpen: false, gen: { km: 20, ascent: "any", direction: "egal", via: [], novelty: 0, tiles: "off", seed: 0 },
+      genOpen: false, gen: { km: 20, ascent: null, direction: "egal", via: [], novelty: 0, tiles: "off", seed: 0 },
       genJob: null, genProgress: 0, genMessage: "", genResults: [], genHover: null, picking: false,
       ALT_COLORS: ["#2A78D6", "#EB6834", "#1BAF7A", "#E87BA4", "#1F5F99"],
     };
   },
 
   computed: {
+    ascentPerKm() {
+      return this.gen.ascent > 0 && this.gen.km > 0 ? Math.round(this.gen.ascent / this.gen.km) : null;
+    },
     currentProfile() { return this.profiles.find((p) => p.key === this.profile) || null; },
     route() { return routeProfile(this.legs); },
     stats() {
@@ -334,33 +344,25 @@ export default {
     this.undoStack = new UndoStack();
     this.legCache = new Map();
     this.markers = [];
-    this.layers = loadPrefs("pf-plan-layers", this.layers);
     this.onNarrow = () => { this.narrow = NARROW.matches; };
     NARROW.addEventListener("change", this.onNarrow);
     this.onKey = (e) => this.key(e);
     window.addEventListener("keydown", this.onKey);
-    this.onBack = (e) => { if (this.back()) e.preventDefault(); };
+    // the map underneath closes its own things first (filter sheet, search) and says so
+    this.onBack = (e) => { if (!e.defaultPrevented && this.back()) e.preventDefault(); };
     window.addEventListener("pf-back", this.onBack);
     this.onUnload = (e) => { if (this.dirty) { e.preventDefault(); e.returnValue = ""; } };
     window.addEventListener("beforeunload", this.onUnload);
     this.onDocClick = () => { this.menu = null; };
     document.addEventListener("click", this.onDocClick);
 
-    const { style } = await loadStyle(this.mapConfig);
-    this.map = new maplibregl.Map({
-      container: this.$refs.map, style, center: this.start || [10.5, 47.8], zoom: this.start ? 13 : 6,
-      attributionControl: { compact: true }, dragRotate: false, doubleClickZoom: false,
-    });
-    this.map.touchZoomRotate.disableRotation();
-    this.map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
-    this.map.addControl(new maplibregl.GeolocateControl({ trackUserLocation: false }), "top-right");
-    this.map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-left");
-    this.resizeObserver = new ResizeObserver(() => { this.map?.resize(); this.chart?.resize(); });
+    this.resizeObserver = new ResizeObserver(() => this.chart?.resize());
     this.resizeObserver.observe(this.$el);
-    await new Promise((r) => (this.map.loaded() ? r() : this.map.once("load", r)));
+    this.map = await this.baseMap; // the overview map underneath, loaded (its layers below ours)
+    this.map.doubleClickZoom.disable();
+    this.$el.pfMap = this.map; // for the browser smoke tests
+    if (this.start) this.map.jumpTo({ center: this.start, zoom: 13 });
     this.addLayers();
-    this.offer = await setupOverlays(this.map, this.mapConfig, "plan-casing");
-    applyLayers(this.map, this.mapConfig, this.layers);
     this.bindMap();
     this.offTheme = onThemeChange(() => { this.paintRoute(); this.renderProfile(); });
 
@@ -405,17 +407,16 @@ export default {
     this.offTheme?.();
     this.resizeObserver?.disconnect();
     this.markers.forEach((m) => m.remove());
-    this.chart?.dispose();
-    this.map?.remove();
+    this.chart?.dispose(); // the map belongs to the overview map underneath
+  },
+
+  created() {
+    this.baseMap = new Promise((resolve) => { this.resolveBase = resolve; });
   },
 
   methods: {
     // ---------------------------------------------------------------- map layers
-    setLayer(key, value) {
-      this.layers = { ...this.layers, [key]: value };
-      savePrefs("pf-plan-layers", this.layers);
-      applyLayers(this.map, this.mapConfig, this.layers);
-    },
+    onBaseReady(map) { this.resolveBase(map); },
 
     addLayers() {
       const width = (extra = 0) => ["interpolate", ["linear"], ["zoom"], 8, 2.5 + extra, 15, 5.5 + extra];
@@ -427,9 +428,22 @@ export default {
       this.map.addLayer({ id: "plan-tiles-fill", type: "fill", source: "plan-tiles", paint: { "fill-color": "#EDA100", "fill-opacity": 0.18 } });
       this.map.addLayer({ id: "plan-tiles-line", type: "line", source: "plan-tiles", paint: { "line-color": "#EDA100", "line-width": 1, "line-opacity": 0.7 } });
       // generator alternatives: muted, the hovered one stronger
-      this.map.addLayer({ id: "plan-alts", type: "line", source: "plan-alts", layout: { "line-cap": "round", "line-join": "round" },
+      // the hovered one on top of the others (sort key: higher draws later)
+      this.map.addLayer({ id: "plan-alts", type: "line", source: "plan-alts",
+        layout: { "line-cap": "round", "line-join": "round", "line-sort-key": ["case", ["get", "hover"], 1, 0] },
         paint: { "line-color": ["get", "color"], "line-width": ["case", ["get", "hover"], 6, 3.5],
-                 "line-opacity": ["case", ["get", "hover"], 0.95, 0.6] } });
+                 "line-opacity": ["case", ["get", "hover"], 1, ["get", "dim"], 0.3, 0.6] } });
+      // hovering a suggestion on the map highlights it here and in the list
+      this.map.on("mousemove", "plan-alts", (e) => {
+        const k = e.features?.[0]?.properties.k;
+        if (k != null && k !== this.genHover) { this.genHover = k; this.drawAlternatives(); }
+        this.map.getCanvas().style.cursor = "pointer";
+      });
+      this.map.on("mouseleave", "plan-alts", () => {
+        this.genHover = null;
+        this.drawAlternatives();
+        this.map.getCanvas().style.cursor = "";
+      });
       this.map.on("click", "plan-alts", (e) => {
         const f = e.features?.[0];
         if (f) { e.preventDefault(); this.adopt(f.properties.k); }
@@ -521,7 +535,7 @@ export default {
       try {
         const r = await api("POST", "/api/route/generate", {
           profile: this.profile, options: this.options, start, end, length_m: (this.gen.km || 10) * 1000,
-          ascent: this.gen.ascent, direction: this.gen.direction === "egal" ? null : this.gen.direction,
+          ascent: this.gen.ascent > 0 ? this.gen.ascent : "any", // empty: whatever the area gives direction: this.gen.direction === "egal" ? null : this.gen.direction,
           via: this.gen.via, novelty: this.gen.novelty, tiles: this.gen.tiles, seed: this.gen.seed,
         });
         this.genJob = r.job;
@@ -563,9 +577,12 @@ export default {
       const undelta = (v) => { let a = 0; return v.map((d) => (a += d)); };
       const features = this.genResults.map((r, k) => {
         const lon = undelta(r.lon), lat = undelta(r.lat);
-        return { type: "Feature", properties: { k, color: this.ALT_COLORS[k % this.ALT_COLORS.length], hover: this.genHover === k },
+        const hover = this.genHover === k;
+        return { type: "Feature", properties: { k, color: this.ALT_COLORS[k % this.ALT_COLORS.length], hover,
+                                                dim: this.genHover != null && !hover },
                  geometry: { type: "LineString", coordinates: lon.map((x, i) => [x / 1e5, lat[i] / 1e5]) } };
       });
+      features.sort((a, b) => a.properties.hover - b.properties.hover); // hovered last = on top
       src.setData({ type: "FeatureCollection", features });
       if (fit && features.length) {
         const all = features.flatMap((f) => f.geometry.coordinates);

@@ -14,6 +14,8 @@ from app.routing.service import RoutingConfigError, TileState, get_routing_servi
 from app.ui.components.map import RegionMap, user_map_config
 from app.ui.layout import frame
 
+DEFAULT_BROUTER_URL = "http://brouter:17777"  # the compose service (profile "routing")
+
 REFRESH_S = 2
 
 
@@ -92,7 +94,8 @@ async def admin_routing_page(request: Request) -> RedirectResponse | None:
                 cfg = service.config()
                 with ui.row().classes("w-full items-center gap-2 no-wrap"):
                     url = ui.input(
-                        "Adresse", value=cfg.brouter_url or get_settings().brouter_url or "",
+                        "Adresse",
+                        value=cfg.brouter_url or get_settings().brouter_url or DEFAULT_BROUTER_URL,
                         placeholder="http://brouter:17777",
                     ).classes("grow").props("dense outlined").mark("routing-url")  # fmt: skip
                     check_btn = (

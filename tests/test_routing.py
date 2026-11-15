@@ -267,6 +267,7 @@ async def test_admin_page_setup_flow(fakes, user) -> None:
     await logged_in(user)
     await user.open("/admin/routing")
     await user.should_see("BRouter-Adresse")
+    assert user.find("routing-url").elements.pop().value == "http://brouter:17777"
     await user.should_see("Erst die BRouter-Adresse eintragen.")
     user.find("routing-url").clear().type("brouter:17777")
     user.find("routing-check").click()
