@@ -4,7 +4,8 @@
 > und Richtung**, Planung **mit den eigenen Daten** (Neues entdecken oder Bewährtes fahren,
 > fehlende Kacheln einsammeln) und **Dauer aus dem eigenen Tempo**.
 
-Status: **geplant**, noch kein Code. Dieser Plan ist die Vorlage für die Umsetzung. Punkte mit
+Status: **R0–R4 umgesetzt** (Branch `feat/routing-r0`), R5 teilweise (siehe §11). Abweichungen vom
+ursprünglichen Plan stehen unten unter „Stand der Umsetzung“. Dieser Plan war die Vorlage für die Umsetzung. Punkte mit
 **⚠ prüfen** sind Annahmen, die vor bzw. während der Umsetzung verifiziert werden müssen. Fällt eine
 davon um, ist die genannte Ausweichlösung zu nehmen und dieser Plan anzupassen.
 
@@ -608,6 +609,35 @@ abgeschlossen.
 - Garmin-Strecken-Upload: kurzer Spike (§9). Klappt er nicht, entfällt der Upload; GPX/FIT-Export bleibt.
 
 ---
+
+## 11a. Stand der Umsetzung und Abweichungen
+
+- **R0** wie geplant. Profil-Parameter gehen als `profile:<var>=<zahl>` in die Anfrage statt als erzeugte
+  Profil-Dateien (§4.5); BRouter nimmt dort nur Zahlen.
+- **R1** wie geplant, mit diesen Vereinfachungen:
+  - Wegpunkte im Panel per „nach oben“-Knopf umsortieren statt Ziehen in der Liste.
+  - Das Handy-Sheet ist im Planer eigenständig (Kopfzeile antippen öffnet/schließt). `pathifier_sheet.js`
+    wurde **nicht** aus der Kartenseite herausgelöst, um die eingespielte Filter-Sheet-Logik nicht anzufassen.
+  - Speichern läuft über `POST/PUT /api/plans` (HTTP statt NiceGUI-Handler). Der Server routet die Legs
+    selbst (Leg-Cache), Client-Geometrie wird nicht übernommen.
+  - Reverse-Geocoding der Wegpunktnamen entfällt; Namen setzt man per Marker-Menü.
+  - Hintergrund-Ebenen „Meine Touren“/„Häufigkeit“ im Planer fehlen noch; Kacheln: der Planer zeigt die
+    *neuen* Kacheln der Route.
+  - „Als Vorlage planen“ nimmt Start, Ziel und 6 Punkte entlang der Tour (Rundtour, wenn Start ≈ Ziel).
+  - Geplante Routen auf der Übersichtskarte erscheinen, solange der Reiter „Routen“ offen ist (kein
+    eigener Eintrag im Ebenenmenü).
+- **R2**: Das Known-Raster und die Kacheln entstehen aus der gespeicherten **Übersichtsgeometrie**
+  (Douglas-Peucker 10 m) statt aus den Originaldateien: gleiche Zellen im Rahmen der GPS-Streuung, aber
+  Sekunden statt Minuten und kein Datei-Parsing. Es liegt im Speicher (pro User, bis sich die
+  Bibliotheksrevision ändert), kein `.npz` auf der Platte. Das eigene Tempo ist ein Modell aus den
+  Tour-Zusammenfassungen (`t = (d + k_auf·↑ + k_ab·↓) / v`, `k` nach DIN 33466 zu Fuß bzw. 10 m/hm am Rad,
+  `v` = Median der eigenen Touren, ab 3 Touren) statt Tempo je Steigungsklasse aus den Streams.
+- **R3/R4** wie geplant: Sondierung, Ellipsen-Kandidaten, Bewertung, Verfeinerung, 3–5 verschiedene
+  Alternativen, ehrliche Hinweise, A→B mit Wunschlänge. „Neu“ steuert BRouter über gewichtete
+  `polylines` der eigenen Touren (Gewicht 8 bzw. 30), „Bekannt“ zieht Zwischenpunkte auf häufig gefahrene
+  Zellen. Gegen BRouter 1.7.10 geprüft: 40 km → 40,1 km in 10 s, 30 km Richtung Süd → 30,5 km.
+- **R5**: Profilwahl und Parameter werden pro User gemerkt (`prefs.plan`). **Offen:** Garmin-Strecken-Upload
+  (Spike braucht ein echtes Konto, §9) und die „Vorschau der Wirkung“ von Parametern.
 
 ## 12. Risiken und offene Prüfpunkte
 
