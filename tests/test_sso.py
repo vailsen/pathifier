@@ -82,6 +82,14 @@ def test_last_admin_is_never_demoted(db: Database) -> None:
     assert users.get_user(db, admin.id).is_admin is False
 
 
+def test_env_admin_is_never_demoted_by_groups(db: Database) -> None:
+    s = settings(auth_admin_group="admins", admin_user=ADMIN_USER)
+    users.create_user(db, "root", "root-password-1", is_admin=True)  # not the last admin
+    users.create_user(db, ADMIN_USER, "admin-password-1", is_admin=True)
+    assert sso.resolve(db, s, Identity(ADMIN_USER, "header", groups=())).is_admin
+    assert not sso.resolve(db, s, Identity("root", "header", groups=())).is_admin
+
+
 # ------------------------------------------------------------------ forward-auth over HTTP
 
 

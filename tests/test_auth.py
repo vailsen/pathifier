@@ -25,6 +25,26 @@ def test_bootstrap_without_env_creates_nobody(db: Database, monkeypatch) -> None
     assert users.count_users(db) == 0
 
 
+def test_env_admin_promotes_an_existing_account(db: Database, monkeypatch) -> None:
+    users.create_user(db, "root", PW, is_admin=True)
+    anna = users.create_user(db, "anna", PW)
+    monkeypatch.setenv("PATHIFIER_ADMIN_USER", "Anna")
+    get_settings.cache_clear()
+    assert not bootstrap_admin(db, get_settings())  # nobody created ...
+    assert users.get_user(db, anna.id).is_admin  # ... but anna promoted
+    assert users.authenticate(db, "anna", PW)  # password untouched
+    assert users.get_user(db, users.authenticate(db, "root", PW).id).is_admin  # others stay
+    assert users.count_users(db) == 2
+
+
+def test_env_admin_without_account_changes_nothing(db: Database, monkeypatch) -> None:
+    users.create_user(db, "root", PW, is_admin=True)
+    monkeypatch.setenv("PATHIFIER_ADMIN_USER", "ghost")
+    get_settings.cache_clear()
+    assert not bootstrap_admin(db, get_settings())
+    assert [u.username for u in users.list_users(db)] == ["root"]
+
+
 def test_create_normalizes_and_rejects_duplicates(db: Database) -> None:
     user = users.create_user(db, "  Anna.M ", PW)
     assert user.username == "anna.m" and not user.is_admin
