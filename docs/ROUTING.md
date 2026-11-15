@@ -22,7 +22,8 @@ davon um, ist die genannte Ausweichlösung zu nehmen und dieser Plan anzupassen.
 - **Persönliche Auswertung** jeder Route: % neu/bekannt, neue Kacheln, Dauer aus eigenem Tempo,
   Belag- und Wegtypen, Höhenprofil mit Steigung.
 - **Gespeicherte Routen** („Meine Routen“), getrennt von der Bibliothek, jederzeit wieder bearbeitbar.
-- **Export**: GPX, FIT-Course, **Upload als Strecke zu Garmin Connect** (⚠ prüfen, s. §9).
+- **Export**: GPX und FIT-Course. Upload als Strecke zu Garmin Connect nur, falls ein kurzer Spike zeigt,
+  dass es geht (§9). Sonst entfällt er ersatzlos.
 - Am **Handy gleichwertig** bedienbar.
 - **Optional**: Der Admin schaltet die Funktion frei (BRouter-Adresse plus Regionen). Ohne Freischaltung
   ist davon in der UI nichts zu sehen.
@@ -120,6 +121,7 @@ Env gibt es nur für Pfade und Vorgaben:
 | Variable | Default | Zweck |
 |---|---|---|
 | `PATHIFIER_ROUTING_SEGMENTS_DIR` | `/data/routing/segments` | rd5-Ablage (shared volume mit BRouter) |
+| `PATHIFIER_ROUTING_PROFILES_DIR` | `/data/routing/profiles` | erzeugte Profile (shared volume mit BRouter) |
 | `PATHIFIER_BROUTER_URL` | leer | nur Vorbelegung des Felds in der Admin-Seite |
 | `PATHIFIER_ROUTING_SEGMENTS_URL` | `https://brouter.de/brouter/segments4/` | Quelle der rd5 |
 
@@ -142,8 +144,9 @@ je Kachel), mit dem Hinweis „Segmente werden auf dem BRouter-Host verwaltet“
   Start: `java -Xmx2g -cp brouter.jar btools.server.RouteServer /segments4 /profiles2 /customprofiles 17777 <threads>`.
   ⚠ prüfen: genaue Kommandozeile der gepinnten Version, Thread-Zahl (≈ Kerne).
 - `compose.yaml`: Dienst `brouter` im compose-Profil `routing` (`docker compose --profile routing up`),
-  nur im internen Netz, **kein** veröffentlichter Port. Volume `./data/routing/segments:/segments4`
-  (Pathifier hat dasselbe Verzeichnis beschreibbar gemountet).
+  nur im internen Netz, **kein** veröffentlichter Port. Zwei gemeinsame Volumes, die Pathifier beschreibt
+  und BRouter liest: `./data/routing/segments:/segments4` (Kartendaten) und
+  `./data/routing/profiles:/profiles2` (die Profile, §4.5).
 - README: Abschnitt „Routenplaner aktivieren“.
 
 ### 4.2 Client (`app/routing/brouter.py`)
@@ -169,21 +172,28 @@ Ergebnis und Antwortzeit landen im Status (Admin-Seite, System-Seite).
 - Dateinamen nach BRouter-Schema `E10_N45.rd5` (linke untere Ecke, 5°-Raster; West/Süd als `W`/`S`).
 - Download nach `<name>.rd5.part`, danach atomares `rename`. Eine Datei nach der anderen,
   Fortschritt über `jobs.track`.
-- ⚠ prüfen: Erkennt der laufende BRouter neue bzw. ersetzte rd5 ohne Neustart? Falls nein: nach dem
-  Laden Hinweis „BRouter neu starten“ in der Admin-Seite (Pathifier startet keine Container).
+- ⚠ prüfen (kleiner Test): Rechnet der laufende BRouter mit einer frisch geladenen bzw. ersetzten rd5 sofort,
+  oder erst nach einem Neustart des Containers? Falls erst nach Neustart: nach dem Laden Hinweis
+  „BRouter neu starten“ in der Admin-Seite (Pathifier startet keine Container).
 - Stand je Datei (`Last-Modified`, Größe, geladen am) in `routing_segments` (§8).
 
 ### 4.5 Profile (`app/routing/profiles.py`, `app/routing/profiles/*.brf`)
-Pathifier liefert **eigene Profilvorlagen** mit und lädt sie per `POST /brouter/profile` als
-Custom-Profil hoch (Antwort: `profileid`). So funktioniert das auch mit einem BRouter auf einem anderen
-Host, und Pathifier hat die Kontrolle über die Parameter.
+Pathifier liefert **Profilvorlagen** mit. Die Parameter (Hauptstraßen meiden, Belag …) werden in die
+Vorlage eingesetzt, das Ergebnis heißt nach seinem Inhalt (`pf-gravel-<hash>.brf`).
 
-- Vorlage + Parameterwerte → Profiltext → Hash → Upload, falls der Hash noch nicht bekannt ist.
-  Meldet BRouter „Profil unbekannt“ (Custom-Profile werden aufgeräumt, ⚠ prüfen nach welcher Zeit),
-  wird automatisch neu hochgeladen und wiederholt.
-- Grundlage: BRouters Standardprofile (`trekking`, `fastbike-lowtraffic`, `hiking-mountain`, …).
-  Gravel- und MTB-Profile aus der Community nur bei passender Lizenz, sonst selbst aus `trekking`
-  ableiten. ⚠ prüfen: Lizenz jeder übernommenen Vorlage, Herkunft im Dateikopf vermerken.
+- **Normalfall (BRouter aus unserer compose):** Pathifier schreibt die erzeugten Profile direkt in das
+  gemeinsame Profil-Verzeichnis (`PATHIFIER_ROUTING_PROFILES_DIR`, atomar) und nutzt sie per Name.
+  Nichts wird hochgeladen, nichts verschwindet.
+- **Nur bei BRouter auf einem anderen Host:** Upload per `POST /brouter/profile` (Antwort: `profileid`).
+  BRouter legt solche hochgeladenen Profile in einem Zwischenordner ab und räumt sie nach einiger Zeit
+  wieder weg (das ist für öffentliche Server gedacht). Meldet BRouter „Profil unbekannt“, lädt Pathifier
+  es einfach erneut hoch und wiederholt die Anfrage.
+- **Die besten verfügbaren Profile verwenden:** für Gravel, MTB, Rennrad und Wandern die bewährten
+  Community-Profile (z. B. die von bikerouter.de/brouter-web genutzten), sonst BRouters Standardprofile
+  (`trekking`, `fastbike-lowtraffic`, `hiking-mountain`, …). Herkunft und Lizenz im Dateikopf vermerken.
+  Erlaubt eine Lizenz das Mitliefern im Repo nicht, lädt Pathifier das Profil bei der Freischaltung von
+  der Originalquelle.
+- Kartendaten sind für alle gleich: OSM-Daten aus den rd5 von brouter.de (wöchentlich aktuell).
 
 | Schlüssel | UI-Name | Basis | FIT-Sport | Typ (Tempo/Farbe) |
 |---|---|---|---|---|
@@ -491,7 +501,11 @@ CREATE INDEX plans_owner ON plans(owner_id);
   Profil-Registry. Endpoint analog `/api/export/course/{item_id}`.
 - **Als GPX in die Bibliothek**: Kopie in einen gewählten Ordner, danach Scan. Die Kopie ist ein normales
   geplantes GPX und hat keine Verbindung mehr zur Route.
-- **Garmin Connect → Strecken** (`app/routing/garmin_course.py`):
+- **Für Garmin-Geräte:** FIT-Course ist das native Format (direkt per USB in `Garmin/NewFiles` oder
+  über Garmin Express). GPX lässt sich in Garmin Connect als Strecke importieren und versteht jede
+  andere App. Beides wird angeboten, FIT als erste Wahl.
+- **Garmin Connect → Strecken** (`app/routing/garmin_course.py`) – **nur wenn der Spike klappt,
+  sonst ersatzlos gestrichen** (höchstens ein halber Tag Aufwand, Entscheidung in R5):
   - `garminconnect` 0.3.16 hat **keine** Course-Funktion (nur Activity- und Workout-Upload). Daher
     eigener Aufruf über den authentifizierten Client (`connectapi`/garth).
   - ⚠ prüfen (Spike, mit echtem Konto durch den User, die Entwicklungsumgebung erreicht Garmin nicht):
@@ -533,8 +547,8 @@ abgeschlossen.
 - Migration 0031, `RoutingService` mit `enabled()`, Health.
 - Admin-Seite `/admin/routing`: Adresse, Verbindungstest, Regionen-Karte mit Presets, Download mit
   Fortschritt, wöchentliche Prüfung, Freischalten. Status auf `/admin/system`.
-- **Spikes** (Ergebnisse in diesen Plan zurückschreiben): rd5 ohne Neustart? Custom-Profil-Lebensdauer?
-  `messages`-Spalten? Gewichtete `polylines`? URL-Länge? Profil-Lizenzen?
+- **Spikes** (Ergebnisse in diesen Plan zurückschreiben): rd5 ohne Neustart? `messages`-Spalten?
+  Gewichtete `polylines`? URL-Länge? Herkunft/Lizenz der gewählten Profile?
 
 ### Phase R1 – Manueller Planer
 - `/api/route/legs` inkl. Codec und Leg-Cache.
@@ -569,7 +583,7 @@ abgeschlossen.
 
 ### Phase R5 – Feintuning und Garmin
 - Profil-Parameter pro User verfeinern (gemerkte Wahl, Vorschau der Wirkung).
-- Garmin-Strecken-Upload nach erfolgreichem Spike (§9), sonst bleibt es beim FIT-Course.
+- Garmin-Strecken-Upload: kurzer Spike (§9). Klappt er nicht, entfällt der Upload; GPX/FIT-Export bleibt.
 
 ---
 
@@ -577,15 +591,15 @@ abgeschlossen.
 
 | Thema | Risiko | Ausweichlösung |
 |---|---|---|
-| Garmin-Course-Endpoints | inoffiziell, unbekannt, können brechen | FIT-Course-Download bleibt immer da |
+| Garmin-Course-Endpoints | inoffiziell, unbekannt, können brechen | Upload entfällt, GPX/FIT-Export reicht |
 | rd5-Nachladen | BRouter erkennt neue Dateien evtl. erst nach Neustart | Hinweis in der Admin-Seite |
-| Custom-Profile | werden auf dem BRouter-Server aufgeräumt | automatisch neu hochladen und wiederholen |
+| Profile bei BRouter auf anderem Host | hochgeladene Profile räumt BRouter weg | automatisch neu hochladen und wiederholen |
 | Gewichtete Sperren | Syntax/Grenzen (URL-Länge) | Steuerung nur über Bewertung |
 | Höhendaten | SRTM in BRouter weicht vom App-DEM ab | Höhen aus App-DEM nachsampeln |
 | Generator-Qualität | Stummel, Hin-und-zurück, Gegenden ohne Höhenmeter | Bewertung + ehrliche Anzeige, mehrere Alternativen |
 | Last | Generator flutet BRouter | Semaphor, Budget, `max_jobs` |
 | Known-Raster | erster Aufbau dauert | Hintergrundjob, Planer funktioniert ohne |
-| Profil-Lizenzen | Community-Profile evtl. nicht frei | eigene Ableitung aus BRouter-Standardprofilen |
+| Profil-Lizenzen | Mitliefern im Repo evtl. nicht erlaubt | bei der Freischaltung von der Quelle laden |
 
 ---
 

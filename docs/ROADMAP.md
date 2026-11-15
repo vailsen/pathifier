@@ -82,8 +82,7 @@ Plan: `docs/ROUTING.md`
 - [ ] R2 – Persönliche Auswertung: Raster bekannter Strecken, Kacheln, Dauer aus eigenem Tempo
 - [ ] R3 – Rundtour-Generator: Länge, Höhenmeter, Richtung, Alternativen
 - [ ] R4 – Steuerung: Neu ↔ Bekannt, Kachel-Modi
-- [ ] R5 – Feintuning und Garmin-Strecken-Upload
-- ⚠️ Garmin-Course-Endpoints ungeprüft (inoffiziell); FIT-Course-Export als Rückfallebene
+- [ ] R5 – Feintuning; Garmin-Strecken-Upload nur, wenn ein kurzer Spike zeigt, dass es geht (sonst GPX/FIT-Export)
 
 ## Name
 Entschieden: **Pathifier** (*path* = Weg und Dateipfad). Stand der Prüfung:
