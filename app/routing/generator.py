@@ -36,6 +36,11 @@ DETOUR = 1.3  # initial guess: route length / ellipse circumference
 BACK_CELL_M = 50.0
 SPUR_TOL_M = 12.0  # way out and way back closer than this: the same way (BRouter: same nodes)
 SPUR_MIN_M = 30.0  # shorter stubs are just BRouter snapping the point onto the way
+TERRAIN_MAX = 8000  # elevation samples kept from routed candidates (hill / valley steering)
+TERRAIN_PULL = 0.7  # share of generated via points moved onto a hill (or into a valley)
+TERRAIN_REACH = 0.45  # how far (share of the loop radius) a via point may move for that
+LENGTH_SLACK = 0.15  # "Höhenmeter wichtiger": length deviation that costs little
+ASCENT_FIRST = 2.5  # ... and how much more the climbing counts then
 
 # score weights (lower = better); kept here and fixed by the tests
 W = {"length": 10.0, "ascent": 8.0, "back": 6.0, "cost": 1.0, "novelty": 3.0, "tiles": 2.0,
@@ -83,6 +88,7 @@ class GenRequest:
     via: list[Point] = field(default_factory=list)  # fixed direction points (max 3)
     novelty: int = 0  # -2 only known ... +2 only new
     tiles: str = "off"  # off | new | square
+    priority: str = "length"  # length | ascent: what gives way when both cannot be met
     sport: str = "foot"  # foot | bike (climbing classes)
     seed: int = 0
 
@@ -279,7 +285,9 @@ class Generator:
         self.sem = asyncio.Semaphore(PARALLEL)
         self.detour: dict[float, float] = {}
         self.climb: dict[float, float] = {}  # metres per km per probe direction
+        self.terrain: list[tuple[float, float, float]] = []  # (lon, lat, ele) seen on routes
         self.tile_targets: list[Point] = self._tile_targets()
+        self.ascent_range: tuple[int, int] | None = None
 
     # ---------------------------------------------------------------- targets
 
@@ -334,6 +342,10 @@ class Generator:
         c.length = codec.path_length(c.coords) if len(c.coords) != len(r.coords) else full
         c.cost_km = r.cost / max(1.0, full / 1000)
         c.ascent, _ = codec.climb(c.coords)
+        if len(self.terrain) < TERRAIN_MAX:  # what the area looks like, for steering by height
+            step = max(1, len(c.coords) // 80)
+            self.terrain += [(x[0], x[1], x[2]) for x in c.coords[::step]
+                             if len(x) > 2 and x[2] is not None]  # fmt: skip
         known_m, total = self.grid.known_length(coords)
         c.known_frac = known_m / total if total else 0.0
         c.new_tiles = len(tiles.line_tiles(coords) - self.explored)
@@ -344,10 +356,16 @@ class Generator:
         req = self.req
         if c.route is None:
             return math.inf
-        s = W["length"] * abs(c.length - req.length_m) / req.length_m
+        dev = abs(c.length - req.length_m) / req.length_m
         target = self.ascent_target()
-        if target is not None:
-            s += W["ascent"] * abs(c.ascent - target) / max(target, 100.0)
+        if target is not None and req.priority == "ascent":
+            # climbing first: the length may give way by LENGTH_SLACK without much cost
+            s = W["length"] * (0.25 * dev + max(0.0, dev - LENGTH_SLACK))
+            s += ASCENT_FIRST * W["ascent"] * abs(c.ascent - target) / max(target, 100.0)
+        else:
+            s = W["length"] * dev
+            if target is not None:
+                s += W["ascent"] * abs(c.ascent - target) / max(target, 100.0)
         s += W["back"] * c.back
         cost_km = c.cost_km
         if best_cost_km > 0:
@@ -458,7 +476,46 @@ class Generator:
         via = self._with_tiles(via)
         if req.novelty < 0:
             via = [self._snap_known(p, r) for p in via]
+        rates = list(self.climb.values())
+        if rates:  # the climbing a loop here gets on its own vs. the wish
+            pull = 0.9 if req.priority == "ascent" else TERRAIN_PULL
+            via = self._steer_climb(via, r, sum(rates) / len(rates) * req.length_m / 1000, pull)
         return Candidate(self._close(via), via, radius=r, bearing=heading)
+
+    # ---------------------------------------------------------------- climbing
+
+    def _steer_climb(self, via: list[Point], radius: float, expected: float,
+                     pull: float = TERRAIN_PULL) -> list[Point]:  # fmt: skip
+        """Climbing is made by the hills a loop crosses, so a climbing wish moves generated via
+        points onto the highest terrain seen so far nearby (less climbing: the lowest). The
+        terrain comes from the routes already computed (probes, candidates)."""
+        target = self.ascent_target()
+        if target is None or not self.terrain:
+            return via
+        if target > expected * 1.1:
+            sign = 1.0
+        elif target < expected * 0.9:
+            sign = -1.0
+        else:
+            return via
+        fixed = set(self.req.via)
+        reach = max(300.0, radius * TERRAIN_REACH)
+        out = []
+        for p in via:
+            if p in fixed or self.rng.random() > pull:
+                out.append(p)
+                continue
+            dlat = reach / 111320
+            dlon = dlat / max(0.2, math.cos(math.radians(p[1])))
+            near = [t for t in self.terrain if abs(t[0] - p[0]) <= dlon and abs(t[1] - p[1]) <= dlat
+                    and distance_m(p, t[:2]) <= reach]  # fmt: skip
+            if not near:
+                out.append(p)
+                continue
+            near.sort(key=lambda t: -sign * t[2])
+            t = near[self.rng.randrange(min(3, len(near)))]
+            out.append((t[0], t[1]))
+        return out
 
     def jitter(self, c: Candidate, scale: float) -> Candidate:
         """Refine: scale the loop towards the wished length and move via points a little."""
@@ -473,6 +530,10 @@ class Generator:
             d = distance_m(req.start, p) * scale
             q = offset(req.start, b + self.rng.uniform(-8, 8), d * self.rng.uniform(0.92, 1.08))
             via.append(q)
+        # still too little (or too much) climbing: some variants try other hills
+        via = self._steer_climb(
+            via, c.radius * scale, c.ascent, pull=0.6 if req.priority == "ascent" else 0.35
+        )
         return Candidate(self._close(via), via, radius=c.radius * scale, bearing=c.bearing)
 
     # ---------------------------------------------------------------- run
@@ -483,8 +544,13 @@ class Generator:
         heads = [k * 360 / PROBE_DIRECTIONS for k in range(PROBE_DIRECTIONS)]
         cands = [Candidate(self._close(ellipse_points(req.start, h, r, 2, 1.0)), [], radius=r,
                            bearing=h) for h in heads]  # fmt: skip
+        if self.ascent_target() is not None:
+            # a climbing wish: also look at the terrain as far out as the loop will go
+            r2 = req.length_m / (2 * math.pi * DETOUR)
+            cands += [Candidate(self._close(ellipse_points(req.start, h + 22.5, r2, 3, 1.0)), [],
+                                radius=r2, bearing=h + 22.5) for h in heads]  # fmt: skip
         done = await asyncio.gather(*(self._route(c) for c in cands))
-        for h, c in zip(heads, done, strict=True):
+        for h, c in zip(heads, done[: len(heads)], strict=True):
             if c.route is None or not c.length:
                 continue
             ideal = 2 * math.pi * r
@@ -509,6 +575,10 @@ class Generator:
                 cands = []
                 for b in best:
                     scale = req.length_m / b.length if b.length else 1.0
+                    target = self.ascent_target()
+                    if req.priority == "ascent" and target and b.ascent < target * 0.9:
+                        # climbing first and still short of it: a somewhat larger loop
+                        scale *= 1 + LENGTH_SLACK * min(1.0, (target - b.ascent) / target)
                     scale = max(0.6, min(1.6, scale)) ** 0.85
                     cands += [self.jitter(b, scale) for _ in range(PER_ROUND // 4 + 1)]
             remaining = self.budget - self.used
@@ -521,7 +591,17 @@ class Generator:
             for c in pool:
                 c.score = self.score(c, best_cost)
         self.progress(0.98, "Auswahl …")
+        self.ascent_range = self._ascent_range(pool)
         return self.pick(pool)
+
+    def _ascent_range(self, pool: list[Candidate]) -> tuple[int, int] | None:
+        """Climbing of the routed variants about as long as wished (±10 %): what the area gives."""
+        req = self.req
+        near = [c.ascent for c in pool if c.route is not None and c.length
+                and abs(c.length - req.length_m) / req.length_m <= 0.1]  # fmt: skip
+        if len(near) < 3:
+            return None
+        return round(min(near)), round(max(near))
 
     def pick(self, pool: list[Candidate]) -> list[Result]:
         chosen: list[Candidate] = []

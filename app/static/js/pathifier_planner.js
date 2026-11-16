@@ -113,7 +113,7 @@ export default {
         <q-btn flat round dense icon="chevron_right" :disable="genResults.length < 2" @click="stepAlt(1)" aria-label="Nächster Vorschlag" class="pf-plan-alt-next" />
       </div>
       <div class="row items-center no-wrap">
-        <div class="col pf-muted text-xs pf-planner-altinfo">{{ pickedAlt.known_pct }} % bekannt · {{ pickedAlt.new_tiles }} neue Kacheln<template v-for="n in pickedAlt.notes" :key="n"> · <span class="pf-planner-alt-note">{{ n }}</span></template></div>
+        <div class="col pf-muted text-xs pf-planner-altinfo">{{ pickedAlt.known_pct }} % bekannt · {{ pickedAlt.new_tiles }} neue Kacheln<template v-for="n in pickedAlt.notes" :key="n"> · <span class="pf-planner-alt-note">{{ n }}</span></template><template v-if="genRange && gen.ascent > 0"> · hier {{ genRange[0] }}–{{ genRange[1] }} hm möglich</template></div>
         <q-btn flat round dense size="sm" icon="close" @click="dropAlternatives" aria-label="Vorschläge verwerfen" class="pf-plan-alt-drop" />
       </div>
       <div class="row items-center no-wrap q-mt-xs pf-planner-altacts">
@@ -219,6 +219,11 @@ export default {
                 <span v-if="ascentPerKm != null" class="text-xs"> · ≈ {{ ascentPerKm }} hm/km</span></span>
               <q-input dense outlined type="number" min="0" step="50" v-model.number="gen.ascent" placeholder="egal"
                        suffix="hm" clearable style="width: 130px" class="pf-plan-gen-asc" /></div>
+            <!-- both cannot always be met: which one gives way -->
+            <div v-if="gen.ascent > 0" class="pf-planner-param"><span class="pf-muted">Wichtiger</span>
+              <q-btn-toggle dense no-caps unelevated size="sm" toggle-color="primary" v-model="gen.priority" class="pf-plan-gen-prio"
+                            :options="[{label: 'Länge', value: 'length'}, {label: 'Höhenmeter', value: 'ascent'}]" /></div>
+            <div v-if="gen.ascent > 0 && gen.priority === 'ascent'" class="pf-muted text-xs">Die Länge darf dafür um etwa ±15 % abweichen.</div>
             <template v-if="!gen.end">
               <div class="pf-filter-label q-mt-xs">Richtung</div>
               <div class="pf-planner-compass">
@@ -258,6 +263,8 @@ export default {
               <q-btn flat dense no-caps size="sm" label="Übernehmen" class="pf-plan-adopt" @click.stop="adopt(k)" />
             </div>
             <div class="pf-muted text-xs q-mt-xs" v-if="genResults.length">Länge ±5–10 %, Höhenmeter so genau, wie die Gegend es zulässt.</div>
+            <div v-if="genResults.length && genRange" class="text-xs q-mt-xs pf-plan-gen-range">
+              <q-icon name="terrain" size="xs" class="pf-muted" /> Hier möglich bei ~{{ gen.km }} km: {{ genRange[0] }}–{{ genRange[1] }} hm</div>
           </div>
         </div>
 
@@ -395,7 +402,8 @@ export default {
       tab: this.planId0 || this.template ? "route" : "suggest", stage: this.planId0 || this.template ? "route" : "setup",
       profileOpen: true, profileInfo: "", band: [], hasProfile: false, errors: [], badPoints: new Set(),
       paces: null, showTiles: true, avoidKnown: false,
-      gen: { km: 20, ascent: null, direction: "egal", via: [], novelty: 0, tiles: "off", seed: 0, start: null, end: null },
+      gen: { km: 20, ascent: null, priority: "length", direction: "egal", via: [], novelty: 0, tiles: "off", seed: 0, start: null, end: null },
+      genRange: null, // [min, max] climbing of variants about as long as wished: what the area gives
       genJob: null, genProgress: 0, genMessage: "", genResults: [], genHover: null, genPick: 0, picking: false, rerolling: false, genOptions: null,
       ALT_COLORS: ["#2A78D6", "#EB6834", "#1BAF7A", "#E87BA4", "#1F5F99"],
     };
@@ -437,8 +445,9 @@ export default {
     viaPill() {
       if (this.genJob || this.genResults.length) return false;
       if (this.picking) return true;
-      // also with the phone's sheet pulled down - still setting up (adopting leaves the tab)
-      return this.tab === "suggest";
+      // only once there is a start (tapped or the map centre of a search); also with the phone's
+      // sheet pulled down - still setting up (adopting leaves the tab)
+      return this.tab === "suggest" && !!this.gen.start;
     },
     pickedAlt() { return this.genResults[this.genPick] || this.genResults[0] || {}; },
     summary() {
@@ -769,6 +778,7 @@ export default {
           profile: this.profile, options: this.options, start, end, length_m: (this.gen.km || 10) * 1000,
           ascent: this.gen.ascent > 0 ? this.gen.ascent : "any", // empty: whatever the area gives direction: this.gen.direction === "egal" ? null : this.gen.direction,
           via: this.gen.via, novelty: this.gen.novelty, tiles: this.gen.tiles, seed: this.gen.seed,
+          priority: this.gen.ascent > 0 ? this.gen.priority : "length",
         });
         this.genJob = r.job;
         this.genStart = start;
@@ -789,6 +799,7 @@ export default {
         if (d.done) {
           this.genResults = d.results || [];
           this.genOptions = d.options || null;
+          this.genRange = d.ascent_range || null;
           this.genPick = 0;
           this.genMessage = d.error || (this.genResults.length
             ? (this.narrow ? "Vorschläge über der Karte durchblättern." : "Antippen übernimmt eine Runde.") : d.message);

@@ -194,7 +194,14 @@ async def test_a_climbing_wish_routes_without_avoiding_climbs(
     enable()
     http = user.http_client
     # the bike profile avoids climbs by default: BRouter would route around every hill
-    body = {"profile": "bike", "start": list(START), "length_m": 15000, "ascent": 400, "seed": 1}
+    body = {
+        "profile": "bike",
+        "start": list(START),
+        "length_m": 15000,
+        "ascent": 400,
+        "seed": 1,
+        "priority": "ascent",
+    }
     job = (await http.post("/api/route/generate", json=body)).json()["job"]
     for _ in range(300):
         d = (await http.get(f"/api/route/generate/{job}")).json()
@@ -203,4 +210,59 @@ async def test_a_climbing_wish_routes_without_avoiding_climbs(
         await asyncio.sleep(0.02)
     assert d["done"] and d["results"]
     assert d["options"] == {"consider_elevation": "0"}  # adopting takes it over
+    assert "ascent_range" in d
     assert f.requests and all(q.get("profile:consider_elevation") == "0" for q in f.requests)
+
+
+def _hills(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Flat valleys with a few hills around START: climbing depends on which hills a loop
+    crosses (the default synthetic terrain is one smooth wave)."""
+    import math
+
+    from tests import brouter_fake
+
+    hills = [(11.42, 47.27, 110), (11.38, 47.25, 90), (11.41, 47.24, 80), (11.37, 47.275, 100),
+             (11.435, 47.25, 70), (11.395, 47.285, 60)]  # fmt: skip
+
+    def terrain(lon: float, lat: float) -> float:
+        e = 200.0
+        for x, y, h in hills:
+            e += h * math.exp(-(((lon - x) * 0.68) ** 2 + (lat - y) ** 2) / 0.006**2)
+        return round(e, 1)
+
+    monkeypatch.setattr(brouter_fake, "terrain", terrain)
+
+
+async def test_climbing_first_trades_length_for_height(
+    fake: FakeBRouter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _hills(monkeypatch)
+    want = dict(length_m=15_000, ascent=600.0)  # more than 15 km here can give
+    by_len = [(await Generator(GenRequest(START, seed=s, **want), router(fake)).run())[0]
+              for s in range(3)]  # fmt: skip
+    gens = [Generator(GenRequest(START, seed=s, priority="ascent", **want), router(fake))
+            for s in range(3)]  # fmt: skip
+    by_asc = [(await g.run())[0] for g in gens]
+    mean = lambda rs, f: sum(f(r) for r in rs) / len(rs)  # noqa: E731
+    assert mean(by_asc, lambda r: r.ascent_m) > mean(by_len, lambda r: r.ascent_m)
+    # the length gives way, but only by about the slack
+    assert all(abs(r.length_m - 15_000) / 15_000 < 0.25 for r in by_asc)
+    assert all(abs(r.length_m - 15_000) / 15_000 < 0.12 for r in by_len)
+    # what the area gives at about that length, for the user
+    lo, hi = gens[0].ascent_range
+    assert 0 <= lo <= hi
+
+
+async def test_climbing_wish_beats_no_wish(
+    fake: FakeBRouter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _hills(monkeypatch)
+    plain = [
+        (await Generator(GenRequest(START, 15_000, seed=s), router(fake)).run())[0]
+        for s in range(3)
+    ]
+    steep = [
+        (await Generator(GenRequest(START, 15_000, ascent=400.0, seed=s), router(fake)).run())[0]
+        for s in range(3)
+    ]
+    assert sum(r.ascent_m for r in steep) > 1.3 * sum(r.ascent_m for r in plain)
