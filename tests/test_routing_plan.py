@@ -54,6 +54,12 @@ def test_js_plangeo() -> None:
     assert r.returncode == 0, r.stderr + r.stdout
 
 
+def test_js_height_map_search() -> None:
+    r = subprocess.run(["node", str(ROOT / "js" / "hills_test.mjs")], capture_output=True,
+                       text=True, timeout=60)  # fmt: skip
+    assert r.returncode == 0, r.stderr + r.stdout
+
+
 # ------------------------------------------------------------------ fixtures
 
 

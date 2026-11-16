@@ -176,6 +176,11 @@ def register(app: FastAPI) -> None:
                 novelty=max(-2, min(2, int(data.get("novelty") or 0))),
                 tiles=data.get("tiles") if data.get("tiles") in ("off", "new", "square") else "off",
                 priority="ascent" if data.get("priority") == "ascent" else "length",
+                seeds=[
+                    [_point(p) for p in v[:6]]
+                    for v in (data.get("seeds") or [])[:30]
+                    if isinstance(v, list)
+                ],
                 sport="foot" if prof.type_key in pace.FOOT else "bike",
                 seed=int(data.get("seed") or 0),
             )

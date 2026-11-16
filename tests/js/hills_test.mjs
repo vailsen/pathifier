@@ -1,0 +1,53 @@
+// Run by tests/test_routing_generator.py: height-map search (pathifier_hills.js).
+import assert from "node:assert/strict";
+import {
+  HeightGrid, decodeTerrarium, dist, lineClimb, pathLength, pickZoom, searchShapes, spikes, stringRegion, tilesFor,
+} from "../../app/static/js/pathifier_hills.js";
+
+assert.equal(decodeTerrarium(128, 0, 0), 0);
+assert.equal(decodeTerrarium(129, 44, 0), 300);
+
+const START = [11.4, 47.26];
+// flat 200 m with two hills (one big north-east, one small south-west)
+const hills = [[11.43, 47.28, 150], [11.37, 47.245, 60]];
+const ele = (lon, lat) => 200 + hills.reduce((e, [x, y, h]) => e + h * Math.exp(-(((lon - x) * 0.68) ** 2 + (lat - y) ** 2) / 0.006 ** 2), 0);
+const region = stringRegion(START, null, 20000);
+const z = pickZoom(region.bbox, 15, 16);
+const t = tilesFor(region.bbox, z);
+assert.ok(t.tiles.length <= 16);
+const grid = new HeightGrid(z, t.x0, t.y0, 256, t.nx, t.ny).fill(ele);
+assert.ok(Math.abs(grid.at(11.43, 47.28) - 350) < 3); // the top of the big hill
+assert.ok(Math.abs(grid.at(...START) - 200) < 3);
+
+// climbing along a line: up and over the big hill and back down = its height
+const over = lineClimb(grid, [[11.40, 47.28], [11.46, 47.28]], 30);
+assert.ok(Math.abs(over.up - 150) < 8 && Math.abs(over.down - 150) < 8);
+
+// the string: a round trip reaches length / detour / 2 around the start
+assert.ok(Math.abs(dist(START, region.ring[0]) - 20000 / 1.3 / 2) < 50);
+
+// spikes: an out-and-back corner counts, a square does not
+assert.equal(spikes([START, [11.45, 47.26], [11.4005, 47.2601], START], true), 2);
+assert.equal(spikes([START, [11.42, 47.26], [11.42, 47.274], [11.4, 47.274], START], true), 0);
+
+// the search: shapes as long as the string, climbing near the wish, diverse
+for (const want of [80, 250]) {
+  const res = searchShapes(grid, { start: START, length: 20000, ascent: want, seed: 3, tries: 1500 });
+  assert.ok(res.seeds.length >= 5, `seeds for ${want}`);
+  for (const s of res.best) {
+    assert.ok(Math.abs(pathLength(s.pts) - 20000 / 1.3) < 100, "the string's length");
+    assert.deepEqual(s.pts[0], START);
+    assert.deepEqual(s.pts.at(-1), START);
+  }
+  const best = res.best[0].up;
+  assert.ok(Math.abs(best - want) < want * 0.2, `wish ${want}, best ${best}`);
+  assert.ok(res.range[0] <= res.range[1]);
+}
+// A -> B and a fixed direction point stay in every shape
+const end = [11.46, 47.28];
+const res = searchShapes(grid, { start: START, end, length: 15000, ascent: 150, via: [[11.42, 47.25]], seed: 2, tries: 800 });
+for (const s of res.best) {
+  assert.deepEqual(s.pts.at(-1), end);
+  assert.ok(s.pts.some((p) => p[0] === 11.42 && p[1] === 47.25));
+}
+console.log("hills ok");
