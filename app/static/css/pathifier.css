@@ -731,6 +731,15 @@ html:has(.pf-map-root), body:has(.pf-map-root) { overscroll-behavior-y: none; }
 /* "my position" blocked by the browser / OS: still clickable (it explains why), but muted */
 .maplibregl-ctrl button.pf-geo-blocked .maplibregl-ctrl-icon { opacity: .4; }
 
+/* planner: the overview's green filter button on the map too - under the place search on a
+   wide screen, on the phone above the sheet head (and above the elevation profile) */
+.pf-planner .pf-panel-toggle--plan { top: 62px; left: 362px; right: auto; bottom: auto; }
+.pf-planner--narrow .pf-panel-toggle--plan { top: auto; left: auto; right: 12px; bottom: 76px; }
+.pf-planner--narrow.pf-planner--prof .pf-panel-toggle--plan { bottom: 232px; }
+.pf-planner--narrow.pf-planner--prof.pf-planner--prof-closed .pf-panel-toggle--plan { bottom: 112px; }
+.pf-planner--narrow.pf-planner--sheet-open .pf-panel-toggle--plan { display: none; }
+.pf-plan-tool-via .q-badge { font-size: 10px; padding: 1px 4px; }
+
 /* phone: the generator's suggestions over the map (left of the map buttons, under the search) */
 .pf-planner-altbar { position: absolute; top: 64px; left: 8px; right: 60px; z-index: 4; padding: 4px 6px 6px;
   background: var(--pf-surface); color: var(--pf-text); border: 1px solid var(--pf-border); border-radius: 12px;

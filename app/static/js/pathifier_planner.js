@@ -58,11 +58,22 @@ async function api(method, url, body) {
 
 export default {
   template: `
-  <div class="pf-planner" :class="{ 'pf-planner--narrow': narrow, 'pf-planner--sheet-open': narrow && sheetOpen }">
+  <div class="pf-planner" :class="{ 'pf-planner--narrow': narrow, 'pf-planner--sheet-open': narrow && sheetOpen,
+                                    'pf-planner--prof': hasProfile && (!narrow || !sheetOpen), 'pf-planner--prof-closed': !profileOpen }">
     <!-- the overview map in plan mode underneath: own tours + their filter, heatmap and explorer
          tiles, map layers, place search and "my position" come from there -->
     <overview-map ref="base" class="pf-planner-map" plan-mode :map-config="mapConfig" :cache-key="cacheKey"
-                  :view-prefs="viewPrefs" :hidden-sources="hiddenSources" :geocoder="geocoder" @ready="onBaseReady" />
+                  :view-prefs="viewPrefs" :hidden-sources="hiddenSources" :geocoder="geocoder" @ready="onBaseReady">
+      <template #tools>
+        <!-- direction points for the round-trip generator: right on the map, not in the sheet -->
+        <q-btn round dense unelevated :color="picking || gen.via.length ? 'primary' : 'white'"
+               :text-color="picking || gen.via.length ? 'white' : 'grey-9'" :icon="picking ? 'done' : 'navigation'"
+               class="pf-plan-tool-via" @click.stop="togglePicking" aria-label="Richtungspunkte">
+          <q-badge v-if="gen.via.length && !picking" floating rounded color="orange-9">{{ gen.via.length }}</q-badge>
+          <q-tooltip>{{ picking ? 'Fertig' : 'Richtungspunkte für Rundtour-Vorschläge setzen (bis zu 3)' }}</q-tooltip>
+        </q-btn>
+      </template>
+    </overview-map>
 
     <div v-if="hint" class="pf-pick-hint pf-planner-hint">{{ hint }}</div>
 
@@ -93,7 +104,7 @@ export default {
       <div class="pf-muted text-xs pf-planner-altinfo">{{ pickedAlt.known_pct }} % bekannt · {{ pickedAlt.new_tiles }} neue Kacheln<template v-for="n in pickedAlt.notes" :key="n"> · <span class="pf-planner-alt-note">{{ n }}</span></template></div>
       <div class="row items-center no-wrap q-mt-xs q-gutter-x-xs">
         <q-btn unelevated dense no-caps color="primary" icon="check" label="Übernehmen" @click="adopt(genPick)" class="col pf-plan-alt-adopt" />
-        <q-btn flat dense no-caps icon="tune" label="Ändern" @click="sheetOpen = true; tab = 'suggest'" />
+        <q-btn flat dense no-caps icon="tune" label="Ändern" @click="editSuggestions" class="pf-plan-alt-edit" />
         <q-btn flat round dense icon="close" @click="dropAlternatives" aria-label="Vorschläge verwerfen" />
       </div>
     </div>
@@ -182,11 +193,11 @@ export default {
                       :color="gen.direction === d ? 'primary' : undefined" :text-color="gen.direction === d ? 'white' : undefined"
                       @click="gen.direction = d">{{ d }}</q-chip>
             </div>
-            <div class="row items-center q-gutter-xs">
-              <q-btn flat dense no-caps size="sm" :icon="picking ? 'done' : 'add_location'" :color="picking ? 'primary' : undefined"
-                     :label="picking ? 'Fertig' : 'Richtungspunkte setzen'" @click="togglePicking" class="pf-plan-gen-via" />
-              <span v-if="gen.via.length" class="pf-muted text-xs">{{ gen.via.length }} / 3
-                <q-btn flat round dense size="xs" icon="close" @click="gen.via = []; drawGenVia()" /></span>
+            <div class="row items-center q-gutter-xs pf-muted text-xs">
+              <q-icon name="navigation" size="xs" />
+              <span v-if="gen.via.length">{{ gen.via.length }} / 3 Richtungspunkte
+                <q-btn flat round dense size="xs" icon="close" @click="clearVia" aria-label="Richtungspunkte entfernen" /></span>
+              <span v-else>Richtungspunkte: Knopf <q-icon name="navigation" /> auf der Karte</span>
             </div>
             <div class="pf-planner-param"><span class="pf-muted">Neu ↔ Bekannt</span>
               <q-btn-toggle dense no-caps unelevated size="sm" toggle-color="primary" v-model="gen.novelty"
@@ -559,7 +570,28 @@ export default {
 
     togglePicking() {
       this.picking = !this.picking;
-      this.hint = this.picking ? "Bis zu 3 Richtungspunkte antippen" : "";
+      this.menu = null;
+      if (this.picking && this.narrow) this.sheetOpen = false; // the map to tap on
+      this.hint = this.picking ? "Bis zu 3 Richtungspunkte antippen (Punkt antippen entfernt ihn)" : "";
+    },
+    clearVia() {
+      this.gen.via = [];
+      this.drawGenVia();
+    },
+    // "Ändern" on the suggestions bar: the suggestions go, the settings come up in full
+    editSuggestions() {
+      this.dropAlternatives();
+      this.clearVia();
+      if (this.picking) this.togglePicking();
+      this.tab = "suggest";
+      this.genOpen = true;
+      this.sheetOpen = true;
+      this.$nextTick(() => {
+        const panel = this.$refs.panel;
+        if (!panel || !this.narrow) return;
+        panel.style.maxHeight = "none";
+        panel.style.height = `${Math.round(this.$el.clientHeight * 0.92)}px`;
+      });
     },
 
     drawGenVia() {
@@ -689,8 +721,7 @@ export default {
       this.genHover = null;
       this.genPick = 0;
       this.drawAlternatives();
-      this.gen.via = [];
-      this.drawGenVia();
+      this.clearVia();
       if (this.narrow) { this.tab = "route"; this.sheetOpen = false; } // show the adopted route
       this.afterChange();
     },
