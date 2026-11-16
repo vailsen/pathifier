@@ -738,7 +738,16 @@ html:has(.pf-map-root), body:has(.pf-map-root) { overscroll-behavior-y: none; }
 .pf-planner--narrow.pf-planner--prof .pf-panel-toggle--plan { bottom: 232px; }
 .pf-planner--narrow.pf-planner--prof.pf-planner--prof-closed .pf-panel-toggle--plan { bottom: 112px; }
 .pf-planner--narrow.pf-planner--sheet-open .pf-panel-toggle--plan { display: none; }
-.pf-plan-tool-via .q-badge { font-size: 10px; padding: 1px 4px; }
+/* the generator's direction points: a pill centred on top, only while setting up a suggestion
+   (desktop: centred over the map beside the panel, under the search row) */
+.pf-planner-viapill { position: absolute; top: 12px; left: calc(50% + 180px); transform: translateX(-50%); z-index: 5;
+  width: max-content; max-width: calc(100% - 24px); /* left: 50% alone leaves it half the width: it wrapped */
+  display: flex; align-items: center; gap: 4px; padding: 2px 6px 2px 4px; border-radius: 999px; white-space: nowrap;
+  background: var(--pf-surface); color: var(--pf-text); border: 1px solid var(--pf-border);
+  box-shadow: 0 2px 12px rgba(0,0,0,.18); font-size: 14px; }
+.pf-planner-viapill .pf-plan-gen-via { color: var(--pf-accent); font-weight: 600; }
+.pf-planner-viapill--on { background: var(--pf-accent); color: #fff; border-color: transparent; padding: 4px 4px 4px 12px; gap: 8px; }
+.pf-planner--narrow .pf-planner-viapill { top: 64px; left: 50%; }
 
 /* phone: the generator's suggestions over the map (left of the map buttons, under the search) */
 .pf-planner-altbar { position: absolute; top: 64px; left: 8px; right: 60px; z-index: 4; padding: 4px 6px 6px;
@@ -750,6 +759,10 @@ html:has(.pf-map-root), body:has(.pf-map-root) { overscroll-behavior-y: none; }
 .pf-planner-altlabel b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pf-planner-altlabel i, .pf-planner-swatch { display: inline-block; width: 14px; height: 6px; border-radius: 3px; flex: none; }
 .pf-planner-altinfo { padding: 0 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pf-planner-altacts { gap: 2px; }
+.pf-planner-altacts .q-btn { flex: 1 1 auto; padding: 4px 4px; min-width: 0; }
+.pf-planner-altacts .q-btn .q-icon { margin-right: 4px; }
+.pf-planner-altbar .q-btn__content, .pf-planner-viapill .q-btn__content { flex-wrap: nowrap; white-space: nowrap; }
 .pf-plan-gen-pin { color: var(--pf-accent); cursor: pointer; text-shadow: 0 0 3px #fff; }
 .pf-plan-gen-pin .material-icons { font-size: 26px; }
 
