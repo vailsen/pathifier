@@ -728,6 +728,19 @@ html:has(.pf-map-root), body:has(.pf-map-root) { overscroll-behavior-y: none; }
 .pf-planner-alt > i { width: 6px; align-self: stretch; border-radius: 3px; flex: none; }
 .pf-planner-alt--hover, .pf-planner-alt:hover { background: var(--pf-soft); }
 .pf-planner-alt-note { color: var(--pf-orange-text); }
+/* "my position" blocked by the browser / OS: still clickable (it explains why), but muted */
+.maplibregl-ctrl button.pf-geo-blocked .maplibregl-ctrl-icon { opacity: .4; }
+
+/* phone: the generator's suggestions over the map (left of the map buttons, under the search) */
+.pf-planner-altbar { position: absolute; top: 64px; left: 8px; right: 60px; z-index: 4; padding: 4px 6px 6px;
+  background: var(--pf-surface); color: var(--pf-text); border: 1px solid var(--pf-border); border-radius: 12px;
+  box-shadow: 0 2px 12px rgba(0,0,0,.18); }
+.pf-planner-altpick { min-width: 0; }
+.pf-planner-altpick .q-btn__content { flex-wrap: nowrap; min-width: 0; }
+.pf-planner-altlabel { min-width: 0; font-size: 14px; }
+.pf-planner-altlabel b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pf-planner-altlabel i, .pf-planner-swatch { display: inline-block; width: 14px; height: 6px; border-radius: 3px; flex: none; }
+.pf-planner-altinfo { padding: 0 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pf-plan-gen-pin { color: var(--pf-accent); cursor: pointer; text-shadow: 0 0 3px #fff; }
 .pf-plan-gen-pin .material-icons { font-size: 26px; }
 

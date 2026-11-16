@@ -34,6 +34,8 @@ RESULTS = 4
 MAX_OVERLAP = 0.5
 DETOUR = 1.3  # initial guess: route length / ellipse circumference
 BACK_CELL_M = 50.0
+SPUR_TOL_M = 12.0  # way out and way back closer than this: the same way (BRouter: same nodes)
+SPUR_MIN_M = 30.0  # shorter stubs are just BRouter snapping the point onto the way
 
 # score weights (lower = better); kept here and fixed by the tests
 W = {"length": 10.0, "ascent": 4.0, "back": 6.0, "cost": 1.0, "novelty": 3.0, "tiles": 2.0,
@@ -79,6 +81,8 @@ class Candidate:
     cells: frozenset = frozenset()
     radius: float = 0.0
     bearing: float = 0.0
+    coords: list[tuple] = field(default_factory=list)  # the route without dead-end stubs
+    cost_km: float = 0.0
 
 
 @dataclass
@@ -162,6 +166,75 @@ def backtrack(coords: list[tuple]) -> float:
     return repeat / len(cells)
 
 
+def spur_at(coords: list[tuple], i: int) -> tuple[int, int]:
+    """The out-and-back stub turning at ``coords[i]``: indexes ``(a, b)`` where the way out
+    (``a``) and the way back (``b``) part; ``(i, i)`` without a stub. A step counts as the
+    same way only if both ends are close *and* close relative to the path between them, so a
+    route merely passing through ``i`` (a curvy, densely noded way, a sharp corner) never
+    looks like one."""
+    a = b = i
+    n = len(coords)
+    path = 0.0
+    while a > 0 and b < n - 1:
+        step = None
+        for da, db in ((1, 1), (2, 1), (1, 2)):
+            if a - da < 0 or b + db > n - 1:
+                continue
+            extra = sum(
+                distance_m(coords[k - 1][:2], coords[k][:2]) for k in range(a - da + 1, a + 1)
+            )
+            extra += sum(distance_m(coords[k][:2], coords[k + 1][:2]) for k in range(b, b + db))
+            d = distance_m(coords[a - da][:2], coords[b + db][:2])
+            if d <= min(SPUR_TOL_M, 1.0 + 0.06 * (path + extra)):
+                step = (da, db, extra)
+                break
+        if step is None:
+            break
+        a, b, path = a - step[0], b + step[1], path + step[2]
+    return a, b
+
+
+def trim_spurs(coords: list[tuple], via: list[Point], keep: set[Point] = frozenset()
+               ) -> tuple[list[tuple], list[Point]]:  # fmt: skip
+    """Cut dead-end stubs at the via points (in, turn, back out on the same way): the via
+    point moves to where the stub branches off, so the adopted route has none either. Via
+    points in ``keep`` (the user's own direction points) are reached however it takes; a via
+    point whose stub ends at the start, the end or the previous via point is dropped."""
+    if len(coords) < 4 or not via:
+        return coords, via
+    tips: list[int] = []
+    lo = 1
+    for p in via:  # the route passes the via points in order: search onwards
+        if lo >= len(coords) - 1:
+            tips.append(-1)
+            continue
+        k = min(range(lo, len(coords) - 1), key=lambda j: distance_m(coords[j][:2], p))
+        tips.append(k)
+        lo = k + 1
+    out = list(coords)
+    moved: list[Point | None] = list(via)
+    for v in range(len(via) - 1, -1, -1):  # from the back: earlier indexes stay valid
+        i = tips[v]
+        if i < 0 or via[v] in keep:
+            continue
+        a, b = spur_at(out, i)
+        half = sum(distance_m(out[k - 1][:2], out[k][:2]) for k in range(a + 1, i + 1))
+        if half < SPUR_MIN_M:
+            continue
+        base = (out[a][0], out[a][1])
+        out = out[: a + 1] + out[b + 1 :]
+        moved[v] = base
+    ends = [coords[0][:2], coords[-1][:2]]
+    kept: list[Point] = []
+    for orig, p in zip(via, moved, strict=True):
+        if p is None:
+            continue
+        if p != orig and any(distance_m(p, q) < 50 for q in [*ends, *kept[-1:]]):
+            continue
+        kept.append(p)
+    return out, kept
+
+
 # ------------------------------------------------------------------ the search
 
 
@@ -238,13 +311,19 @@ class Generator:
     def _measure(self, c: Candidate) -> None:
         r = c.route
         assert r is not None
-        coords = [x[:2] for x in r.coords]
-        c.length = r.length_m or codec.path_length(r.coords)
-        c.ascent, _ = codec.climb(r.coords)
+        c.coords, via = trim_spurs(r.coords, c.via, set(self.req.via))
+        if via != c.via:
+            c.via = via
+            c.points = self._close(via)
+        coords = [x[:2] for x in c.coords]
+        full = r.length_m or codec.path_length(r.coords)
+        c.length = codec.path_length(c.coords) if len(c.coords) != len(r.coords) else full
+        c.cost_km = r.cost / max(1.0, full / 1000)
+        c.ascent, _ = codec.climb(c.coords)
         known_m, total = self.grid.known_length(coords)
         c.known_frac = known_m / total if total else 0.0
         c.new_tiles = len(tiles.line_tiles(coords) - self.explored)
-        c.back = backtrack(r.coords)
+        c.back = backtrack(c.coords)
         c.cells = frozenset(cells_of(coords[:: max(1, len(coords) // 400)]))
 
     def score(self, c: Candidate, best_cost_km: float) -> float:
@@ -256,7 +335,7 @@ class Generator:
         if target is not None:
             s += W["ascent"] * abs(c.ascent - target) / max(target, 100.0)
         s += W["back"] * c.back
-        cost_km = c.route.cost / max(1.0, c.length / 1000)
+        cost_km = c.cost_km
         if best_cost_km > 0:
             s += W["cost"] * min(2.0, cost_km / best_cost_km - 1)
         if req.novelty > 0:
@@ -266,8 +345,8 @@ class Generator:
         if req.tiles != "off" and self.tile_targets:
             s -= W["tiles"] * min(1.0, c.new_tiles / max(1, len(self.tile_targets)))
         if req.direction is not None and req.end is None:
-            lons = [p[0] for p in c.route.coords]
-            lats = [p[1] for p in c.route.coords]
+            lons = [p[0] for p in c.coords]
+            lats = [p[1] for p in c.coords]
             centre = (sum(lons) / len(lons), sum(lats) / len(lats))
             if distance_m(req.start, centre) > 50:
                 s += W["direction"] * angle_diff(bearing(req.start, centre), req.direction) / 180
@@ -419,8 +498,7 @@ class Generator:
             done = [c for c in await asyncio.gather(*(self._route(c) for c in cands))
                     if c.route is not None]  # fmt: skip
             pool += done
-            best_cost = min((c.route.cost / max(1.0, c.length / 1000) for c in pool),
-                            default=0.0)  # fmt: skip
+            best_cost = min((c.cost_km for c in pool), default=0.0)
             for c in pool:
                 c.score = self.score(c, best_cost)
         self.progress(0.98, "Auswahl …")
@@ -460,4 +538,4 @@ class Generator:
         if req.novelty <= -1 and c.known_frac < 0.5:
             notes.append(f"nur {round(c.known_frac * 100)} % auf bekannten Wegen")
         assert c.route is not None
-        return Result(c.via, c.length, c.ascent, c.known_frac, c.new_tiles, c.route.coords, notes)
+        return Result(c.via, c.length, c.ascent, c.known_frac, c.new_tiles, c.coords, notes)

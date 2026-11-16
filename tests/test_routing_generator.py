@@ -9,7 +9,16 @@ from nicegui.testing import User
 from app.ingest.geometry import encode_polyline
 from app.routing import brouter, known
 from app.routing.brouter import BRouterClient, distance_m
-from app.routing.generator import Generator, GeneratorError, GenRequest, W, bearing
+from app.routing.codec import path_length
+from app.routing.generator import (
+    Generator,
+    GeneratorError,
+    GenRequest,
+    W,
+    backtrack,
+    bearing,
+    trim_spurs,
+)
 from tests.brouter_fake import FakeBRouter
 from tests.test_api import logged_in
 from tests.test_routing_plan import enable
@@ -134,3 +143,42 @@ async def test_generate_api(user: User, monkeypatch: pytest.MonkeyPatch) -> None
     # cancel a running one
     job2 = (await http.post("/api/route/generate", json={**body, "seed": 9})).json()["job"]
     assert (await http.delete(f"/api/route/generate/{job2}")).status_code == 204
+
+
+def _walk(*legs: tuple[tuple[float, float], tuple[float, float]], step_m: float = 20.0) -> list:
+    """A path through straight pieces, one point every ``step_m`` (BRouter-like node spacing)."""
+    out: list[tuple] = []
+    for a, b in legs:
+        n = max(1, round(distance_m(a, b) / step_m))
+        out += [(a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n, 500.0)
+                for k in range(0 if not out else 1, n + 1)]  # fmt: skip
+    return out
+
+
+def test_dead_end_stubs_are_cut_and_the_via_point_moves_to_their_base() -> None:
+    # start -> junction J -> 400 m stub east to V and back -> on south -> start
+    s, j, v, w = (11.40, 47.26), (11.40, 47.25), (11.4053, 47.25), (11.39, 47.24)
+    coords = _walk((s, j), (j, v), (v, j), (j, w), (w, s))
+    trimmed, via = trim_spurs(coords, [v, w])
+    assert distance_m(via[0], j) < 25  # the stub's base, not the far end
+    assert via[1] == w  # a corner, no stub: untouched
+    assert path_length(trimmed) == pytest.approx(path_length(coords) - 2 * distance_m(j, v), abs=60)
+    assert backtrack(trimmed) < backtrack(coords)
+    # the user's own direction point is reached however it takes
+    kept, via = trim_spurs(coords, [v, w], keep={v})
+    assert via == [v, w] and len(kept) == len(coords)
+
+
+def test_a_route_passing_a_via_point_is_never_cut() -> None:
+    # densely noded, curvy way through the via point: not a stub
+    pts = [(11.40 + 0.00005 * k, 47.26 + 0.00004 * ((-1) ** k)) for k in range(60)]
+    coords = [(*p, 500.0) for p in pts]
+    trimmed, via = trim_spurs(coords, [pts[30]])
+    assert trimmed == coords and via == [pts[30]]
+
+
+def test_a_stub_ending_at_the_start_drops_the_via_point() -> None:
+    s, v, w = (11.40, 47.26), (11.405, 47.26), (11.40, 47.25)
+    coords = _walk((s, v), (v, s), (s, w), (w, (11.39, 47.255)), ((11.39, 47.255), s))
+    _, via = trim_spurs(coords, [v, w])
+    assert via == [w]

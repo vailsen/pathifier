@@ -662,12 +662,7 @@ export default {
     this.map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
     // "where am I": the device's location service (the browser asks once; needs HTTPS). The
     // position stays in the browser - nothing goes to the server.
-    if ("geolocation" in navigator) {
-      this.map.addControl(new maplibregl.GeolocateControl({
-        positionOptions: { enableHighAccuracy: true, timeout: 15000 },
-        trackUserLocation: true, showAccuracyCircle: true, fitBoundsOptions: { maxZoom: 15 },
-      }), "top-right");
-    }
+    if ("geolocation" in navigator) this.addGeolocate();
     this.map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-left");
     this.map.on("styleimagemissing", (e) => this.addPoiImage(e.id));
     // phone browsers may report a desktop width while the page loads: the filter panel follows
@@ -772,6 +767,57 @@ export default {
     // any height while open; only the last bit (below SHEET_CLOSE_PX) snaps it away, and it
     // reopens at full height. Horizontal drags
     // (sliders, chips) are left alone; preventDefault keeps pull-to-refresh from reloading.
+    // MapLibre greys the button out for good once the browser says "denied" (site permission
+    // blocked, the OS location service off - common on PCs) and never says why: the button stays
+    // clickable here and explains; it works again as soon as the browser hands out a position.
+    addGeolocate() {
+      const coarse = window.matchMedia("(pointer: coarse)").matches;
+      const geo = new maplibregl.GeolocateControl({
+        // high accuracy only where there is GPS: desktop browsers can time out waiting for it
+        positionOptions: { enableHighAccuracy: coarse, timeout: 15000 },
+        trackUserLocation: true, showAccuracyCircle: true, fitBoundsOptions: { maxZoom: 15 },
+      });
+      this.map.addControl(geo, "top-right");
+      const box = geo._container;
+      let blocked = false, code = null;
+      const explain = () => {
+        const os = "Am PC muss außerdem die Ortung des Systems an sein (Windows: Einstellungen → Datenschutz → Position, macOS: Datenschutz → Ortungsdienste).";
+        const text = !window.isSecureContext ? "Der Standort braucht eine HTTPS-Verbindung."
+          : code === 2 ? `Standort nicht ermittelbar. ${os}`
+          : code === 3 ? "Der Standort kam nicht rechtzeitig – bitte noch einmal versuchen."
+          : `Standortzugriff ist für diese Seite blockiert: im Browser beim Schloss neben der Adresse „Standort“ erlauben. ${os}`;
+        this.$q.notify({ message: text, type: "warning", timeout: 9000, multiLine: true, position: "top" });
+      };
+      geo.on("error", (e) => { // once per attempt (MapLibre stops watching on an error)
+        code = e?.code ?? null;
+        explain();
+      });
+      const btn = () => box?.querySelector("button.maplibregl-ctrl-geolocate");
+      const unblock = () => {
+        const b = btn();
+        if (!geo._setup || !b || !b.disabled) return; // disabled until its setup finished, too
+        blocked = true;
+        b.disabled = false;
+        b.classList.add("pf-geo-blocked");
+      };
+      if (box) {
+        new MutationObserver(unblock).observe(box, { attributes: true, subtree: true, attributeFilter: ["disabled"] });
+        // denied from the start: the setup sets "disabled" again (no attribute change to observe)
+        [1500, 5000].forEach((ms) => setTimeout(unblock, ms));
+        box.addEventListener("click", (e) => {
+          if (!blocked) return;
+          e.stopImmediatePropagation();
+          e.preventDefault();
+          // allowed in the meantime? then hand over to MapLibre again
+          navigator.geolocation.getCurrentPosition(() => {
+            blocked = false;
+            btn()?.classList.remove("pf-geo-blocked");
+            geo.trigger();
+          }, (err) => { code = err.code; explain(); }, { timeout: 10000 });
+        }, true);
+      }
+    },
+
     bindSheetSwipe() {
       const panel = this.$refs.panel;
       let start = null; // {x, y, h, drag: null | true | false, head, height}
