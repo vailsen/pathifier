@@ -25,6 +25,12 @@ const ERROR_TEXT = {
   unavailable: "Routing-Dienst nicht erreichbar",
 };
 
+// a generator suggestion's line: delta-coded 1e-5 degrees (app/routing/codec.encode_coords)
+function altCoords(r) {
+  let x = 0, y = 0;
+  return r.lon.map((d, i) => [(x += d) / 1e5, (y += r.lat[i]) / 1e5]);
+}
+
 let echartsPromise = null;
 function loadEcharts() {
   if (window.echarts) return Promise.resolve(window.echarts);
@@ -59,6 +65,38 @@ export default {
                   :view-prefs="viewPrefs" :hidden-sources="hiddenSources" :geocoder="geocoder" @ready="onBaseReady" />
 
     <div v-if="hint" class="pf-pick-hint pf-planner-hint">{{ hint }}</div>
+
+    <!-- phone: the suggestions over the map, so the route and its numbers show together -->
+    <div v-if="narrow && genResults.length && !sheetOpen" class="pf-planner-altbar" @click.stop>
+      <div class="row items-center no-wrap">
+        <q-btn flat round dense icon="chevron_left" :disable="genResults.length < 2" @click="stepAlt(-1)" aria-label="Vorheriger Vorschlag" class="pf-plan-alt-prev" />
+        <q-btn-dropdown flat dense no-caps class="col pf-planner-altpick pf-plan-alt-pick" content-class="pf-planner-altmenu" :auto-close="true">
+          <template #label>
+            <div class="row items-center no-wrap q-gutter-x-sm pf-planner-altlabel">
+              <i :style="{ background: ALT_COLORS[genPick % ALT_COLORS.length] }"></i>
+              <span class="pf-muted">{{ genPick + 1 }}/{{ genResults.length }}</span>
+              <b>{{ fmtKm(pickedAlt.length_m) }} · ↑ {{ pickedAlt.ascent_m }} m</b>
+            </div>
+          </template>
+          <q-list dense>
+            <q-item v-for="(r, k) in genResults" :key="k" clickable :active="k === genPick" @click="pickAlt(k)" :class="'pf-plan-alt-item-' + k">
+              <q-item-section avatar style="min-width: 0"><i class="pf-planner-swatch" :style="{ background: ALT_COLORS[k % ALT_COLORS.length] }"></i></q-item-section>
+              <q-item-section>
+                <q-item-label><b>{{ fmtKm(r.length_m) }} · ↑ {{ r.ascent_m }} m</b></q-item-label>
+                <q-item-label caption>{{ r.known_pct }} % bekannt · {{ r.new_tiles }} neue Kacheln</q-item-label>
+              </q-item-section>
+            </q-item>
+          </q-list>
+        </q-btn-dropdown>
+        <q-btn flat round dense icon="chevron_right" :disable="genResults.length < 2" @click="stepAlt(1)" aria-label="Nächster Vorschlag" class="pf-plan-alt-next" />
+      </div>
+      <div class="pf-muted text-xs pf-planner-altinfo">{{ pickedAlt.known_pct }} % bekannt · {{ pickedAlt.new_tiles }} neue Kacheln<template v-for="n in pickedAlt.notes" :key="n"> · <span class="pf-planner-alt-note">{{ n }}</span></template></div>
+      <div class="row items-center no-wrap q-mt-xs q-gutter-x-xs">
+        <q-btn unelevated dense no-caps color="primary" icon="check" label="Übernehmen" @click="adopt(genPick)" class="col pf-plan-alt-adopt" />
+        <q-btn flat dense no-caps icon="tune" label="Ändern" @click="sheetOpen = true; tab = 'suggest'" />
+        <q-btn flat round dense icon="close" @click="dropAlternatives" aria-label="Vorschläge verwerfen" />
+      </div>
+    </div>
     <div v-if="toast" class="pf-planner-toast" :class="'pf-planner-toast--' + toast.kind">{{ toast.text }}</div>
 
     <!-- marker / line / map menus -->
@@ -86,7 +124,7 @@ export default {
 
     <!-- side panel (desktop) / bottom sheet (phone) -->
     <div class="pf-planner-panel" ref="panel">
-      <div class="pf-planner-sheet-head" @click="narrow && (sheetOpen = !sheetOpen)">
+      <div class="pf-planner-sheet-head" @click="headTap">
         <div v-if="narrow" class="pf-sheet-grip"></div>
         <div class="row items-center no-wrap q-gutter-x-sm">
           <q-icon :name="currentProfile ? currentProfile.icon : 'route'" size="sm" color="primary" />
@@ -167,14 +205,14 @@ export default {
             <div class="pf-muted text-xs q-mt-xs" v-if="!wps.length">Start = erster Punkt auf der Karte (oder die Kartenmitte).</div>
             <div class="pf-muted text-xs q-mt-xs" v-else-if="!loop && wps.length >= 2">Von Start zu Ziel mit Wunschlänge (Umweg).</div>
             <div v-for="(r, k) in genResults" :key="k" class="pf-planner-alt" :class="{ 'pf-planner-alt--hover': genHover === k }"
-                 @mouseenter="genHover = k; drawAlternatives()" @mouseleave="genHover = null; drawAlternatives()" @click="adopt(k)">
+                 @mouseenter="genHover = k; drawAlternatives()" @mouseleave="genHover = null; drawAlternatives()" @click="narrow ? showAlt(k) : adopt(k)">
               <i :style="{ background: ALT_COLORS[k % ALT_COLORS.length] }"></i>
               <div class="col">
                 <b>{{ fmtKm(r.length_m) }} · ↑ {{ r.ascent_m }} m</b>
                 <div class="pf-muted text-xs">{{ r.known_pct }} % bekannt · {{ r.new_tiles }} neue Kacheln</div>
                 <div v-for="n in r.notes" :key="n" class="text-xs pf-planner-alt-note">{{ n }}</div>
               </div>
-              <q-btn flat dense no-caps size="sm" label="Übernehmen" class="pf-plan-adopt" />
+              <q-btn flat dense no-caps size="sm" label="Übernehmen" class="pf-plan-adopt" @click.stop="adopt(k)" />
             </div>
             <div class="pf-muted text-xs q-mt-xs" v-if="genResults.length">Länge ±5–10 %, Höhenmeter so genau, wie die Gegend es zulässt.</div>
           </div>
@@ -300,7 +338,7 @@ export default {
       profileOpen: true, profileInfo: "", band: [], hasProfile: false, errors: [], badPoints: new Set(),
       paces: null, showTiles: true, avoidKnown: false,
       genOpen: false, gen: { km: 20, ascent: null, direction: "egal", via: [], novelty: 0, tiles: "off", seed: 0 },
-      genJob: null, genProgress: 0, genMessage: "", genResults: [], genHover: null, picking: false,
+      genJob: null, genProgress: 0, genMessage: "", genResults: [], genHover: null, genPick: 0, picking: false,
       ALT_COLORS: ["#2A78D6", "#EB6834", "#1BAF7A", "#E87BA4", "#1F5F99"],
     };
   },
@@ -327,9 +365,17 @@ export default {
         newTiles: r.known != null ? r.newTiles.size : null,
       };
     },
+    pickedAlt() { return this.genResults[this.genPick] || this.genResults[0] || {}; },
     summary() {
       const r = this.route;
-      if (!this.stats) return this.wps.length ? "Route wird berechnet …" : "Neue Route";
+      if (this.genJob) return "Rundtour wird gesucht …";
+      if (this.genResults.length) return `${this.genResults.length} Vorschläge – einen wählen`;
+      if (!this.stats) {
+        if (this.busy) return "Route wird berechnet …";
+        if (this.wps.length === 1) return this.loop ? "Start gesetzt" : "Start gesetzt – Ziel antippen";
+        if (this.wps.length && this.errors.length) return "Keine Route";
+        return this.wps.length ? "Route wird berechnet …" : "Neue Route";
+      }
       return `${fmtKm(r.total)} · ↑ ${Math.round(r.ascent)} m · ${fmtDuration(this.duration(r))}`;
     },
     canSave() { return this.wps.length >= 2 && !this.busy && this.legs.length && this.legs.every((l) => l && l.ok); },
@@ -337,6 +383,9 @@ export default {
 
   watch: {
     legs() { this.drawRoute(); this.renderProfile(); this.drawTiles(); },
+    // the sheet's dragged height is for this opening only; on a wide screen it is a side panel
+    sheetOpen(v) { if (!v) this.unsizeSheet(); },
+    narrow(v) { if (!v) this.unsizeSheet(); },
     wps() { this.drawMarkers(); },
   },
 
@@ -356,8 +405,11 @@ export default {
     this.onDocClick = () => { this.menu = null; };
     document.addEventListener("click", this.onDocClick);
 
+    // the chart itself: it starts hidden on the phone (sheet open) and must follow when it shows
     this.resizeObserver = new ResizeObserver(() => this.chart?.resize());
     this.resizeObserver.observe(this.$el);
+    this.resizeObserver.observe(this.$refs.chart);
+    this.bindSheetSwipe();
     this.map = await this.baseMap; // the overview map underneath, loaded (its layers below ours)
     this.map.doubleClickZoom.disable();
     this.$el.pfMap = this.map; // for the browser smoke tests
@@ -446,7 +498,9 @@ export default {
       });
       this.map.on("click", "plan-alts", (e) => {
         const f = e.features?.[0];
-        if (f) { e.preventDefault(); this.adopt(f.properties.k); }
+        if (!f) return;
+        e.preventDefault();
+        if (this.narrow) this.pickAlt(f.properties.k, false); else this.adopt(f.properties.k);
       });
       this.map.addLayer({ id: "plan-casing", type: "line", source: "plan", filter: ["==", ["get", "state"], "ok"],
         layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-width": width(3) } });
@@ -556,7 +610,11 @@ export default {
         this.genMessage = d.error || d.message;
         if (d.done) {
           this.genResults = d.results || [];
-          this.genMessage = d.error || (this.genResults.length ? "Antippen übernimmt eine Runde." : d.message);
+          this.genPick = 0;
+          this.genMessage = d.error || (this.genResults.length
+            ? (this.narrow ? "Vorschläge über der Karte durchblättern." : "Antippen übernimmt eine Runde.") : d.message);
+          // phone: close the sheet, the suggestions bar over the map takes over
+          if (this.narrow && this.genResults.length) this.sheetOpen = false;
           this.drawAlternatives(true);
           break;
         }
@@ -574,13 +632,12 @@ export default {
     drawAlternatives(fit = false) {
       const src = this.map?.getSource("plan-alts");
       if (!src) return;
-      const undelta = (v) => { let a = 0; return v.map((d) => (a += d)); };
       const features = this.genResults.map((r, k) => {
-        const lon = undelta(r.lon), lat = undelta(r.lat);
-        const hover = this.genHover === k;
+        const hot = this.genHover ?? (this.narrow ? this.genPick : null);
+        const hover = hot === k;
         return { type: "Feature", properties: { k, color: this.ALT_COLORS[k % this.ALT_COLORS.length], hover,
-                                                dim: this.genHover != null && !hover },
-                 geometry: { type: "LineString", coordinates: lon.map((x, i) => [x / 1e5, lat[i] / 1e5]) } };
+                                                dim: hot != null && !hover },
+                 geometry: { type: "LineString", coordinates: altCoords(r) } };
       });
       features.sort((a, b) => a.properties.hover - b.properties.hover); // hovered last = on top
       src.setData({ type: "FeatureCollection", features });
@@ -589,6 +646,34 @@ export default {
         const xs = all.map((c) => c[0]), ys = all.map((c) => c[1]);
         this.map.fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]], { padding: 60 });
       }
+    },
+
+    // phone: one suggestion at a time on the map (bar over the map, list rows, tapping a line)
+    pickAlt(k, fit = true) {
+      if (!this.genResults[k]) return;
+      this.genPick = k;
+      this.drawAlternatives();
+      if (fit) this.fitAlt(k);
+    },
+    stepAlt(d) {
+      const n = this.genResults.length;
+      if (n) this.pickAlt((this.genPick + d + n) % n);
+    },
+    showAlt(k) { this.sheetOpen = false; this.pickAlt(k); },
+    fitAlt(k) {
+      const coords = this.genResults[k] ? altCoords(this.genResults[k]) : [];
+      if (!coords.length || !this.map) return;
+      const xs = coords.map((c) => c[0]), ys = coords.map((c) => c[1]);
+      // clear of the bar on top and the sheet head at the bottom
+      this.map.fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]],
+        { padding: { top: 190, bottom: 90, left: 30, right: 60 }, maxZoom: 15 });
+    },
+    dropAlternatives() {
+      this.genResults = [];
+      this.genHover = null;
+      this.genPick = 0;
+      this.genMessage = "";
+      this.drawAlternatives();
     },
 
     adopt(k) {
@@ -602,10 +687,11 @@ export default {
       this.generator = { ...this.gen, length_m: (this.gen.km || 10) * 1000 };
       this.genResults = [];
       this.genHover = null;
+      this.genPick = 0;
       this.drawAlternatives();
       this.gen.via = [];
       this.drawGenVia();
-      if (this.narrow) this.tab = "route";
+      if (this.narrow) { this.tab = "route"; this.sheetOpen = false; } // show the adopted route
       this.afterChange();
     },
 
@@ -874,7 +960,7 @@ export default {
     back() {
       if (this.menu) { this.menu = null; return true; }
       if (this.picking) { this.togglePicking(); return true; }
-      if (this.genResults.length) { this.genResults = []; this.drawAlternatives(); return true; }
+      if (this.genResults.length) { this.dropAlternatives(); return true; }
       if (this.narrow && this.sheetOpen) { this.sheetOpen = false; return true; }
       if (this.dirty) { this.close(); return true; }
       return false;
@@ -884,6 +970,62 @@ export default {
       if (this.dirty && this.wps.length && !window.confirm("Ungespeicherte Änderungen verwerfen?")) return;
       this.dirty = false;
       this.$emit("close");
+    },
+
+    // ---------------------------------------------------------------- bottom sheet (phone)
+    headTap() {
+      if (!this.narrow || this.swiped) return;
+      this.sheetOpen = !this.sheetOpen;
+    },
+    unsizeSheet() {
+      const panel = this.$refs.panel;
+      if (panel) panel.style.height = panel.style.maxHeight = "";
+    },
+    // drag the sheet like the overview's filter sheet: from the head both ways, from the body
+    // only down (and not while its content is scrolled or on a slider); it stays at any height,
+    // only near the bottom does it snap closed
+    bindSheetSwipe() {
+      const panel = this.$refs.panel;
+      let start = null;
+      const headH = () => panel.querySelector(".pf-planner-sheet-head")?.offsetHeight || 56;
+      const maxH = () => Math.round(this.$el.clientHeight * 0.92);
+      const scrolled = (el) => {
+        for (let n = el; n && n !== panel; n = n.parentElement) if (n.scrollTop > 0) return true;
+        return false;
+      };
+      panel.addEventListener("touchstart", (e) => {
+        if (!this.narrow || e.touches.length !== 1) return (start = null);
+        const t = e.touches[0];
+        const head = !!e.target.closest(".pf-planner-sheet-head");
+        const blocked = !head && (!this.sheetOpen || scrolled(e.target) || e.target.closest(".q-slider, input"));
+        start = { x: t.clientX, y: t.clientY, h: panel.offsetHeight, drag: blocked ? false : null, head };
+      }, { passive: true });
+      panel.addEventListener("touchmove", (e) => {
+        if (!start || start.drag === false) return;
+        const t = e.touches[0];
+        const dx = t.clientX - start.x, dy = t.clientY - start.y;
+        if (start.drag === null) {
+          if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+          start.drag = Math.abs(dy) > Math.abs(dx) && (dy > 0 || start.head);
+          if (!start.drag) return;
+          if (!this.sheetOpen) this.sheetOpen = true; // pulled up from the head: opens under the finger
+          this.swiped = true;
+        }
+        e.preventDefault();
+        start.height = Math.max(headH(), Math.min(maxH(), start.h - dy));
+        panel.style.maxHeight = "none";
+        panel.style.height = `${start.height}px`;
+      }, { passive: false });
+      const end = () => {
+        const s = start;
+        start = null;
+        if (!s?.drag) return;
+        setTimeout(() => { this.swiped = false; }, 50); // the click after the drag is no tap
+        const h = s.height ?? s.h;
+        if (h < headH() + 70) this.sheetOpen = false; // the watcher drops the height
+      };
+      panel.addEventListener("touchend", end);
+      panel.addEventListener("touchcancel", end);
     },
 
     say(text, kind = "info", ms = 3500) {
@@ -1045,6 +1187,7 @@ export default {
         const echarts = await loadEcharts();
         if (!this.$refs.chart) return;
         this.chart = echarts.init(this.$refs.chart, null, { renderer: "canvas" });
+        this.$nextTick(() => this.chart?.resize());
         this.chart.on("updateAxisPointer", (e) => {
           const km = e.axesInfo?.[0]?.value;
           if (km == null || !this.prof?.length) return;
