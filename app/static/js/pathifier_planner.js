@@ -393,7 +393,8 @@ export default {
     viaPill() {
       if (this.genJob || this.genResults.length) return false;
       if (this.picking) return true;
-      return this.narrow ? this.tab === "suggest" && this.sheetOpen : this.genOpen;
+      // phone: also with the sheet pulled down - still setting up (adopting leaves the tab)
+      return this.narrow ? this.tab === "suggest" : this.genOpen;
     },
     pickedAlt() { return this.genResults[this.genPick] || this.genResults[0] || {}; },
     summary() {
