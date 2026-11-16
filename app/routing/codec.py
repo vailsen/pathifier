@@ -158,6 +158,40 @@ def leg_from_route(route: Route, far_limit_m: float) -> dict:
     }
 
 
+def split_legs(coords: list[tuple], sections: list[Section], points: list[tuple[float, float]],
+               time_s: float, cost: float, far_limit_m: float) -> list[dict]:  # fmt: skip
+    """One routed line through ``points`` (start, via points, end) cut into the planner's legs
+    (``points[k] -> points[k+1]``), in the format of ``leg_from_route``: a generator suggestion
+    becomes exactly the route that is adopted, without routing it again."""
+    n = len(coords)
+    cut = [0]
+    lo = 1
+    for p in points[1:-1]:  # the line passes the via points in order: search onwards
+        hi = n - 1
+        k = min(range(lo, hi), key=lambda j: distance_m(coords[j][:2], p)) if lo < hi else hi
+        cut.append(k)
+        lo = min(k + 1, hi)
+    cut.append(n - 1)
+    secs = section_starts(coords, sections)
+    total = path_length(coords) or 1.0
+    legs = []
+    for k in range(len(points) - 1):
+        i0, i1 = cut[k], max(cut[k], cut[k + 1])
+        part = coords[i0 : i1 + 1] if i1 > i0 else [coords[i0], coords[i0]]
+        dist = path_length(part)
+        ascent, descent = climb(part)
+        active = [s for s in secs if s[0] <= i0][-1:] or [[0, S_UNKNOWN, W_OTHER, 0]]
+        leg_secs = [[0, *active[0][1:]]] + [[s[0] - i0, *s[1:]] for s in secs if i0 < s[0] < i1]
+        snaps = (distance_m(points[k], part[0][:2]), distance_m(points[k + 1], part[-1][:2]))
+        legs.append({
+            "ok": True, **encode_coords(part), "dist_m": round(dist, 1),
+            "ascent_m": round(ascent, 1), "descent_m": round(descent, 1),
+            "time_s": round(time_s * dist / total, 1), "cost": round(cost * dist / total),
+            "sections": leg_secs, "far": [i for i, d in enumerate(snaps) if d > far_limit_m],
+        })  # fmt: skip
+    return legs
+
+
 def straight_leg(a: tuple[float, float], b: tuple[float, float], speed_kmh: float) -> dict:
     """A leg without routing (off the map data, a ferry, a gap): the beeline."""
     d = distance_m(a, b)

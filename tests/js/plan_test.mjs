@@ -104,3 +104,19 @@ assert.deepEqual([...pk.newTiles].sort(), [1, 2, 3]);
 assert.equal(routeProfile([k1, leg1]).known, null); // a leg without personal data: unknown
 assert.equal(Math.round(paceSeconds({ v: 1, k_up: 10, k_down: 0 }, 1000, 100, 50)), 2000);
 console.log("plan ok");
+
+// suggestion sliders: the scale follows the value
+{
+  const { scaleFor, LENGTH_SCALES, ASCENT_SCALES, lengthStep, ascentStep } = await import("../../app/static/js/pathifier_plangeo.js");
+  assert.equal(scaleFor(20, LENGTH_SCALES), 50); // 20 would sit at the very top of 20
+  assert.equal(scaleFor(8, LENGTH_SCALES), 10);
+  assert.equal(scaleFor(9.6, LENGTH_SCALES, 10), 20); // let go at the top: one step up
+  assert.equal(scaleFor(30, LENGTH_SCALES, 20), 50);
+  assert.equal(scaleFor(30, LENGTH_SCALES, 50), 50); // in the middle: stays
+  assert.equal(scaleFor(10, LENGTH_SCALES, 50), 20); // lowest quarter: shrinks to fit
+  assert.equal(scaleFor(300, LENGTH_SCALES, 300), 300); // no further
+  assert.equal(scaleFor(0, ASCENT_SCALES, 1000), 200); // "egal" shrinks back
+  assert.equal(scaleFor(480, ASCENT_SCALES, 500), 1000);
+  assert.equal(lengthStep(10), 0.5);
+  assert.equal(ascentStep(200), 5);
+}

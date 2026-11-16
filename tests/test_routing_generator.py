@@ -1,6 +1,7 @@
 """Route planner R3/R4: round-trip generator against the fake BRouter (synthetic terrain)."""
 
 import asyncio
+import itertools
 
 import numpy as np
 import pytest
@@ -266,3 +267,49 @@ async def test_climbing_wish_beats_no_wish(
         for s in range(3)
     ]
     assert sum(r.ascent_m for r in steep) > 1.3 * sum(r.ascent_m for r in plain)
+
+
+async def test_an_adopted_suggestion_is_exactly_the_suggested_line(
+    user: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    f = FakeBRouter()
+    monkeypatch.setattr(brouter, "_transport", f.transport)
+    await logged_in(user)
+    enable()
+    http = user.http_client
+    # novelty: the search routes with extra parameters the planner's leg request does not have
+    body = {"profile": "bike", "start": list(START), "length_m": 15000, "ascent": 300,
+            "novelty": 2, "seed": 4}  # fmt: skip
+    job = (await http.post("/api/route/generate", json=body)).json()["job"]
+    for _ in range(300):
+        d = (await http.get(f"/api/route/generate/{job}")).json()
+        if d["done"]:
+            break
+        await asyncio.sleep(0.02)
+    assert d["results"]
+    options = d["options"] or {}
+    for r in d["results"]:
+        points = [list(START), *r["via"], list(START)]
+        before = len(f.requests)
+        pairs = [[a, b] for a, b in itertools.pairwise(points)]
+        legs = (await http.post("/api/route/legs", json={
+            "profile": "bike", "options": options, "legs": pairs,
+        })).json()["legs"]  # fmt: skip
+        assert len(f.requests) == before  # nothing routed again
+        assert all(leg["ok"] for leg in legs)
+        assert round(sum(leg["dist_m"] for leg in legs)) == r["length_m"]
+        assert round(sum(leg["ascent_m"] for leg in legs)) == r["ascent_m"]
+        # the same line: the legs end to end = the suggestion
+        lon, lat, x, y = [], [], 0, 0
+        for dx, dy in zip(r["lon"], r["lat"], strict=True):
+            x, y = x + dx, y + dy
+            lon.append(x)
+            lat.append(y)
+        joined = []
+        for leg in legs:
+            a, b, pts = 0, 0, []
+            for dx, dy in zip(leg["lon"], leg["lat"], strict=True):
+                a, b = a + dx, b + dy
+                pts.append((a, b))
+            joined += pts if not joined else pts[1:]
+        assert joined == list(zip(lon, lat, strict=True))

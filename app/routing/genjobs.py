@@ -11,10 +11,10 @@ from functools import lru_cache
 from nicegui import background_tasks
 
 from app.jobs import jobs
-from app.routing import profiles
+from app.routing import codec, profiles
 from app.routing.generator import Generator, GeneratorError, GenRequest, wants_climbing
 from app.routing.personal import get_personal
-from app.routing.service import RoutingService, get_routing_service
+from app.routing.service import FAR_LIMIT_M, RoutingService, get_routing_service
 
 log = logging.getLogger(__name__)
 
@@ -83,6 +83,17 @@ class GeneratorJobs:
         background_tasks.create(self._run(job, profile, options, req), name=f"generate-{job.id}")
         return job
 
+    def _as_legs(self, r, req: GenRequest, profile: str, options: dict) -> dict:
+        """The suggestion as the legs the planner will show after "Übernehmen" (seeded into
+        the leg cache); its length and climbing are those of these legs."""
+        points = [req.start, *r.via, req.end or req.start]
+        legs = codec.split_legs(r.coords, r.sections, points, r.time_s, r.cost, FAR_LIMIT_M)
+        self.service.seed_legs(profile, options, points, legs)
+        out = r.as_dict()
+        out["length_m"] = round(sum(leg["dist_m"] for leg in legs))
+        out["ascent_m"] = round(sum(leg["ascent_m"] for leg in legs))
+        return out
+
     def get(self, owner_id: int, job_id: int) -> GenJob | None:
         job = self.jobs.get(job_id)
         return job if job is not None and job.owner_id == owner_id else None
@@ -115,7 +126,7 @@ class GeneratorJobs:
                 gen = Generator(req, route_fn, mine.grid, mine.explored, progress=progress,
                                 cancel=job.cancel)  # fmt: skip
                 results = await gen.run()
-                job.results = [r.as_dict() for r in results]
+                job.results = [self._as_legs(r, req, profile, options) for r in results]
                 job.ascent_range = gen.ascent_range
                 tracked.message = f"{len(results)} Vorschläge, {gen.used} Anfragen"
                 if job.cancel.is_set():
