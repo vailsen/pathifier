@@ -177,7 +177,7 @@ def register(app: FastAPI) -> None:
                 tiles=data.get("tiles") if data.get("tiles") in ("off", "new", "square") else "off",
                 priority="ascent" if data.get("priority") == "ascent" else "length",
                 seeds=[
-                    [_point(p) for p in v[:6]]
+                    [_point(p) for p in v[:10]]
                     for v in (data.get("seeds") or [])[:30]
                     if isinstance(v, list)
                 ],
