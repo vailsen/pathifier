@@ -39,7 +39,7 @@ SPUR_MIN_M = 30.0  # shorter stubs are just BRouter snapping the point onto the 
 TERRAIN_MAX = 8000  # elevation samples kept from routed candidates (hill / valley steering)
 TERRAIN_PULL = 0.7  # share of generated via points moved onto a hill (or into a valley)
 TERRAIN_REACH = 0.45  # how far (share of the loop radius) a via point may move for that
-LENGTH_SLACK = 0.15  # "Höhenmeter wichtiger": length deviation that costs little
+LENGTH_SLACK = 0.12  # "Höhenmeter wichtiger": length deviation that costs little
 ASCENT_FIRST = 2.5  # ... and how much more the climbing counts then
 
 # score weights (lower = better); kept here and fixed by the tests
@@ -120,6 +120,9 @@ class Result:
     new_tiles: int
     coords: list[tuple]
     notes: list[str]
+    sections: list = field(default_factory=list)
+    time_s: float = 0.0
+    cost: float = 0.0
 
     def as_dict(self) -> dict:
         enc = codec.encode_coords([c[:2] for c in self.coords])
@@ -637,4 +640,5 @@ class Generator:
         if req.novelty <= -1 and c.known_frac < 0.5:
             notes.append(f"nur {round(c.known_frac * 100)} % auf bekannten Wegen")
         assert c.route is not None
-        return Result(c.via, c.length, c.ascent, c.known_frac, c.new_tiles, c.coords, notes)
+        return Result(c.via, c.length, c.ascent, c.known_frac, c.new_tiles, c.coords, notes,
+                      c.route.sections, c.route.time_s, c.route.cost)  # fmt: skip

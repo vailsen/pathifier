@@ -727,6 +727,11 @@ html:has(.pf-map-root), body:has(.pf-map-root) { overscroll-behavior-y: none; }
 /* the profile selector in the planner head and its menu */
 .pf-plan-profile-btn { flex: none; padding: 0 4px; }
 .pf-planner-profmenu { width: min(340px, calc(100vw - 32px)); }
+/* suggestion sliders (length, climbing): value on the right of the label, scale ends below */
+.pf-planner-slider-head { margin-bottom: 0; }
+.pf-planner-slider { padding: 0 8px; }
+.pf-planner-scale { display: flex; justify-content: space-between; font-size: 11px; color: var(--pf-muted);
+  margin: -4px 0 4px; padding: 0 2px; }
 /* the setup's start / destination */
 .pf-planner-ends { display: flex; flex-direction: column; gap: 4px; margin-bottom: 6px; padding: 6px 8px;
   border: 1px solid var(--pf-border); border-radius: 10px; }

@@ -10,7 +10,7 @@ import { onThemeChange, palette } from "/static/js/pathifier_theme.js";
 import {
   SURFACES, UndoStack, addPoint, decodeLeg, fmtDuration, fmtKm, insertIndex, insertPoint, legKey, legPairs,
   makeEnd, makeStart, maxGrade, movePoint, nearestOnLegs, paceSeconds, removePoint, reversePoints, routeProfile,
-  setPoint,
+  setPoint, ASCENT_SCALES, LENGTH_SCALES, ascentStep, lengthStep, scaleFor,
 } from "/static/js/pathifier_plangeo.js";
 import { tileBounds, tileX, tileY } from "/static/js/pathifier_explore.js";
 
@@ -211,19 +211,20 @@ export default {
             </div>
           </div>
           <div class="q-pt-xs">
-            <div class="pf-planner-param"><span class="pf-muted">Länge</span>
-              <q-input dense outlined type="number" v-model.number="gen.km" suffix="km" style="width: 110px" class="pf-plan-gen-km" /></div>
-            <q-slider dense :min="Math.log(3)" :max="Math.log(300)" :step="0.01" :model-value="Math.log(Math.max(3, gen.km || 3))"
-                      @update:model-value="gen.km = Math.round(Math.exp($event))" />
-            <div class="pf-planner-param"><span class="pf-muted">Höhenmeter
-                <span v-if="ascentPerKm != null" class="text-xs"> · ≈ {{ ascentPerKm }} hm/km</span></span>
-              <q-input dense outlined type="number" min="0" step="50" v-model.number="gen.ascent" placeholder="egal"
-                       suffix="hm" clearable style="width: 130px" class="pf-plan-gen-asc" /></div>
-            <!-- both cannot always be met: which one gives way -->
-            <div v-if="gen.ascent > 0" class="pf-planner-param"><span class="pf-muted">Wichtiger</span>
-              <q-btn-toggle dense no-caps unelevated size="sm" toggle-color="primary" v-model="gen.priority" class="pf-plan-gen-prio"
-                            :options="[{label: 'Länge', value: 'length'}, {label: 'Höhenmeter', value: 'ascent'}]" /></div>
-            <div v-if="gen.ascent > 0 && gen.priority === 'ascent'" class="pf-muted text-xs">Die Länge darf dafür um etwa ±15 % abweichen.</div>
+            <!-- sliders only; their scale follows the value when let go (pathifier_plangeo.scaleFor) -->
+            <div class="pf-planner-param pf-planner-slider-head"><span class="pf-muted">Länge</span>
+              <b class="pf-plan-gen-km-val">{{ kmLabel }}</b></div>
+            <q-slider :key="'len' + lenMax" dense :min="1" :max="lenMax" :step="lenStep" v-model="gen.km"
+                      @change="rescale('km')" @pointerdown="armRescale('km')" class="pf-planner-slider pf-plan-gen-km" />
+            <div class="pf-planner-scale"><span>1</span><span>{{ lenMax }} km</span></div>
+            <div class="pf-planner-param pf-planner-slider-head"><span class="pf-muted">Höhenmeter</span>
+              <b class="pf-plan-gen-asc-val">{{ gen.ascent > 0 ? gen.ascent + ' hm' : 'egal' }}
+                <span v-if="ascentPerKm != null" class="pf-muted text-xs"> · ≈ {{ ascentPerKm }} hm/km</span></b></div>
+            <q-slider :key="'asc' + ascMax" dense :min="0" :max="ascMax" :step="ascStep" :model-value="gen.ascent || 0"
+                      @update:model-value="gen.ascent = $event > 0 ? $event : null" @change="rescale('ascent')"
+                      @pointerdown="armRescale('ascent')"
+                      class="pf-planner-slider pf-plan-gen-asc" />
+            <div class="pf-planner-scale"><span>egal</span><span>{{ ascMax }} hm</span></div>
             <template v-if="!gen.end">
               <div class="pf-filter-label q-mt-xs">Richtung</div>
               <div class="pf-planner-compass">
@@ -238,10 +239,10 @@ export default {
             </div>
             <div class="pf-planner-param"><span class="pf-muted">Neu ↔ Bekannt</span>
               <q-btn-toggle dense no-caps unelevated size="sm" toggle-color="primary" v-model="gen.novelty"
-                            :options="[{label: 'nur bek.', value: -2}, {label: 'bekannt', value: -1}, {label: 'egal', value: 0}, {label: 'neu', value: 1}, {label: 'nur neu', value: 2}]" /></div>
+                            :options="[{label: 'bekannt', value: -2}, {label: 'egal', value: 0}, {label: 'neu', value: 2}]" class="pf-plan-gen-novelty" /></div>
             <div class="pf-planner-param"><span class="pf-muted">Kacheln</span>
               <q-btn-toggle dense no-caps unelevated size="sm" toggle-color="primary" v-model="gen.tiles"
-                            :options="[{label: 'aus', value: 'off'}, {label: 'neue mitnehmen', value: 'new'}, {label: 'Quadrat erweitern', value: 'square'}]" /></div>
+                            :options="[{label: 'aus', value: 'off'}, {label: 'neue entdecken', value: 'new'}]" class="pf-plan-gen-tiles" /></div>
             <div class="row items-center q-gutter-xs q-mt-xs">
               <q-btn unelevated no-caps color="primary" icon="auto_awesome" :label="genJob ? 'Sucht …' : gen.end ? 'Strecken zum Ziel vorschlagen' : 'Rundtour vorschlagen'"
                      :loading="!!genJob" @click="generate()" class="pf-plan-generate" />
@@ -402,7 +403,8 @@ export default {
       tab: this.planId0 || this.template ? "route" : "suggest", stage: this.planId0 || this.template ? "route" : "setup",
       profileOpen: true, profileInfo: "", band: [], hasProfile: false, errors: [], badPoints: new Set(),
       paces: null, showTiles: true, avoidKnown: false,
-      gen: { km: 20, ascent: null, priority: "length", direction: "egal", via: [], novelty: 0, tiles: "off", seed: 0, start: null, end: null },
+      gen: { km: 20, ascent: null, direction: "egal", via: [], novelty: 0, tiles: "off", seed: 0, start: null, end: null },
+      lenMax: scaleFor(20, LENGTH_SCALES), ascMax: ASCENT_SCALES[0],
       genRange: null, // [min, max] climbing of variants about as long as wished: what the area gives
       genJob: null, genProgress: 0, genMessage: "", genResults: [], genHover: null, genPick: 0, picking: false, rerolling: false, genOptions: null,
       ALT_COLORS: ["#2A78D6", "#EB6834", "#1BAF7A", "#E87BA4", "#1F5F99"],
@@ -413,6 +415,9 @@ export default {
     ascentPerKm() {
       return this.gen.ascent > 0 && this.gen.km > 0 ? Math.round(this.gen.ascent / this.gen.km) : null;
     },
+    lenStep() { return lengthStep(this.lenMax); },
+    ascStep() { return ascentStep(this.ascMax); },
+    kmLabel() { return `${String(this.gen.km).replace(".", ",")} km`; },
     currentProfile() { return this.profiles.find((p) => p.key === this.profile) || null; },
     // climbing on/off is a routing wish (tab "Route"); suggestions have their own climbing target
     elevationParam() { return this.currentProfile?.params.find((q) => q.var === "consider_elevation") || null; },
@@ -706,6 +711,26 @@ export default {
       this.drawMarkers();
     },
 
+    // let go of a slider: its scale follows the value (grows at the top, shrinks far down)
+    // the release can land anywhere (the pointer moved on while dragging): listen on the page
+    armRescale(which) {
+      const done = () => {
+        document.removeEventListener("pointerup", done, true);
+        document.removeEventListener("touchend", done, true);
+        this.rescale(which);
+      };
+      document.addEventListener("pointerup", done, true);
+      document.addEventListener("touchend", done, true);
+    },
+    rescale(which) {
+      // after the slider's own release handling (the value lands first); once per release
+      clearTimeout(this.rescaleTimer);
+      this.rescaleTimer = setTimeout(() => {
+        if (which === "km") this.lenMax = scaleFor(this.gen.km, LENGTH_SCALES, this.lenMax);
+        else this.ascMax = scaleFor(this.gen.ascent || 0, ASCENT_SCALES, this.ascMax);
+      }, 60);
+    },
+
     setSetup(which, ll) {
       this.gen[which] = ll ? [ll[0], ll[1]] : null;
       this.setupDirty = true;
@@ -778,7 +803,8 @@ export default {
           profile: this.profile, options: this.options, start, end, length_m: (this.gen.km || 10) * 1000,
           ascent: this.gen.ascent > 0 ? this.gen.ascent : "any", // empty: whatever the area gives direction: this.gen.direction === "egal" ? null : this.gen.direction,
           via: this.gen.via, novelty: this.gen.novelty, tiles: this.gen.tiles, seed: this.gen.seed,
-          priority: this.gen.ascent > 0 ? this.gen.priority : "length",
+          // a climbing wish is what the user asks for: it may cost a little length
+          priority: this.gen.ascent > 0 ? "ascent" : "length",
         });
         this.genJob = r.job;
         this.genStart = start;
@@ -885,6 +911,9 @@ export default {
         if (p) p.options = { ...this.options };
         this.say("Höhenmeter: „neutral“ – sonst umfährt die Route die gewünschten Anstiege.", "info", 5000);
       }
+      // exactly the suggested line: its legs wait in the server's leg cache under the plain
+      // routing options ("Bekannte Wege meiden" would route again, the search had its own wish)
+      this.avoidKnown = false;
       this.generator = { ...this.gen, length_m: (this.gen.km || 10) * 1000 };
       this.genResults = [];
       this.genHover = null;

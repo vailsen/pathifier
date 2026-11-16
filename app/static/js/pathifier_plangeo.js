@@ -278,3 +278,29 @@ export function fmtDuration(s) {
   const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60);
   return h ? `${h}:${String(m === 60 ? 0 : m).padStart(2, "0")} h` : `${m} min`;
 }
+
+// ---------------------------------------------------------------- suggestion sliders
+// Length and climbing are sliders whose scale follows the value: let go at the top and the
+// scale grows one step, let go in its lowest quarter and it shrinks (fine steps for short
+// tours, room for long ones) - no number inputs.
+export const LENGTH_SCALES = [10, 20, 50, 100, 200, 300]; // km at the right end
+export const ASCENT_SCALES = [200, 500, 1000, 2000, 4000]; // hm at the right end
+
+// the scale for a value: unchanged while it sits between a quarter and 95 % of it
+export function scaleFor(value, scales, current = null) {
+  const v = Math.max(0, value || 0);
+  const fit = scales.find((m) => v < 0.95 * m) ?? scales[scales.length - 1];
+  if (current == null || !scales.includes(current)) return fit;
+  const i = scales.indexOf(current);
+  if (v >= 0.95 * current && i < scales.length - 1) return scales[i + 1]; // at the top: grow
+  if (v <= 0.25 * current && fit < current) return fit; // far down: shrink
+  return current;
+}
+
+export function lengthStep(max) {
+  return max <= 10 ? 0.5 : max <= 50 ? 1 : max <= 100 ? 2 : 5;
+}
+
+export function ascentStep(max) {
+  return max / 40;
+}

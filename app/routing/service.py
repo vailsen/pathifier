@@ -209,14 +209,7 @@ class RoutingService:
         if len(legs) > MAX_LEGS:
             raise RoutingConfigError(f"Höchstens {MAX_LEGS} Abschnitte.")
         prof = profiles.get(profile)
-        name, params = profiles.request_params(profile, options)
-        if polylines:
-            w = "" if weight is None else f",{weight:g}"
-            params["polylines"] = "|".join(
-                ",".join(f"{lon:.5f},{lat:.5f}" for lon, lat in line) + w for line in polylines
-            )
-        extra = hashlib.sha1(json.dumps(params, sort_keys=True).encode()).hexdigest()[:12]
-        stamp = self._data_stamp()
+        name, params, extra, stamp = self._leg_key_base(profile, options, polylines, weight)
 
         async def one(a: Point, b: Point, straight: bool) -> dict:
             if straight:
@@ -236,6 +229,30 @@ class RoutingService:
             return leg
 
         return list(await asyncio.gather(*(one(a, b, s) for a, b, s in legs)))
+
+    def _leg_key_base(self, profile: str, options: dict | None,
+                      polylines: list[list[Point]] | None = None,
+                      weight: float | None = None) -> tuple[str, dict, str, str]:  # fmt: skip
+        name, params = profiles.request_params(profile, options)
+        if polylines:
+            w = "" if weight is None else f",{weight:g}"
+            params["polylines"] = "|".join(
+                ",".join(f"{lon:.5f},{lat:.5f}" for lon, lat in line) + w for line in polylines
+            )
+        extra = hashlib.sha1(json.dumps(params, sort_keys=True).encode()).hexdigest()[:12]
+        return name, params, extra, self._data_stamp()
+
+    def seed_legs(self, profile: str, options: dict | None, points: list[Point],
+                  legs: list[dict]) -> None:  # fmt: skip
+        """A suggestion's legs into the leg cache, under the key the planner's own leg request
+        (and saving, exporting) uses: adopting it shows exactly what was suggested."""
+        name, _, extra, stamp = self._leg_key_base(profile, options)
+        for a, b, leg in zip(points, points[1:], legs, strict=False):
+            key = (name, extra, stamp, *(round(v, 6) for v in (*a, *b)))
+            self._leg_cache[key] = leg
+            self._leg_cache.move_to_end(key)
+        while len(self._leg_cache) > LEG_CACHE_SIZE:
+            self._leg_cache.popitem(last=False)
 
     async def route_points(
         self, profile: str, options: dict | None, points: list[Point], **kw
