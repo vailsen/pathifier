@@ -175,19 +175,8 @@ export default {
 
     <div class="pf-map-tools">
       ${layerMenu("md", { vary: true, poiNames: true })}
-      <!-- planner: the own tours as orientation, filtered like on the overview -->
-      <q-btn v-if="planMode" round dense unelevated :color="toursOn ? 'primary' : 'white'"
-             :text-color="toursOn ? 'white' : 'grey-9'" icon="history" class="pf-tool-tours" aria-label="Meine Touren">
-        <q-tooltip>Meine Touren auf der Karte</q-tooltip>
-        <q-menu anchor="top left" self="top right" :offset="[6, 0]">
-          <div class="pf-layer-menu column q-pa-sm">
-            <q-toggle dense size="sm" label="Meine Touren zeigen" :model-value="toursOn" @update:model-value="setToursOn" class="pf-tours-on" />
-            <q-btn flat dense no-caps align="left" icon="tune" :label="'Filter · ' + filteredCount" class="q-mt-xs pf-tours-filter"
-                   v-close-popup @click="setToursOn(true); panelOpen = true" />
-            <div class="pf-menu-note">Typ, Zeitraum, Länge … wie auf der Übersicht</div>
-          </div>
-        </q-menu>
-      </q-btn>
+      <!-- the planner's own map buttons (direction points) -->
+      <slot name="tools"></slot>
       <!-- tours as lines, as a heatmap or as discovered tiles (both replace the lines) -->
       <q-btn round dense unelevated :color="overlay !== 'lines' ? 'primary' : 'white'"
              :text-color="overlay !== 'lines' ? 'white' : 'grey-9'" :icon="overlay === 'explore' ? 'grid_on' : 'local_fire_department'"
@@ -199,7 +188,8 @@ export default {
             <q-radio dense size="sm" val="lines" label="Linien" :model-value="overlay" @update:model-value="setOverlay" class="pf-overlay-lines" />
             <q-radio dense size="sm" val="heat" label="Heatmap" :model-value="overlay" @update:model-value="setOverlay" class="pf-overlay-heat" />
             <q-radio dense size="sm" val="explore" label="Entdeckte Kacheln" :model-value="overlay" @update:model-value="setOverlay" class="pf-overlay-explore" />
-            <div class="pf-menu-note">Kacheln: ~1,6 km – wo du mit den gefilterten Touren schon warst</div>
+            <div class="pf-menu-note">{{ planMode ? 'Kacheln: ~1,6 km – alle, die du je erreicht hast (ohne Filter)'
+              : 'Kacheln: ~1,6 km – wo du mit den gefilterten Touren schon warst' }}</div>
           </div>
         </q-menu>
       </q-btn>
@@ -248,8 +238,8 @@ export default {
       </q-btn>
     </div>
 
-    <q-btn v-if="!panelOpen && !planMode" class="pf-panel-toggle" color="primary" rounded icon="tune"
-           :label="'Filter · ' + filteredCount" no-caps @click="panelOpen = true" />
+    <q-btn v-if="!panelOpen" class="pf-panel-toggle" :class="{ 'pf-panel-toggle--plan': planMode }" color="primary" rounded icon="tune"
+           :label="planMode && !toursOn ? 'Filter · aus' : 'Filter · ' + filteredCount" no-caps @click="panelOpen = true" />
 
     <div ref="panel" class="pf-panel" :class="{ 'pf-panel--open': panelOpen, 'pf-panel--plan': planMode }">
       <div class="pf-panel-grip" aria-hidden="true"></div>
@@ -266,6 +256,9 @@ export default {
       </div>
 
       <div class="pf-panel-body">
+        <!-- planner: the own tours are orientation only, they can go away completely -->
+        <q-toggle v-if="planMode" dense size="sm" label="Meine Touren auf der Karte zeigen" :model-value="toursOn"
+                  @update:model-value="setToursOn" class="q-mb-sm pf-tours-on" />
         <q-input v-model="text" dense outlined clearable placeholder="Titel suchen" debounce="120">
           <template v-slot:prepend><q-icon name="search" /></template>
         </q-input>
@@ -1346,7 +1339,18 @@ export default {
     },
 
     // explorer tiles of the tours that pass the current filter (computed here, from the
-    // overview geometry; cached per track until the data changes)
+    // overview geometry; cached per track until the data changes). The planner plans against
+    // the whole history: every own recorded tour, whatever the filter (as the server's
+    // "new tiles" of a route, app/routing/personal.py)
+    exploreIds() {
+      if (!this.planMode) return this.visibleIds;
+      const ids = [];
+      for (const it of this.items.values()) {
+        if (it.kind === "track" && !it.plan && !it.owner && !it.dup) ids.push(it.id);
+      }
+      return ids;
+    },
+
     applyExplore() {
       if (!this.map?.getLayer("explore-fill")) return;
       const on = !!this.prefs.explore;
@@ -1360,7 +1364,7 @@ export default {
       }
       this.updateExploreGrid();
       const tiles = new Set();
-      for (const id of this.visibleIds) {
+      for (const id of this.exploreIds()) {
         const coords = this.coords.get(id);
         if (!coords) continue;
         let keys = this.exploreTiles.get(id);
