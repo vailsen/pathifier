@@ -4,7 +4,9 @@
 // opens the page (plan id, start/end) and navigates away on "close".
 import * as maplibregl from "/static/vendor/maplibre/maplibre-gl.mjs";
 import OverviewMap from "/static/js/pathifier_map.js";
-import { darkBasemap } from "/static/js/pathifier_style.js";
+import { addDem, darkBasemap } from "/static/js/pathifier_style.js";
+import { searchShapes, stringRegion } from "/static/js/pathifier_hills.js";
+import { loadHeightGrid } from "/static/js/pathifier_demtiles.js";
 import { GRADES, gradeClass, gradeProfile, nearestSample } from "/static/js/pathifier_sim.js";
 import { onThemeChange, palette } from "/static/js/pathifier_theme.js";
 import {
@@ -16,6 +18,9 @@ import { tileBounds, tileX, tileY } from "/static/js/pathifier_explore.js";
 
 const EMPTY = { type: "FeatureCollection", features: [] };
 const NARROW = window.matchMedia("(max-width: 760px)");
+const REDUCED = window.matchMedia("(prefers-reduced-motion: reduce)");
+// valleys blue -> hills red (diverging ColorBrewer RdBu: safe for colour-blind eyes)
+const RELIEF = ["#2166AC", "#92C5DE", "#F7F7F7", "#F4A582", "#B2182B"];
 const COARSE = window.matchMedia("(pointer: coarse)");
 const NUM = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 1 });
 const ERROR_TEXT = {
@@ -78,6 +83,13 @@ export default {
                :label="gen.via.length ? gen.via.length + ' Richtungspunkt' + (gen.via.length > 1 ? 'e' : '') + ' · ändern' : 'Richtungspunkte setzen'" />
         <q-btn v-if="gen.via.length" flat round dense size="sm" icon="close" @click="clearVia" aria-label="Richtungspunkte entfernen" />
       </template>
+    </div>
+
+    <!-- the height-map search at work: what it does and what it found -->
+    <div v-if="terrain && stage === 'setup'" class="pf-planner-viapill pf-planner-terrainpill" @click.stop>
+      <q-spinner v-if="terrain.busy" size="18px" color="primary" />
+      <q-icon v-else name="terrain" size="sm" color="primary" />
+      <span>{{ terrain.text }}</span>
     </div>
 
     <div v-if="hint" class="pf-pick-hint pf-planner-hint">{{ hint }}</div>
@@ -406,6 +418,7 @@ export default {
       gen: { km: 20, ascent: null, direction: "egal", via: [], novelty: 0, tiles: "off", seed: 0, start: null, end: null },
       lenMax: scaleFor(20, LENGTH_SCALES), ascMax: ASCENT_SCALES[0],
       genRange: null, // [min, max] climbing of variants about as long as wished: what the area gives
+      terrain: null, // the height-map search: {text, busy}
       genJob: null, genProgress: 0, genMessage: "", genResults: [], genHover: null, genPick: 0, picking: false, rerolling: false, genOptions: null,
       ALT_COLORS: ["#2A78D6", "#EB6834", "#1BAF7A", "#E87BA4", "#1F5F99"],
     };
@@ -448,7 +461,7 @@ export default {
     },
     // the direction points belong to setting up a suggestion: only then on the map
     viaPill() {
-      if (this.genJob || this.genResults.length) return false;
+      if (this.genJob || this.genResults.length || this.terrain) return false;
       if (this.picking) return true;
       // only once there is a start (tapped or the map centre of a search); also with the phone's
       // sheet pulled down - still setting up (adopting leaves the tab)
@@ -590,9 +603,22 @@ export default {
       this.map.addSource("plan-cursor", { type: "geojson", data: EMPTY });
       this.map.addSource("plan-tiles", { type: "geojson", data: EMPTY });
       this.map.addSource("plan-alts", { type: "geojson", data: EMPTY });
+      this.map.addSource("plan-region", { type: "geojson", data: EMPTY });
+      this.map.addSource("plan-cands", { type: "geojson", data: EMPTY });
       // explorer tiles the route would add (below the route)
       this.map.addLayer({ id: "plan-tiles-fill", type: "fill", source: "plan-tiles", paint: { "fill-color": "#EDA100", "fill-opacity": 0.18 } });
       this.map.addLayer({ id: "plan-tiles-line", type: "line", source: "plan-tiles", paint: { "line-color": "#EDA100", "line-width": 1, "line-opacity": 0.7 } });
+      // height-map search: the string's reach and the shapes tried / kept
+      this.map.addLayer({ id: "plan-region", type: "line", source: "plan-region",
+        paint: { "line-color": "#1f2937", "line-width": 1.5, "line-opacity": 0.6, "line-dasharray": [2, 2] } });
+      this.map.addLayer({ id: "plan-cands", type: "line", source: "plan-cands",
+        layout: { "line-cap": "round", "line-join": "round",
+                  "line-sort-key": ["match", ["get", "kind"], "best", 3, "good", 2, 1] },
+        paint: {
+          "line-color": ["match", ["get", "kind"], "best", "#1C4D34", "good", "#2E8B57", "#4B5563"],
+          "line-width": ["match", ["get", "kind"], "best", 2.2, "good", 1.2, 1],
+          "line-opacity": ["match", ["get", "kind"], "best", 0.95, "good", 0.7, "faded", 0.12, 0.35],
+        } });
       // generator alternatives: muted, the hovered one stronger
       // the hovered one on top of the others (sort key: higher draws later)
       this.map.addLayer({ id: "plan-alts", type: "line", source: "plan-alts",
@@ -706,6 +732,7 @@ export default {
         this.map.setLayoutProperty(id, "visibility", route ? "visible" : "none");
       }
       this.map.setLayoutProperty("plan-alts", "visibility", route ? "none" : "visible");
+      if (route) { this.genToken = (this.genToken || 0) + 1; this.clearTerrain(); }
       this.menu = null;
       this.drawGenVia();
       this.drawMarkers();
@@ -734,7 +761,7 @@ export default {
     setSetup(which, ll) {
       this.gen[which] = ll ? [ll[0], ll[1]] : null;
       this.setupDirty = true;
-      if (this.genJob) this.cancelGenerate(); // searching for the old start / destination
+      if (this.genJob || this.terrain) this.cancelGenerate(); // searching for the old start / destination
       if (this.genResults.length) this.dropAlternatives(); // they belong to the old start / destination
       this.drawMarkers();
     },
@@ -798,20 +825,112 @@ export default {
       this.genMessage = "";
       this.picking = false;
       this.hint = "";
+      const token = (this.genToken = (this.genToken || 0) + 1);
+      let seeds = null;
+      try {
+        seeds = await this.terrainSeeds(start, end, token);
+      } catch (e) {
+        console.warn("Height-map search failed, searching blind", e);
+        this.clearTerrain();
+      }
+      if (token !== this.genToken) return; // a newer search started meanwhile
       try {
         const r = await api("POST", "/api/route/generate", {
           profile: this.profile, options: this.options, start, end, length_m: (this.gen.km || 10) * 1000,
-          ascent: this.gen.ascent > 0 ? this.gen.ascent : "any", // empty: whatever the area gives direction: this.gen.direction === "egal" ? null : this.gen.direction,
+          ascent: this.gen.ascent > 0 ? this.gen.ascent : "any", // empty: whatever the area gives
+          direction: this.gen.direction === "egal" ? null : this.gen.direction,
           via: this.gen.via, novelty: this.gen.novelty, tiles: this.gen.tiles, seed: this.gen.seed,
           // a climbing wish is what the user asks for: it may cost a little length
           priority: this.gen.ascent > 0 ? "ascent" : "length",
+          seeds: seeds || [],
         });
+        if (this.terrain) this.terrain = { ...this.terrain, busy: true, text: `${this.terrain.found} · auf Wege legen …` };
         this.genJob = r.job;
         this.genStart = start;
         this.pollGenerate(r.job);
       } catch (e) {
         this.genMessage = e.message;
+        this.clearTerrain();
       }
+    },
+
+    // ---------------------------------------------------------------- height-map search
+    // With a climbing wish and an elevation model: zoom to the area the "string" reaches, read
+    // the elevation tiles the map uses for 3D, try thousands of shapes on them (pathifier_hills)
+    // and show it - relief (valleys blue, hills red), the string's reach, the shapes tried, the
+    // best ones kept. Only those go to the server as via points; it lays them onto real ways.
+    async terrainSeeds(start, end, token) {
+      const dem = this.mapConfig?.dem;
+      if (!(this.gen.ascent > 0) || !dem) return null;
+      const length = (this.gen.km || 10) * 1000;
+      const region = stringRegion(start, end, length);
+      this.terrain = { busy: true, text: "Gelände lesen …" };
+      if (this.narrow) this.sheetOpen = false; // the map shows the search
+      const [w, s, e, n] = region.bbox;
+      this.map.fitBounds([[w, s], [e, n]], {
+        padding: this.narrow ? { top: 130, bottom: 90, left: 20, right: 60 } : 70, duration: REDUCED.matches ? 0 : 700 });
+      const grid = await loadHeightGrid(dem, region.bbox);
+      if (token !== this.genToken) return null;
+      if (!grid) { this.clearTerrain(); return null; }
+      this.terrain = { busy: true, text: "Formen auf dem Höhenmodell prüfen …" };
+      await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))); // let the text show
+      const res = searchShapes(grid, { start, end, length, ascent: this.gen.ascent, via: this.gen.via, seed: this.gen.seed + 1 });
+      if (token !== this.genToken) return null;
+      const found = `${res.tried.toLocaleString("de-DE")} Formen · Gelände ${res.range[0]}–${res.range[1]} hm`;
+      this.terrain = { busy: false, text: found, found };
+      await this.drawTerrain(grid, region, res, token);
+      return res.seeds;
+    },
+
+    async drawTerrain(grid, region, res, token) {
+      const map = this.map;
+      await addDem(map, this.mapConfig.dem); // the same source as relief / 3D
+      if (token !== this.genToken) return;
+      // colours over the height range inside the string's reach
+      let lo = Infinity, hi = -Infinity;
+      const [w, s, e, n] = region.bbox;
+      for (let k = 0; k <= 24; k++) for (let j = 0; j <= 24; j++) {
+        const v = grid.at(w + ((e - w) * k) / 24, s + ((n - s) * j) / 24);
+        if (v === v) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+      }
+      if (!(hi > lo)) hi = lo + 1;
+      const stops = RELIEF.flatMap((c, i) => [lo + ((hi - lo) * i) / (RELIEF.length - 1), c]);
+      if (!map.getLayer("plan-relief") && map.getSource("dem-relief")) {
+        const before = map.getLayer("tracks-casing") ? "tracks-casing" : "plan-tiles-fill";
+        map.addLayer({ id: "plan-relief", type: "color-relief", source: "dem-relief",
+          paint: { "color-relief-opacity": 0.5 } }, before);
+      }
+      if (map.getLayer("plan-relief")) {
+        map.setPaintProperty("plan-relief", "color-relief-color", ["interpolate", ["linear"], ["elevation"], ...stops]);
+        map.setLayoutProperty("plan-relief", "visibility", "visible");
+      }
+      map.getSource("plan-region")?.setData({ type: "FeatureCollection", features: [
+        { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: region.ring } }] });
+      // the shapes tried (a sample, worst first), then the kept ones
+      const line = (sh, kind) => ({ type: "Feature", properties: { kind },
+        geometry: { type: "LineString", coordinates: sh.pts } });
+      const tried = res.shapes.map((sh) => line(sh, sh.err < 0.15 ? "good" : "tried"));
+      const best = res.best.map((sh, i) => line(sh, i < 8 ? "best" : "good")); // the 8 best stand out
+      const src = map.getSource("plan-cands");
+      if (!src) return;
+      if (REDUCED.matches) { src.setData({ type: "FeatureCollection", features: [...tried, ...best] }); return; }
+      const batches = 10;
+      for (let b = 1; b <= batches; b++) {
+        if (token !== this.genToken) return;
+        src.setData({ type: "FeatureCollection", features: tried.slice(0, Math.ceil((tried.length * b) / batches)) });
+        await new Promise((r) => setTimeout(r, 90));
+      }
+      // the tried ones fade back, the kept ones stay
+      src.setData({ type: "FeatureCollection", features: [...tried.map((f) => ({ ...f, properties: { kind: "faded" } })), ...best] });
+    },
+
+    clearTerrain() {
+      this.terrain = null;
+      const map = this.map;
+      if (!map) return;
+      if (map.getLayer("plan-relief")) map.setLayoutProperty("plan-relief", "visibility", "none");
+      map.getSource("plan-region")?.setData(EMPTY);
+      map.getSource("plan-cands")?.setData(EMPTY);
     },
 
     async pollGenerate(job) {
@@ -827,6 +946,7 @@ export default {
           this.genOptions = d.options || null;
           this.genRange = d.ascent_range || null;
           this.genPick = 0;
+          this.clearTerrain(); // the suggestions take over the map
           this.genMessage = d.error || (this.genResults.length
             ? (this.narrow ? "Vorschläge über der Karte durchblättern." : "Antippen übernimmt eine Runde.") : d.message);
           // phone: close the sheet, the suggestions bar over the map takes over
@@ -844,6 +964,8 @@ export default {
     async cancelGenerate() {
       const job = this.genJob;
       this.genJob = null;
+      this.genToken = (this.genToken || 0) + 1; // a height-map search still running: drop it
+      this.clearTerrain();
       this.rerolling = false;
       this.genMessage = "Abgebrochen";
       if (job) try { await api("DELETE", `/api/route/generate/${job}`); } catch (e) { /* gone already */ }
@@ -889,6 +1011,7 @@ export default {
         { padding: { top: 190, bottom: 90, left: 30, right: 60 }, maxZoom: 15 });
     },
     dropAlternatives() {
+      this.clearTerrain();
       this.genResults = [];
       this.genHover = null;
       this.genPick = 0;

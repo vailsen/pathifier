@@ -767,6 +767,10 @@ html:has(.pf-map-root), body:has(.pf-map-root) { overscroll-behavior-y: none; }
 .pf-planner-viapill .pf-plan-gen-via { color: var(--pf-accent); font-weight: 600; }
 .pf-planner-viapill--on { background: var(--pf-accent); color: #fff; border-color: transparent; padding: 4px 4px 4px 12px; gap: 8px; }
 .pf-planner--narrow .pf-planner-viapill { top: 64px; left: 50%; }
+/* the height-map search's status: may wrap, never under the map buttons */
+.pf-planner-terrainpill { white-space: normal; padding: 6px 12px 6px 8px; gap: 8px; }
+.pf-planner--narrow .pf-planner-terrainpill { left: 8px; right: 60px; transform: none; width: auto; max-width: none;
+  font-size: 13px; line-height: 1.3; }
 
 /* phone: the generator's suggestions over the map (left of the map buttons, under the search) */
 .pf-planner-altbar { position: absolute; top: 64px; left: 8px; right: 60px; z-index: 4; padding: 4px 6px 6px;

@@ -39,6 +39,7 @@ SPUR_MIN_M = 30.0  # shorter stubs are just BRouter snapping the point onto the 
 TERRAIN_MAX = 8000  # elevation samples kept from routed candidates (hill / valley steering)
 TERRAIN_PULL = 0.7  # share of generated via points moved onto a hill (or into a valley)
 TERRAIN_REACH = 0.45  # how far (share of the loop radius) a via point may move for that
+MAX_SEEDS = 30  # shapes from the height-map search routed in the first round
 LENGTH_SLACK = 0.12  # "Höhenmeter wichtiger": length deviation that costs little
 ASCENT_FIRST = 2.5  # ... and how much more the climbing counts then
 
@@ -91,6 +92,9 @@ class GenRequest:
     priority: str = "length"  # length | ascent: what gives way when both cannot be met
     sport: str = "foot"  # foot | bike (climbing classes)
     seed: int = 0
+    # shapes found on the elevation model in the browser (pathifier_hills.js): via points
+    # whose climbing fits the wish - routed first instead of blind ellipses
+    seeds: list[list[Point]] = field(default_factory=list)
 
 
 @dataclass
@@ -362,8 +366,9 @@ class Generator:
         dev = abs(c.length - req.length_m) / req.length_m
         target = self.ascent_target()
         if target is not None and req.priority == "ascent":
-            # climbing first: the length may give way by LENGTH_SLACK without much cost
-            s = W["length"] * (0.25 * dev + max(0.0, dev - LENGTH_SLACK))
+            # climbing first: the length may give way by LENGTH_SLACK without much cost,
+            # beyond it clearly more
+            s = W["length"] * (0.25 * dev + 4 * max(0.0, dev - LENGTH_SLACK))
             s += ASCENT_FIRST * W["ascent"] * abs(c.ascent - target) / max(target, 100.0)
         else:
             s = W["length"] * dev
@@ -520,6 +525,19 @@ class Generator:
             out.append((t[0], t[1]))
         return out
 
+    def seeded(self, via: list[Point]) -> Candidate:
+        """A shape from the height-map search as a candidate (its via points as they are)."""
+        req = self.req
+        via = [tuple(p) for p in via]
+        if via:
+            xs, ys = [p[0] for p in via], [p[1] for p in via]
+            centre = (sum(xs) / len(xs), sum(ys) / len(ys))
+            radius = max(distance_m(req.start, p) for p in via) / 2 or 1.0
+            heading = bearing(req.start, centre)
+        else:
+            radius, heading = req.length_m / (2 * math.pi * DETOUR), 0.0
+        return Candidate(self._close(via), via, radius=radius, bearing=heading)
+
     def jitter(self, c: Candidate, scale: float) -> Candidate:
         """Refine: scale the loop towards the wished length and move via points a little."""
         req = self.req
@@ -562,16 +580,22 @@ class Generator:
 
     async def run(self) -> list[Result]:
         req = self.req
-        if req.end is None and (req.direction is None or self.ascent_target() is not None):
+        if req.seeds:
+            pass  # the height map already told where the climbing is: no blind probing
+        elif req.end is None and (req.direction is None or self.ascent_target() is not None):
             self.progress(0.05, "Gegend erkunden …")
             await self.probe()
         pool: list[Candidate] = []
         # a climbing wish gets one more refinement round (the budget has room for it)
         rounds = ROUNDS + (1 if self.ascent_target() is not None else 0)
+        if req.seeds:
+            rounds += 2  # no probing: the budget goes into refining the shapes
         for rnd in range(rounds):
             if self.cancel.is_set() or self.used >= self.budget:
                 break
-            if rnd == 0 or not pool:
+            if rnd == 0 and req.seeds:
+                cands = [self.seeded(v) for v in req.seeds[:MAX_SEEDS]]
+            elif rnd == 0 or not pool:
                 cands = [self.candidate() for _ in range(PER_ROUND)]
             else:
                 best = sorted(pool, key=lambda c: c.score)[:4]

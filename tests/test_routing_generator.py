@@ -313,3 +313,15 @@ async def test_an_adopted_suggestion_is_exactly_the_suggested_line(
                 pts.append((a, b))
             joined += pts if not joined else pts[1:]
         assert joined == list(zip(lon, lat, strict=True))
+
+
+async def test_seeds_from_the_height_map_are_routed_first(fake: FakeBRouter) -> None:
+    seeds = [[(11.43, 47.28), (11.44, 47.25)], [(11.37, 47.245), (11.38, 47.27)]]
+    req = GenRequest(START, 15_000, ascent=300.0, priority="ascent", seed=1, seeds=seeds)
+    g = Generator(req, router(fake))
+    res = await g.run()
+    assert res
+    first = fake.requests[: len(seeds)]  # no blind probing before them
+    for q, via in zip(first, seeds, strict=True):
+        pts = [tuple(map(float, p.split(","))) for p in q["lonlats"].split("|")]
+        assert pts[1:-1] == via
