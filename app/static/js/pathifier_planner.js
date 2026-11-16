@@ -59,7 +59,7 @@ async function api(method, url, body) {
 export default {
   template: `
   <div class="pf-planner" :class="{ 'pf-planner--narrow': narrow, 'pf-planner--sheet-open': narrow && sheetOpen,
-                                    'pf-planner--prof': hasProfile && (!narrow || !sheetOpen), 'pf-planner--prof-closed': !profileOpen }">
+                                    'pf-planner--prof': showProfile, 'pf-planner--prof-closed': !profileOpen }">
     <!-- the overview map in plan mode underneath: own tours + their filter, heatmap and explorer
          tiles, map layers, place search and "my position" come from there -->
     <overview-map ref="base" class="pf-planner-map" plan-mode :map-config="mapConfig" :cache-key="cacheKey"
@@ -83,7 +83,7 @@ export default {
     <div v-if="hint" class="pf-pick-hint pf-planner-hint">{{ hint }}</div>
 
     <!-- phone: the suggestions over the map, so the route and its numbers show together -->
-    <div v-if="narrow && (genResults.length || rerolling) && !sheetOpen" class="pf-planner-altbar" @click.stop>
+    <div v-if="narrow && stage === 'setup' && (genResults.length || rerolling) && !sheetOpen" class="pf-planner-altbar" @click.stop>
       <div v-if="!genResults.length" class="row items-center no-wrap q-gutter-x-sm q-pa-xs pf-planner-altwait">
         <q-spinner size="20px" color="primary" />
         <span class="col text-sm">{{ genMessage || 'Sucht neue Vorschläge …' }}</span>
@@ -140,6 +140,11 @@ export default {
       <template v-else-if="menu.kind === 'line'">
         <q-btn flat dense no-caps align="left" icon="add_location_alt" label="Zwischenpunkt einfügen" @click="insertFromMenu" class="pf-plan-menu-insert" />
       </template>
+      <template v-else-if="stage === 'setup'">
+        <q-btn flat dense no-caps align="left" icon="flag" label="Start hier" @click="setupHere('start')" class="pf-plan-setup-start" />
+        <q-btn flat dense no-caps align="left" icon="sports_score" label="Ziel hier" @click="setupHere('end')" class="pf-plan-setup-end" />
+        <q-btn v-if="gen.end" flat dense no-caps align="left" icon="loop" label="Ohne Ziel (Rundtour)" @click="menu = null; setSetup('end', null)" />
+      </template>
       <template v-else>
         <q-btn flat dense no-caps align="left" icon="flag" label="Start hier" @click="startHere" />
         <q-btn flat dense no-caps align="left" icon="sports_score" label="Ziel hier" @click="endHere" />
@@ -153,7 +158,31 @@ export default {
       <div class="pf-planner-sheet-head" @click="headTap">
         <div v-if="narrow" class="pf-sheet-grip"></div>
         <div class="row items-center no-wrap q-gutter-x-sm">
-          <q-icon :name="currentProfile ? currentProfile.icon : 'route'" size="sm" color="primary" />
+          <!-- the profile is a setting for both steps, not a step: a selector in the head -->
+          <q-btn flat dense no-caps color="primary" class="pf-plan-profile-btn" @click.stop
+                 :icon="currentProfile ? currentProfile.icon : 'route'" icon-right="arrow_drop_down"
+                 :label="narrow ? undefined : (currentProfile ? currentProfile.label : 'Profil')" aria-label="Profil wählen">
+            <q-tooltip>Profil{{ currentProfile ? ': ' + currentProfile.label : '' }}</q-tooltip>
+            <q-menu anchor="bottom left" self="top left" :offset="[0, 6]">
+              <div class="pf-planner-profmenu q-pa-sm" @click.stop>
+                <div class="pf-filter-label">Profil</div>
+                <div class="pf-planner-profiles">
+                  <q-chip v-for="p in profiles" :key="p.key" clickable dense :icon="p.icon" :selected="profile === p.key"
+                          :color="profile === p.key ? 'primary' : undefined" :text-color="profile === p.key ? 'white' : undefined"
+                          @click="setProfile(p.key)" :class="'pf-plan-profile-' + p.key">{{ p.label }}</q-chip>
+                </div>
+                <div v-if="profileParams.length" class="q-mt-xs">
+                  <div v-for="q in profileParams" :key="q.var" class="pf-planner-param">
+                    <span class="pf-muted">{{ q.label }}</span>
+                    <q-btn-toggle dense no-caps unelevated size="sm" toggle-color="primary" :model-value="options[q.var]"
+                                  :options="q.choices.map(c => ({ label: c.label, value: c.value }))"
+                                  @update:model-value="setOption(q.var, $event)" />
+                  </div>
+                </div>
+                <div class="pf-muted text-xs q-mt-sm">Gilt für Vorschläge und Route. Höhenmeter und bekannte Wege: unter „Route“.</div>
+              </div>
+            </q-menu>
+          </q-btn>
           <b class="pf-planner-summary">{{ summary }}</b>
           <q-space />
           <q-spinner v-if="busy" size="18px" color="primary" />
@@ -161,39 +190,27 @@ export default {
         </div>
       </div>
       <div class="pf-planner-body" v-show="!narrow || sheetOpen">
-        <q-tabs v-if="narrow" v-model="tab" dense no-caps active-color="primary" indicator-color="primary" class="q-mb-sm">
-          <q-tab name="route" label="Route" />
-          <q-tab name="suggest" label="Vorschlag" />
-          <q-tab name="profile" label="Profil" />
+        <!-- the workflow in order: 1+2 start/destination and suggestions, 3 refine the route -->
+        <q-tabs v-model="tab" dense no-caps inline-label active-color="primary" indicator-color="primary" class="q-mb-sm pf-planner-tabs">
+          <q-tab name="suggest" icon="auto_awesome" label="Vorschlag" class="pf-plan-tab-suggest" />
+          <q-tab name="route" icon="route" label="Route" class="pf-plan-tab-route" />
         </q-tabs>
 
-        <div v-show="!narrow || tab === 'profile'">
-          <div class="pf-filter-label">Profil</div>
-          <div class="pf-planner-profiles">
-            <q-chip v-for="p in profiles" :key="p.key" clickable dense :icon="p.icon" :selected="profile === p.key"
-                    :color="profile === p.key ? 'primary' : undefined" :text-color="profile === p.key ? 'white' : undefined"
-                    @click="setProfile(p.key)" :class="'pf-plan-profile-' + p.key">{{ p.label }}</q-chip>
-          </div>
-          <div v-if="currentProfile && currentProfile.params.length" class="q-mt-xs">
-            <div v-for="q in currentProfile.params" :key="q.var" class="pf-planner-param">
-              <span class="pf-muted">{{ q.label }}</span>
-              <q-btn-toggle dense no-caps unelevated size="sm" toggle-color="primary" :model-value="options[q.var]"
-                            :options="q.choices.map(c => ({ label: c.label, value: c.value }))"
-                            @update:model-value="setOption(q.var, $event)" />
+        <!-- 1 + 2: start (and maybe a destination) on the map, then suggestions (§7) -->
+        <div v-show="tab === 'suggest'" class="pf-planner-gen">
+          <div class="pf-planner-ends">
+            <div class="pf-planner-end pf-plan-setup-start-row">
+              <span class="pf-planner-wp-dot pf-dot-start"><q-icon name="flag" size="12px" /></span>
+              <span class="col">{{ gen.start ? 'Start' : 'Start: Kartenmitte – oder auf die Karte tippen' }}</span>
+              <q-btn v-if="gen.start" flat round dense size="xs" icon="close" @click="setSetup('start', null)" aria-label="Start entfernen" />
+            </div>
+            <div class="pf-planner-end pf-plan-setup-end-row">
+              <span class="pf-planner-wp-dot" :class="gen.end ? 'pf-dot-end' : 'pf-dot-none'"><q-icon :name="gen.end ? 'sports_score' : 'loop'" size="12px" /></span>
+              <span class="col">{{ gen.end ? 'Ziel · ' + fmtKm(setupDistance) + ' Luftlinie' : 'Kein Ziel: Rundtour (nächster Tipp setzt ein Ziel)' }}</span>
+              <q-btn v-if="gen.end" flat round dense size="xs" icon="close" @click="setSetup('end', null)" aria-label="Ziel entfernen" />
             </div>
           </div>
-        </div>
-
-        <div v-show="!narrow || tab === 'profile'">
-          <q-toggle dense size="sm" label="Bekannte Wege meiden" :model-value="avoidKnown" @update:model-value="setAvoidKnown"
-                    class="q-mt-xs pf-plan-avoid"><q-tooltip>Wege deiner Touren werden teurer, BRouter sucht Neues</q-tooltip></q-toggle>
-        </div>
-
-        <!-- round-trip generator (§7) -->
-        <div v-show="!narrow || tab === 'suggest'" class="pf-planner-gen">
-          <q-expansion-item v-if="!narrow" dense switch-toggle-side v-model="genOpen" icon="auto_awesome" label="Rundtour vorschlagen"
-                            header-class="pf-planner-gen-head" class="pf-plan-gen" />
-          <div v-show="narrow || genOpen" class="q-pt-xs">
+          <div class="q-pt-xs">
             <div class="pf-planner-param"><span class="pf-muted">Länge</span>
               <q-input dense outlined type="number" v-model.number="gen.km" suffix="km" style="width: 110px" class="pf-plan-gen-km" /></div>
             <q-slider dense :min="Math.log(3)" :max="Math.log(300)" :step="0.01" :model-value="Math.log(Math.max(3, gen.km || 3))"
@@ -202,12 +219,14 @@ export default {
                 <span v-if="ascentPerKm != null" class="text-xs"> · ≈ {{ ascentPerKm }} hm/km</span></span>
               <q-input dense outlined type="number" min="0" step="50" v-model.number="gen.ascent" placeholder="egal"
                        suffix="hm" clearable style="width: 130px" class="pf-plan-gen-asc" /></div>
-            <div class="pf-filter-label q-mt-xs">Richtung</div>
-            <div class="pf-planner-compass">
-              <q-chip v-for="d in ['egal', 'N', 'NO', 'O', 'SO', 'S', 'SW', 'W', 'NW']" :key="d" dense clickable
-                      :color="gen.direction === d ? 'primary' : undefined" :text-color="gen.direction === d ? 'white' : undefined"
-                      @click="gen.direction = d">{{ d }}</q-chip>
-            </div>
+            <template v-if="!gen.end">
+              <div class="pf-filter-label q-mt-xs">Richtung</div>
+              <div class="pf-planner-compass">
+                <q-chip v-for="d in ['egal', 'N', 'NO', 'O', 'SO', 'S', 'SW', 'W', 'NW']" :key="d" dense clickable
+                        :color="gen.direction === d ? 'primary' : undefined" :text-color="gen.direction === d ? 'white' : undefined"
+                        @click="gen.direction = d">{{ d }}</q-chip>
+              </div>
+            </template>
             <div class="row items-center q-gutter-xs pf-muted text-xs">
               <q-icon name="navigation" size="xs" />
               <span>{{ gen.via.length ? gen.via.length + ' / 3 Richtungspunkte' : 'Richtungspunkte: oben auf der Karte' }}</span>
@@ -219,15 +238,15 @@ export default {
               <q-btn-toggle dense no-caps unelevated size="sm" toggle-color="primary" v-model="gen.tiles"
                             :options="[{label: 'aus', value: 'off'}, {label: 'neue mitnehmen', value: 'new'}, {label: 'Quadrat erweitern', value: 'square'}]" /></div>
             <div class="row items-center q-gutter-xs q-mt-xs">
-              <q-btn unelevated no-caps color="primary" icon="auto_awesome" :label="genJob ? 'Sucht …' : 'Vorschlagen'"
+              <q-btn unelevated no-caps color="primary" icon="auto_awesome" :label="genJob ? 'Sucht …' : gen.end ? 'Strecken zum Ziel vorschlagen' : 'Rundtour vorschlagen'"
                      :loading="!!genJob" @click="generate()" class="pf-plan-generate" />
               <q-btn v-if="genJob" flat dense no-caps label="Abbrechen" @click="cancelGenerate" />
               <q-btn v-if="genResults.length && !genJob" flat dense no-caps icon="casino" label="Neu würfeln" @click="generate(true)" />
             </div>
             <q-linear-progress v-if="genJob" :value="genProgress" color="primary" class="q-mt-xs" />
             <div v-if="genMessage" class="pf-muted text-xs q-mt-xs">{{ genMessage }}</div>
-            <div class="pf-muted text-xs q-mt-xs" v-if="!wps.length">Start = erster Punkt auf der Karte (oder die Kartenmitte).</div>
-            <div class="pf-muted text-xs q-mt-xs" v-else-if="!loop && wps.length >= 2">Von Start zu Ziel mit Wunschlänge (Umweg).</div>
+            <div class="pf-muted text-xs q-mt-xs" v-if="gen.end">Von Start zu Ziel mit Wunschlänge (Umweg).</div>
+            <div class="pf-muted text-xs q-mt-xs" v-if="!genResults.length && !genJob">Danach einen Vorschlag übernehmen und unter „Route“ verfeinern.</div>
             <div v-for="(r, k) in genResults" :key="k" class="pf-planner-alt" :class="{ 'pf-planner-alt--hover': genHover === k }"
                  @mouseenter="genHover = k; drawAlternatives()" @mouseleave="genHover = null; drawAlternatives()" @click="narrow ? showAlt(k) : adopt(k)">
               <i :style="{ background: ALT_COLORS[k % ALT_COLORS.length] }"></i>
@@ -242,8 +261,9 @@ export default {
           </div>
         </div>
 
-        <div v-show="!narrow || tab === 'route'">
-          <div class="row items-center q-mt-sm q-gutter-xs">
+        <!-- 3: refine the route by hand -->
+        <div v-show="tab === 'route'">
+          <div class="row items-center q-gutter-xs">
             <q-btn flat dense round icon="undo" :disable="!canUndo" @click="undo" aria-label="Rückgängig" class="pf-plan-undo"><q-tooltip>Rückgängig (Strg+Z)</q-tooltip></q-btn>
             <q-btn flat dense round icon="redo" :disable="!canRedo" @click="redo" aria-label="Wiederholen" class="pf-plan-redo"><q-tooltip>Wiederholen</q-tooltip></q-btn>
             <q-btn flat dense round icon="swap_horiz" :disable="wps.length < 2" @click="reverse" aria-label="Richtung umkehren"><q-tooltip>Richtung umkehren</q-tooltip></q-btn>
@@ -251,9 +271,20 @@ export default {
             <q-space />
             <q-toggle dense size="sm" label="Rundtour" :model-value="loop" @update:model-value="setLoop" class="pf-plan-loop" />
           </div>
+          <!-- how BRouter routes between the points (suggestions have their own wishes for that) -->
+          <div class="pf-planner-routing">
+            <div v-if="elevationParam" class="pf-planner-param">
+              <span class="pf-muted">{{ elevationParam.label }}</span>
+              <q-btn-toggle dense no-caps unelevated size="sm" toggle-color="primary" :model-value="options[elevationParam.var]"
+                            :options="elevationParam.choices.map(c => ({ label: c.label, value: c.value }))"
+                            @update:model-value="setOption(elevationParam.var, $event)" class="pf-plan-elevation" />
+            </div>
+            <q-toggle dense size="sm" label="Bekannte Wege meiden" :model-value="avoidKnown" @update:model-value="setAvoidKnown"
+                      class="pf-plan-avoid"><q-tooltip>Wege deiner Touren werden teurer, BRouter sucht Neues</q-tooltip></q-toggle>
+          </div>
 
           <div v-if="!wps.length" class="pf-muted text-sm q-my-sm">
-            Auf die Karte tippen: erster Punkt = Start, zweiter = Ziel. Auf die Linie tippen fügt einen Zwischenpunkt ein,
+            Ein Vorschlag landet hier – oder selbst planen: auf die Karte tippen, erster Punkt = Start, zweiter = Ziel. Auf die Linie tippen fügt einen Zwischenpunkt ein,
             Punkte lassen sich ziehen. Rechtsklick bzw. langes Drücken öffnet das Menü.
           </div>
           <div v-else class="pf-planner-wps">
@@ -323,7 +354,7 @@ export default {
     </div>
 
     <!-- elevation profile -->
-    <div class="pf-planner-profile" v-show="hasProfile && (!narrow || !sheetOpen)" :class="{ 'pf-planner-profile--closed': !profileOpen }">
+    <div class="pf-planner-profile" v-show="showProfile" :class="{ 'pf-planner-profile--closed': !profileOpen }">
       <div class="pf-planner-profile-head" @click="profileOpen = !profileOpen">
         <q-icon :name="profileOpen ? 'expand_more' : 'expand_less'" size="xs" />
         <span class="pf-filter-label">Höhenprofil</span>
@@ -358,10 +389,13 @@ export default {
     return {
       profiles: [], profile: null, options: {}, wps: [], loop: false, legs: [], name: "",
       planId: this.planId0, dirty: false, busy: false, saving: false, canUndo: false, canRedo: false,
-      menu: null, hint: "", toast: null, narrow: NARROW.matches, sheetOpen: false, tab: "route",
+      // workflow: "setup" = start/destination + suggestions (tab "Vorschlag"), "route" = the route
+      // to refine by hand; a new plan starts with setting up, a saved one / a tour with the route
+      menu: null, hint: "", toast: null, narrow: NARROW.matches, sheetOpen: false,
+      tab: this.planId0 || this.template ? "route" : "suggest", stage: this.planId0 || this.template ? "route" : "setup",
       profileOpen: true, profileInfo: "", band: [], hasProfile: false, errors: [], badPoints: new Set(),
       paces: null, showTiles: true, avoidKnown: false,
-      genOpen: false, gen: { km: 20, ascent: null, direction: "egal", via: [], novelty: 0, tiles: "off", seed: 0 },
+      gen: { km: 20, ascent: null, direction: "egal", via: [], novelty: 0, tiles: "off", seed: 0, start: null, end: null },
       genJob: null, genProgress: 0, genMessage: "", genResults: [], genHover: null, genPick: 0, picking: false, rerolling: false, genOptions: null,
       ALT_COLORS: ["#2A78D6", "#EB6834", "#1BAF7A", "#E87BA4", "#1F5F99"],
     };
@@ -372,6 +406,16 @@ export default {
       return this.gen.ascent > 0 && this.gen.km > 0 ? Math.round(this.gen.ascent / this.gen.km) : null;
     },
     currentProfile() { return this.profiles.find((p) => p.key === this.profile) || null; },
+    // climbing on/off is a routing wish (tab "Route"); suggestions have their own climbing target
+    elevationParam() { return this.currentProfile?.params.find((q) => q.var === "consider_elevation") || null; },
+    profileParams() { return (this.currentProfile?.params || []).filter((q) => q.var !== "consider_elevation"); },
+    setupDistance() {
+      const a = this.gen.start, b = this.gen.end;
+      if (!a || !b) return 0;
+      const k = Math.cos((a[1] * Math.PI) / 180);
+      return Math.hypot((b[0] - a[0]) * k, b[1] - a[1]) * 111320;
+    },
+    showProfile() { return this.stage === "route" && this.hasProfile && (!this.narrow || !this.sheetOpen); },
     route() { return routeProfile(this.legs); },
     stats() {
       const r = this.route;
@@ -393,14 +437,18 @@ export default {
     viaPill() {
       if (this.genJob || this.genResults.length) return false;
       if (this.picking) return true;
-      // phone: also with the sheet pulled down - still setting up (adopting leaves the tab)
-      return this.narrow ? this.tab === "suggest" : this.genOpen;
+      // also with the phone's sheet pulled down - still setting up (adopting leaves the tab)
+      return this.tab === "suggest";
     },
     pickedAlt() { return this.genResults[this.genPick] || this.genResults[0] || {}; },
     summary() {
       const r = this.route;
-      if (this.genJob) return "Rundtour wird gesucht …";
-      if (this.genResults.length) return `${this.genResults.length} Vorschläge – einen wählen`;
+      if (this.stage === "setup") {
+        if (this.genJob) return this.gen.end ? "Strecken zum Ziel werden gesucht …" : "Rundtour wird gesucht …";
+        if (this.genResults.length) return `${this.genResults.length} Vorschläge – einen wählen`;
+        if (!this.gen.start) return "Start antippen – oder Kartenmitte";
+        return this.gen.end ? `Start → Ziel · ${fmtKm(this.setupDistance)} Luftlinie` : "Rundtour ab Start";
+      }
       if (!this.stats) {
         if (this.busy) return "Route wird berechnet …";
         if (this.wps.length === 1) return this.loop ? "Start gesetzt" : "Start gesetzt – Ziel antippen";
@@ -418,6 +466,31 @@ export default {
     sheetOpen(v) { if (!v) this.unsizeSheet(); },
     narrow(v) { if (!v) this.unsizeSheet(); },
     wps() { this.drawMarkers(); },
+    // the tabs follow the workflow; the map shows either the setup or the route, never both
+    tab(v, old) {
+      if (v === "suggest") {
+        // coming from the route: its start / destination are the setup's (unless set up anew)
+        if (old === "route" && this.wps.length) {
+          this.gen.start = [this.wps[0].lon, this.wps[0].lat];
+          this.gen.end = !this.loop && this.wps.length >= 2 ? [this.wps.at(-1).lon, this.wps.at(-1).lat] : null;
+          this.setupDirty = false;
+        }
+        this.setStage("setup");
+      } else if (v === "route") {
+        if (this.picking) this.togglePicking();
+        // no suggestion taken: the route goes straight from start to destination
+        if (this.gen.start && (!this.wps.length || (this.setupDirty && this.gen.end))) {
+          const ends = [this.gen.start, ...(this.gen.end ? [this.gen.end] : [])].map(([lon, lat]) => ({ lon, lat }));
+          this.snapshot();
+          this.wps = ends;
+          this.loop = !this.gen.end;
+          this.afterChange();
+          if (this.gen.end) this.say("Direkt von Start zu Ziel – Punkte lassen sich ziehen und einfügen.", "info");
+        }
+        this.setupDirty = false;
+        this.setStage("route");
+      }
+    },
   },
 
   async mounted() {
@@ -458,6 +531,7 @@ export default {
     } catch (e) {
       this.say(`Profile nicht ladbar: ${e.message}`, "bad");
     }
+    this.setStage(this.stage);
     if (this.planId) {
       await this.loadPlan(this.planId);
     } else if (this.template?.points?.length >= 2) {
@@ -467,16 +541,11 @@ export default {
       this.map.fitBounds([[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]], { padding: 60, duration: 0 });
       this.dirty = true;
       this.recompute();
-    } else if (this.start) {
-      this.wps = [{ lon: this.start[0], lat: this.start[1] }];
-      if (this.end) this.wps.push({ lon: this.end[0], lat: this.end[1] });
-      this.loop = this.loopStart;
-      this.recompute();
-    } else if (this.end) {
-      this.wps = [{ lon: this.end[0], lat: this.end[1] }];
-      this.hint = "Start antippen – das Ziel ist gesetzt";
-      this.endFirst = true;
-      this.map.jumpTo({ center: this.end, zoom: 13 });
+    } else if (this.start || this.end) {
+      // "Route von / nach hier", "Rundtour von hier": the setup's start / destination
+      this.gen.start = this.start ? [...this.start] : null;
+      this.gen.end = this.end && !this.loopStart ? [...this.end] : null;
+      if (!this.start) this.map.jumpTo({ center: this.end, zoom: 13 });
     }
     this.drawMarkers();
   },
@@ -605,7 +674,6 @@ export default {
       this.clearVia();
       if (this.picking) this.togglePicking();
       this.tab = "suggest";
-      this.genOpen = true;
       this.sheetOpen = true;
       this.$nextTick(() => {
         const panel = this.$refs.panel;
@@ -615,8 +683,57 @@ export default {
       });
     },
 
+    // ---------------------------------------------------------------- workflow stage
+    setStage(stage) {
+      this.stage = stage;
+      if (!this.map?.getLayer("plan-line")) return;
+      const route = stage === "route";
+      for (const id of ["plan-tiles-fill", "plan-tiles-line", "plan-casing", "plan-line", "plan-pending", "plan-error", "plan-hit", "plan-cursor"]) {
+        this.map.setLayoutProperty(id, "visibility", route ? "visible" : "none");
+      }
+      this.map.setLayoutProperty("plan-alts", "visibility", route ? "none" : "visible");
+      this.menu = null;
+      this.drawGenVia();
+      this.drawMarkers();
+    },
+
+    setSetup(which, ll) {
+      this.gen[which] = ll ? [ll[0], ll[1]] : null;
+      this.setupDirty = true;
+      if (this.genJob) this.cancelGenerate(); // searching for the old start / destination
+      if (this.genResults.length) this.dropAlternatives(); // they belong to the old start / destination
+      this.drawMarkers();
+    },
+    setupHere(which) {
+      const ll = this.menu.lngLat;
+      this.menu = null;
+      this.setSetup(which, ll);
+    },
+
+    drawSetupMarkers() {
+      const ends = [["start", this.gen.start, "flag", "pf-dot-start"], ["end", this.gen.end, "sports_score", "pf-dot-end"]];
+      return ends.filter(([, ll]) => ll).map(([which, ll, icon, cls]) => {
+        const el = document.createElement("div");
+        el.className = `pf-plan-marker pf-plan-setup-marker ${cls}`;
+        el.dataset.which = which;
+        el.innerHTML = `<span class="material-icons">${icon}</span>`;
+        el.title = which === "start" ? "Start (ziehen verschiebt)" : "Ziel (ziehen verschiebt)";
+        const m = new maplibregl.Marker({ element: el, draggable: true, anchor: "center" }).setLngLat(ll).addTo(this.map);
+        m.on("dragstart", () => { this.menu = null; this.dragging = true; el.classList.add("pf-plan-marker--drag"); });
+        m.on("dragend", () => {
+          el.classList.remove("pf-plan-marker--drag");
+          setTimeout(() => { this.dragging = false; }, 50);
+          const p = m.getLngLat();
+          setTimeout(() => this.setSetup(which, [p.lng, p.lat]), 0); // not inside MapLibre's own mouseup
+        });
+        el.addEventListener("click", (e) => e.stopPropagation());
+        return m;
+      });
+    },
+
     drawGenVia() {
       (this.viaMarkers || []).forEach((m) => m.remove());
+      if (this.stage !== "setup") { this.viaMarkers = []; return; }
       this.viaMarkers = this.gen.via.map(([lon, lat], k) => {
         const el = document.createElement("div");
         el.className = "pf-plan-gen-pin";
@@ -637,9 +754,10 @@ export default {
       else this.rerolling = false;
       this.genOptions = null;
       const c = this.map.getCenter();
-      const start = this.wps.length ? [this.wps[0].lon, this.wps[0].lat] : [c.lng, c.lat];
-      // a route with start and destination (no round trip): A -> B with the wished length
-      const end = !this.loop && this.wps.length >= 2 ? [this.wps.at(-1).lon, this.wps.at(-1).lat] : null;
+      if (!this.gen.start) this.setSetup("start", [c.lng, c.lat]); // the map centre, shown as the start
+      const start = [...this.gen.start];
+      // with a destination: A -> B with the wished length, else a round trip
+      const end = this.gen.end ? [...this.gen.end] : null;
       this.genEnd = end;
       this.genResults = [];
       this.drawAlternatives();
@@ -762,7 +880,9 @@ export default {
       this.genPick = 0;
       this.drawAlternatives();
       this.clearVia();
-      if (this.narrow) { this.tab = "route"; this.sheetOpen = false; } // show the adopted route
+      this.setupDirty = false; // the adopted route, not a straight start -> destination
+      this.tab = "route"; // 3: refine it by hand
+      if (this.narrow) this.sheetOpen = false; // show the adopted route
       this.afterChange();
     },
 
@@ -789,6 +909,7 @@ export default {
     drawMarkers() {
       if (!this.map) return;
       this.markers.forEach((m) => m.remove());
+      if (this.stage === "setup") { this.markers = this.drawSetupMarkers(); return; }
       this.markers = this.wps.map((w, i) => {
         const el = document.createElement("div");
         el.className = `pf-plan-marker ${this.dotClass(i)}${this.badPoints.has(i) ? " pf-plan-marker--bad" : ""}`;
@@ -847,6 +968,10 @@ export default {
           return;
         }
         if (this.menu) { this.menu = null; return; }
+        if (this.stage === "setup") { // 1: the first tap is the start, the next one the destination
+          this.setSetup(this.gen.start ? "end" : "start", [e.lngLat.lng, e.lngLat.lat]);
+          return;
+        }
         const hit = lineAt(e.point);
         if (hit && this.wps.length >= 2) {
           this.menu = { kind: "line", lngLat: [e.lngLat.lng, e.lngLat.lat], ...this.menuPos(e.point.x + 8, e.point.y - 10) };
