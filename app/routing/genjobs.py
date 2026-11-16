@@ -38,11 +38,13 @@ class GenJob:
     finished_at: float | None = None
     cancel: asyncio.Event = field(default_factory=asyncio.Event)
     options: dict | None = None  # profile options the search changed (adopting takes them)
+    ascent_range: tuple[int, int] | None = None  # climbing of loops ~ as long as wished here
 
     def as_dict(self) -> dict:
         return {"id": self.id, "progress": round(self.progress, 2), "message": self.message,
                 "done": self.done, "error": self.error, "results": self.results,
-                "options": self.options}  # fmt: skip
+                "options": self.options,
+                "ascent_range": list(self.ascent_range) if self.ascent_range else None}  # fmt: skip
 
 
 class GeneratorJobs:
@@ -114,6 +116,7 @@ class GeneratorJobs:
                                 cancel=job.cancel)  # fmt: skip
                 results = await gen.run()
                 job.results = [r.as_dict() for r in results]
+                job.ascent_range = gen.ascent_range
                 tracked.message = f"{len(results)} Vorschläge, {gen.used} Anfragen"
                 if job.cancel.is_set():
                     job.message = "Abgebrochen"
