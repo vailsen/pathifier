@@ -720,8 +720,22 @@ html:has(.pf-map-root), body:has(.pf-map-root) { overscroll-behavior-y: none; }
 .pf-planner--narrow .pf-planner-toast { bottom: 240px; }
 .pf-planner--narrow .pf-planner-chart { height: 110px; }
 .pf-sheet-grip { width: 36px; height: 4px; border-radius: 2px; background: var(--pf-border); margin: 0 auto 6px; }
-.pf-planner-gen { margin-top: 8px; border-top: 1px solid var(--pf-border); padding-top: 4px; }
-.pf-planner--narrow .pf-planner-gen { border-top: 0; margin-top: 0; }
+.pf-planner-gen { margin-top: 0; }
+/* workflow tabs (Vorschlag -> Route -> Profil), on every screen */
+.pf-planner-tabs .q-tab { padding: 0 8px; min-height: 36px; }
+.pf-planner-tabs .q-tab__icon { font-size: 18px; }
+/* the profile selector in the planner head and its menu */
+.pf-plan-profile-btn { flex: none; padding: 0 4px; }
+.pf-planner-profmenu { width: min(340px, calc(100vw - 32px)); }
+/* the setup's start / destination */
+.pf-planner-ends { display: flex; flex-direction: column; gap: 4px; margin-bottom: 6px; padding: 6px 8px;
+  border: 1px solid var(--pf-border); border-radius: 10px; }
+.pf-planner-end { display: flex; align-items: center; gap: 8px; font-size: 13px; min-height: 24px; }
+.pf-planner-end .pf-planner-wp-dot .q-icon { color: #fff; }
+.pf-dot-none { background: var(--pf-soft); border: 1px dashed var(--pf-border); }
+.pf-dot-none .q-icon { color: var(--pf-muted) !important; }
+/* how the route tab routes between the points */
+.pf-planner-routing { margin: 4px 0 2px; padding: 2px 0 6px; border-bottom: 1px solid var(--pf-border); }
 .pf-planner-compass { display: flex; flex-wrap: wrap; gap: 0; }
 .pf-planner-alt { display: flex; align-items: center; gap: 8px; padding: 6px; margin-top: 4px; border-radius: 8px;
   border: 1px solid var(--pf-border); cursor: pointer; font-size: 13px; }
