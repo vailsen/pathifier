@@ -115,8 +115,9 @@ console.log("plan ok");
   assert.equal(scaleFor(30, LENGTH_SCALES, 50), 50); // in the middle: stays
   assert.equal(scaleFor(10, LENGTH_SCALES, 50), 20); // lowest quarter: shrinks to fit
   assert.equal(scaleFor(300, LENGTH_SCALES, 300), 300); // no further
-  assert.equal(scaleFor(0, ASCENT_SCALES, 1000), 200); // "egal" shrinks back
-  assert.equal(scaleFor(480, ASCENT_SCALES, 500), 1000);
+  assert.equal(scaleFor(0, ASCENT_SCALES, 2000), 1000); // "egal" shrinks back, never below 1000
+  assert.equal(scaleFor(0, ASCENT_SCALES), 1000);
+  assert.equal(scaleFor(960, ASCENT_SCALES, 1000), 2000);
   assert.equal(lengthStep(10), 0.5);
-  assert.equal(ascentStep(200), 5);
+  assert.equal(ascentStep(1000), 25);
 }

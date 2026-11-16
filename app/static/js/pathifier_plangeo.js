@@ -284,7 +284,7 @@ export function fmtDuration(s) {
 // scale grows one step, let go in its lowest quarter and it shrinks (fine steps for short
 // tours, room for long ones) - no number inputs.
 export const LENGTH_SCALES = [10, 20, 50, 100, 200, 300]; // km at the right end
-export const ASCENT_SCALES = [200, 500, 1000, 2000, 4000]; // hm at the right end
+export const ASCENT_SCALES = [1000, 2000, 4000]; // hm at the right end (25 hm steps at first)
 
 // the scale for a value: unchanged while it sits between a quarter and 95 % of it
 export function scaleFor(value, scales, current = null) {

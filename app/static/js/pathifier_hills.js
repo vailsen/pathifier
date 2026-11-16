@@ -219,7 +219,8 @@ function fitLength(start, end, free, fixed, L) {
 // [{pts, up, err}] (a sample for drawing, best last), seeds: [[via points]] (diverse, best
 // first, the start / destination left out), range: [min, max] of the climbing seen}.
 export function searchShapes(grid, opts) {
-  const { start, end = null, length, ascent, via = [], detour = DETOUR, tries = 3000, keep = 24, seed = 1 } = opts;
+  const { start, end = null, length, ascent, via = [], detour = DETOUR, tries = 3000, keep = 24, seed = 1,
+    corners = [3, 8], polish = 30 } = opts;
   const rand = rng(seed);
   const region = stringRegion(start, end, length, detour);
   const L = region.straight;
@@ -231,7 +232,7 @@ export function searchShapes(grid, opts) {
     return { pts, up, err: Math.abs(up - ascent) / Math.max(ascent, 50) + SPIKE_COST * spikes(pts, !end) };
   };
   const randomShape = () => {
-    const k = 2 + Math.floor(rand() * 3) - Math.min(via.length, 1); // 1..4 free points
+    const k = Math.max(1, corners[0] + Math.floor(rand() * (corners[1] - corners[0] + 1)) - via.length); // free points
     const free = [];
     if (!end) {
       const rot = rand() * 2 * Math.PI;
@@ -280,6 +281,33 @@ export function searchShapes(grid, opts) {
       const s = evaluate(pts);
       lo = Math.min(lo, s.up); hi = Math.max(hi, s.up);
       if (s.err < top[i].err) top[i] = s;
+    }
+  }
+  top.sort((a, b) => a.err - b.err);
+  // polish: one corner at a time, a few directions, keep the best move - lets a shape wrap
+  // around a hill (random moves of all corners at once rarely do)
+  const moveCorner = (pts, j, dx, dy) => {
+    const free = pts.slice(1, -1).filter((p) => !isFixed(p));
+    const q = toXY(start, free[j]);
+    free[j] = fromXY(start, [q[0] + dx, q[1] + dy]);
+    return fitLength(start, end, free, via, L);
+  };
+  for (let i = 0; i < Math.min(polish, top.length); i++) {
+    for (let pass = 0; pass < 3; pass++) {
+      const stepM = reach * (0.14 - pass * 0.04);
+      const nFree = top[i].pts.length - 2 - via.length;
+      for (let j = 0; j < nFree; j++) {
+        let best = top[i];
+        for (let d = 0; d < 6; d++) {
+          const a = (d * Math.PI) / 3 + rand() * 0.5;
+          const pts = moveCorner(top[i].pts, j, stepM * Math.cos(a), stepM * Math.sin(a));
+          if (!pts) continue;
+          const s = evaluate(pts);
+          lo = Math.min(lo, s.up); hi = Math.max(hi, s.up);
+          if (s.err < best.err) best = s;
+        }
+        top[i] = best;
+      }
     }
   }
   top.sort((a, b) => a.err - b.err);
