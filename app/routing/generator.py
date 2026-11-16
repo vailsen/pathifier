@@ -38,7 +38,7 @@ SPUR_TOL_M = 12.0  # way out and way back closer than this: the same way (BRoute
 SPUR_MIN_M = 30.0  # shorter stubs are just BRouter snapping the point onto the way
 
 # score weights (lower = better); kept here and fixed by the tests
-W = {"length": 10.0, "ascent": 4.0, "back": 6.0, "cost": 1.0, "novelty": 3.0, "tiles": 2.0,
+W = {"length": 10.0, "ascent": 8.0, "back": 6.0, "cost": 1.0, "novelty": 3.0, "tiles": 2.0,
      "direction": 2.0}  # fmt: skip
 
 # climbing classes: metres per km (foot / bike)
@@ -51,6 +51,26 @@ COMPASS = {"N": 0, "NO": 45, "O": 90, "SO": 135, "S": 180, "SW": 225, "W": 270, 
 
 class GeneratorError(ValueError):
     pass
+
+
+def ascent_target(req: "GenRequest") -> float | None:
+    """The wished climbing in metres (a class -> its middle), None = whatever the area gives."""
+    a = req.ascent
+    if a is None or a == "any":
+        return None
+    if isinstance(a, int | float):
+        return float(a)
+    lo, hi = ASCENT_CLASSES.get(req.sport, ASCENT_CLASSES["foot"])[a]
+    return (lo + hi) / 2 * req.length_m / 1000
+
+
+def wants_climbing(req: "GenRequest") -> bool:
+    """More climbing than the "low" class: a profile that avoids climbs would work against it."""
+    target = ascent_target(req)
+    if target is None:
+        return False
+    low = ASCENT_CLASSES.get(req.sport, ASCENT_CLASSES["foot"])["low"][1]
+    return target / (req.length_m / 1000) > low
 
 
 @dataclass
@@ -264,13 +284,7 @@ class Generator:
     # ---------------------------------------------------------------- targets
 
     def ascent_target(self) -> float | None:
-        a = self.req.ascent
-        if a is None or a == "any":
-            return None
-        if isinstance(a, int | float):
-            return float(a)
-        lo, hi = ASCENT_CLASSES.get(self.req.sport, ASCENT_CLASSES["foot"])[a]
-        return (lo + hi) / 2 * self.req.length_m / 1000
+        return ascent_target(self.req)
 
     def _tile_targets(self) -> list[Point]:
         """Centres of missing explorer tiles to collect (in reach of the loop)."""
@@ -411,7 +425,10 @@ class Generator:
         if self.climb and self.ascent_target() is not None:
             want = self.ascent_target() / (req.length_m / 1000)
             ranked = sorted(self.climb, key=lambda d: abs(self.climb[d] - want))
-            return ranked[self.rng.randrange(min(3, len(ranked)))] + self.rng.uniform(-20, 20)
+            # mostly the direction that fits best: climbing is decided by where the loop goes
+            n = min(3, len(ranked))
+            k = self.rng.choices(range(n), weights=(5, 3, 2)[:n])[0]
+            return ranked[k] + self.rng.uniform(-20, 20)
         return self.rng.uniform(0, 360)
 
     def candidate(self, heading: float | None = None, radius: float | None = None) -> Candidate:
@@ -480,7 +497,9 @@ class Generator:
             self.progress(0.05, "Gegend erkunden …")
             await self.probe()
         pool: list[Candidate] = []
-        for rnd in range(ROUNDS):
+        # a climbing wish gets one more refinement round (the budget has room for it)
+        rounds = ROUNDS + (1 if self.ascent_target() is not None else 0)
+        for rnd in range(rounds):
             if self.cancel.is_set() or self.used >= self.budget:
                 break
             if rnd == 0 or not pool:
@@ -494,7 +513,7 @@ class Generator:
                     cands += [self.jitter(b, scale) for _ in range(PER_ROUND // 4 + 1)]
             remaining = self.budget - self.used
             cands = cands[: max(0, remaining)]
-            self.progress(0.15 + 0.8 * rnd / ROUNDS, f"Runde {rnd + 1}: {len(cands)} Varianten")
+            self.progress(0.15 + 0.8 * rnd / rounds, f"Runde {rnd + 1}: {len(cands)} Varianten")
             done = [c for c in await asyncio.gather(*(self._route(c) for c in cands))
                     if c.route is not None]  # fmt: skip
             pool += done

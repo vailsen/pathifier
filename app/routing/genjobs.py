@@ -12,7 +12,7 @@ from nicegui import background_tasks
 
 from app.jobs import jobs
 from app.routing import profiles
-from app.routing.generator import Generator, GeneratorError, GenRequest
+from app.routing.generator import Generator, GeneratorError, GenRequest, wants_climbing
 from app.routing.personal import get_personal
 from app.routing.service import RoutingService, get_routing_service
 
@@ -37,10 +37,12 @@ class GenJob:
     done: bool = False
     finished_at: float | None = None
     cancel: asyncio.Event = field(default_factory=asyncio.Event)
+    options: dict | None = None  # profile options the search changed (adopting takes them)
 
     def as_dict(self) -> dict:
         return {"id": self.id, "progress": round(self.progress, 2), "message": self.message,
-                "done": self.done, "error": self.error, "results": self.results}  # fmt: skip
+                "done": self.done, "error": self.error, "results": self.results,
+                "options": self.options}  # fmt: skip
 
 
 class GeneratorJobs:
@@ -67,8 +69,14 @@ class GeneratorJobs:
         others = [j for j in self.running() if j.owner_id != owner_id]
         if len(others) >= self.service.config().max_jobs:
             raise JobLimit("Gerade laufen zu viele Vorschläge. Bitte gleich noch einmal.")
-        profiles.get(profile)
+        prof = profiles.get(profile)
         job = GenJob(next(self._ids), owner_id)
+        # wished climbing vs. a profile told to avoid climbs: BRouter would route around every
+        # hill between the via points. The search routes neutral, adopting switches it too.
+        avoids = profiles.clean_options(prof, options).get("consider_elevation") not in (None, "0")
+        if wants_climbing(req) and avoids:
+            job.options = {"consider_elevation": "0"}
+            options = {**options, **job.options}
         self.jobs[job.id] = job
         background_tasks.create(self._run(job, profile, options, req), name=f"generate-{job.id}")
         return job

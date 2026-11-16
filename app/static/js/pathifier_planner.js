@@ -63,22 +63,33 @@ export default {
     <!-- the overview map in plan mode underneath: own tours + their filter, heatmap and explorer
          tiles, map layers, place search and "my position" come from there -->
     <overview-map ref="base" class="pf-planner-map" plan-mode :map-config="mapConfig" :cache-key="cacheKey"
-                  :view-prefs="viewPrefs" :hidden-sources="hiddenSources" :geocoder="geocoder" @ready="onBaseReady">
-      <template #tools>
-        <!-- direction points for the round-trip generator: right on the map, not in the sheet -->
-        <q-btn round dense unelevated :color="picking || gen.via.length ? 'primary' : 'white'"
-               :text-color="picking || gen.via.length ? 'white' : 'grey-9'" :icon="picking ? 'done' : 'navigation'"
-               class="pf-plan-tool-via" @click.stop="togglePicking" aria-label="Richtungspunkte">
-          <q-badge v-if="gen.via.length && !picking" floating rounded color="orange-9">{{ gen.via.length }}</q-badge>
-          <q-tooltip>{{ picking ? 'Fertig' : 'Richtungspunkte für Rundtour-Vorschläge setzen (bis zu 3)' }}</q-tooltip>
-        </q-btn>
+                  :view-prefs="viewPrefs" :hidden-sources="hiddenSources" :geocoder="geocoder" @ready="onBaseReady" />
+
+    <!-- direction points for the round-trip generator: only while it is being set up
+         ("Vorschlag" tab / expanded section), centred on top of the map -->
+    <div v-if="viaPill" class="pf-planner-viapill" :class="{ 'pf-planner-viapill--on': picking }" @click.stop>
+      <template v-if="picking">
+        <q-icon name="touch_app" size="sm" />
+        <span>Richtungspunkte antippen · {{ gen.via.length }}/3</span>
+        <q-btn unelevated dense no-caps color="white" text-color="primary" label="Fertig" @click="togglePicking" class="pf-plan-via-done" />
       </template>
-    </overview-map>
+      <template v-else>
+        <q-btn flat dense no-caps icon="navigation" class="pf-plan-gen-via" @click="togglePicking"
+               :label="gen.via.length ? gen.via.length + ' Richtungspunkt' + (gen.via.length > 1 ? 'e' : '') + ' · ändern' : 'Richtungspunkte setzen'" />
+        <q-btn v-if="gen.via.length" flat round dense size="sm" icon="close" @click="clearVia" aria-label="Richtungspunkte entfernen" />
+      </template>
+    </div>
 
     <div v-if="hint" class="pf-pick-hint pf-planner-hint">{{ hint }}</div>
 
     <!-- phone: the suggestions over the map, so the route and its numbers show together -->
-    <div v-if="narrow && genResults.length && !sheetOpen" class="pf-planner-altbar" @click.stop>
+    <div v-if="narrow && (genResults.length || rerolling) && !sheetOpen" class="pf-planner-altbar" @click.stop>
+      <div v-if="!genResults.length" class="row items-center no-wrap q-gutter-x-sm q-pa-xs pf-planner-altwait">
+        <q-spinner size="20px" color="primary" />
+        <span class="col text-sm">{{ genMessage || 'Sucht neue Vorschläge …' }}</span>
+        <q-btn flat dense no-caps label="Abbrechen" @click="cancelGenerate" />
+      </div>
+      <template v-else>
       <div class="row items-center no-wrap">
         <q-btn flat round dense icon="chevron_left" :disable="genResults.length < 2" @click="stepAlt(-1)" aria-label="Vorheriger Vorschlag" class="pf-plan-alt-prev" />
         <q-btn-dropdown flat dense no-caps class="col pf-planner-altpick pf-plan-alt-pick" content-class="pf-planner-altmenu" :auto-close="true">
@@ -101,12 +112,16 @@ export default {
         </q-btn-dropdown>
         <q-btn flat round dense icon="chevron_right" :disable="genResults.length < 2" @click="stepAlt(1)" aria-label="Nächster Vorschlag" class="pf-plan-alt-next" />
       </div>
-      <div class="pf-muted text-xs pf-planner-altinfo">{{ pickedAlt.known_pct }} % bekannt · {{ pickedAlt.new_tiles }} neue Kacheln<template v-for="n in pickedAlt.notes" :key="n"> · <span class="pf-planner-alt-note">{{ n }}</span></template></div>
-      <div class="row items-center no-wrap q-mt-xs q-gutter-x-xs">
-        <q-btn unelevated dense no-caps color="primary" icon="check" label="Übernehmen" @click="adopt(genPick)" class="col pf-plan-alt-adopt" />
-        <q-btn flat dense no-caps icon="tune" label="Ändern" @click="editSuggestions" class="pf-plan-alt-edit" />
-        <q-btn flat round dense icon="close" @click="dropAlternatives" aria-label="Vorschläge verwerfen" />
+      <div class="row items-center no-wrap">
+        <div class="col pf-muted text-xs pf-planner-altinfo">{{ pickedAlt.known_pct }} % bekannt · {{ pickedAlt.new_tiles }} neue Kacheln<template v-for="n in pickedAlt.notes" :key="n"> · <span class="pf-planner-alt-note">{{ n }}</span></template></div>
+        <q-btn flat round dense size="sm" icon="close" @click="dropAlternatives" aria-label="Vorschläge verwerfen" class="pf-plan-alt-drop" />
       </div>
+      <div class="row items-center no-wrap q-mt-xs pf-planner-altacts">
+        <q-btn unelevated dense no-caps color="primary" icon="check" label="Übernehmen" @click="adopt(genPick)" class="pf-plan-alt-adopt" />
+        <q-btn flat dense no-caps icon="casino" label="Neu würfeln" @click="reroll" class="pf-plan-alt-reroll" />
+        <q-btn flat dense no-caps icon="tune" label="Ändern" @click="editSuggestions" class="pf-plan-alt-edit" />
+      </div>
+      </template>
     </div>
     <div v-if="toast" class="pf-planner-toast" :class="'pf-planner-toast--' + toast.kind">{{ toast.text }}</div>
 
@@ -195,9 +210,7 @@ export default {
             </div>
             <div class="row items-center q-gutter-xs pf-muted text-xs">
               <q-icon name="navigation" size="xs" />
-              <span v-if="gen.via.length">{{ gen.via.length }} / 3 Richtungspunkte
-                <q-btn flat round dense size="xs" icon="close" @click="clearVia" aria-label="Richtungspunkte entfernen" /></span>
-              <span v-else>Richtungspunkte: Knopf <q-icon name="navigation" /> auf der Karte</span>
+              <span>{{ gen.via.length ? gen.via.length + ' / 3 Richtungspunkte' : 'Richtungspunkte: oben auf der Karte' }}</span>
             </div>
             <div class="pf-planner-param"><span class="pf-muted">Neu ↔ Bekannt</span>
               <q-btn-toggle dense no-caps unelevated size="sm" toggle-color="primary" v-model="gen.novelty"
@@ -349,7 +362,7 @@ export default {
       profileOpen: true, profileInfo: "", band: [], hasProfile: false, errors: [], badPoints: new Set(),
       paces: null, showTiles: true, avoidKnown: false,
       genOpen: false, gen: { km: 20, ascent: null, direction: "egal", via: [], novelty: 0, tiles: "off", seed: 0 },
-      genJob: null, genProgress: 0, genMessage: "", genResults: [], genHover: null, genPick: 0, picking: false,
+      genJob: null, genProgress: 0, genMessage: "", genResults: [], genHover: null, genPick: 0, picking: false, rerolling: false, genOptions: null,
       ALT_COLORS: ["#2A78D6", "#EB6834", "#1BAF7A", "#E87BA4", "#1F5F99"],
     };
   },
@@ -375,6 +388,12 @@ export default {
         newPct: r.known != null && r.total > 0 ? Math.max(0, Math.round((1 - r.known / r.total) * 100)) : null,
         newTiles: r.known != null ? r.newTiles.size : null,
       };
+    },
+    // the direction points belong to setting up a suggestion: only then on the map
+    viaPill() {
+      if (this.genJob || this.genResults.length) return false;
+      if (this.picking) return true;
+      return this.narrow ? this.tab === "suggest" && this.sheetOpen : this.genOpen;
     },
     pickedAlt() { return this.genResults[this.genPick] || this.genResults[0] || {}; },
     summary() {
@@ -571,8 +590,9 @@ export default {
     togglePicking() {
       this.picking = !this.picking;
       this.menu = null;
-      if (this.picking && this.narrow) this.sheetOpen = false; // the map to tap on
-      this.hint = this.picking ? "Bis zu 3 Richtungspunkte antippen (Punkt antippen entfernt ihn)" : "";
+      this.hint = ""; // the pill on top says what to do
+      // phone: the sheet makes room for tapping and comes back afterwards
+      if (this.narrow) this.sheetOpen = !this.picking;
     },
     clearVia() {
       this.gen.via = [];
@@ -590,7 +610,7 @@ export default {
         const panel = this.$refs.panel;
         if (!panel || !this.narrow) return;
         panel.style.maxHeight = "none";
-        panel.style.height = `${Math.round(this.$el.clientHeight * 0.92)}px`;
+        panel.style.height = `${Math.round(this.$el.clientHeight * 0.86)}px`; // the pill stays clear above
       });
     },
 
@@ -606,8 +626,15 @@ export default {
       });
     },
 
+    reroll() {
+      this.rerolling = true;
+      this.generate(true);
+    },
+
     async generate(reroll = false) {
       if (reroll) this.gen.seed += 1;
+      else this.rerolling = false;
+      this.genOptions = null;
       const c = this.map.getCenter();
       const start = this.wps.length ? [this.wps[0].lon, this.wps[0].lat] : [c.lng, c.lat];
       // a route with start and destination (no round trip): A -> B with the wished length
@@ -642,6 +669,7 @@ export default {
         this.genMessage = d.error || d.message;
         if (d.done) {
           this.genResults = d.results || [];
+          this.genOptions = d.options || null;
           this.genPick = 0;
           this.genMessage = d.error || (this.genResults.length
             ? (this.narrow ? "Vorschläge über der Karte durchblättern." : "Antippen übernimmt eine Runde.") : d.message);
@@ -651,12 +679,16 @@ export default {
           break;
         }
       }
-      if (this.genJob === job) this.genJob = null;
+      if (this.genJob === job) {
+        this.genJob = null;
+        this.rerolling = false;
+      }
     },
 
     async cancelGenerate() {
       const job = this.genJob;
       this.genJob = null;
+      this.rerolling = false;
       this.genMessage = "Abgebrochen";
       if (job) try { await api("DELETE", `/api/route/generate/${job}`); } catch (e) { /* gone already */ }
     },
@@ -716,6 +748,13 @@ export default {
       const end = this.genEnd ? [{ lon: this.genEnd[0], lat: this.genEnd[1] }] : [];
       this.wps = [{ lon: start[0], lat: start[1] }, ...r.via.map(([lon, lat]) => ({ lon, lat })), ...end];
       this.loop = !this.genEnd;
+      // the search had to route differently (climbing wished, profile avoided it): take that over
+      if (this.genOptions) {
+        this.options = { ...this.options, ...this.genOptions };
+        const p = this.currentProfile;
+        if (p) p.options = { ...this.options };
+        this.say("Höhenmeter: „neutral“ – sonst umfährt die Route die gewünschten Anstiege.", "info", 5000);
+      }
       this.generator = { ...this.gen, length_m: (this.gen.km || 10) * 1000 };
       this.genResults = [];
       this.genHover = null;

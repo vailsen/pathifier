@@ -135,6 +135,7 @@ async def test_generate_api(user: User, monkeypatch: pytest.MonkeyPatch) -> None
             break
         await asyncio.sleep(0.02)
     assert d["done"] and d["results"] and not d["error"]
+    assert d["options"] is None  # "low" climbing: the bike profile may keep avoiding climbs
     first = d["results"][0]
     assert first["via"] and first["length_m"] > 5000 and len(first["lon"]) > 10
     bad = await http.post("/api/route/generate", json={**body, "length_m": 10})
@@ -182,3 +183,24 @@ def test_a_stub_ending_at_the_start_drops_the_via_point() -> None:
     coords = _walk((s, v), (v, s), (s, w), (w, (11.39, 47.255)), ((11.39, 47.255), s))
     _, via = trim_spurs(coords, [v, w])
     assert via == [w]
+
+
+async def test_a_climbing_wish_routes_without_avoiding_climbs(
+    user: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    f = FakeBRouter()
+    monkeypatch.setattr(brouter, "_transport", f.transport)
+    await logged_in(user)
+    enable()
+    http = user.http_client
+    # the bike profile avoids climbs by default: BRouter would route around every hill
+    body = {"profile": "bike", "start": list(START), "length_m": 15000, "ascent": 400, "seed": 1}
+    job = (await http.post("/api/route/generate", json=body)).json()["job"]
+    for _ in range(300):
+        d = (await http.get(f"/api/route/generate/{job}")).json()
+        if d["done"]:
+            break
+        await asyncio.sleep(0.02)
+    assert d["done"] and d["results"]
+    assert d["options"] == {"consider_elevation": "0"}  # adopting takes it over
+    assert f.requests and all(q.get("profile:consider_elevation") == "0" for q in f.requests)

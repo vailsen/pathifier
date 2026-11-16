@@ -175,8 +175,6 @@ export default {
 
     <div class="pf-map-tools">
       ${layerMenu("md", { vary: true, poiNames: true })}
-      <!-- the planner's own map buttons (direction points) -->
-      <slot name="tools"></slot>
       <!-- tours as lines, as a heatmap or as discovered tiles (both replace the lines) -->
       <q-btn round dense unelevated :color="overlay !== 'lines' ? 'primary' : 'white'"
              :text-color="overlay !== 'lines' ? 'white' : 'grey-9'" :icon="overlay === 'explore' ? 'grid_on' : 'local_fire_department'"
