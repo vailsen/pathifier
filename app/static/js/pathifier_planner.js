@@ -239,12 +239,12 @@ export default {
           <div class="pf-planner-ends">
             <div class="pf-planner-end pf-plan-setup-start-row">
               <span class="pf-planner-wp-dot pf-dot-start"><q-icon name="flag" size="12px" /></span>
-              <span class="col">{{ gen.start ? 'Start' : 'Start: Kartenmitte – oder auf die Karte tippen' }}</span>
+              <span class="col">{{ gen.start ? 'Start' : coarse ? 'Start: Kartenmitte – oder lange auf die Karte drücken' : 'Start: Kartenmitte – oder auf die Karte klicken' }}</span>
               <q-btn v-if="gen.start" flat round dense size="xs" icon="close" @click="setSetup('start', null)" aria-label="Start entfernen" />
             </div>
             <div class="pf-planner-end pf-plan-setup-end-row">
               <span class="pf-planner-wp-dot" :class="gen.end ? 'pf-dot-end' : 'pf-dot-none'"><q-icon :name="gen.end ? 'sports_score' : 'loop'" size="12px" /></span>
-              <span class="col">{{ gen.end ? 'Ziel · ' + fmtKm(setupDistance) + ' Luftlinie' : 'Kein Ziel: Rundtour (nächster Tipp setzt ein Ziel)' }}</span>
+              <span class="col">{{ gen.end ? 'Ziel · ' + fmtKm(setupDistance) + ' Luftlinie' : (coarse ? 'Kein Ziel: Rundtour (lange drücken: „Ziel hier“)' : 'Kein Ziel: Rundtour (nächster Klick setzt ein Ziel)') }}</span>
               <q-btn v-if="gen.end" flat round dense size="xs" icon="close" @click="setSetup('end', null)" aria-label="Ziel entfernen" />
             </div>
           </div>
@@ -539,12 +539,12 @@ export default {
       if (this.stage === "setup") {
         if (this.genJob) return this.gen.end ? "Strecken zum Ziel werden gesucht …" : "Rundtour wird gesucht …";
         if (this.genResults.length) return `${this.genResults.length} Vorschläge – einen wählen`;
-        if (!this.gen.start) return "Start antippen – oder Kartenmitte";
+        if (!this.gen.start) return this.coarse ? "Start: lange drücken – oder Kartenmitte" : "Start anklicken – oder Kartenmitte";
         return this.gen.end ? `Start → Ziel · ${fmtKm(this.setupDistance)} Luftlinie` : "Rundtour ab Start";
       }
       if (!this.stats) {
         if (this.busy) return "Route wird berechnet …";
-        if (this.wps.length === 1) return this.loop ? "Start gesetzt" : "Start gesetzt – Ziel antippen";
+        if (this.wps.length === 1) return this.loop ? "Start gesetzt" : this.coarse ? "Start gesetzt – Ziel: lange drücken" : "Start gesetzt – Ziel anklicken";
         if (this.wps.length && this.errors.length) return "Keine Route";
         return this.wps.length ? "Route wird berechnet …" : "Neue Route";
       }
@@ -1335,8 +1335,10 @@ export default {
           return;
         }
         if (this.menu) { this.menu = null; return; }
-        if (this.stage === "setup") { // 1: the first tap is the start, the next one the destination
-          this.setSetup(this.gen.start ? "end" : "start", [e.lngLat.lng, e.lngLat.lat]);
+        if (this.stage === "setup") { // 1: the first click is the start, the next one the destination
+          // touch: only via the long-press menu ("Start hier", "Ziel hier") - a tap is for the map
+          if (COARSE.matches) this.say("Lange drücken: „Start hier“ / „Ziel hier“", "info", 2500);
+          else this.setSetup(this.gen.start ? "end" : "start", [e.lngLat.lng, e.lngLat.lat]);
           return;
         }
         const hit = lineAt(e.point);
