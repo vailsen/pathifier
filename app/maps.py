@@ -149,6 +149,7 @@ def map_config(settings: Settings, source: str, theme: str = "app") -> dict:
         "basemap": basemap,
         "dem": dem,
         "satellite": satellite,
+        "stops": bool(settings.overpass_url),  # map layer "Einkehr" (OSM via Overpass)
     }
 
 

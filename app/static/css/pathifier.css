@@ -268,7 +268,7 @@
 /* saved segments on the shown tour (pathifier_known.js) */
 .pf-known-pop { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
 .maplibregl-popup-content:has(.pf-known-btn) { padding-right: 30px; } /* room for the × */
-.maplibregl-popup-content:has(.pf-planner-stop-pop) { padding-right: 28px; }
+.maplibregl-popup-content:has(.pf-stop-pop) { padding-right: 28px; }
 .pf-known-row { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
 .pf-known-row span { color: var(--pf-muted); }
 .pf-known-hint { font-size: 12px; color: var(--pf-muted); }
@@ -756,9 +756,14 @@ html:has(.pf-map-root), body:has(.pf-map-root) { overscroll-behavior-y: none; }
 .pf-planner-stop:hover { background: var(--pf-soft); }
 .pf-planner-stop-icon { color: var(--pf-orange-text); margin-top: 2px; }
 .pf-planner-stop-hours { white-space: pre-wrap; word-break: break-word; }
-.pf-planner-stop-pop { font-size: 13px; line-height: 1.35; }
-.pf-planner-stop-pop > div:first-child { display: flex; align-items: center; gap: 6px; }
-.pf-planner-stop-pop .material-icons { font-size: 16px; color: var(--pf-orange-text); }
+/* a place's popup (pathifier_stops.js), on the overview map and in the planner */
+.pf-stop-pop { font-size: 13px; line-height: 1.35; }
+.pf-stop-pop-head { display: flex; align-items: center; gap: 6px; }
+.pf-stop-pop .material-icons { font-size: 16px; color: var(--pf-orange-text); }
+.pf-stop-pop-hours { white-space: pre-wrap; word-break: break-word; }
+.pf-stop-pop-links { display: flex; gap: 12px; margin-top: 4px; }
+.pf-stop-pop-links a { color: var(--q-primary); font-weight: 600; text-decoration: none; }
+.pf-stops-note { bottom: 40px; }
 /* "my position" blocked by the browser / OS: still clickable (it explains why), but muted */
 .maplibregl-ctrl button.pf-geo-blocked .maplibregl-ctrl-icon { opacity: .4; }
 

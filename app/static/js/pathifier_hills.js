@@ -14,6 +14,8 @@ const R = 6371008.8;
 const RAD = Math.PI / 180;
 export const HYSTERESIS_M = 5; // as app/ingest/stats.py ASCENT_HYSTERESIS_M
 export const DETOUR = 1.3; // roads vs. the straight shape (the server calibrates its own)
+export const SPREAD = 0.6; // share of the string's full reach that shapes really use (stringRegion)
+export const DIR_COST = 0.6; // a shape's centre 180° off the wished direction, in the search's error
 export const SPIKE_DEG = 35; // a corner sharper than this: on real ways mostly in and back out
 export const SPIKE_COST = 0.3; // ... and what such a corner costs a shape
 
@@ -158,13 +160,15 @@ export function lineClimb(grid, pts, step = 40) {
 // ---------------------------------------------------------------- the string
 
 // the region the taut string reaches (a ring for drawing), straight length = length / detour
-export function stringRegion(start, end, length, detour = DETOUR, n = 72) {
+export function stringRegion(start, end, length, detour = DETOUR, n = 72, spread = SPREAD) {
   const L = length / detour;
   const e = end || start;
   const o = start;
   const B = toXY(o, e);
   const c = [B[0] / 2, B[1] / 2], f = Math.hypot(B[0], B[1]) / 2;
-  const a = L / 2, b = Math.sqrt(Math.max(0, a * a - f * f));
+  // the string stretched out reaches L/2 - real shapes stay within `spread` of the way from
+  // the straight line to there (measured: no loop of 3-8 corners got further than ~0.57)
+  const a = f + spread * Math.max(0, L / 2 - f), b = Math.sqrt(Math.max(0, a * a - f * f));
   const ang = Math.atan2(B[1], B[0]);
   const ring = [];
   for (let k = 0; k <= n; k++) {
@@ -173,7 +177,9 @@ export function stringRegion(start, end, length, detour = DETOUR, n = 72) {
     ring.push(fromXY(o, [c[0] + x * Math.cos(ang) - y * Math.sin(ang), c[1] + x * Math.sin(ang) + y * Math.cos(ang)]));
   }
   const xs = ring.map((p) => p[0]), ys = ring.map((p) => p[1]);
-  return { ring, bbox: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], straight: L };
+  // inside: the sum of the distances to both ends stays within the ellipse's 2a
+  const inside = (p) => dist(start, p) + dist(p, e) <= 2 * a + 1;
+  return { ring, bbox: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], straight: L, inside };
 }
 
 // small seeded generator (reproducible searches, tests)
@@ -220,7 +226,7 @@ function fitLength(start, end, free, fixed, L) {
 // first, the start / destination left out), range: [min, max] of the climbing seen}.
 export function searchShapes(grid, opts) {
   const { start, end = null, length, ascent = 0, via = [], detour = DETOUR, tries = 3000, keep = 24, seed = 1,
-    corners = [3, 8], polish = 30, stops = [], wantStops = 0 } = opts;
+    corners = [3, 8], polish = 30, stops = [], wantStops = 0, direction = null } = opts;
   const rand = rng(seed);
   const region = stringRegion(start, end, length, detour);
   const L = region.straight;
@@ -228,14 +234,25 @@ export function searchShapes(grid, opts) {
   const reach = end ? L / 2 : L / 2.4;
   // places to stop that the string reaches (not right at the start)
   const firstM = Math.max(START_MIN_M, START_SHARE * length);
-  const reachable = wantStops > 0 ? stops.filter((p) => dist(start, p) + dist(p, end || start) <= L * 0.95
+  const reachable = wantStops > 0 ? stops.filter((p) => region.inside(p)
     && dist(start, p) >= Math.min(firstM, L / 4)) : [];
+  // a wished direction (round trips): the shape's centre lies that way from the start
+  const dirXY = direction == null || end ? null : [Math.sin(direction * RAD), Math.cos(direction * RAD)];
+  const dirErr = (pts) => {
+    if (!dirXY) return 0;
+    let x = 0, y = 0;
+    for (const p of pts) { const q = toXY(start, p); x += q[0]; y += q[1]; }
+    const n = Math.hypot(x, y);
+    if (n < 1e-6) return DIR_COST;
+    const cos = (x * dirXY[0] + y * dirXY[1]) / n;
+    return (DIR_COST * Math.acos(Math.max(-1, Math.min(1, cos)))) / Math.PI;
+  };
   const fixedOf = (pins) => [...via, ...pins];
   const evaluate = (pts, pins) => {
     const up = grid ? lineClimb(grid, pts, step).up : 0;
     let err = ascent > 0 ? Math.abs(up - ascent) / Math.max(ascent, 50) : 0;
     // sharp corners turn into out-and-back stubs on real ways: shapes without them first
-    err += SPIKE_COST * spikes(pts, !end);
+    err += SPIKE_COST * spikes(pts, !end) + dirErr(pts);
     let n = 0;
     if (wantStops > 0) {
       n = countStops(pts, stops, wantStops);
@@ -259,10 +276,12 @@ export function searchShapes(grid, opts) {
     const free = [];
     if (!end) {
       const rot = rand() * 2 * Math.PI;
+      // with a direction the cloud of corners moves that way (the loop lies on that side)
+      const off = dirXY ? reach * (0.4 + rand() * 0.3) : 0;
       for (let i = 0; i < k; i++) {
         const t = rot + ((i + 0.3 + rand() * 0.4) * 2 * Math.PI) / (k + 1);
-        const r = reach * (0.35 + rand() * 0.65);
-        free.push(fromXY(start, [r * Math.cos(t), r * Math.sin(t)]));
+        const r = reach * (0.35 + rand() * 0.65) * (dirXY ? 0.7 : 1);
+        free.push(fromXY(start, [r * Math.cos(t) + (dirXY ? dirXY[0] * off : 0), r * Math.sin(t) + (dirXY ? dirXY[1] * off : 0)]));
       }
     } else {
       const B = toXY(start, end);
@@ -274,7 +293,7 @@ export function searchShapes(grid, opts) {
       }
     }
     const pts = fitLength(start, end, free, fixedOf(pins), L);
-    return pts ? evaluate(pts, pins) : null;
+    return pts && pts.every(region.inside) ? evaluate(pts, pins) : null;
   };
   const freeOf = (sh) => {
     const fixed = fixedOf(sh.pins);
@@ -282,7 +301,7 @@ export function searchShapes(grid, opts) {
   };
   const reshape = (free, pins) => {
     const pts = fitLength(start, end, free, fixedOf(pins), L);
-    return pts ? evaluate(pts, pins) : null;
+    return pts && pts.every(region.inside) ? evaluate(pts, pins) : null;
   };
   const jitter = (sh, amount) => reshape(freeOf(sh).map((p) => {
     const q = toXY(start, p);

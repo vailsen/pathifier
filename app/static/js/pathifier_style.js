@@ -331,7 +331,7 @@ export function setRelief(map, on, ownFirstLayer) {
 
 // the layer menu, shared by both map components; expects data `layers`, `offer` and the
 // method `setLayer(key, value)`. size: Quasar button size ("md" overview, "sm" detail)
-export const layerMenu = (size, { vary = false, poiNames = false } = {}) => `
+export const layerMenu = (size, { vary = false, poiNames = false, stops = false } = {}) => `
   <q-btn round dense unelevated color="white" text-color="grey-9"
          icon="layers" class="pf-tool-layers"  size="${size}" aria-label="Kartenebenen">
     <q-tooltip>Kartenebenen</q-tooltip>
@@ -352,7 +352,11 @@ export const layerMenu = (size, { vary = false, poiNames = false } = {}) => `
         </template>${vary ? `
         <div class="pf-filter-label q-mt-sm">Touren</div>
         <q-toggle dense size="sm" label="Farbe je Tour leicht abstufen" :model-value="layers.vary" @update:model-value="setLayer('vary', $event)" class="pf-layer-vary" />` : ""}${poiNames ? `
-        <q-toggle dense size="sm" label="Namen unter den POIs" :model-value="layers.poiNames" @update:model-value="setLayer('poiNames', $event)" class="pf-layer-poinames" />` : ""}
+        <q-toggle dense size="sm" label="Namen unter den POIs" :model-value="layers.poiNames" @update:model-value="setLayer('poiNames', $event)" class="pf-layer-poinames" />` : ""}${stops ? `
+        <template v-if="mapConfig && mapConfig.stops">
+          <div class="pf-filter-label q-mt-sm">Orte</div>
+          <q-toggle dense size="sm" label="Einkehr (Gasthaus, Café, Besen, Hütte)" :model-value="!!layers.stops" @update:model-value="setLayer('stops', $event)" class="pf-layer-stops" />
+        </template>` : ""}
       </div>
     </q-menu>
   </q-btn>`;

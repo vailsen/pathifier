@@ -7,6 +7,7 @@ import OverviewMap from "/static/js/pathifier_map.js";
 import { addDem, darkBasemap } from "/static/js/pathifier_style.js";
 import { breaksAlong, searchShapes, stopsAlong, stringRegion } from "/static/js/pathifier_hills.js";
 import { loadHeightGrid } from "/static/js/pathifier_demtiles.js";
+import { STOP_COLOR, STOP_KINDS, showPopup } from "/static/js/pathifier_stops.js";
 import { GRADES, gradeClass, gradeProfile, nearestSample } from "/static/js/pathifier_sim.js";
 import { onThemeChange, palette } from "/static/js/pathifier_theme.js";
 import {
@@ -31,11 +32,7 @@ const ERROR_TEXT = {
 };
 
 // places to stop ("Einkehr", OSM via /api/route/stops): [lon, lat, name, kind, opening hours]
-const STOP_KINDS = {
-  inn: ["Gasthaus", "restaurant"], besen: ["Besen", "wine_bar"], hut: ["Hütte", "cottage"],
-  beergarden: ["Biergarten", "sports_bar"], cafe: ["Café", "local_cafe"], pub: ["Kneipe", "local_bar"],
-};
-const STOP_COLOR = "#B45309"; // amber: not a type colour, readable on light and dark maps
+const COMPASS = { N: 0, NO: 45, O: 90, SO: 135, S: 180, SW: 225, W: 270, NW: 315 };
 
 // the places along a line: [{i, km, name, kind, icon, hours, brk}] (brk: counted as a break)
 function placesOn(coords, places, want) {
@@ -166,7 +163,7 @@ export default {
     <div v-if="toast" class="pf-planner-toast" :class="'pf-planner-toast--' + toast.kind">{{ toast.text }}</div>
 
     <!-- marker / line / map menus -->
-    <div v-if="menu" class="pf-planner-menu" :style="{ left: menu.x + 'px', top: menu.y + 'px' }" @click.stop>
+    <div v-if="menu" class="pf-planner-menu" :style="{ left: menu.x + 'px', top: menu.y + 'px' }" @click.stop @click.capture="menuGuard">
       <template v-if="menu.kind === 'marker'">
         <div class="pf-planner-menu-title">{{ wpLabel(menu.index) }}</div>
         <q-btn flat dense no-caps align="left" icon="delete" label="Entfernen" @click="removeAt(menu.index)" class="pf-plan-menu-remove" />
@@ -186,7 +183,8 @@ export default {
         <q-btn v-if="gen.end" flat dense no-caps align="left" icon="loop" label="Ohne Ziel (Rundtour)" @click="menu = null; setSetup('end', null)" />
       </template>
       <template v-else>
-        <q-btn flat dense no-caps align="left" icon="flag" label="Start hier" @click="startHere" />
+        <q-btn v-if="wps.length" flat dense no-caps align="left" icon="add_location" label="Am Ende hinzufügen" @click="appendHere" class="pf-plan-menu-append" />
+        <q-btn flat dense no-caps align="left" icon="flag" label="Start hier" @click="startHere" class="pf-plan-menu-start" />
         <q-btn flat dense no-caps align="left" icon="sports_score" label="Ziel hier" @click="endHere" />
         <q-btn v-if="wps.length >= 2" flat dense no-caps align="left" icon="add_location_alt" label="Zwischenpunkt hier" @click="viaHere" />
         <q-btn flat dense no-caps align="left" icon="loop" label="Rundtour von hier" @click="loopHere" />
@@ -337,8 +335,10 @@ export default {
           </div>
 
           <div v-if="!wps.length" class="pf-muted text-sm q-my-sm">
-            Ein Vorschlag landet hier – oder selbst planen: auf die Karte tippen, erster Punkt = Start, zweiter = Ziel. Auf die Linie tippen fügt einen Zwischenpunkt ein,
-            Punkte lassen sich ziehen. Rechtsklick bzw. langes Drücken öffnet das Menü.
+            <template v-if="coarse">Ein Vorschlag landet hier – oder selbst planen: lange auf die Karte drücken öffnet das Menü
+              (Start, Ziel, am Ende hinzufügen). Antippen der Linie fügt einen Zwischenpunkt ein, Punkte lassen sich ziehen.</template>
+            <template v-else>Ein Vorschlag landet hier – oder selbst planen: auf die Karte klicken, erster Punkt = Start, zweiter = Ziel. Klick auf die Linie fügt einen Zwischenpunkt ein,
+            Punkte lassen sich ziehen. Rechtsklick öffnet das Menü.</template>
           </div>
           <div v-else class="pf-planner-wps">
             <div v-for="(w, i) in wps" :key="i" class="pf-planner-wp" :class="{ 'pf-planner-wp--bad': badPoints.has(i) }"
@@ -384,13 +384,15 @@ export default {
                      label="Entlang der Route suchen" @click="placesForRoute" class="pf-plan-stops-load" />
             </div>
             <div v-if="placesCover && !routeStops.length" class="pf-muted text-xs">Nichts in der Nähe der Route eingetragen (OpenStreetMap).</div>
-            <div v-for="p in routeStops" :key="p.i" class="pf-planner-stop" @click="showPlace(p.i)">
+            <div v-for="p in (stopsAll ? routeStops : routeStops.slice(0, 8))" :key="p.i" class="pf-planner-stop" @click="showPlace(p.i)">
               <q-icon :name="p.icon" size="16px" class="pf-planner-stop-icon" />
               <div class="col">
                 <div class="text-sm"><b>{{ p.name }}</b> <span class="pf-muted text-xs">· {{ p.kind }} · km {{ p.km }}</span></div>
                 <div v-if="p.hours" class="pf-muted text-xs pf-planner-stop-hours">{{ p.hours }}</div>
               </div>
             </div>
+            <q-btn v-if="routeStops.length > 8" flat dense no-caps size="sm" :icon="stopsAll ? 'expand_less' : 'expand_more'"
+                   :label="stopsAll ? 'Weniger' : 'Alle ' + routeStops.length + ' zeigen'" @click="stopsAll = !stopsAll" class="pf-plan-stops-all" />
             <div v-if="routeStops.length" class="pf-muted text-xs">Öffnungszeiten wie in OpenStreetMap eingetragen – vorher prüfen.</div>
           </div>
 
@@ -461,12 +463,12 @@ export default {
       planId: this.planId0, dirty: false, busy: false, saving: false, canUndo: false, canRedo: false,
       // workflow: "setup" = start/destination + suggestions (tab "Vorschlag"), "route" = the route
       // to refine by hand; a new plan starts with setting up, a saved one / a tour with the route
-      menu: null, hint: "", toast: null, narrow: NARROW.matches, sheetOpen: false,
+      menu: null, hint: "", toast: null, narrow: NARROW.matches, sheetOpen: false, coarse: COARSE.matches,
       tab: this.planId0 || this.template ? "route" : "suggest", stage: this.planId0 || this.template ? "route" : "setup",
       profileOpen: true, profileInfo: "", band: [], hasProfile: false, errors: [], badPoints: new Set(),
       paces: null, showTiles: true, avoidKnown: false,
       gen: { km: 20, ascent: null, direction: "egal", via: [], novelty: 0, tiles: "off", stops: 0, seed: 0, start: null, end: null },
-      places: Object.freeze([]), placesBox: null, placesBusy: false, // places to stop in the area (frozen: no reactivity)
+      places: Object.freeze([]), placesBox: null, placesBusy: false, genStops: 0, stopsAll: false, // Einkehr of the shown results; the whole list // places to stop in the area (frozen: no reactivity)
       lenMax: scaleFor(20, LENGTH_SCALES), ascMax: ASCENT_SCALES[0],
       genRange: null, // [min, max] climbing of variants about as long as wished: what the area gives
       terrain: null, // the height-map search: {text, busy}
@@ -520,7 +522,10 @@ export default {
     },
     pickedAlt() { return this.genResults[this.genPick] || this.genResults[0] || {}; },
     // places to stop along each suggestion / the route (the same rule as the search)
-    altStops() { return this.genResults.map((r) => placesOn(altCoords(r), this.places, this.gen.stops)); },
+    altStops() {
+      if (!this.genStops) return []; // searched without Einkehr: no list of places under it
+      return this.genResults.map((r) => placesOn(altCoords(r), this.places, this.genStops));
+    },
     routeCoords() { return this.route.lon.map((x, k) => [x, this.route.lat[k]]); },
     routeStops() { return this.placesCover ? placesOn(this.routeCoords, this.places, 0) : []; },
     placesCover() {
@@ -594,7 +599,7 @@ export default {
     window.addEventListener("pf-back", this.onBack);
     this.onUnload = (e) => { if (this.dirty) { e.preventDefault(); e.returnValue = ""; } };
     window.addEventListener("beforeunload", this.onUnload);
-    this.onDocClick = () => { this.menu = null; };
+    this.onDocClick = () => { if (Date.now() - (this.pressedAt || 0) > 800) this.menu = null; };
     document.addEventListener("click", this.onDocClick);
 
     // the chart itself: it starts hidden on the phone (sheet open) and must follow when it shows
@@ -951,6 +956,7 @@ export default {
         if (this.terrain) this.terrain = { ...this.terrain, busy: true, text: `${this.terrain.found} · auf Wege legen …` };
         this.genJob = r.job;
         this.genStart = start;
+        this.genStops = want;
         this.pollGenerate(r.job);
       } catch (e) {
         this.genMessage = e.message;
@@ -980,8 +986,9 @@ export default {
       this.terrain = { busy: true, text: grid ? "Formen auf dem Höhenmodell prüfen …" : "Formen mit Einkehr prüfen …" };
       await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))); // let the text show
       const stops = want ? this.places.map((p) => [p[0], p[1]]) : [];
+      const direction = COMPASS[this.gen.direction] ?? null; // "egal": any
       const res = searchShapes(grid, { start, end, length, ascent: grid ? this.gen.ascent : 0, via: this.gen.via,
-                                       seed: this.gen.seed + 1, stops, wantStops: want });
+                                       seed: this.gen.seed + 1, stops, wantStops: want, direction });
       if (token !== this.genToken) return null;
       const parts = [`${res.tried.toLocaleString("de-DE")} Formen`];
       if (grid) parts.push(`Gelände ${res.range[0]}–${res.range[1]} hm`);
@@ -1135,7 +1142,7 @@ export default {
       if (this.stage === "route") {
         show = this.placesCover;
         along = this.routeStops;
-      } else if (this.gen.stops > 0 && (this.genResults.length || this.terrain)) {
+      } else if ((this.genResults.length && this.genStops) || (this.terrain && this.gen.stops > 0)) {
         show = true;
         const k = this.genHover ?? (this.narrow || this.genResults.length ? this.genPick : null);
         along = (k != null && this.altStops[k]) || [];
@@ -1147,27 +1154,10 @@ export default {
         geometry: { type: "Point", coordinates: [p[0], p[1]] },
       })) });
     },
-    // a popup with name, kind and opening hours (OSM text: never as HTML)
+    // a popup with name, kind, opening hours and links (pathifier_stops.js: OSM text as text)
     placePopup(i) {
       const p = this.places[i];
-      if (!p) return;
-      const [label, icon] = STOP_KINDS[p[3]] || STOP_KINDS.inn;
-      const el = document.createElement("div");
-      el.className = "pf-planner-stop-pop";
-      const head = el.appendChild(document.createElement("div"));
-      const ic = head.appendChild(document.createElement("i"));
-      ic.className = "material-icons";
-      ic.textContent = icon;
-      head.appendChild(document.createElement("b")).textContent = p[2] || label;
-      el.appendChild(document.createElement("div")).textContent = label;
-      if (p[4]) {
-        const h = el.appendChild(document.createElement("div"));
-        h.className = "pf-muted";
-        h.textContent = p[4];
-      }
-      this.popup?.remove();
-      this.popup = new maplibregl.Popup({ closeButton: true, maxWidth: "260px", offset: 10 })
-        .setLngLat([p[0], p[1]]).setDOMContent(el).addTo(this.map);
+      if (p) this.popup = showPopup(this.map, p, this.popup);
     },
     showPlace(i) {
       const p = this.places[i];
@@ -1335,6 +1325,9 @@ export default {
       };
       this.map.on("click", (e) => {
         if (this.dragging || e.defaultPrevented) return;
+        if (Date.now() - (this.pressedAt || 0) < 800) return; // the end of a long press
+        // a place of the map layer "Einkehr" (the overview map's own layer, it shows the popup)
+        if (this.map.getLayer("stops-dots") && this.map.queryRenderedFeatures(e.point, { layers: ["stops-dots"] }).length) return;
         if (this.picking) {
           if (this.gen.via.length < 3) this.gen.via.push([e.lngLat.lng, e.lngLat.lat]);
           if (this.gen.via.length >= 3) this.togglePicking();
@@ -1358,12 +1351,13 @@ export default {
           this.change([{ lon: ll[0], lat: ll[1] }, ...this.wps]);
           return;
         }
-        if (this.loop && this.wps.length >= 2) {
-          // a round trip: a new point goes before the return to the start
-          this.change(insertPoint(this.wps, this.wps.length, ll));
+        // touch: a tap is mostly meant for the map (panning, looking) - points only via the
+        // long-press menu ("Am Ende hinzufügen", Start, Ziel)
+        if (COARSE.matches) {
+          this.say("Lange drücken: Menü mit „Am Ende hinzufügen“, Start und Ziel", "info", 2500);
           return;
         }
-        this.change(addPoint(this.wps, ll));
+        this.append(ll);
       });
       this.map.on("contextmenu", (e) => {
         e.preventDefault();
@@ -1375,6 +1369,7 @@ export default {
         if (e.originalEvent.touches.length !== 1) { clearTimeout(pressTimer); return; }
         pressStart = e.point;
         pressTimer = setTimeout(() => {
+          this.pressedAt = Date.now(); // the click some browsers send after it must not close the menu
           this.menu = { kind: "map", lngLat: [e.lngLat.lng, e.lngLat.lat], ...this.menuPos(e.point.x + 8, e.point.y - 40) };
         }, 550);
       });
@@ -1451,6 +1446,21 @@ export default {
       this.menu = null;
       const idx = insertIndex(this.legCoords(), ll) ?? this.wps.length - 1;
       this.change(insertPoint(this.wps, idx, ll));
+    },
+    // the click some browsers send when the finger of a long press lifts lands in the menu that
+    // just opened under it: not a choice
+    menuGuard(e) {
+      if (Date.now() - (this.pressedAt || 0) < 700) { e.stopPropagation(); e.preventDefault(); }
+    },
+    // a new point at the end of the route (a round trip: before the return to the start)
+    append(ll) {
+      if (this.loop && this.wps.length >= 2) this.change(insertPoint(this.wps, this.wps.length, ll));
+      else this.change(addPoint(this.wps, ll));
+    },
+    appendHere() {
+      const ll = this.menu.lngLat;
+      this.menu = null;
+      this.append(ll);
     },
     loopHere() {
       const ll = this.menu.lngLat;

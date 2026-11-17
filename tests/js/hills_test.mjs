@@ -24,7 +24,7 @@ const over = lineClimb(grid, [[11.40, 47.28], [11.46, 47.28]], 30);
 assert.ok(Math.abs(over.up - 150) < 8 && Math.abs(over.down - 150) < 8);
 
 // the string: a round trip reaches length / detour / 2 around the start
-assert.ok(Math.abs(dist(START, region.ring[0]) - 20000 / 1.3 / 2) < 50);
+assert.ok(Math.abs(dist(START, region.ring[0]) - (0.6 * 20000) / 1.3 / 2) < 50);
 
 // spikes: an out-and-back corner counts, a square does not
 assert.equal(spikes([START, [11.45, 47.26], [11.4005, 47.2601], START], true), 2);
@@ -74,3 +74,19 @@ console.log("hills ok");
   }
 }
 console.log("stops ok");
+
+// a wished direction: the shapes lie that way; all shapes stay inside the reach
+{
+  const { searchShapes: search, stringRegion: sr } = await import("../../app/static/js/pathifier_hills.js");
+  const start = [11.4, 47.26];
+  for (const [dir, check] of [[180, (c) => c[1] < start[1]], [0, (c) => c[1] > start[1]], [90, (c) => c[0] > start[0]]]) {
+    const res = search(null, { start, length: 30000, direction: dir, seed: 2, tries: 800 });
+    const cen = (pts) => [pts.reduce((s, p) => s + p[0], 0) / pts.length, pts.reduce((s, p) => s + p[1], 0) / pts.length];
+    const good = res.best.slice(0, 8).filter((sh) => check(cen(sh.pts))).length;
+    assert.ok(good >= 7, `direction ${dir}: ${good}/8 of the best lie that way`);
+  }
+  const res = search(null, { start, length: 30000, seed: 4, tries: 600 });
+  const region = sr(start, null, 30000);
+  for (const sh of res.best) assert.ok(sh.pts.every(region.inside));
+}
+console.log("direction ok");
