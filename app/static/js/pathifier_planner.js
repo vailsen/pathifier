@@ -36,6 +36,13 @@ function altCoords(r) {
   return r.lon.map((d, i) => [(x += d) / 1e5, (y += r.lat[i]) / 1e5]);
 }
 
+// [w, s, e, n] of [[lon, lat], ...]
+function boundsOf(coords) {
+  let w = Infinity, s = Infinity, e = -Infinity, n = -Infinity;
+  for (const [x, y] of coords) { w = Math.min(w, x); e = Math.max(e, x); s = Math.min(s, y); n = Math.max(n, y); }
+  return [w, s, e, n];
+}
+
 let echartsPromise = null;
 function loadEcharts() {
   if (window.echarts) return Promise.resolve(window.echarts);
@@ -826,6 +833,10 @@ export default {
       this.picking = false;
       this.hint = "";
       const token = (this.genToken = (this.genToken || 0) + 1);
+      // the whole area the suggestions can come from, before anything else (and it stays)
+      if (this.narrow) this.sheetOpen = false;
+      await this.$nextTick();
+      this.showArea(stringRegion(start, end, (this.gen.km || 10) * 1000).bbox, { zoomIn: true, top: 130 });
       let seeds = null;
       try {
         seeds = await this.terrainSeeds(start, end, token);
@@ -865,10 +876,6 @@ export default {
       const length = (this.gen.km || 10) * 1000;
       const region = stringRegion(start, end, length);
       this.terrain = { busy: true, text: "Gelände lesen …" };
-      if (this.narrow) this.sheetOpen = false; // the map shows the search
-      const [w, s, e, n] = region.bbox;
-      this.map.fitBounds([[w, s], [e, n]], {
-        padding: this.narrow ? { top: 130, bottom: 90, left: 20, right: 60 } : 70, duration: REDUCED.matches ? 0 : 700 });
       const grid = await loadHeightGrid(dem, region.bbox);
       if (token !== this.genToken) return null;
       if (!grid) { this.clearTerrain(); return null; }
@@ -983,11 +990,28 @@ export default {
       });
       features.sort((a, b) => a.properties.hover - b.properties.hover); // hovered last = on top
       src.setData({ type: "FeatureCollection", features });
-      if (fit && features.length) {
-        const all = features.flatMap((f) => f.geometry.coordinates);
-        const xs = all.map((c) => c[0]), ys = all.map((c) => c[1]);
-        this.map.fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]], { padding: 60 });
-      }
+      if (fit && features.length) this.showArea(boundsOf(features.flatMap((f) => f.geometry.coordinates)));
+    },
+
+    // Make a bbox visible without the map jumping around: only pans / zooms out if needed,
+    // zooms in only when asked (the start of a search). Padding keeps it clear of the bars.
+    showArea(bbox, { zoomIn = false, top = null } = {}) {
+      const map = this.map;
+      if (!map || !bbox) return;
+      const pad = this.narrow ? { top: top ?? 190, bottom: 90, left: 20, right: 60 } : { top: 70, bottom: 70, left: 380, right: 70 }; // the panel covers the left
+      const el = map.getContainer(), w = el.clientWidth, h = el.clientHeight;
+      const [x0, y0, x1, y1] = bbox;
+      const inside = [[x0, y0], [x1, y1], [x0, y1], [x1, y0]].every((ll) => {
+        const p = map.project(ll);
+        return p.x >= pad.left && p.x <= w - pad.right && p.y >= pad.top && p.y <= h - pad.bottom;
+      });
+      if (inside && !zoomIn) return;
+      const cam = map.cameraForBounds([[x0, y0], [x1, y1]], { padding: pad, maxZoom: 15 });
+      if (!cam) return;
+      const zoom = zoomIn ? cam.zoom : Math.min(cam.zoom, map.getZoom());
+      const opts = { center: cam.center, zoom, bearing: map.getBearing() };
+      // a jump on the phone: an animation there got cancelled by the sheet closing
+      if (this.narrow || REDUCED.matches) map.jumpTo(opts); else map.easeTo({ ...opts, duration: 600 });
     },
 
     // phone: one suggestion at a time on the map (bar over the map, list rows, tapping a line)
@@ -1004,11 +1028,7 @@ export default {
     showAlt(k) { this.sheetOpen = false; this.pickAlt(k); },
     fitAlt(k) {
       const coords = this.genResults[k] ? altCoords(this.genResults[k]) : [];
-      if (!coords.length || !this.map) return;
-      const xs = coords.map((c) => c[0]), ys = coords.map((c) => c[1]);
-      // clear of the bar on top and the sheet head at the bottom
-      this.map.fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]],
-        { padding: { top: 190, bottom: 90, left: 30, right: 60 }, maxZoom: 15 });
+      if (coords.length) this.showArea(boundsOf(coords)); // only if it is not fully in view
     },
     dropAlternatives() {
       this.clearTerrain();

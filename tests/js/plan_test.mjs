@@ -109,15 +109,20 @@ console.log("plan ok");
 {
   const { scaleFor, LENGTH_SCALES, ASCENT_SCALES, lengthStep, ascentStep } = await import("../../app/static/js/pathifier_plangeo.js");
   assert.equal(scaleFor(20, LENGTH_SCALES), 50); // 20 would sit at the very top of 20
-  assert.equal(scaleFor(8, LENGTH_SCALES), 10);
-  assert.equal(scaleFor(9.6, LENGTH_SCALES, 10), 20); // let go at the top: one step up
+  assert.equal(scaleFor(7, LENGTH_SCALES), 10);
+  assert.equal(scaleFor(8, LENGTH_SCALES), 20); // upper quarter of 10 already
+  assert.equal(scaleFor(7.5, LENGTH_SCALES, 10), 20); // let go at 3/4: one step up
+  assert.equal(scaleFor(7, LENGTH_SCALES, 10), 10);
   assert.equal(scaleFor(30, LENGTH_SCALES, 20), 50);
   assert.equal(scaleFor(30, LENGTH_SCALES, 50), 50); // in the middle: stays
+  assert.equal(scaleFor(37.5, LENGTH_SCALES, 50), 100);
+  assert.equal(scaleFor(37.5, LENGTH_SCALES, 100), 100); // after growing it sits above the shrink line
   assert.equal(scaleFor(10, LENGTH_SCALES, 50), 20); // lowest quarter: shrinks to fit
   assert.equal(scaleFor(300, LENGTH_SCALES, 300), 300); // no further
   assert.equal(scaleFor(0, ASCENT_SCALES, 2000), 1000); // "egal" shrinks back, never below 1000
   assert.equal(scaleFor(0, ASCENT_SCALES), 1000);
-  assert.equal(scaleFor(960, ASCENT_SCALES, 1000), 2000);
+  assert.equal(scaleFor(750, ASCENT_SCALES, 1000), 2000);
+  assert.equal(scaleFor(700, ASCENT_SCALES, 1000), 1000);
   assert.equal(lengthStep(10), 0.5);
   assert.equal(ascentStep(1000), 25);
 }
