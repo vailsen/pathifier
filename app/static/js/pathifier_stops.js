@@ -1,0 +1,146 @@
+// Places to stop for a bite ("Einkehr", OSM via /api/route/stops): rows
+// [lon, lat, name, kind, opening hours, website]. Shared by the overview map (layer "Einkehr")
+// and the planner (suggestions with stops). OSM text only ever as text, links only http(s).
+import * as maplibregl from "/static/vendor/maplibre/maplibre-gl.mjs";
+
+export const STOP_KINDS = {
+  inn: ["Gasthaus", "restaurant"], besen: ["Besen", "wine_bar"], hut: ["Hütte", "cottage"],
+  beergarden: ["Biergarten", "sports_bar"], cafe: ["Café", "local_cafe"], pub: ["Kneipe", "local_bar"],
+};
+export const STOP_COLOR = "#B45309"; // amber: not a type colour, readable on light and dark maps
+export const MIN_ZOOM = 11.5; // the map layer loads places only this close (Overpass load)
+const MAX_SPAN = 0.75; // degrees, below the server's limit
+
+export const kindOf = (p) => STOP_KINDS[p[3]] || STOP_KINDS.inn;
+
+// Google Maps: a search for the name right there (finds the place's card with reviews/hours)
+export function googleUrl(p) {
+  const at = `${p[1].toFixed(6)},${p[0].toFixed(6)}`;
+  if (!p[2]) return `https://www.google.com/maps/search/?api=1&query=${at}`;
+  return `https://www.google.com/maps/search/${encodeURIComponent(p[2])}/@${at},18z`;
+}
+
+const safeLink = (url) => (typeof url === "string" && /^https?:\/\/[^\s/]+/i.test(url) ? url : null);
+
+// the popup's content: name, kind, opening hours, links
+export function popupContent(p) {
+  const [label, icon] = kindOf(p);
+  const el = document.createElement("div");
+  el.className = "pf-stop-pop";
+  const head = el.appendChild(document.createElement("div"));
+  head.className = "pf-stop-pop-head";
+  const ic = head.appendChild(document.createElement("i"));
+  ic.className = "material-icons";
+  ic.textContent = icon;
+  head.appendChild(document.createElement("b")).textContent = p[2] || label;
+  el.appendChild(document.createElement("div")).textContent = label;
+  if (p[4]) {
+    const h = el.appendChild(document.createElement("div"));
+    h.className = "pf-muted pf-stop-pop-hours";
+    h.textContent = p[4];
+  }
+  const links = el.appendChild(document.createElement("div"));
+  links.className = "pf-stop-pop-links";
+  const link = (href, text, cls) => {
+    const a = links.appendChild(document.createElement("a"));
+    a.href = href;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    a.className = cls;
+    a.textContent = text;
+  };
+  const web = safeLink(p[5]);
+  if (web) link(web, "Website", "pf-stop-web");
+  link(googleUrl(p), "Google Maps", "pf-stop-google");
+  return el;
+}
+
+export function showPopup(map, p, old) {
+  old?.remove();
+  return new maplibregl.Popup({ closeButton: true, maxWidth: "260px", offset: 10 })
+    .setLngLat([p[0], p[1]]).setDOMContent(popupContent(p)).addTo(map);
+}
+
+export async function fetchStops(bbox) {
+  const res = await fetch(`/api/route/stops?bbox=${bbox.map((v) => v.toFixed(4)).join(",")}`, { credentials: "same-origin" });
+  let data = null;
+  try { data = await res.json(); } catch (e) { /* no JSON */ }
+  if (!res.ok) throw new Error(data?.detail || `HTTP ${res.status}`);
+  return data.stops;
+}
+
+// The map layer "Einkehr": places in view, loaded once the map is close enough and kept for the
+// page's life (the server caches per tile, the browser per loaded area).
+export class StopsLayer {
+  constructor(map, { before } = {}) {
+    this.map = map;
+    this.on = false;
+    this.places = new Map(); // "lon,lat,name" -> row
+    this.boxes = []; // loaded areas [w, s, e, n]
+    this.popup = null;
+    map.addSource("stops", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+    map.addLayer({
+      id: "stops-dots", type: "circle", source: "stops", minzoom: 11, layout: { visibility: "none" },
+      paint: {
+        "circle-radius": ["interpolate", ["linear"], ["zoom"], 11, 3, 15, 6],
+        "circle-color": "#ffffff", "circle-stroke-color": STOP_COLOR,
+        "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 11, 1.5, 15, 2.5],
+      },
+    }, before && map.getLayer(before) ? before : undefined);
+    map.on("click", "stops-dots", (e) => {
+      const f = e.features?.[0];
+      if (!f || e.defaultPrevented) return;
+      e.preventDefault();
+      const p = this.places.get(f.properties.key);
+      if (p) this.popup = showPopup(map, p, this.popup);
+    });
+    map.on("mouseenter", "stops-dots", () => { map.getCanvas().style.cursor = "pointer"; });
+    map.on("mouseleave", "stops-dots", () => { map.getCanvas().style.cursor = ""; });
+    this.onMove = () => {
+      clearTimeout(this.timer);
+      this.timer = setTimeout(() => this.update(), 400);
+    };
+    map.on("moveend", this.onMove);
+  }
+
+  set(on, note) {
+    this.on = on;
+    this.note = note;
+    if (this.map.getLayer("stops-dots")) this.map.setLayoutProperty("stops-dots", "visibility", on ? "visible" : "none");
+    if (!on) this.popup?.remove();
+    this.update();
+  }
+
+  async update() {
+    if (!this.on || this.busy) return;
+    if (this.map.getZoom() < MIN_ZOOM) {
+      if (!this.places.size) this.note?.("Einkehr: näher heranzoomen");
+      return;
+    }
+    const b = this.map.getBounds();
+    const c = b.getCenter();
+    const half = (span) => Math.min(MAX_SPAN, span * 1.3) / 2; // a margin around the view
+    const hw = half(b.getEast() - b.getWest()), hh = half(b.getNorth() - b.getSouth());
+    const box = [c.lng - hw, c.lat - hh, c.lng + hw, c.lat + hh];
+    const view = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()];
+    if (this.boxes.some((k) => k[0] <= view[0] && k[1] <= view[1] && k[2] >= view[2] && k[3] >= view[3])) return;
+    this.busy = true;
+    try {
+      for (const p of await fetchStops(box)) this.places.set(`${p[0]},${p[1]},${p[2]}`, Object.freeze(p));
+      this.boxes.push(box);
+      this.draw();
+    } catch (e) {
+      this.note?.(`Einkehr: ${e.message}`);
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  draw() {
+    const features = [];
+    for (const [key, p] of this.places) {
+      features.push({ type: "Feature", properties: { key }, geometry: { type: "Point", coordinates: [p[0], p[1]] } });
+    }
+    this.map.getSource("stops")?.setData({ type: "FeatureCollection", features });
+  }
+}

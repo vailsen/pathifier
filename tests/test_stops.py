@@ -3,6 +3,7 @@ building suggestions around them and the API."""
 
 import asyncio
 import json
+import os
 from pathlib import Path
 
 import httpx
@@ -11,7 +12,7 @@ from nicegui.testing import User
 
 from app.config import get_settings
 from app.integrations import overpass
-from app.integrations.overpass import AreaTooLarge, StopsClient, StopsError, kind_of, parse, snap
+from app.integrations.overpass import AreaTooLarge, StopsClient, StopsError, kind_of, parse, tiles
 from app.routing import brouter
 from app.routing.generator import Generator, GenRequest
 from app.routing.stops import count_stops, stops_along
@@ -30,13 +31,14 @@ def _node(lon: float, lat: float, **tags: str) -> dict:
 OSM = {
     "elements": [
         _node(11.43, 47.27, amenity="restaurant", name="Gasthof Krone",
-              opening_hours="Mo-Su 11:00-22:00"),
+              opening_hours="Mo-Su 11:00-22:00", website="https://krone.example"),
         {"type": "way", "center": {"lon": 11.36, "lat": 47.24},
          "tags": {"amenity": "restaurant", "name": "Besenwirtschaft Weber"}},
         _node(11.41, 47.30, amenity="bar", name="Straußwirtschaft am Berg"),
         _node(11.45, 47.235, tourism="alpine_hut", name="Almhaus"),
-        _node(11.38, 47.285, amenity="restaurant", name="Waldhütte"),
-        _node(11.39, 47.255, amenity="biergarten", name="Am See"),
+        _node(11.38, 47.285, amenity="restaurant", name="Waldhütte", website="www.wald.example"),
+        _node(11.39, 47.255, amenity="biergarten", name="Am See",
+              website="javascript:alert(1)"),
         _node(11.395, 47.25, amenity="cafe"),
         _node(11.43, 47.27, amenity="restaurant", name="Gasthof Krone"),
         _node(11.44, 47.27, amenity="fast_food", name="Imbiss"),
@@ -74,28 +76,48 @@ def test_kinds_and_parse() -> None:
         ("Am See", "beergarden"), ("", "cafe"),
     ]  # fmt: skip
     assert stops[0].hours == "Mo-Su 11:00-22:00" and stops[1].hours is None
-    assert stops[0].compact() == [11.43, 47.27, "Gasthof Krone", "inn", "Mo-Su 11:00-22:00"]
+    assert stops[0].compact() == [11.43, 47.27, "Gasthof Krone", "inn", "Mo-Su 11:00-22:00",
+                                  "https://krone.example"]  # fmt: skip
+    # links only http(s): a bare www. gets https, anything else is dropped
+    assert [s.website for s in stops[4:6]] == ["https://www.wald.example", None]
     assert kind_of({"amenity": "pub", "name": "Heckenwirtschaft"}) == "besen"
     assert kind_of({"amenity": "fast_food"}) is None
 
 
-def test_snap_outwards_and_limits() -> None:
-    assert snap((11.401, 47.259, 11.459, 47.301)) == (11.4, 47.24, 11.46, 47.32)
+def test_tiles_and_limits() -> None:
+    assert tiles((11.401, 47.259, 11.459, 47.301)) == [
+        (228, 945),
+        (228, 946),
+        (229, 945),
+        (229, 946),
+    ]
+    assert tiles((11.40, 47.25, 11.45, 47.30)) == [(228, 945)]  # on the grid: one tile
     with pytest.raises(AreaTooLarge):
-        snap((10.0, 47.0, 11.0, 47.2))
+        tiles((10.0, 47.0, 11.0, 47.2))
     with pytest.raises(ValueError):
-        snap((11.5, 47.0, 11.4, 47.2))
+        tiles((11.5, 47.0, 11.4, 47.2))
 
 
-async def test_client_caches_per_area(osm: FakeOverpass) -> None:
+async def test_cache_per_tile(osm: FakeOverpass) -> None:
     client = StopsClient(get_settings())
     a = await client.stops((11.401, 47.259, 11.459, 47.301))
-    b = await client.stops((11.402, 47.2595, 11.458, 47.3005))  # same snapped area: from the cache
-    assert [s.name for s in a] == [s.name for s in b] and len(osm.calls) == 1
-    req = osm.calls[0]
-    assert "pathifier" in req.headers["user-agent"].lower()
-    body = httpx.QueryParams(req.content.decode())["data"]
-    assert "(47.2400,11.4000,47.3200,11.4600)" in body and "alpine_hut" in body
+    assert len(osm.calls) == 1
+    body = httpx.QueryParams(osm.calls[0].content.decode())["data"]
+    assert "(47.2500,11.4000,47.3500,11.5000)" in body and "alpine_hut" in body
+    assert "pathifier" in osm.calls[0].headers["user-agent"].lower()
+    # inside the loaded tiles: no request
+    b = await client.stops((11.41, 47.26, 11.44, 47.29))
+    assert len(osm.calls) == 1 and {s.name for s in b} <= {s.name for s in a}
+    # overlapping: only the missing tiles are asked for
+    await client.stops((11.35, 47.26, 11.44, 47.29))
+    assert len(osm.calls) == 2
+    body = httpx.QueryParams(osm.calls[1].content.decode())["data"]
+    assert "(47.2500,11.3500,47.3000,11.4000)" in body
+    # stale tiles (older than the TTL) are asked for again
+    for f in client.cache_dir.glob("228_945.json"):
+        os.utime(f, (0, 0))
+    await client.stops((11.41, 47.26, 11.44, 47.29))
+    assert len(osm.calls) == 3
     osm.status = 429
     with pytest.raises(StopsError):
         await client.stops((12.0, 47.0, 12.1, 47.1))
@@ -147,10 +169,10 @@ async def test_stops_api(osm: FakeOverpass, user: User, monkeypatch: pytest.Monk
     assert (await http.get("/api/route/stops?bbox=11.4,47.2,11.5,47.3")).status_code == 401
     await logged_in(user)
     enable()
-    r = await http.get("/api/route/stops?bbox=11.4,47.2,11.5,47.3")
+    r = await http.get("/api/route/stops?bbox=11.3,47.2,11.5,47.35")
     assert r.status_code == 200, r.text
     rows = r.json()["stops"]
-    assert rows[1] == [11.36, 47.24, "Besenwirtschaft Weber", "besen", None]
+    assert [11.36, 47.24, "Besenwirtschaft Weber", "besen", None, None] in rows
     assert (await http.get("/api/route/stops?bbox=1,2,3")).status_code == 400
     assert (await http.get("/api/route/stops?bbox=10,47,11.5,47.3")).status_code == 400
     osm.status = 504

@@ -156,9 +156,9 @@ def register(app: FastAPI) -> None:
 
     @app.get("/api/route/stops", include_in_schema=False)
     async def route_stops(request: Request, bbox: str = "") -> Response:
-        """Places to stop for a bite in the area of a suggestion (OSM via Overpass)."""
+        """Places to stop for a bite (OSM via Overpass): the planner's suggestions and the map
+        layer "Einkehr" (also without the planner)."""
         require_user()
-        _require_enabled()
         client = get_stops_client()
         if not client.enabled:
             raise HTTPException(status_code=503, detail="Einkehrsuche ist abgeschaltet")

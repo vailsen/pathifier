@@ -3,13 +3,13 @@
 Inns, restaurants, cafés, beer gardens, pubs and huts in the area a suggestion can reach.
 Besen-/Straußwirtschaften are mostly mapped as restaurants (or bars) - recognised by name.
 Only the map area of a search leaves the server (no user, no route); requests are throttled
-server-wide, identify themselves (``geocoder_user_agent``) and are cached on disk per area
-(snapped to ``GRID``) for ``CACHE_TTL_S`` - the data changes slowly. ``PATHIFIER_OVERPASS_URL``
-empty switches it off. Tests plug in a fake via ``_transport``.
+server-wide and identify themselves (``geocoder_user_agent``). The cache is per tile (``TILE``
+degrees) on disk: an area asks Overpass once for the bounding box of its missing or stale tiles
+(older than ``CACHE_TTL_S`` - the data changes slowly), overlapping areas reuse the rest.
+``PATHIFIER_OVERPASS_URL`` empty switches it off. Tests plug in a fake via ``_transport``.
 """
 
 import asyncio
-import hashlib
 import json
 import logging
 import math
@@ -25,7 +25,7 @@ from app.config import Settings, get_settings
 
 log = logging.getLogger(__name__)
 
-GRID = 0.02  # degrees: areas snap outwards to it (cache hits for nearby searches)
+TILE = 0.05  # degrees: cache tiles (~5 x 4 km); areas snap outwards to them
 MAX_SPAN_DEG = 0.8  # larger areas are refused (Overpass load; tours up to ~100 km)
 CACHE_TTL_S = 7 * 24 * 3600
 INTERVAL_S = 1.0  # at most one request per second, server-wide
@@ -53,9 +53,21 @@ class Stop:
     name: str
     kind: str  # KIND_LABELS key
     hours: str | None  # OSM opening_hours, as mapped
+    website: str | None = None  # http(s) only
 
     def compact(self) -> list:
-        return [round(self.lon, 5), round(self.lat, 5), self.name, self.kind, self.hours]
+        return [round(self.lon, 5), round(self.lat, 5), self.name, self.kind, self.hours,
+                self.website]  # fmt: skip
+
+
+def _website(tags: dict) -> str | None:
+    """The place's website, only as an http(s) link (OSM text goes into an href)."""
+    raw = (tags.get("website") or tags.get("contact:website") or "").split(";")[0].strip()
+    if not raw or len(raw) > 200 or any(c.isspace() for c in raw):
+        return None
+    if raw.lower().startswith("www."):
+        raw = "https://" + raw
+    return raw if re.match(r"^https?://[^/\s]+", raw, re.I) else None
 
 
 def query(bbox: tuple[float, float, float, float]) -> str:
@@ -99,19 +111,34 @@ def parse(data: dict) -> list[Stop]:
             continue
         seen.add(key)
         hours = tags.get("opening_hours")
-        out.append(Stop(lon, lat, tags.get("name") or "", kind, hours[:120] if hours else None))
+        out.append(Stop(lon, lat, tags.get("name") or "", kind, hours[:120] if hours else None,
+                        _website(tags)))  # fmt: skip
     return out
 
 
-def snap(bbox: tuple[float, float, float, float]) -> tuple[float, float, float, float]:
+Tile = tuple[int, int]
+
+
+def tiles(bbox: tuple[float, float, float, float]) -> list[Tile]:
+    """The cache tiles covering ``bbox`` (refuses invalid and too large areas)."""
     w, s, e, n = bbox
     if not (-180 <= w < e <= 180 and -90 <= s < n <= 90):
         raise ValueError("Ungültiger Kartenausschnitt")
-    out = (math.floor(w / GRID) * GRID, math.floor(s / GRID) * GRID,
-           math.ceil(e / GRID) * GRID, math.ceil(n / GRID) * GRID)  # fmt: skip
-    if out[2] - out[0] > MAX_SPAN_DEG or out[3] - out[1] > MAX_SPAN_DEG:
+    x0, y0 = math.floor(w / TILE + 1e-9), math.floor(s / TILE + 1e-9)
+    x1, y1 = math.ceil(e / TILE - 1e-9), math.ceil(n / TILE - 1e-9)
+    if (x1 - x0) * TILE > MAX_SPAN_DEG + 1e-9 or (y1 - y0) * TILE > MAX_SPAN_DEG + 1e-9:
         raise AreaTooLarge("Gebiet zu groß für die Einkehrsuche (Touren bis etwa 100 km).")
-    return tuple(round(v, 4) for v in out)  # type: ignore[return-value]
+    return [(x, y) for x in range(x0, x1) for y in range(y0, y1)]
+
+
+def tile_of(lon: float, lat: float) -> Tile:
+    return math.floor(lon / TILE + 1e-9), math.floor(lat / TILE + 1e-9)
+
+
+def _box(keys: list[Tile]) -> tuple[float, float, float, float]:
+    xs, ys = [k[0] for k in keys], [k[1] for k in keys]
+    return (round(min(xs) * TILE, 4), round(min(ys) * TILE, 4),
+            round((max(xs) + 1) * TILE, 4), round((max(ys) + 1) * TILE, 4))  # fmt: skip
 
 
 class StopsClient:
@@ -133,37 +160,20 @@ class StopsClient:
     async def close(self) -> None:
         await self._http.aclose()
 
-    def _cache_file(self, area: tuple) -> Path:
-        key = hashlib.sha1(json.dumps(area).encode()).hexdigest()[:16]
-        return self.cache_dir / f"{key}.json"
+    def _cache_file(self, key: Tile) -> Path:
+        return self.cache_dir / f"{key[0]}_{key[1]}.json"
 
-    async def stops(self, bbox: tuple[float, float, float, float]) -> list[Stop]:
-        if not self.enabled:
-            raise StopsError("Einkehrsuche ist abgeschaltet.")
-        area = snap(bbox)
-        file = self._cache_file(area)
+    def _cached(self, key: Tile) -> list[Stop] | None:
+        file = self._cache_file(key)
         try:
             if time.time() - file.stat().st_mtime < CACHE_TTL_S:
                 return [Stop(*row) for row in json.loads(file.read_text())]
         except (OSError, ValueError, TypeError):
             pass
-        async with self._lock:  # one at a time, at most one per second
-            wait = self._last + INTERVAL_S - time.monotonic()
-            if wait > 0:
-                await asyncio.sleep(wait)
-            try:
-                url = str(self.settings.overpass_url)
-                res = await self._http.post(url, data={"data": query(area)})
-            except httpx.HTTPError as e:
-                raise StopsError(f"Overpass nicht erreichbar: {e}") from e
-            finally:
-                self._last = time.monotonic()
-        if res.status_code != 200:
-            raise StopsError(f"Overpass antwortet mit {res.status_code}")
-        try:
-            stops = parse(res.json())
-        except ValueError as e:
-            raise StopsError("Overpass-Antwort nicht lesbar") from e
+        return None
+
+    def _store(self, key: Tile, stops: list[Stop]) -> None:
+        file = self._cache_file(key)
         try:
             file.parent.mkdir(parents=True, exist_ok=True)
             tmp = file.with_suffix(".part")
@@ -171,7 +181,43 @@ class StopsClient:
             tmp.replace(file)
         except OSError as e:
             log.warning("Einkehr-Cache nicht schreibbar: %s", e)
-        return stops
+
+    async def stops(self, bbox: tuple[float, float, float, float]) -> list[Stop]:
+        if not self.enabled:
+            raise StopsError("Einkehrsuche ist abgeschaltet.")
+        keys = tiles(bbox)
+        found: dict[Tile, list[Stop]] = {}
+        for key in keys:
+            if (hit := self._cached(key)) is not None:
+                found[key] = hit
+        missing = [k for k in keys if k not in found]
+        if missing:
+            async with self._lock:  # one at a time, at most one per second
+                wait = self._last + INTERVAL_S - time.monotonic()
+                if wait > 0:
+                    await asyncio.sleep(wait)
+                try:
+                    url = str(self.settings.overpass_url)
+                    res = await self._http.post(url, data={"data": query(_box(missing))})
+                except httpx.HTTPError as e:
+                    raise StopsError(f"Overpass nicht erreichbar: {e}") from e
+                finally:
+                    self._last = time.monotonic()
+            if res.status_code != 200:
+                raise StopsError(f"Overpass antwortet mit {res.status_code}")
+            try:
+                fresh = parse(res.json())
+            except ValueError as e:
+                raise StopsError("Overpass-Antwort nicht lesbar") from e
+            # the answer covers the whole box of the missing tiles: store each of them
+            per: dict[Tile, list[Stop]] = {k: [] for k in missing}
+            for st in fresh:
+                if (key := tile_of(st.lon, st.lat)) in per:
+                    per[key].append(st)
+            for key, rows in per.items():
+                self._store(key, rows)
+                found[key] = rows
+        return [st for key in keys for st in found[key]]
 
 
 @lru_cache(maxsize=1)

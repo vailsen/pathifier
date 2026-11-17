@@ -12,6 +12,7 @@ import {
   saveLastFilter, typeInfo, WEATHER, weatherText,
 } from "/static/js/pathifier_data.js";
 import { ensurePhotoImage } from "/static/js/pathifier_photos.js";
+import { StopsLayer } from "/static/js/pathifier_stops.js";
 import { flowGradient } from "/static/js/pathifier_sim.js";
 import {
   DEFAULT_DIAMETER, SLIDER_MAX, circlePolygon, circleStats, diameterToSlider, distanceM, formatDiameter,
@@ -104,6 +105,7 @@ export default {
     <div v-if="loading" class="pf-map-status"><q-spinner size="16px" color="primary" /> Lade Karte…</div>
     <div v-else-if="!hasItems" class="pf-map-status">Noch keine Tracks – Dateien über die Bibliothek hochladen.</div>
     <div v-if="basemapMissing" class="pf-map-note">Kartenhintergrund nicht erreichbar</div>
+    <div v-if="stopsNote" class="pf-map-note pf-stops-note">{{ stopsNote }}</div>
     <!-- not in the planner: there it collides with the planner's own bars -->
     <div v-if="prefs.explore && exploreInfo && !planMode" class="pf-explore-info" @click="flyToSquare" role="button">
       <q-icon name="grid_on" size="16px" />
@@ -175,7 +177,7 @@ export default {
     </div>
 
     <div class="pf-map-tools">
-      ${layerMenu("md", { vary: true, poiNames: true })}
+      ${layerMenu("md", { vary: true, poiNames: true, stops: true })}
       <!-- tours as lines, as a heatmap or as discovered tiles (both replace the lines) -->
       <q-btn round dense unelevated :color="overlay !== 'lines' ? 'primary' : 'white'"
              :text-color="overlay !== 'lines' ? 'white' : 'grey-9'" :icon="overlay === 'explore' ? 'grid_on' : 'local_fire_department'"
@@ -445,6 +447,7 @@ export default {
       offer: { satellite: false, dem: false },
       prefs: { threeD: false, exaggeration: 1.5, heat: false, explore: false, ...LAYERS_DEFAULT },
       exploreInfo: null, // {tiles, square, cluster} while the explorer tiles are on
+      stopsNote: "", // layer "Einkehr": zoom closer / not reachable
       panelOpen: WIDE.matches && !this.planMode,
       toursOn: true, // planner only: the own tours shown at all
       total: 0,
@@ -513,7 +516,8 @@ export default {
     layers() {
       return { base: this.prefs.base, relief: this.prefs.relief, contours: this.prefs.contours,
                vary: this.prefs.vary !== false, poiNames: !!this.prefs.poiNames,
-               hiking: !!this.prefs.hiking, cycling: !!this.prefs.cycling, mtb: !!this.prefs.mtb };
+               hiking: !!this.prefs.hiking, cycling: !!this.prefs.cycling, mtb: !!this.prefs.mtb,
+               stops: !!this.prefs.stops };
     },
     providerName() {
       return PROVIDER_NAMES[this.placeProvider] || "";
@@ -688,6 +692,7 @@ export default {
     if (!this.planMode) this.bindEvents();
     this.offer = await setupOverlays(this.map, this.mapConfig, "tracks-casing");
     this.applyPoiNames();
+    if (this.prefs.stops) this.applyStops();
     this.hasDem = this.offer.dem;
     applyLayers(this.map, this.mapConfig, this.layers);
     if (this.hasDem && this.prefs.threeD) setTerrain(this.map, true, this.prefs.exaggeration);
@@ -1227,7 +1232,18 @@ export default {
       this.persistView();
       if (key === "vary") this.rebuild(false);
       else if (key === "poiNames") this.applyPoiNames();
+      else if (key === "stops") this.applyStops();
       else applyLayers(this.map, this.mapConfig, this.layers);
+    },
+
+    // layer "Einkehr": inns, cafés, Besen, huts in view (OSM via the server's Overpass cache)
+    applyStops() {
+      if (!this.stopsLayer && this.mapConfig?.stops && this.map) this.stopsLayer = new StopsLayer(this.map);
+      this.stopsLayer?.set(!!this.prefs.stops, (text) => {
+        this.stopsNote = text;
+        clearTimeout(this.stopsNoteTimer);
+        this.stopsNoteTimer = setTimeout(() => { this.stopsNote = ""; }, 3500);
+      });
     },
 
     applyExaggeration() {

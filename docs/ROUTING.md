@@ -461,8 +461,10 @@ Users entstehen aus dem Known-Raster bzw. denselben Touren.
 ### 7.6 Einkehr (`app/integrations/overpass.py`, `app/routing/stops.py`)
 Wunsch „Einkehr“ im Vorschlag: aus · 1–5 Pausen. Der Browser holt die Gasthäuser, Restaurants,
 Cafés, Biergärten, Kneipen, Hütten und Besen-/Straußwirtschaften (Name) im Gebiet der Suche über
-`/api/route/stops` – der Server fragt Overpass (nur das Gebiet, gedrosselt, Cache pro Gebiet
-7 Tage, `PATHIFIER_OVERPASS_URL` leer = aus). Regel (Python + JS, gemeinsame Vektoren
+`/api/route/stops` – der Server fragt Overpass (nur das Gebiet, gedrosselt, Cache je Kachel
+0,05°, nach 7 Tagen neu, `PATHIFIER_OVERPASS_URL` leer = aus). Dieselben Orte gibt es als
+Kartenebene „Einkehr“ (Ebenenmenü, ab Zoom 11,5), Popup mit Öffnungszeiten, Website (OSM) und
+Google-Maps-Suche. Regel (Python + JS, gemeinsame Vektoren
 `tests/fixtures/stops_rule.json`): ≤ 150 m neben der Route, nicht direkt nach dem Start (≥ 2 km
 bzw. 10 %), kurz vor dem Ziel ist in Ordnung; Pausen mit Abstand (drei Wirtschaften in einem Ort
 = eine Pause). Die Formsuche (`searchShapes`, auch ohne Höhenmodell) legt Formen durch erreichbare
