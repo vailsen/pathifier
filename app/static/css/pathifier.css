@@ -796,7 +796,6 @@ html:has(.pf-map-root), body:has(.pf-map-root) { overscroll-behavior-y: none; }
   .pf-planner .pf-search--plan { left: 362px; width: 300px; }
   .pf-planner .pf-search--plan-beside { left: 724px; }
   .pf-planner .pf-planner-hint { top: 62px; }
-  .pf-planner .pf-explore-info { top: 14px; bottom: auto; right: 60px; } /* the profile sits at the bottom */
 }
 @media (max-width: 799px) {
   .pf-planner .pf-panel--plan { z-index: 8; } /* over the planner sheet while open */

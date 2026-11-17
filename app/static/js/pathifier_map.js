@@ -104,7 +104,8 @@ export default {
     <div v-if="loading" class="pf-map-status"><q-spinner size="16px" color="primary" /> Lade Karte…</div>
     <div v-else-if="!hasItems" class="pf-map-status">Noch keine Tracks – Dateien über die Bibliothek hochladen.</div>
     <div v-if="basemapMissing" class="pf-map-note">Kartenhintergrund nicht erreichbar</div>
-    <div v-if="prefs.explore && exploreInfo" class="pf-explore-info" @click="flyToSquare" role="button">
+    <!-- not in the planner: there it collides with the planner's own bars -->
+    <div v-if="prefs.explore && exploreInfo && !planMode" class="pf-explore-info" @click="flyToSquare" role="button">
       <q-icon name="grid_on" size="16px" />
       <span><b>{{ fmtNum(exploreInfo.tiles) }}</b> Kacheln</span>
       <span>· Quadrat <b>{{ exploreInfo.square }}×{{ exploreInfo.square }}</b></span>
