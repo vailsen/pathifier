@@ -931,9 +931,8 @@ export default {
       const region = this.reach(start, end);
       // the search is shown on the map (height map, places to stop): the whole reach first;
       // a plain search only keeps the start in view - the results bring the map to them
-      const shown = (this.gen.ascent > 0 && !!this.mapConfig?.dem) || this.gen.stops > 0;
-      if (shown) this.showArea(region.bbox, { zoomIn: true, top: 130 });
-      else this.showArea([start[0], start[1], start[0], start[1]]);
+      // the search is shown on the map: the whole reach first, the results then bring the map to them
+      this.showArea(region.bbox, { zoomIn: true, top: 130 });
       let want = 0;
       if (this.gen.stops > 0) { // places to stop in the area the string reaches
         this.terrain = { busy: true, text: "Einkehrmöglichkeiten suchen …" };
@@ -986,8 +985,10 @@ export default {
     // Places to stop work the same way (also without a height map): shapes through them.
     async terrainSeeds(start, end, token, want = 0) {
       const dem = this.mapConfig?.dem;
+      // always: shapes of exactly the wished length through start, direction points and
+      // destination (+ height map with a climbing wish, + places to stop) - the server lays
+      // them onto ways instead of guessing blindly (long A -> B searches hung on that)
       const climb = this.gen.ascent > 0 && !!dem;
-      if (!climb && !want) return null;
       const length = (this.gen.km || 10) * 1000;
       const region = this.reach(start, end);
       let grid = null;
@@ -995,7 +996,7 @@ export default {
         this.terrain = { busy: true, text: "Gelände lesen …" };
         grid = await loadHeightGrid(dem, region.bbox);
         if (token !== this.genToken) return null;
-        if (!grid && !want) { this.clearTerrain(); return null; }
+        // no elevation data: the shapes still fit length and points
       }
       this.terrain = { busy: true, text: grid ? "Formen auf dem Höhenmodell prüfen …" : "Formen mit Einkehr prüfen …" };
       await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))); // let the text show

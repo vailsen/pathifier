@@ -607,6 +607,9 @@ class Generator:
                 break
             if rnd == 0 and req.seeds:
                 cands = [self.seeded(v) for v in req.seeds[:MAX_SEEDS]]
+                if req.novelty or req.tiles != "off":
+                    # only own candidates use the known ways / missing tiles: some of them too
+                    cands += [self.candidate() for _ in range(PER_ROUND // 2)]
             elif rnd == 0 or not pool:
                 cands = [self.candidate() for _ in range(PER_ROUND)]
             else:

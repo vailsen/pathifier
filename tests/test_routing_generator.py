@@ -325,3 +325,17 @@ async def test_seeds_from_the_height_map_are_routed_first(fake: FakeBRouter) -> 
     for q, via in zip(first, seeds, strict=True):
         pts = [tuple(map(float, p.split(","))) for p in q["lonlats"].split("|")]
         assert pts[1:-1] == via
+
+
+async def test_seeds_with_known_or_tiles_wishes_add_own_candidates(fake: FakeBRouter) -> None:
+    # shapes from the browser know nothing about the user's ways / tiles: own candidates join
+    seeds = [[(11.43, 47.28), (11.44, 47.25)], [(11.37, 47.245), (11.38, 47.27)]]
+    req = GenRequest(START, 15_000, seed=1, seeds=seeds, novelty=2)
+    g = Generator(req, router(fake))
+    assert await g.run()
+    first_round = fake.requests[: len(seeds) + 5]
+    assert len(first_round) == len(seeds) + 5
+    plain = FakeBRouter()
+    g2 = Generator(GenRequest(START, 15_000, seed=1, seeds=seeds), router(plain))
+    assert await g2.run()
+    assert g2.used < g.used
