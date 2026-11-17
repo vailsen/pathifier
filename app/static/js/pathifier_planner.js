@@ -907,11 +907,14 @@ export default {
       this.picking = false;
       this.hint = "";
       const token = (this.genToken = (this.genToken || 0) + 1);
-      // the whole area the suggestions can come from, before anything else (and it stays)
       if (this.narrow) this.sheetOpen = false;
       await this.$nextTick();
       const region = stringRegion(start, end, (this.gen.km || 10) * 1000);
-      this.showArea(region.bbox, { zoomIn: true, top: 130 });
+      // the search is shown on the map (height map, places to stop): the whole reach first;
+      // a plain search only keeps the start in view - the results bring the map to them
+      const shown = (this.gen.ascent > 0 && !!this.mapConfig?.dem) || this.gen.stops > 0;
+      if (shown) this.showArea(region.bbox, { zoomIn: true, top: 130 });
+      else this.showArea([start[0], start[1], start[0], start[1]]);
       let want = 0;
       if (this.gen.stops > 0) { // places to stop in the area the string reaches
         this.terrain = { busy: true, text: "Einkehrmöglichkeiten suchen …" };
@@ -1098,7 +1101,8 @@ export default {
       });
       features.sort((a, b) => a.properties.hover - b.properties.hover); // hovered last = on top
       src.setData({ type: "FeatureCollection", features });
-      if (fit && features.length) this.showArea(boundsOf(features.flatMap((f) => f.geometry.coordinates)));
+      // new results: once onto all of them (also zooming in); flipping later never zooms in
+      if (fit && features.length) this.showArea(boundsOf(features.flatMap((f) => f.geometry.coordinates)), { zoomIn: true });
       this.drawStops();
     },
 
