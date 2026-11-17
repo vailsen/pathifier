@@ -773,15 +773,12 @@ html:has(.pf-map-root), body:has(.pf-map-root) { overscroll-behavior-y: none; }
 .pf-planner--narrow.pf-planner--prof .pf-panel-toggle--plan { bottom: 232px; }
 .pf-planner--narrow.pf-planner--prof.pf-planner--prof-closed .pf-panel-toggle--plan { bottom: 112px; }
 .pf-planner--narrow.pf-planner--sheet-open .pf-panel-toggle--plan { display: none; }
-/* the generator's direction points: a pill centred on top, only while setting up a suggestion
-   (desktop: centred over the map beside the panel, under the search row) */
+/* a pill centred on top of the map (the height-map search's status; desktop: beside the panel) */
 .pf-planner-viapill { position: absolute; top: 12px; left: calc(50% + 180px); transform: translateX(-50%); z-index: 5;
   width: max-content; max-width: calc(100% - 24px); /* left: 50% alone leaves it half the width: it wrapped */
   display: flex; align-items: center; gap: 4px; padding: 2px 6px 2px 4px; border-radius: 999px; white-space: nowrap;
   background: var(--pf-surface); color: var(--pf-text); border: 1px solid var(--pf-border);
   box-shadow: 0 2px 12px rgba(0,0,0,.18); font-size: 14px; }
-.pf-planner-viapill .pf-plan-gen-via { color: var(--pf-accent); font-weight: 600; }
-.pf-planner-viapill--on { background: var(--pf-accent); color: #fff; border-color: transparent; padding: 4px 4px 4px 12px; gap: 8px; }
 .pf-planner--narrow .pf-planner-viapill { top: 64px; left: 50%; }
 /* the height-map search's status: may wrap, never under the map buttons */
 .pf-planner-terrainpill { white-space: normal; padding: 6px 12px 6px 8px; gap: 8px; }

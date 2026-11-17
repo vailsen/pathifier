@@ -161,26 +161,61 @@ export function lineClimb(grid, pts, step = 40) {
 // ---------------------------------------------------------------- the string
 
 // the region the taut string reaches (a ring for drawing), straight length = length / detour
-export function stringRegion(start, end, length, detour = DETOUR, n = 72, spread = SPREAD) {
-  const L = length / detour;
-  const e = end || start;
+// Direction points in the order a shape passes them: around the start (round trip) or along
+// the line start -> destination (the same order as fitLength)
+export function orderVia(start, end, via) {
+  if (!via.length) return [];
   const o = start;
-  const B = toXY(o, e);
-  const c = [B[0] / 2, B[1] / 2], f = Math.hypot(B[0], B[1]) / 2;
-  // the string stretched out reaches L/2 - real shapes stay within `spread` of the way from
-  // the straight line to there (measured: no loop of 3-8 corners got further than ~0.57)
-  const a = f + spread * Math.max(0, L / 2 - f), b = Math.sqrt(Math.max(0, a * a - f * f));
-  const ang = Math.atan2(B[1], B[0]);
-  const ring = [];
-  for (let k = 0; k <= n; k++) {
-    const t = (2 * Math.PI * k) / n;
-    const x = a * Math.cos(t), y = b * Math.sin(t);
-    ring.push(fromXY(o, [c[0] + x * Math.cos(ang) - y * Math.sin(ang), c[1] + x * Math.sin(ang) + y * Math.cos(ang)]));
+  if (end) {
+    const B = toXY(o, end), bl = Math.hypot(B[0], B[1]) || 1;
+    const along = (p) => { const q = toXY(o, p); return (q[0] * B[0] + q[1] * B[1]) / bl; };
+    return [...via].sort((a, b) => along(a) - along(b));
   }
-  const xs = ring.map((p) => p[0]), ys = ring.map((p) => p[1]);
-  // inside: the sum of the distances to both ends stays within the ellipse's 2a
-  const inside = (p) => dist(start, p) + dist(p, e) <= 2 * a + 1;
-  return { ring, bbox: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], straight: L, inside };
+  const ang = (p) => { const q = toXY(o, p); return Math.atan2(q[1], q[0]); };
+  return [...via].sort((a, b) => ang(a) - ang(b));
+}
+
+// The shortest tour through start, direction points and destination (straight lines times the
+// detour of real ways): the length slider does not go below it
+export function minLength(start, end, via = [], detour = DETOUR) {
+  const pts = [start, ...orderVia(start, end, via), end || start];
+  return pathLength(pts) * detour;
+}
+
+// The area a "string" of the given length can reach while passing start, the direction points
+// and the destination: per leg A -> B an ellipse with foci A, B (the leg may bend out by the
+// slack the string has left); the outline of their union is drawn. Real shapes stay within
+// `spread` of the full reach (measured: no loop of 3-8 corners got further than ~0.57).
+export function stringRegion(start, end, length, detour = DETOUR, n = 72, spread = SPREAD, via = []) {
+  const L = length / detour;
+  const pts = [start, ...orderVia(start, end, via), end || start];
+  const legs = [];
+  for (let i = 1; i < pts.length; i++) legs.push([pts[i - 1], pts[i]]);
+  const slack = Math.max(0, L - pathLength(pts));
+  const ellipses = legs.map(([A, B]) => {
+    const v = toXY(A, B), f = Math.hypot(v[0], v[1]) / 2;
+    const a = f + (spread * slack) / 2;
+    return { A, B, f, a, b: Math.sqrt(Math.max(0, a * a - f * f)), ang: Math.atan2(v[1], v[0]), c: [v[0] / 2, v[1] / 2] };
+  }).filter((el) => el.a > 1); // a leg without slack (and no length) reaches nothing
+  const insideOf = (el, p) => dist(el.A, p) + dist(p, el.B) <= 2 * el.a + 1;
+  const inside = (p) => ellipses.some((el) => insideOf(el, p));
+  // outline: each ellipse's points not inside another one, as arcs
+  const arcs = [];
+  for (const [k, el] of ellipses.entries()) {
+    let arc = [];
+    for (let j = 0; j <= n; j++) {
+      const t = (2 * Math.PI * j) / n;
+      const x = el.a * Math.cos(t), y = el.b * Math.sin(t);
+      const p = fromXY(el.A, [el.c[0] + x * Math.cos(el.ang) - y * Math.sin(el.ang), el.c[1] + x * Math.sin(el.ang) + y * Math.cos(el.ang)]);
+      const covered = ellipses.some((o, m) => m !== k && dist(o.A, p) + dist(p, o.B) < 2 * o.a - 1);
+      if (covered) { if (arc.length > 1) arcs.push(arc); arc = []; } else arc.push(p);
+    }
+    if (arc.length > 1) arcs.push(arc);
+  }
+  const all = arcs.flat();
+  if (!all.length) all.push(start);
+  const xs = all.map((p) => p[0]), ys = all.map((p) => p[1]);
+  return { ring: arcs[0] || [start], arcs, bbox: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], straight: L, inside };
 }
 
 // small seeded generator (reproducible searches, tests)
@@ -229,7 +264,7 @@ export function searchShapes(grid, opts) {
   const { start, end = null, length, ascent = 0, via = [], detour = DETOUR, tries = 3000, keep = 24, seed = 1,
     corners = [3, 8], polish = 30, stops = [], wantStops = 0, direction = null } = opts;
   const rand = rng(seed);
-  const region = stringRegion(start, end, length, detour);
+  const region = stringRegion(start, end, length, detour, 72, SPREAD, via);
   const L = region.straight;
   const step = grid ? Math.max(20, Math.min(120, grid.cellSize(start[1]) * 1.5)) : 100;
   const reach = end ? L / 2 : L / 2.4;
@@ -277,12 +312,14 @@ export function searchShapes(grid, opts) {
     const free = [];
     if (!end) {
       const rot = rand() * 2 * Math.PI;
+      // direction points far out: the corners gather around them and the start
+      const mid = via.length ? via.reduce((m, v) => { const q = toXY(start, v); return [m[0] + q[0] / (via.length + 1), m[1] + q[1] / (via.length + 1)]; }, [0, 0]) : [0, 0];
       // with a direction the cloud of corners moves that way (the loop lies on that side)
       const off = dirXY ? reach * (0.4 + rand() * 0.3) : 0;
       for (let i = 0; i < k; i++) {
         const t = rot + ((i + 0.3 + rand() * 0.4) * 2 * Math.PI) / (k + 1);
         const r = reach * (0.35 + rand() * 0.65) * (dirXY ? 0.7 : 1);
-        free.push(fromXY(start, [r * Math.cos(t) + (dirXY ? dirXY[0] * off : 0), r * Math.sin(t) + (dirXY ? dirXY[1] * off : 0)]));
+        free.push(fromXY(start, [mid[0] + r * Math.cos(t) + (dirXY ? dirXY[0] * off : 0), mid[1] + r * Math.sin(t) + (dirXY ? dirXY[1] * off : 0)]));
       }
     } else {
       const B = toXY(start, end);

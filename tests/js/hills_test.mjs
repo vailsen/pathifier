@@ -105,3 +105,24 @@ console.log("direction ok");
   assert.ok(Math.abs(pl(r) - pl(line)) < pl(line) * 0.05); // corners cut a little
 }
 console.log("drawing ok");
+
+// direction points far out: the reach covers them, the length has a minimum, shapes pass them
+{
+  const h = await import("../../app/static/js/pathifier_hills.js");
+  const start = [11.4, 47.26];
+  const via = [[11.52, 47.30], [11.50, 47.20]]; // ~10 km out
+  const min = h.minLength(start, null, via);
+  const straight = h.pathLength([start, ...h.orderVia(start, null, via), start]);
+  assert.ok(Math.abs(min - straight * h.DETOUR) < 1);
+  const region = h.stringRegion(start, null, min * 1.4, h.DETOUR, 72, h.SPREAD, via);
+  for (const v of via) assert.ok(region.inside(v), "the direction points lie in the reach");
+  assert.ok(region.arcs.length >= 1 && region.bbox[2] > 11.52);
+  const plain = h.stringRegion(start, null, min * 1.4);
+  assert.ok(!plain.inside(via[0]) || plain.bbox[2] < region.bbox[2], "without them it was smaller");
+  const res = h.searchShapes(null, { start, length: min * 1.4, via, seed: 2, tries: 500 });
+  assert.ok(res.best.length > 0, "shapes through far direction points");
+  for (const sh of res.best) for (const v of via) assert.ok(sh.pts.some((p) => p[0] === v[0] && p[1] === v[1]));
+  // too short for them: nothing
+  assert.equal(h.searchShapes(null, { start, length: min * 0.7, via, seed: 2, tries: 200 }).best.length, 0);
+}
+console.log("via ok");
