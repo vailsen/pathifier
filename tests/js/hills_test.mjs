@@ -51,3 +51,26 @@ for (const s of res.best) {
   assert.ok(s.pts.some((p) => p[0] === 11.42 && p[1] === 47.25));
 }
 console.log("hills ok");
+
+// places to stop: the same rule as app/routing/stops.py (shared vectors)
+{
+  const { stopsAlong: along, countStops: count } = await import("../../app/static/js/pathifier_hills.js");
+  const { readFileSync } = await import("node:fs");
+  const v = JSON.parse(readFileSync(new URL("../fixtures/stops_rule.json", import.meta.url)));
+  assert.deepEqual(along(v.route, v.stops).map(([d, i]) => [v.names[i], Math.round(d)]), v.along);
+  for (const [want, n] of Object.entries(v.counts)) assert.equal(count(v.route, v.stops, Number(want)), n, `want ${want}`);
+}
+// the search builds shapes around places to stop - also without a height map
+{
+  const { searchShapes: search, countStops: count } = await import("../../app/static/js/pathifier_hills.js");
+  const inns = [[11.43, 47.27], [11.36, 47.24], [11.41, 47.30], [11.45, 47.235], [11.38, 47.285], [11.39, 47.255]];
+  for (const want of [1, 3]) {
+    const res = search(null, { start: [11.4, 47.26], length: 20000, stops: inns, wantStops: want, seed: 5, tries: 800 });
+    assert.ok(res.best.length >= 3);
+    assert.equal(res.best[0].stops >= want, true, `best shape has ${res.best[0].stops} of ${want} stops`);
+    assert.equal(count(res.best[0].pts, inns, want), res.best[0].stops);
+    for (const p of res.best[0].pins) assert.ok(res.best[0].pts.includes(p), "pins are corners");
+    assert.ok(res.pins.length >= 1);
+  }
+}
+console.log("stops ok");

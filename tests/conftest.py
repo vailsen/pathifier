@@ -33,6 +33,7 @@ def pathifier_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[P
         "PATHIFIER_TRUSTED_PROXIES",
         "PATHIFIER_BACKUP_DIR",
         "PATHIFIER_GEOCODER",
+        "PATHIFIER_OVERPASS_URL",
     ):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.delenv("PATHIFIER_IMMICH_URL", raising=False)
@@ -73,6 +74,9 @@ def _clear_caches() -> None:
     from app.integrations.geocode import get_geocoder
 
     get_geocoder.cache_clear()
+    from app.integrations.overpass import get_stops_client
+
+    get_stops_client.cache_clear()
     from app.routing.personal import get_personal
     from app.routing.service import get_routing_service
 

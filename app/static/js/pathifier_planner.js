@@ -5,7 +5,7 @@
 import * as maplibregl from "/static/vendor/maplibre/maplibre-gl.mjs";
 import OverviewMap from "/static/js/pathifier_map.js";
 import { addDem, darkBasemap } from "/static/js/pathifier_style.js";
-import { searchShapes, stringRegion } from "/static/js/pathifier_hills.js";
+import { breaksAlong, searchShapes, stopsAlong, stringRegion } from "/static/js/pathifier_hills.js";
 import { loadHeightGrid } from "/static/js/pathifier_demtiles.js";
 import { GRADES, gradeClass, gradeProfile, nearestSample } from "/static/js/pathifier_sim.js";
 import { onThemeChange, palette } from "/static/js/pathifier_theme.js";
@@ -29,6 +29,25 @@ const ERROR_TEXT = {
   profile: "Profil wird vom Routing-Dienst nicht unterstützt",
   unavailable: "Routing-Dienst nicht erreichbar",
 };
+
+// places to stop ("Einkehr", OSM via /api/route/stops): [lon, lat, name, kind, opening hours]
+const STOP_KINDS = {
+  inn: ["Gasthaus", "restaurant"], besen: ["Besen", "wine_bar"], hut: ["Hütte", "cottage"],
+  beergarden: ["Biergarten", "sports_bar"], cafe: ["Café", "local_cafe"], pub: ["Kneipe", "local_bar"],
+};
+const STOP_COLOR = "#B45309"; // amber: not a type colour, readable on light and dark maps
+
+// the places along a line: [{i, km, name, kind, icon, hours, brk}] (brk: counted as a break)
+function placesOn(coords, places, want) {
+  if (!places.length || coords.length < 2) return [];
+  const pts = places.map((p) => [p[0], p[1]]);
+  const brk = new Set(breaksAlong(coords, pts, Math.max(1, want)).map(([, i]) => i));
+  return stopsAlong(coords, pts).map(([d, i]) => {
+    const [, , name, kind, hours] = places[i];
+    const [label, icon] = STOP_KINDS[kind] || STOP_KINDS.inn;
+    return { i, km: NUM.format(d / 1000), name: name || label, kind: label, icon, hours, brk: want > 0 && brk.has(i) };
+  });
+}
 
 // a generator suggestion's line: delta-coded 1e-5 degrees (app/routing/codec.encode_coords)
 function altCoords(r) {
@@ -135,6 +154,8 @@ export default {
         <div class="col pf-muted text-xs pf-planner-altinfo">{{ pickedAlt.known_pct }} % bekannt · {{ pickedAlt.new_tiles }} neue Kacheln<template v-for="n in pickedAlt.notes" :key="n"> · <span class="pf-planner-alt-note">{{ n }}</span></template><template v-if="genRange && gen.ascent > 0"> · hier {{ genRange[0] }}–{{ genRange[1] }} hm möglich</template></div>
         <q-btn flat round dense size="sm" icon="close" @click="dropAlternatives" aria-label="Vorschläge verwerfen" class="pf-plan-alt-drop" />
       </div>
+      <div v-if="altStops[genPick] && altStops[genPick].length" class="text-xs pf-planner-alt-stops pf-planner-altstops">
+        <q-icon name="restaurant" size="12px" /> {{ stopLine(altStops[genPick]) }}</div>
       <div class="row items-center no-wrap q-mt-xs pf-planner-altacts">
         <q-btn unelevated dense no-caps color="primary" icon="check" label="Übernehmen" @click="adopt(genPick)" class="pf-plan-alt-adopt" />
         <q-btn flat dense no-caps icon="casino" label="Neu würfeln" @click="reroll" class="pf-plan-alt-reroll" />
@@ -262,6 +283,9 @@ export default {
             <div class="pf-planner-param"><span class="pf-muted">Kacheln</span>
               <q-btn-toggle dense no-caps unelevated size="sm" toggle-color="primary" v-model="gen.tiles"
                             :options="[{label: 'aus', value: 'off'}, {label: 'neue entdecken', value: 'new'}]" class="pf-plan-gen-tiles" /></div>
+            <div class="pf-planner-param"><span class="pf-muted">Einkehr</span>
+              <q-btn-toggle dense no-caps unelevated size="sm" toggle-color="primary" v-model="gen.stops" class="pf-plan-gen-stops"
+                            :options="[{label: 'aus', value: 0}, ...[1, 2, 3, 4, 5].map(n => ({label: String(n), value: n}))]" /></div>
             <div class="row items-center q-gutter-xs q-mt-xs">
               <q-btn unelevated no-caps color="primary" icon="auto_awesome" :label="genJob ? 'Sucht …' : gen.end ? 'Strecken zum Ziel vorschlagen' : 'Rundtour vorschlagen'"
                      :loading="!!genJob" @click="generate()" class="pf-plan-generate" />
@@ -279,6 +303,8 @@ export default {
                 <b>{{ fmtKm(r.length_m) }} · ↑ {{ r.ascent_m }} m</b>
                 <div class="pf-muted text-xs">{{ r.known_pct }} % bekannt · {{ r.new_tiles }} neue Kacheln</div>
                 <div v-for="n in r.notes" :key="n" class="text-xs pf-planner-alt-note">{{ n }}</div>
+                <div v-if="altStops[k] && altStops[k].length" class="text-xs pf-planner-alt-stops">
+                  <q-icon name="restaurant" size="12px" /> {{ stopLine(altStops[k]) }}</div>
               </div>
               <q-btn flat dense no-caps size="sm" label="Übernehmen" class="pf-plan-adopt" @click.stop="adopt(k)" />
             </div>
@@ -349,6 +375,23 @@ export default {
               <span v-for="s in stats.surfaces" :key="s.key"><i :style="{ background: s.color }"></i>{{ s.label }} {{ s.pct }} %</span>
             </div>
             <div v-if="stats.cycle" class="pf-muted text-xs">{{ stats.cycle }} auf Radrouten</div>
+          </div>
+
+          <div v-if="stats" class="pf-planner-stops q-mt-sm">
+            <div class="row items-center no-wrap">
+              <span class="pf-filter-label col">Einkehr unterwegs</span>
+              <q-btn v-if="!placesCover" flat dense no-caps size="sm" icon="restaurant" :loading="placesBusy"
+                     label="Entlang der Route suchen" @click="placesForRoute" class="pf-plan-stops-load" />
+            </div>
+            <div v-if="placesCover && !routeStops.length" class="pf-muted text-xs">Nichts in der Nähe der Route eingetragen (OpenStreetMap).</div>
+            <div v-for="p in routeStops" :key="p.i" class="pf-planner-stop" @click="showPlace(p.i)">
+              <q-icon :name="p.icon" size="16px" class="pf-planner-stop-icon" />
+              <div class="col">
+                <div class="text-sm"><b>{{ p.name }}</b> <span class="pf-muted text-xs">· {{ p.kind }} · km {{ p.km }}</span></div>
+                <div v-if="p.hours" class="pf-muted text-xs pf-planner-stop-hours">{{ p.hours }}</div>
+              </div>
+            </div>
+            <div v-if="routeStops.length" class="pf-muted text-xs">Öffnungszeiten wie in OpenStreetMap eingetragen – vorher prüfen.</div>
           </div>
 
           <div class="pf-planner-save q-mt-sm">
@@ -422,7 +465,8 @@ export default {
       tab: this.planId0 || this.template ? "route" : "suggest", stage: this.planId0 || this.template ? "route" : "setup",
       profileOpen: true, profileInfo: "", band: [], hasProfile: false, errors: [], badPoints: new Set(),
       paces: null, showTiles: true, avoidKnown: false,
-      gen: { km: 20, ascent: null, direction: "egal", via: [], novelty: 0, tiles: "off", seed: 0, start: null, end: null },
+      gen: { km: 20, ascent: null, direction: "egal", via: [], novelty: 0, tiles: "off", stops: 0, seed: 0, start: null, end: null },
+      places: Object.freeze([]), placesBox: null, placesBusy: false, // places to stop in the area (frozen: no reactivity)
       lenMax: scaleFor(20, LENGTH_SCALES), ascMax: ASCENT_SCALES[0],
       genRange: null, // [min, max] climbing of variants about as long as wished: what the area gives
       terrain: null, // the height-map search: {text, busy}
@@ -475,6 +519,16 @@ export default {
       return this.tab === "suggest" && !!this.gen.start;
     },
     pickedAlt() { return this.genResults[this.genPick] || this.genResults[0] || {}; },
+    // places to stop along each suggestion / the route (the same rule as the search)
+    altStops() { return this.genResults.map((r) => placesOn(altCoords(r), this.places, this.gen.stops)); },
+    routeCoords() { return this.route.lon.map((x, k) => [x, this.route.lat[k]]); },
+    routeStops() { return this.placesCover ? placesOn(this.routeCoords, this.places, 0) : []; },
+    placesCover() {
+      const b = this.placesBox, c = this.routeCoords;
+      if (!b || c.length < 2) return false;
+      const [w, s, e, n] = boundsOf(c);
+      return w >= b[0] && s >= b[1] && e <= b[2] && n <= b[3];
+    },
     summary() {
       const r = this.route;
       if (this.stage === "setup") {
@@ -495,7 +549,7 @@ export default {
   },
 
   watch: {
-    legs() { this.drawRoute(); this.renderProfile(); this.drawTiles(); },
+    legs() { this.drawRoute(); this.renderProfile(); this.drawTiles(); this.drawStops(); },
     // the sheet's dragged height is for this opening only; on a wide screen it is a side panel
     sheetOpen(v) { if (!v) this.unsizeSheet(); },
     narrow(v) { if (!v) this.unsizeSheet(); },
@@ -662,6 +716,25 @@ export default {
       this.map.addLayer({ id: "plan-hit", type: "line", source: "plan", paint: { "line-width": COARSE.matches ? 28 : 16, "line-opacity": 0 } });
       this.map.addLayer({ id: "plan-cursor", type: "circle", source: "plan-cursor",
         paint: { "circle-radius": 6, "circle-color": "#fff", "circle-stroke-width": 3, "circle-stroke-color": "#1f2937" } });
+      // places to stop: small dots in the area, those along the shown line bigger, breaks filled
+      this.map.addSource("plan-stops", { type: "geojson", data: EMPTY });
+      this.map.addLayer({ id: "plan-stops", type: "circle", source: "plan-stops",
+        layout: { "circle-sort-key": ["case", ["get", "brk"], 2, ["get", "on"], 1, 0] },
+        paint: {
+          "circle-radius": ["case", ["get", "brk"], 7, ["get", "on"], 6, 3.5],
+          "circle-color": ["case", ["get", "brk"], STOP_COLOR, "#ffffff"],
+          "circle-stroke-color": ["case", ["get", "brk"], "#ffffff", STOP_COLOR],
+          "circle-stroke-width": ["case", ["get", "on"], 2.5, 1.5],
+          "circle-opacity": ["case", ["get", "on"], 1, 0.75],
+        } });
+      this.map.on("click", "plan-stops", (e) => {
+        const f = e.features?.[0];
+        if (!f) return;
+        e.preventDefault();
+        this.placePopup(f.properties.i);
+      });
+      this.map.on("mouseenter", "plan-stops", () => { this.map.getCanvas().style.cursor = "pointer"; });
+      this.map.on("mouseleave", "plan-stops", () => { this.map.getCanvas().style.cursor = ""; });
       this.paintRoute();
     },
 
@@ -741,6 +814,7 @@ export default {
       this.map.setLayoutProperty("plan-alts", "visibility", route ? "none" : "visible");
       if (route) { this.genToken = (this.genToken || 0) + 1; this.clearTerrain(); }
       this.menu = null;
+      this.drawStops();
       this.drawGenVia();
       this.drawMarkers();
     },
@@ -836,10 +910,23 @@ export default {
       // the whole area the suggestions can come from, before anything else (and it stays)
       if (this.narrow) this.sheetOpen = false;
       await this.$nextTick();
-      this.showArea(stringRegion(start, end, (this.gen.km || 10) * 1000).bbox, { zoomIn: true, top: 130 });
-      let seeds = null;
+      const region = stringRegion(start, end, (this.gen.km || 10) * 1000);
+      this.showArea(region.bbox, { zoomIn: true, top: 130 });
+      let want = 0;
+      if (this.gen.stops > 0) { // places to stop in the area the string reaches
+        this.terrain = { busy: true, text: "Einkehrmöglichkeiten suchen …" };
+        try {
+          await this.loadPlaces(region.bbox);
+          want = this.gen.stops;
+        } catch (e) {
+          this.say(`Einkehr: ${e.message}`, "warning", 5000);
+        }
+        if (token !== this.genToken) return;
+        this.terrain = null;
+      }
+      let found = null;
       try {
-        seeds = await this.terrainSeeds(start, end, token);
+        found = await this.terrainSeeds(start, end, token, want);
       } catch (e) {
         console.warn("Height-map search failed, searching blind", e);
         this.clearTerrain();
@@ -853,7 +940,10 @@ export default {
           via: this.gen.via, novelty: this.gen.novelty, tiles: this.gen.tiles, seed: this.gen.seed,
           // a climbing wish is what the user asks for: it may cost a little length
           priority: this.gen.ascent > 0 ? "ascent" : "length",
-          seeds: seeds || [],
+          seeds: found?.seeds || [],
+          // breaks wished, the places to count them and those the shapes were built around
+          want_stops: want, stops: want ? this.places.slice(0, 3000).map((p) => [p[0], p[1]]) : [],
+          pins: found?.pins || [],
         });
         if (this.terrain) this.terrain = { ...this.terrain, busy: true, text: `${this.terrain.found} · auf Wege legen …` };
         this.genJob = r.job;
@@ -870,30 +960,41 @@ export default {
     // the elevation tiles the map uses for 3D, try thousands of shapes on them (pathifier_hills)
     // and show it - relief (valleys blue, hills red), the string's reach, the shapes tried, the
     // best ones kept. Only those go to the server as via points; it lays them onto real ways.
-    async terrainSeeds(start, end, token) {
+    // Places to stop work the same way (also without a height map): shapes through them.
+    async terrainSeeds(start, end, token, want = 0) {
       const dem = this.mapConfig?.dem;
-      if (!(this.gen.ascent > 0) || !dem) return null;
+      const climb = this.gen.ascent > 0 && !!dem;
+      if (!climb && !want) return null;
       const length = (this.gen.km || 10) * 1000;
       const region = stringRegion(start, end, length);
-      this.terrain = { busy: true, text: "Gelände lesen …" };
-      const grid = await loadHeightGrid(dem, region.bbox);
-      if (token !== this.genToken) return null;
-      if (!grid) { this.clearTerrain(); return null; }
-      this.terrain = { busy: true, text: "Formen auf dem Höhenmodell prüfen …" };
+      let grid = null;
+      if (climb) {
+        this.terrain = { busy: true, text: "Gelände lesen …" };
+        grid = await loadHeightGrid(dem, region.bbox);
+        if (token !== this.genToken) return null;
+        if (!grid && !want) { this.clearTerrain(); return null; }
+      }
+      this.terrain = { busy: true, text: grid ? "Formen auf dem Höhenmodell prüfen …" : "Formen mit Einkehr prüfen …" };
       await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))); // let the text show
-      const res = searchShapes(grid, { start, end, length, ascent: this.gen.ascent, via: this.gen.via, seed: this.gen.seed + 1 });
+      const stops = want ? this.places.map((p) => [p[0], p[1]]) : [];
+      const res = searchShapes(grid, { start, end, length, ascent: grid ? this.gen.ascent : 0, via: this.gen.via,
+                                       seed: this.gen.seed + 1, stops, wantStops: want });
       if (token !== this.genToken) return null;
-      const found = `${res.tried.toLocaleString("de-DE")} Formen · Gelände ${res.range[0]}–${res.range[1]} hm`;
+      const parts = [`${res.tried.toLocaleString("de-DE")} Formen`];
+      if (grid) parts.push(`Gelände ${res.range[0]}–${res.range[1]} hm`);
+      if (want) parts.push(`${this.places.length} Einkehrmöglichkeiten`);
+      const found = parts.join(" · ");
       this.terrain = { busy: false, text: found, found };
+      this.drawStops();
       await this.drawTerrain(grid, region, res, token);
-      return res.seeds;
+      return res;
     },
 
-    async drawTerrain(grid, region, res, token) {
+    // colours over the height range inside the string's reach (valleys blue, hills red)
+    async drawRelief(grid, region, token) {
       const map = this.map;
       await addDem(map, this.mapConfig.dem); // the same source as relief / 3D
       if (token !== this.genToken) return;
-      // colours over the height range inside the string's reach
       let lo = Infinity, hi = -Infinity;
       const [w, s, e, n] = region.bbox;
       for (let k = 0; k <= 24; k++) for (let j = 0; j <= 24; j++) {
@@ -911,6 +1012,12 @@ export default {
         map.setPaintProperty("plan-relief", "color-relief-color", ["interpolate", ["linear"], ["elevation"], ...stops]);
         map.setLayoutProperty("plan-relief", "visibility", "visible");
       }
+    },
+
+    async drawTerrain(grid, region, res, token) {
+      const map = this.map;
+      if (grid) await this.drawRelief(grid, region, token);
+      if (token !== this.genToken) return;
       map.getSource("plan-region")?.setData({ type: "FeatureCollection", features: [
         { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: region.ring } }] });
       // the shapes tried (a sample, worst first), then the kept ones
@@ -938,6 +1045,7 @@ export default {
       if (map.getLayer("plan-relief")) map.setLayoutProperty("plan-relief", "visibility", "none");
       map.getSource("plan-region")?.setData(EMPTY);
       map.getSource("plan-cands")?.setData(EMPTY);
+      this.drawStops();
     },
 
     async pollGenerate(job) {
@@ -991,6 +1099,85 @@ export default {
       features.sort((a, b) => a.properties.hover - b.properties.hover); // hovered last = on top
       src.setData({ type: "FeatureCollection", features });
       if (fit && features.length) this.showArea(boundsOf(features.flatMap((f) => f.geometry.coordinates)));
+      this.drawStops();
+    },
+
+    // ---------------------------------------------------------------- places to stop (Einkehr)
+    async loadPlaces(bbox) {
+      const d = await api("GET", `/api/route/stops?bbox=${bbox.map((v) => v.toFixed(4)).join(",")}`);
+      this.places = Object.freeze(d.stops.map((p) => Object.freeze(p)));
+      this.placesBox = bbox;
+    },
+    // a saved / hand-made route: the places near it (on demand - the area goes to OSM)
+    async placesForRoute() {
+      const [w, s, e, n] = boundsOf(this.routeCoords);
+      const m = 0.003; // a little around it (~300 m)
+      this.placesBusy = true;
+      try {
+        await this.loadPlaces([w - m, s - m, e + m, n + m]);
+        this.drawStops();
+      } catch (err) {
+        this.say(`Einkehr: ${err.message}`, "warning", 5000);
+      } finally {
+        this.placesBusy = false;
+      }
+    },
+    // the dots: all places in the area, those along the shown line (route or suggestion) bigger
+    drawStops() {
+      const src = this.map?.getSource("plan-stops");
+      if (!src) return;
+      let along = [];
+      let show = false;
+      if (this.stage === "route") {
+        show = this.placesCover;
+        along = this.routeStops;
+      } else if (this.gen.stops > 0 && (this.genResults.length || this.terrain)) {
+        show = true;
+        const k = this.genHover ?? (this.narrow || this.genResults.length ? this.genPick : null);
+        along = (k != null && this.altStops[k]) || [];
+      }
+      if (!show || !this.places.length) { src.setData(EMPTY); return; }
+      const on = new Map(along.map((p) => [p.i, p.brk]));
+      src.setData({ type: "FeatureCollection", features: this.places.map((p, i) => ({
+        type: "Feature", properties: { i, on: on.has(i), brk: !!on.get(i) },
+        geometry: { type: "Point", coordinates: [p[0], p[1]] },
+      })) });
+    },
+    // a popup with name, kind and opening hours (OSM text: never as HTML)
+    placePopup(i) {
+      const p = this.places[i];
+      if (!p) return;
+      const [label, icon] = STOP_KINDS[p[3]] || STOP_KINDS.inn;
+      const el = document.createElement("div");
+      el.className = "pf-planner-stop-pop";
+      const head = el.appendChild(document.createElement("div"));
+      const ic = head.appendChild(document.createElement("i"));
+      ic.className = "material-icons";
+      ic.textContent = icon;
+      head.appendChild(document.createElement("b")).textContent = p[2] || label;
+      el.appendChild(document.createElement("div")).textContent = label;
+      if (p[4]) {
+        const h = el.appendChild(document.createElement("div"));
+        h.className = "pf-muted";
+        h.textContent = p[4];
+      }
+      this.popup?.remove();
+      this.popup = new maplibregl.Popup({ closeButton: true, maxWidth: "260px", offset: 10 })
+        .setLngLat([p[0], p[1]]).setDOMContent(el).addTo(this.map);
+    },
+    showPlace(i) {
+      const p = this.places[i];
+      if (!p) return;
+      if (this.narrow) this.sheetOpen = false;
+      this.showArea([p[0], p[1], p[0], p[1]]);
+      this.placePopup(i);
+    },
+    // under a suggestion: the breaks it was built for, the other places only counted
+    stopLine(list) {
+      const brk = list.filter((p) => p.brk);
+      const shown = brk.length ? brk : list;
+      const more = list.length - shown.length;
+      return shown.map((p) => `${p.name} (km ${p.km})`).join(" · ") + (more ? ` · +${more} weitere` : "");
     },
 
     // Make a bbox visible without the map jumping around: only pans / zooms out if needed,

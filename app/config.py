@@ -93,6 +93,9 @@ class Settings:
     photon_url: str = "https://photon.komoot.io"
     nominatim_url: str = "https://nominatim.openstreetmap.org"
     geocoder_contact: str | None = None
+    # places to stop for a bite on planned tours (OSM via Overpass; None = off), see
+    # app/integrations/overpass.py
+    overpass_url: str | None = "https://overpass-api.de/api/interpreter"
     # historical weather per tour (Open-Meteo; None = off); see app/integrations/weather.py
     weather_url: str | None = "https://archive-api.open-meteo.com/v1/archive"
     weather_recent_url: str | None = "https://api.open-meteo.com/v1/forecast"
@@ -299,6 +302,10 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         photon_url=_url(env, "PATHIFIER_PHOTON_URL") or "https://photon.komoot.io",
         nominatim_url=_url(env, "PATHIFIER_NOMINATIM_URL") or "https://nominatim.openstreetmap.org",
         geocoder_contact=(env.get("PATHIFIER_GEOCODER_CONTACT") or "").strip() or None,
+        # empty string: no stop search (the planned area goes to Overpass)
+        overpass_url=_url(env, "PATHIFIER_OVERPASS_URL")
+        if "PATHIFIER_OVERPASS_URL" in env
+        else "https://overpass-api.de/api/interpreter",
         # empty string: no weather lookups (tour times and rough places go to Open-Meteo)
         weather_url=_url(env, "PATHIFIER_WEATHER_URL")
         if "PATHIFIER_WEATHER_URL" in env

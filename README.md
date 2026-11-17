@@ -50,6 +50,7 @@ uv run ruff check . && uv run ruff format .
 | `PATHIFIER_PHOTON_URL` | `https://photon.komoot.io` | Photon-Server (öffentlich oder selbst gehostet) |
 | `PATHIFIER_NOMINATIM_URL` | `https://nominatim.openstreetmap.org` | Nominatim-Server (Ausweichdienst) |
 | `PATHIFIER_GEOCODER_CONTACT` | – | Kontakt (E-Mail) für die Nominatim-Nutzungsrichtlinie, wird im User-Agent mitgeschickt |
+| `PATHIFIER_OVERPASS_URL` | overpass-api.de | OpenStreetMap-Abfrage für Einkehrmöglichkeiten im Routenplaner (nur der Kartenausschnitt der Suche geht hinaus); leer = aus |
 | `PATHIFIER_WEATHER_URL` | Open-Meteo-Archiv | Historisches Wetter je Tour (`…/v1/archive`); leer = kein Wetter (dann gehen auch keine Tourzeiten/-orte nach außen) |
 | `PATHIFIER_WEATHER_RECENT_URL` | Open-Meteo-Forecast | Für Touren der letzten Tage (das Archiv hängt ~5 Tage hinterher) |
 | `PATHIFIER_WEATHER_INTERVAL` | `3600` | Sekunden zwischen den Wetter-Läufen (0 = nie) |

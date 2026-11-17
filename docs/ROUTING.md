@@ -244,6 +244,7 @@ Alle Endpoints prüfen Login und `enabled()`. Antworten sind Brotli/gzip (vorhan
 | GET | `/api/route/generate/{job}` | Fortschritt / Ergebnisse (Polling ~500 ms, nur eigene Jobs) |
 | DELETE | `/api/route/generate/{job}` | abbrechen |
 | GET | `/api/route/profiles` | Profile + Parameter + gemerkte Wahl |
+| GET | `/api/route/stops?bbox=w,s,e,n` | Einkehrmöglichkeiten im Gebiet (OSM via Overpass, §7.6) |
 | GET | `/api/plans` | eigene Routen (Liste, Kennzahlen) |
 | GET | `/api/plans/overview` | vereinfachte Linien für die Übersichtskarte (ETag = Routen-Revision) |
 | GET | `/api/plans/{id}` | Route zum Bearbeiten: Wegpunkte, Profil, Parameter, Legs |
@@ -456,6 +457,17 @@ Python-Port von `tileXY`, `lineTiles`, `maxSquare`, `nextSquare` aus `pathifier_
 (`EXPLORE_ZOOM = 14`). **Gemeinsame Testvektoren** für beide Seiten (wie `tour_shade`/`tourShade` in
 `tests/test_colors.py`), damit Server und Browser dieselben Kacheln zählen. Die besuchten Kacheln des
 Users entstehen aus dem Known-Raster bzw. denselben Touren.
+
+### 7.6 Einkehr (`app/integrations/overpass.py`, `app/routing/stops.py`)
+Wunsch „Einkehr“ im Vorschlag: aus · 1–5 Pausen. Der Browser holt die Gasthäuser, Restaurants,
+Cafés, Biergärten, Kneipen, Hütten und Besen-/Straußwirtschaften (Name) im Gebiet der Suche über
+`/api/route/stops` – der Server fragt Overpass (nur das Gebiet, gedrosselt, Cache pro Gebiet
+7 Tage, `PATHIFIER_OVERPASS_URL` leer = aus). Regel (Python + JS, gemeinsame Vektoren
+`tests/fixtures/stops_rule.json`): ≤ 150 m neben der Route, nicht direkt nach dem Start (≥ 2 km
+bzw. 10 %), kurz vor dem Ziel ist in Ordnung; Pausen mit Abstand (drei Wirtschaften in einem Ort
+= eine Pause). Die Formsuche (`searchShapes`, auch ohne Höhenmodell) legt Formen durch erreichbare
+Orte („Pins“); der Server verschiebt oder kürzt Pins nie und wertet fehlende Pausen (`W["stops"]`).
+Öffnungszeiten werden nur angezeigt (unter dem Ort, Popup), nicht gegen die Tourzeit geprüft.
 
 ---
 

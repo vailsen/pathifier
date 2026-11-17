@@ -18,7 +18,7 @@ import random
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
-from app.routing import codec, tiles
+from app.routing import codec, stops, tiles
 from app.routing.brouter import Route, RouteError, distance_m
 from app.routing.known import KnownGrid
 
@@ -45,7 +45,7 @@ ASCENT_FIRST = 2.5  # ... and how much more the climbing counts then
 
 # score weights (lower = better); kept here and fixed by the tests
 W = {"length": 10.0, "ascent": 8.0, "back": 6.0, "cost": 1.0, "novelty": 3.0, "tiles": 2.0,
-     "direction": 2.0}  # fmt: skip
+     "direction": 2.0, "stops": 3.0}  # fmt: skip
 
 # climbing classes: metres per km (foot / bike)
 ASCENT_CLASSES = {
@@ -95,6 +95,11 @@ class GenRequest:
     # shapes found on the elevation model in the browser (pathifier_hills.js): via points
     # whose climbing fits the wish - routed first instead of blind ellipses
     seeds: list[list[Point]] = field(default_factory=list)
+    # places to stop ("Einkehr", app/routing/stops.py): the wished number of breaks, the places
+    # in the area (for counting) and those the seeds were built around (never moved or cut)
+    want_stops: int = 0
+    stops: list[Point] = field(default_factory=list)
+    pins: list[Point] = field(default_factory=list)
 
 
 @dataclass
@@ -113,6 +118,7 @@ class Candidate:
     bearing: float = 0.0
     coords: list[tuple] = field(default_factory=list)  # the route without dead-end stubs
     cost_km: float = 0.0
+    stops: int = 0  # breaks at places to stop (when wished)
 
 
 @dataclass
@@ -295,6 +301,8 @@ class Generator:
         self.terrain: list[tuple[float, float, float]] = []  # (lon, lat, ele) seen on routes
         self.tile_targets: list[Point] = self._tile_targets()
         self.ascent_range: tuple[int, int] | None = None
+        # never moved, cut or replaced: the user's direction points and the places to stop
+        self.fixed: set[Point] = {*req.via, *req.pins}
 
     # ---------------------------------------------------------------- targets
 
@@ -340,7 +348,7 @@ class Generator:
     def _measure(self, c: Candidate) -> None:
         r = c.route
         assert r is not None
-        c.coords, via = trim_spurs(r.coords, c.via, set(self.req.via))
+        c.coords, via = trim_spurs(r.coords, c.via, self.fixed)
         if via != c.via:
             c.via = via
             c.points = self._close(via)
@@ -357,6 +365,8 @@ class Generator:
         c.known_frac = known_m / total if total else 0.0
         c.new_tiles = len(tiles.line_tiles(coords) - self.explored)
         c.back = backtrack(c.coords)
+        if self.req.want_stops > 0:
+            c.stops = stops.count_stops(c.coords, self.req.stops, self.req.want_stops)
         c.cells = frozenset(cells_of(coords[:: max(1, len(coords) // 400)]))
 
     def score(self, c: Candidate, best_cost_km: float) -> float:
@@ -375,6 +385,8 @@ class Generator:
             if target is not None:
                 s += W["ascent"] * abs(c.ascent - target) / max(target, 100.0)
         s += W["back"] * c.back
+        if req.want_stops > 0:
+            s += W["stops"] * max(0, req.want_stops - c.stops)
         cost_km = c.cost_km
         if best_cost_km > 0:
             s += W["cost"] * min(2.0, cost_km / best_cost_km - 1)
@@ -506,7 +518,7 @@ class Generator:
             sign = -1.0
         else:
             return via
-        fixed = set(self.req.via)
+        fixed = self.fixed
         reach = max(300.0, radius * TERRAIN_REACH)
         out = []
         for p in via:
@@ -541,7 +553,7 @@ class Generator:
     def jitter(self, c: Candidate, scale: float) -> Candidate:
         """Refine: scale the loop towards the wished length and move via points a little."""
         req = self.req
-        fixed = set(req.via)
+        fixed = self.fixed
         via = []
         for p in c.via:
             if p in fixed:
@@ -664,5 +676,8 @@ class Generator:
         if req.novelty <= -1 and c.known_frac < 0.5:
             notes.append(f"nur {round(c.known_frac * 100)} % auf bekannten Wegen")
         assert c.route is not None
+        if req.want_stops > c.stops:
+            notes.append(f"nur {c.stops} von {req.want_stops} Einkehrpausen" if c.stops
+                         else "keine Einkehr unterwegs gefunden")  # fmt: skip
         return Result(c.via, c.length, c.ascent, c.known_frac, c.new_tiles, c.coords, notes,
                       c.route.sections, c.route.time_s, c.route.cost)  # fmt: skip

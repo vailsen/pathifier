@@ -219,56 +219,82 @@ function fitLength(start, end, free, fixed, L) {
 // [{pts, up, err}] (a sample for drawing, best last), seeds: [[via points]] (diverse, best
 // first, the start / destination left out), range: [min, max] of the climbing seen}.
 export function searchShapes(grid, opts) {
-  const { start, end = null, length, ascent, via = [], detour = DETOUR, tries = 3000, keep = 24, seed = 1,
-    corners = [3, 8], polish = 30 } = opts;
+  const { start, end = null, length, ascent = 0, via = [], detour = DETOUR, tries = 3000, keep = 24, seed = 1,
+    corners = [3, 8], polish = 30, stops = [], wantStops = 0 } = opts;
   const rand = rng(seed);
   const region = stringRegion(start, end, length, detour);
   const L = region.straight;
-  const step = Math.max(20, Math.min(120, grid.cellSize(start[1]) * 1.5));
+  const step = grid ? Math.max(20, Math.min(120, grid.cellSize(start[1]) * 1.5)) : 100;
   const reach = end ? L / 2 : L / 2.4;
-  const evaluate = (pts) => {
-    const { up } = lineClimb(grid, pts, step);
+  // places to stop that the string reaches (not right at the start)
+  const firstM = Math.max(START_MIN_M, START_SHARE * length);
+  const reachable = wantStops > 0 ? stops.filter((p) => dist(start, p) + dist(p, end || start) <= L * 0.95
+    && dist(start, p) >= Math.min(firstM, L / 4)) : [];
+  const fixedOf = (pins) => [...via, ...pins];
+  const evaluate = (pts, pins) => {
+    const up = grid ? lineClimb(grid, pts, step).up : 0;
+    let err = ascent > 0 ? Math.abs(up - ascent) / Math.max(ascent, 50) : 0;
     // sharp corners turn into out-and-back stubs on real ways: shapes without them first
-    return { pts, up, err: Math.abs(up - ascent) / Math.max(ascent, 50) + SPIKE_COST * spikes(pts, !end) };
+    err += SPIKE_COST * spikes(pts, !end);
+    let n = 0;
+    if (wantStops > 0) {
+      n = countStops(pts, stops, wantStops);
+      err += STOP_COST * Math.max(0, wantStops - n);
+    }
+    return { pts, pins, up, err, stops: n };
+  };
+  const pickStops = (k, not = []) => {
+    const out = [];
+    const pool = reachable.filter((p) => !not.includes(p));
+    while (out.length < k && pool.length) out.push(pool.splice(Math.floor(rand() * pool.length), 1)[0]);
+    return out;
   };
   const randomShape = () => {
-    const k = Math.max(1, corners[0] + Math.floor(rand() * (corners[1] - corners[0] + 1)) - via.length); // free points
+    let pins = [];
+    if (reachable.length) {
+      const k = rand() < 0.6 ? wantStops : Math.floor(rand() * (wantStops + 1));
+      pins = pickStops(Math.min(k, 5));
+    }
+    const k = Math.max(1, corners[0] + Math.floor(rand() * (corners[1] - corners[0] + 1)) - via.length - pins.length);
     const free = [];
     if (!end) {
       const rot = rand() * 2 * Math.PI;
-      for (let i = 0; i < Math.max(1, k); i++) {
-        const t = rot + ((i + 0.3 + rand() * 0.4) * 2 * Math.PI) / (Math.max(1, k) + 1);
+      for (let i = 0; i < k; i++) {
+        const t = rot + ((i + 0.3 + rand() * 0.4) * 2 * Math.PI) / (k + 1);
         const r = reach * (0.35 + rand() * 0.65);
         free.push(fromXY(start, [r * Math.cos(t), r * Math.sin(t)]));
       }
     } else {
       const B = toXY(start, end);
-      for (let i = 0; i < Math.max(1, k); i++) {
-        const t = (i + 0.5 + (rand() - 0.5) * 0.6) / Math.max(1, k);
+      for (let i = 0; i < k; i++) {
+        const t = (i + 0.5 + (rand() - 0.5) * 0.6) / k;
         const side = (rand() < 0.5 ? -1 : 1) * reach * (0.2 + rand() * 0.8);
         const n = [-B[1], B[0]], nl = Math.hypot(n[0], n[1]) || 1;
         free.push(fromXY(start, [B[0] * t + (n[0] / nl) * side, B[1] * t + (n[1] / nl) * side]));
       }
     }
-    return fitLength(start, end, free, via, L);
+    const pts = fitLength(start, end, free, fixedOf(pins), L);
+    return pts ? evaluate(pts, pins) : null;
   };
-  const isFixed = (p) => via.some((v) => v[0] === p[0] && v[1] === p[1]);
-  const jitter = (pts, amount) => {
-    const free = pts.slice(1, -1).filter((p) => !isFixed(p)).map((p) => {
-      const q = toXY(start, p);
-      return fromXY(start, [q[0] + (rand() - 0.5) * amount, q[1] + (rand() - 0.5) * amount]);
-    });
-    return fitLength(start, end, free, via, L);
+  const freeOf = (sh) => {
+    const fixed = fixedOf(sh.pins);
+    return sh.pts.slice(1, -1).filter((p) => !fixed.some((v) => v[0] === p[0] && v[1] === p[1]));
   };
+  const reshape = (free, pins) => {
+    const pts = fitLength(start, end, free, fixedOf(pins), L);
+    return pts ? evaluate(pts, pins) : null;
+  };
+  const jitter = (sh, amount) => reshape(freeOf(sh).map((p) => {
+    const q = toXY(start, p);
+    return fromXY(start, [q[0] + (rand() - 0.5) * amount, q[1] + (rand() - 0.5) * amount]);
+  }), sh.pins);
 
   const all = [];
   let lo = Infinity, hi = -Infinity;
+  const seen = (sh) => { lo = Math.min(lo, sh.up); hi = Math.max(hi, sh.up); return sh; };
   for (let i = 0; i < tries; i++) {
-    const pts = randomShape();
-    if (!pts) continue;
-    const s = evaluate(pts);
-    lo = Math.min(lo, s.up); hi = Math.max(hi, s.up);
-    all.push(s);
+    const sh = randomShape();
+    if (sh) all.push(seen(sh));
   }
   // refine the best: small moves of the free points, kept when they come closer to the wish
   all.sort((a, b) => a.err - b.err);
@@ -276,35 +302,40 @@ export function searchShapes(grid, opts) {
   for (let round = 0; round < 3; round++) {
     const amount = reach * (0.25 - round * 0.07);
     for (let i = 0; i < top.length; i++) {
-      const pts = jitter(top[i].pts, amount);
-      if (!pts) continue;
-      const s = evaluate(pts);
-      lo = Math.min(lo, s.up); hi = Math.max(hi, s.up);
-      if (s.err < top[i].err) top[i] = s;
+      const sh = jitter(top[i], amount);
+      if (sh && seen(sh).err < top[i].err) top[i] = sh;
     }
   }
   top.sort((a, b) => a.err - b.err);
   // polish: one corner at a time, a few directions, keep the best move - lets a shape wrap
-  // around a hill (random moves of all corners at once rarely do)
-  const moveCorner = (pts, j, dx, dy) => {
-    const free = pts.slice(1, -1).filter((p) => !isFixed(p));
-    const q = toXY(start, free[j]);
-    free[j] = fromXY(start, [q[0] + dx, q[1] + dy]);
-    return fitLength(start, end, free, via, L);
-  };
+  // around a hill (random moves of all corners at once rarely do); places to stop: add one
+  // or swap one for another
   for (let i = 0; i < Math.min(polish, top.length); i++) {
     for (let pass = 0; pass < 3; pass++) {
       const stepM = reach * (0.14 - pass * 0.04);
-      const nFree = top[i].pts.length - 2 - via.length;
+      const nFree = freeOf(top[i]).length;
       for (let j = 0; j < nFree; j++) {
         let best = top[i];
         for (let d = 0; d < 6; d++) {
           const a = (d * Math.PI) / 3 + rand() * 0.5;
-          const pts = moveCorner(top[i].pts, j, stepM * Math.cos(a), stepM * Math.sin(a));
-          if (!pts) continue;
-          const s = evaluate(pts);
-          lo = Math.min(lo, s.up); hi = Math.max(hi, s.up);
-          if (s.err < best.err) best = s;
+          const free = freeOf(top[i]);
+          const q = toXY(start, free[j]);
+          free[j] = fromXY(start, [q[0] + stepM * Math.cos(a), q[1] + stepM * Math.sin(a)]);
+          const sh = reshape(free, top[i].pins);
+          if (sh && seen(sh).err < best.err) best = sh;
+        }
+        top[i] = best;
+      }
+      if (reachable.length && top[i].stops < wantStops) {
+        let best = top[i];
+        for (let t = 0; t < 6; t++) {
+          const pins = top[i].pins.slice();
+          if (pins.length < wantStops && (t % 2 === 0 || !pins.length)) pins.push(...pickStops(1, pins));
+          else if (pins.length) pins.splice(Math.floor(rand() * pins.length), 1, ...pickStops(1, pins));
+          const free = freeOf(top[i]);
+          if (free.length > 1 && pins.length > top[i].pins.length) free.splice(Math.floor(rand() * free.length), 1);
+          const sh = reshape(free, pins);
+          if (sh && seen(sh).err < best.err) best = sh;
         }
         top[i] = best;
       }
@@ -318,17 +349,78 @@ export function searchShapes(grid, opts) {
     for (const p of a.pts) sum += Math.min(...b.pts.map((q) => dist(p, q)));
     return sum / a.pts.length < reach * 0.1;
   };
-  for (const s of top) {
+  for (const sh of top) {
     if (kept.length >= keep) break;
-    if (!kept.some((k) => near(s, k))) kept.push(s);
+    if (!kept.some((k) => near(sh, k))) kept.push(sh);
   }
   // a sample of everything tried, for drawing (worst first, so the good ones end on top)
   const sample = [];
   const every = Math.max(1, Math.floor(all.length / 80));
   for (let i = all.length - 1; i >= 0; i -= every) sample.push(all[i]);
+  const pins = [];
+  for (const sh of kept) for (const p of sh.pins) if (!pins.includes(p)) pins.push(p);
   return {
-    region, tried: all.length, range: [Math.round(lo), Math.round(hi)],
+    region, tried: all.length, range: all.length ? [Math.round(lo), Math.round(hi)] : [0, 0],
     shapes: sample, best: kept,
-    seeds: kept.map((s) => s.pts.slice(1, -1)),
+    seeds: kept.map((sh) => sh.pts.slice(1, -1)),
+    pins, // the places to stop the seeds were built around: the server never moves or cuts them
   };
 }
+
+// ---------------------------------------------------------------- places to stop (Einkehr)
+// The same rule as app/routing/stops.py (shared vectors: tests/fixtures/stops_rule.json): a place
+// counts within NEAR_M of the route, not right after the start, and as a break only GAP after the
+// previous one (three inns in one village are one break). Close to the end is fine.
+export const NEAR_M = 150;
+export const START_MIN_M = 2000;
+export const START_SHARE = 0.1;
+export const GAP_MIN_M = 1500;
+export const STOP_COST = 0.35; // a missing stop, in the search's error
+
+const absXY = (p, k) => [p[0] * RAD * R * k, p[1] * RAD * R];
+
+// [[metres along, index into stops]] of the places within `near` of the route, in order
+export function stopsAlong(coords, stops, near = NEAR_M) {
+  if (coords.length < 2 || !stops.length) return [];
+  const k = Math.cos(coords[0][1] * RAD);
+  const p = coords.map((c) => absXY(c, k));
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of p) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  const cum = [0];
+  for (let i = 1; i < p.length; i++) cum.push(cum[i - 1] + Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]));
+  const out = [];
+  stops.forEach((s, idx) => {
+    const q = absXY(s, k);
+    if (q[0] < x0 - near || q[0] > x1 + near || q[1] < y0 - near || q[1] > y1 + near) return;
+    let best = Infinity, at = 0;
+    for (let i = 1; i < p.length; i++) {
+      const ax = p[i - 1][0], ay = p[i - 1][1], dx = p[i][0] - ax, dy = p[i][1] - ay;
+      const l2 = dx * dx + dy * dy;
+      const t = l2 > 1e-9 ? Math.max(0, Math.min(1, ((q[0] - ax) * dx + (q[1] - ay) * dy) / l2)) : 0;
+      const d = Math.hypot(ax + dx * t - q[0], ay + dy * t - q[1]);
+      if (d < best) { best = d; at = cum[i - 1] + t * Math.sqrt(l2); }
+    }
+    if (best <= near) out.push([at, idx]);
+  });
+  return out.sort((a, b) => a[0] - b[0]);
+}
+
+// the stops counted as breaks: [[metres along, index]]
+export function breaksAlong(coords, stops, want) {
+  if (want <= 0 || coords.length < 2) return [];
+  const k = Math.cos(coords[0][1] * RAD);
+  let total = 0;
+  for (let i = 1; i < coords.length; i++) {
+    const a = absXY(coords[i - 1], k), b = absXY(coords[i], k);
+    total += Math.hypot(b[0] - a[0], b[1] - a[1]);
+  }
+  const first = Math.max(START_MIN_M, START_SHARE * total), gap = Math.max(GAP_MIN_M, (0.5 * total) / (want + 1));
+  const out = [];
+  let last = -Infinity;
+  for (const [d, i] of stopsAlong(coords, stops)) {
+    if (d >= first && d - last >= gap) { out.push([d, i]); last = d; }
+  }
+  return out;
+}
+
+export function countStops(coords, stops, want) { return breaksAlong(coords, stops, want).length; }
