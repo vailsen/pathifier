@@ -5,7 +5,7 @@
 import * as maplibregl from "/static/vendor/maplibre/maplibre-gl.mjs";
 import OverviewMap from "/static/js/pathifier_map.js";
 import { addDem, darkBasemap } from "/static/js/pathifier_style.js";
-import { breaksAlong, searchShapes, stopsAlong, stringRegion } from "/static/js/pathifier_hills.js";
+import { breaksAlong, resample, searchShapes, stopsAlong, stringRegion } from "/static/js/pathifier_hills.js";
 import { loadHeightGrid } from "/static/js/pathifier_demtiles.js";
 import { STOP_COLOR, STOP_KINDS, showPopup } from "/static/js/pathifier_stops.js";
 import { GRADES, gradeClass, gradeProfile, nearestSample } from "/static/js/pathifier_sim.js";
@@ -520,6 +520,7 @@ export default {
       // sheet pulled down - still setting up (adopting leaves the tab)
       return this.tab === "suggest" && !!this.gen.start;
     },
+    placesWish() { return this.gen.stops > 0 ? JSON.stringify([this.gen.start, this.gen.end, this.gen.km]) : ""; },
     pickedAlt() { return this.genResults[this.genPick] || this.genResults[0] || {}; },
     // places to stop along each suggestion / the route (the same rule as the search)
     altStops() {
@@ -554,6 +555,7 @@ export default {
   },
 
   watch: {
+    placesWish() { this.prefetchPlaces(); },
     legs() { this.drawRoute(); this.renderProfile(); this.drawTiles(); this.drawStops(); },
     // the sheet's dragged height is for this opening only; on a wide screen it is a side panel
     sheetOpen(v) { if (!v) this.unsizeSheet(); },
@@ -682,9 +684,15 @@ export default {
                   "line-sort-key": ["match", ["get", "kind"], "best", 3, "good", 2, 1] },
         paint: {
           "line-color": ["match", ["get", "kind"], "best", "#1C4D34", "good", "#2E8B57", "#4B5563"],
-          "line-width": ["match", ["get", "kind"], "best", 2.2, "good", 1.2, 1],
-          "line-opacity": ["match", ["get", "kind"], "best", 0.95, "good", 0.7, "faded", 0.12, 0.35],
+          "line-width": ["match", ["get", "kind"], "best", 2.2, "good", 1.1, 0.8],
+          "line-opacity": ["match", ["get", "kind"], "best", 0.95, "good", 0.6, "faded", 0.08, 0.22],
         } });
+      // the best shapes growing from their rough first form into the final one (own source:
+      // only these few lines change per frame)
+      this.map.addSource("plan-morph", { type: "geojson", data: EMPTY });
+      this.map.addLayer({ id: "plan-morph", type: "line", source: "plan-morph",
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": "#1C4D34", "line-width": 2.6, "line-opacity": 0.95 } });
       // generator alternatives: muted, the hovered one stronger
       // the hovered one on top of the others (sort key: higher draws later)
       this.map.addLayer({ id: "plan-alts", type: "line", source: "plan-alts",
@@ -996,7 +1004,8 @@ export default {
       const found = parts.join(" · ");
       this.terrain = { busy: false, text: found, found };
       this.drawStops();
-      await this.drawTerrain(grid, region, res, token);
+      // drawn while the server lays the shapes onto ways (no waiting for the animation)
+      this.drawTerrain(grid, region, res, token).catch((e) => console.warn("Drawing the search failed", e));
       return res;
     },
 
@@ -1030,22 +1039,45 @@ export default {
       if (token !== this.genToken) return;
       map.getSource("plan-region")?.setData({ type: "FeatureCollection", features: [
         { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: region.ring } }] });
-      // the shapes tried (a sample, worst first), then the kept ones
+      // the shapes tried (a sample, worst first) pour in, then the best ones grow from their
+      // rough first form into the final one - wrapping around the hills (or through the inns)
       const line = (sh, kind) => ({ type: "Feature", properties: { kind },
         geometry: { type: "LineString", coordinates: sh.pts } });
+      const fc = (features) => ({ type: "FeatureCollection", features });
       const tried = res.shapes.map((sh) => line(sh, sh.err < 0.15 ? "good" : "tried"));
-      const best = res.best.map((sh, i) => line(sh, i < 8 ? "best" : "good")); // the 8 best stand out
-      const src = map.getSource("plan-cands");
-      if (!src) return;
-      if (REDUCED.matches) { src.setData({ type: "FeatureCollection", features: [...tried, ...best] }); return; }
-      const batches = 10;
+      const faded = tried.map((f) => ({ ...f, properties: { kind: "faded" } }));
+      const top = res.best.slice(0, 8);
+      const rest = res.best.slice(8).map((sh) => line(sh, "good"));
+      const final = top.map((sh) => line(sh, "best"));
+      const src = map.getSource("plan-cands"), morph = map.getSource("plan-morph");
+      if (!src || !morph) return;
+      const alive = () => token === this.genToken && !!this.terrain;
+      if (REDUCED.matches) { src.setData(fc([...tried, ...rest, ...final])); return; }
+      const batches = 24;
       for (let b = 1; b <= batches; b++) {
-        if (token !== this.genToken) return;
-        src.setData({ type: "FeatureCollection", features: tried.slice(0, Math.ceil((tried.length * b) / batches)) });
-        await new Promise((r) => setTimeout(r, 90));
+        if (!alive()) return;
+        src.setData(fc(tried.slice(0, Math.ceil((tried.length * b) / batches))));
+        await new Promise((r) => setTimeout(r, 45));
       }
-      // the tried ones fade back, the kept ones stay
-      src.setData({ type: "FeatureCollection", features: [...tried.map((f) => ({ ...f, properties: { kind: "faded" } })), ...best] });
+      if (!alive()) return;
+      src.setData(fc([...faded, ...rest])); // the tried ones step back, the kept ones stay
+      const N = 72;
+      const paths = top.map((sh) => [resample(sh.from || sh.pts, N), resample(sh.pts, N)]);
+      const t0 = performance.now(), dur = 1500;
+      await new Promise((done) => {
+        const step = (now) => {
+          if (!alive()) { morph.setData(EMPTY); done(); return; }
+          const t = Math.max(0, Math.min(1, (now - t0) / dur));
+          const e = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2; // ease in-out
+          morph.setData(fc(paths.map(([a, b]) => ({ type: "Feature", properties: {},
+            geometry: { type: "LineString", coordinates: a.map((p, k) => [p[0] + (b[k][0] - p[0]) * e, p[1] + (b[k][1] - p[1]) * e]) } }))));
+          if (t < 1) requestAnimationFrame(step); else done();
+        };
+        requestAnimationFrame(step);
+      });
+      if (!alive()) return;
+      morph.setData(EMPTY);
+      src.setData(fc([...faded, ...rest, ...final]));
     },
 
     clearTerrain() {
@@ -1055,6 +1087,7 @@ export default {
       if (map.getLayer("plan-relief")) map.setLayoutProperty("plan-relief", "visibility", "none");
       map.getSource("plan-region")?.setData(EMPTY);
       map.getSource("plan-cands")?.setData(EMPTY);
+      map.getSource("plan-morph")?.setData(EMPTY);
       this.drawStops();
     },
 
@@ -1114,10 +1147,28 @@ export default {
     },
 
     // ---------------------------------------------------------------- places to stop (Einkehr)
-    async loadPlaces(bbox) {
-      const d = await api("GET", `/api/route/stops?bbox=${bbox.map((v) => v.toFixed(4)).join(",")}`);
-      this.places = Object.freeze(d.stops.map((p) => Object.freeze(p)));
-      this.placesBox = bbox;
+    // the places in bbox: nothing to do when loaded already, waits for a load of it running
+    loadPlaces(bbox) {
+      const covers = (b) => b && b[0] <= bbox[0] && b[1] <= bbox[1] && b[2] >= bbox[2] && b[3] >= bbox[3];
+      if (covers(this.placesBox)) return Promise.resolve();
+      if (covers(this.placesLoading?.bbox)) return this.placesLoading.promise;
+      const promise = api("GET", `/api/route/stops?bbox=${bbox.map((v) => v.toFixed(4)).join(",")}`).then((d) => {
+        this.places = Object.freeze(d.stops.map((p) => Object.freeze(p)));
+        this.placesBox = bbox;
+      });
+      this.placesLoading = { bbox, promise };
+      promise.finally(() => { if (this.placesLoading?.promise === promise) this.placesLoading = null; }).catch(() => {});
+      return promise;
+    },
+    // Einkehr wished and a start set: load the places already while the wish is set up
+    // (Overpass can take a while for a new area) - the search then finds them ready
+    prefetchPlaces() {
+      clearTimeout(this.prefetchTimer);
+      if (!(this.gen.stops > 0) || !this.gen.start || this.stage !== "setup") return;
+      this.prefetchTimer = setTimeout(() => {
+        const region = stringRegion(this.gen.start, this.gen.end, (this.gen.km || 10) * 1000);
+        this.loadPlaces(region.bbox).catch(() => {}); // the search says it if it fails again
+      }, 700);
     },
     // a saved / hand-made route: the places near it (on demand - the area goes to OSM)
     async placesForRoute() {

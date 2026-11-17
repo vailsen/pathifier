@@ -90,3 +90,18 @@ console.log("stops ok");
   for (const sh of res.best) assert.ok(sh.pts.every(region.inside));
 }
 console.log("direction ok");
+
+// drawing: shapes keep the rough form they started as; resample spreads points evenly
+{
+  const { searchShapes: search, resample: rs, pathLength: pl } = await import("../../app/static/js/pathifier_hills.js");
+  const res = search(null, { start: [11.4, 47.26], length: 20000, seed: 3, tries: 600, direction: 90 });
+  assert.ok(res.best.some((sh) => sh.from && sh.from !== sh.pts), "polished shapes know their origin");
+  assert.ok(res.shapes.length > 150, "a dense sample to draw");
+  const line = [[11.4, 47.26], [11.41, 47.26], [11.41, 47.27]];
+  const r = rs(line, 21);
+  assert.equal(r.length, 21);
+  assert.deepEqual(r[0], line[0]);
+  assert.ok(Math.abs(r[20][0] - 11.41) < 1e-9 && Math.abs(r[20][1] - 47.27) < 1e-9);
+  assert.ok(Math.abs(pl(r) - pl(line)) < pl(line) * 0.05); // corners cut a little
+}
+console.log("drawing ok");

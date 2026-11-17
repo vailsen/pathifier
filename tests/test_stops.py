@@ -4,6 +4,7 @@ building suggestions around them and the API."""
 import asyncio
 import json
 import os
+import time
 from pathlib import Path
 
 import httpx
@@ -113,11 +114,17 @@ async def test_cache_per_tile(osm: FakeOverpass) -> None:
     assert len(osm.calls) == 2
     body = httpx.QueryParams(osm.calls[1].content.decode())["data"]
     assert "(47.2500,11.3500,47.3000,11.4000)" in body
-    # stale tiles (older than the TTL) are asked for again
+    # stale tiles (older than FRESH_S): answered from the cache at once, refreshed afterwards
     for f in client.cache_dir.glob("228_945.json"):
         os.utime(f, (0, 0))
-    await client.stops((11.41, 47.26, 11.44, 47.29))
+    again = await client.stops((11.41, 47.26, 11.44, 47.29))
+    assert {s.name for s in again} == {s.name for s in b}
+    for _ in range(50):
+        if len(osm.calls) == 3:
+            break
+        await asyncio.sleep(0.01)
     assert len(osm.calls) == 3
+    assert time.time() - (client.cache_dir / "228_945.json").stat().st_mtime < 60
     osm.status = 429
     with pytest.raises(StopsError):
         await client.stops((12.0, 47.0, 12.1, 47.1))

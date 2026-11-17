@@ -105,6 +105,14 @@ HEAD = (
     "<script>if ('serviceWorker' in navigator) window.addEventListener('load', () =>"
     " navigator.serviceWorker.register('/sw.js').catch(() => {}));</script>"
     f"<script>{BACK_JS}</script>"
+    # pinching buttons/panels must not zoom the page (the maps zoom on their own); NiceGUI
+    # writes its own viewport tag, so adjust that one
+    "<script>document.addEventListener('DOMContentLoaded', () => {"
+    " const m = document.querySelector('meta[name=viewport]');"
+    " if (m) m.content = 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no';"
+    " });"
+    # Safari's own pinch gesture (the maps use touch events and keep working)
+    " document.addEventListener('gesturestart', (e) => e.preventDefault());</script>"
 )
 
 
