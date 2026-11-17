@@ -5,7 +5,7 @@
 import * as maplibregl from "/static/vendor/maplibre/maplibre-gl.mjs";
 import OverviewMap from "/static/js/pathifier_map.js";
 import { addDem, darkBasemap } from "/static/js/pathifier_style.js";
-import { breaksAlong, resample, searchShapes, stopsAlong, stringRegion } from "/static/js/pathifier_hills.js";
+import { DETOUR, SPREAD, breaksAlong, minLength, resample, searchShapes, stopsAlong, stringRegion } from "/static/js/pathifier_hills.js";
 import { loadHeightGrid } from "/static/js/pathifier_demtiles.js";
 import { STOP_COLOR, STOP_KINDS, showPopup } from "/static/js/pathifier_stops.js";
 import { GRADES, gradeClass, gradeProfile, nearestSample } from "/static/js/pathifier_sim.js";
@@ -93,20 +93,6 @@ export default {
     <overview-map ref="base" class="pf-planner-map" plan-mode :map-config="mapConfig" :cache-key="cacheKey"
                   :view-prefs="viewPrefs" :hidden-sources="hiddenSources" :geocoder="geocoder" @ready="onBaseReady" />
 
-    <!-- direction points for the round-trip generator: only while it is being set up
-         ("Vorschlag" tab / expanded section), centred on top of the map -->
-    <div v-if="viaPill" class="pf-planner-viapill" :class="{ 'pf-planner-viapill--on': picking }" @click.stop>
-      <template v-if="picking">
-        <q-icon name="touch_app" size="sm" />
-        <span>Richtungspunkte antippen · {{ gen.via.length }}/3</span>
-        <q-btn unelevated dense no-caps color="white" text-color="primary" label="Fertig" @click="togglePicking" class="pf-plan-via-done" />
-      </template>
-      <template v-else>
-        <q-btn flat dense no-caps icon="navigation" class="pf-plan-gen-via" @click="togglePicking"
-               :label="gen.via.length ? gen.via.length + ' Richtungspunkt' + (gen.via.length > 1 ? 'e' : '') + ' · ändern' : 'Richtungspunkte setzen'" />
-        <q-btn v-if="gen.via.length" flat round dense size="sm" icon="close" @click="clearVia" aria-label="Richtungspunkte entfernen" />
-      </template>
-    </div>
 
     <!-- the height-map search at work: what it does and what it found -->
     <div v-if="terrain && stage === 'setup'" class="pf-planner-viapill pf-planner-terrainpill" @click.stop>
@@ -180,6 +166,7 @@ export default {
       <template v-else-if="stage === 'setup'">
         <q-btn flat dense no-caps align="left" icon="flag" label="Start hier" @click="setupHere('start')" class="pf-plan-setup-start" />
         <q-btn flat dense no-caps align="left" icon="sports_score" label="Ziel hier" @click="setupHere('end')" class="pf-plan-setup-end" />
+        <q-btn v-if="gen.via.length < 3" flat dense no-caps align="left" icon="navigation" :label="'Richtungspunkt hier (' + (gen.via.length + 1) + '/3)'" @click="viaPointHere" class="pf-plan-setup-via" />
         <q-btn v-if="gen.end" flat dense no-caps align="left" icon="loop" label="Ohne Ziel (Rundtour)" @click="menu = null; setSetup('end', null)" />
       </template>
       <template v-else>
@@ -252,9 +239,9 @@ export default {
             <!-- sliders only; their scale follows the value when let go (pathifier_plangeo.scaleFor) -->
             <div class="pf-planner-param pf-planner-slider-head"><span class="pf-muted">Länge</span>
               <b class="pf-plan-gen-km-val">{{ kmLabel }}</b></div>
-            <q-slider :key="'len' + lenMax" dense :min="1" :max="lenMax" :step="lenStep" v-model="gen.km"
+            <q-slider :key="'len' + lenMax + '-' + lenMin" dense :min="lenMin" :max="lenMax" :step="lenStep" v-model="gen.km"
                       @change="rescale('km')" @pointerdown="armRescale('km')" class="pf-planner-slider pf-plan-gen-km" />
-            <div class="pf-planner-scale"><span>1</span><span>{{ lenMax }} km</span></div>
+            <div class="pf-planner-scale"><span>{{ lenMin }}<template v-if="lenMin > 1"> km – kürzer geht es durch {{ gen.via.length ? 'die Richtungspunkte' : 'das Ziel' }} nicht</template></span><span>{{ lenMax }} km</span></div>
             <div class="pf-planner-param pf-planner-slider-head"><span class="pf-muted">Höhenmeter</span>
               <b class="pf-plan-gen-asc-val">{{ gen.ascent > 0 ? gen.ascent + ' hm' : 'egal' }}
                 <span v-if="ascentPerKm != null" class="pf-muted text-xs"> · ≈ {{ ascentPerKm }} hm/km</span></b></div>
@@ -271,9 +258,11 @@ export default {
                         @click="gen.direction = d">{{ d }}</q-chip>
               </div>
             </template>
-            <div class="row items-center q-gutter-xs pf-muted text-xs">
+            <div class="row items-center no-wrap q-gutter-xs pf-muted text-xs pf-plan-via-info">
               <q-icon name="navigation" size="xs" />
-              <span>{{ gen.via.length ? gen.via.length + ' / 3 Richtungspunkte' : 'Richtungspunkte: oben auf der Karte' }}</span>
+              <span class="col">{{ gen.via.length ? gen.via.length + ' / 3 Richtungspunkte (ziehen zum Verschieben, antippen entfernt)'
+                : 'Richtungspunkte: ' + (coarse ? 'lange' : 'mit Rechtsklick') + ' auf die Karte ' + (coarse ? 'drücken' : 'klicken') + ' – „Richtungspunkt hier“' }}</span>
+              <q-btn v-if="gen.via.length" flat dense no-caps size="sm" label="Alle entfernen" @click="clearVia" class="pf-plan-via-clear" />
             </div>
             <div class="pf-planner-param"><span class="pf-muted">Neu ↔ Bekannt</span>
               <q-btn-toggle dense no-caps unelevated size="sm" toggle-color="primary" v-model="gen.novelty"
@@ -472,7 +461,7 @@ export default {
       lenMax: scaleFor(20, LENGTH_SCALES), ascMax: ASCENT_SCALES[0],
       genRange: null, // [min, max] climbing of variants about as long as wished: what the area gives
       terrain: null, // the height-map search: {text, busy}
-      genJob: null, genProgress: 0, genMessage: "", genResults: [], genHover: null, genPick: 0, picking: false, rerolling: false, genOptions: null,
+      genJob: null, genProgress: 0, genMessage: "", genResults: [], genHover: null, genPick: 0, rerolling: false, genOptions: null,
       ALT_COLORS: ["#2A78D6", "#EB6834", "#1BAF7A", "#E87BA4", "#1F5F99"],
     };
   },
@@ -513,14 +502,12 @@ export default {
       };
     },
     // the direction points belong to setting up a suggestion: only then on the map
-    viaPill() {
-      if (this.genJob || this.genResults.length || this.terrain) return false;
-      if (this.picking) return true;
-      // only once there is a start (tapped or the map centre of a search); also with the phone's
-      // sheet pulled down - still setting up (adopting leaves the tab)
-      return this.tab === "suggest" && !!this.gen.start;
+    // the shortest tour through start, direction points and destination (km, whole)
+    lenMin() {
+      if (!this.gen.start || (!this.gen.end && !this.gen.via.length)) return 1;
+      return Math.max(1, Math.ceil(minLength(this.gen.start, this.gen.end, this.gen.via) / 1000));
     },
-    placesWish() { return this.gen.stops > 0 ? JSON.stringify([this.gen.start, this.gen.end, this.gen.km]) : ""; },
+    placesWish() { return this.gen.stops > 0 ? JSON.stringify([this.gen.start, this.gen.end, this.gen.km, this.gen.via]) : ""; },
     pickedAlt() { return this.genResults[this.genPick] || this.genResults[0] || {}; },
     // places to stop along each suggestion / the route (the same rule as the search)
     altStops() {
@@ -555,6 +542,11 @@ export default {
   },
 
   watch: {
+    // direction points / destination far out: the wished length grows with them
+    lenMin(v) {
+      if (this.gen.km < v) this.gen.km = v;
+      if (this.lenMax < v) this.lenMax = scaleFor(v, LENGTH_SCALES, this.lenMax);
+    },
     placesWish() { this.prefetchPlaces(); },
     legs() { this.drawRoute(); this.renderProfile(); this.drawTiles(); this.drawStops(); },
     // the sheet's dragged height is for this opening only; on a wide screen it is a side panel
@@ -572,7 +564,6 @@ export default {
         }
         this.setStage("setup");
       } else if (v === "route") {
-        if (this.picking) this.togglePicking();
         // no suggestion taken: the route goes straight from start to destination
         if (this.gen.start && (!this.wps.length || (this.setupDirty && this.gen.end))) {
           const ends = [this.gen.start, ...(this.gen.end ? [this.gen.end] : [])].map(([lon, lat]) => ({ lon, lat }));
@@ -790,22 +781,25 @@ export default {
     // ---------------------------------------------------------------- generator
     setAvoidKnown(v) { this.snapshot(); this.avoidKnown = v; this.afterChange(); },
 
-    togglePicking() {
-      this.picking = !this.picking;
+    // the area a suggestion can reach (start, direction points, destination, wished length)
+    reach(start, end) {
+      return stringRegion(start, end, (this.gen.km || 10) * 1000, DETOUR, 72, SPREAD, this.gen.via);
+    },
+    // long press / right click: a direction point there (at most 3)
+    viaPointHere() {
+      const ll = this.menu.lngLat;
       this.menu = null;
-      this.hint = ""; // the pill on top says what to do
-      // phone: the sheet makes room for tapping and comes back afterwards
-      if (this.narrow) this.sheetOpen = !this.picking;
+      if (this.gen.via.length >= 3) return;
+      this.gen.via.push([ll[0], ll[1]]);
+      this.drawGenVia();
     },
     clearVia() {
       this.gen.via = [];
       this.drawGenVia();
     },
-    // "Ändern" on the suggestions bar: the suggestions go, the settings come up in full
+    // "Ändern" on the suggestions bar: the settings come up in full; the suggestions and the
+    // direction points stay until a new search starts
     editSuggestions() {
-      this.dropAlternatives();
-      this.clearVia();
-      if (this.picking) this.togglePicking();
       this.tab = "suggest";
       this.sheetOpen = true;
       this.$nextTick(() => {
@@ -893,9 +887,22 @@ export default {
         const el = document.createElement("div");
         el.className = "pf-plan-gen-pin";
         el.innerHTML = '<span class="material-icons">navigation</span>';
-        el.title = `Richtungspunkt ${k + 1} (antippen entfernt)`;
-        el.addEventListener("click", (e) => { e.stopPropagation(); this.gen.via.splice(k, 1); this.drawGenVia(); });
-        return new maplibregl.Marker({ element: el }).setLngLat([lon, lat]).addTo(this.map);
+        el.title = `Richtungspunkt ${k + 1} (ziehen verschiebt, antippen entfernt)`;
+        let moved = false;
+        el.addEventListener("click", (e) => {
+          e.stopPropagation();
+          if (moved) { moved = false; return; }
+          this.gen.via.splice(k, 1);
+          this.drawGenVia();
+        });
+        const m = new maplibregl.Marker({ element: el, draggable: true }).setLngLat([lon, lat]).addTo(this.map);
+        m.on("dragstart", () => { moved = true; });
+        m.on("dragend", () => {
+          const ll = m.getLngLat();
+          // after MapLibre's own mouseup (rebuilding markers inside it breaks it)
+          setTimeout(() => { this.gen.via.splice(k, 1, [ll.lng, ll.lat]); this.drawGenVia(); }, 0);
+        });
+        return m;
       });
     },
 
@@ -917,12 +924,11 @@ export default {
       this.genResults = [];
       this.drawAlternatives();
       this.genMessage = "";
-      this.picking = false;
       this.hint = "";
       const token = (this.genToken = (this.genToken || 0) + 1);
       if (this.narrow) this.sheetOpen = false;
       await this.$nextTick();
-      const region = stringRegion(start, end, (this.gen.km || 10) * 1000);
+      const region = this.reach(start, end);
       // the search is shown on the map (height map, places to stop): the whole reach first;
       // a plain search only keeps the start in view - the results bring the map to them
       const shown = (this.gen.ascent > 0 && !!this.mapConfig?.dem) || this.gen.stops > 0;
@@ -983,7 +989,7 @@ export default {
       const climb = this.gen.ascent > 0 && !!dem;
       if (!climb && !want) return null;
       const length = (this.gen.km || 10) * 1000;
-      const region = stringRegion(start, end, length);
+      const region = this.reach(start, end);
       let grid = null;
       if (climb) {
         this.terrain = { busy: true, text: "Gelände lesen …" };
@@ -1038,7 +1044,7 @@ export default {
       if (grid) await this.drawRelief(grid, region, token);
       if (token !== this.genToken) return;
       map.getSource("plan-region")?.setData({ type: "FeatureCollection", features: [
-        { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: region.ring } }] });
+        { type: "Feature", properties: {}, geometry: { type: "MultiLineString", coordinates: region.arcs } }] });
       // the shapes tried (a sample, worst first) pour in, then the best ones grow from their
       // rough first form into the final one - wrapping around the hills (or through the inns)
       const line = (sh, kind) => ({ type: "Feature", properties: { kind },
@@ -1166,7 +1172,7 @@ export default {
       clearTimeout(this.prefetchTimer);
       if (!(this.gen.stops > 0) || !this.gen.start || this.stage !== "setup") return;
       this.prefetchTimer = setTimeout(() => {
-        const region = stringRegion(this.gen.start, this.gen.end, (this.gen.km || 10) * 1000);
+        const region = this.reach(this.gen.start, this.gen.end);
         this.loadPlaces(region.bbox).catch(() => {}); // the search says it if it fails again
       }, 700);
     },
@@ -1294,7 +1300,6 @@ export default {
       this.genHover = null;
       this.genPick = 0;
       this.drawAlternatives();
-      this.clearVia();
       this.setupDirty = false; // the adopted route, not a straight start -> destination
       this.tab = "route"; // 3: refine it by hand
       if (this.narrow) this.sheetOpen = false; // show the adopted route
@@ -1379,12 +1384,6 @@ export default {
         if (Date.now() - (this.pressedAt || 0) < 800) return; // the end of a long press
         // a place of the map layer "Einkehr" (the overview map's own layer, it shows the popup)
         if (this.map.getLayer("stops-dots") && this.map.queryRenderedFeatures(e.point, { layers: ["stops-dots"] }).length) return;
-        if (this.picking) {
-          if (this.gen.via.length < 3) this.gen.via.push([e.lngLat.lng, e.lngLat.lat]);
-          if (this.gen.via.length >= 3) this.togglePicking();
-          this.drawGenVia();
-          return;
-        }
         if (this.menu) { this.menu = null; return; }
         if (this.stage === "setup") { // 1: the first click is the start, the next one the destination
           // touch: only via the long-press menu ("Start hier", "Ziel hier") - a tap is for the map
@@ -1592,7 +1591,6 @@ export default {
     // phone back: menu -> sheet -> leave (asks when there are unsaved changes)
     back() {
       if (this.menu) { this.menu = null; return true; }
-      if (this.picking) { this.togglePicking(); return true; }
       if (this.genResults.length) { this.dropAlternatives(); return true; }
       if (this.narrow && this.sheetOpen) { this.sheetOpen = false; return true; }
       if (this.dirty) { this.close(); return true; }
