@@ -126,3 +126,20 @@ console.log("drawing ok");
   assert.equal(h.searchShapes(null, { start, length: min * 0.7, via, seed: 2, tries: 200 }).best.length, 0);
 }
 console.log("via ok");
+
+// three direction points far out and a length just above the minimum: still plenty of shapes
+// (free corners bend out from the leg they sit on; before they piled up at the start -> 0 shapes)
+{
+  const h = await import("../../app/static/js/pathifier_hills.js");
+  const start = [8.45, 49.03];
+  const via = [[8.78, 49.08], [8.62, 48.93], [8.83, 48.95]];
+  const min = h.minLength(start, null, via);
+  for (const f of [1.05, 1.3]) {
+    const res = h.searchShapes(null, { start, length: min * f, via, seed: 1, tries: 600 });
+    assert.ok(res.tried > 300, `length ×${f}: ${res.tried} shapes tried`);
+    assert.ok(res.best.length >= 10, `length ×${f}: ${res.best.length} diverse shapes`);
+    const L = (min * f) / h.DETOUR;
+    for (const sh of res.best) assert.ok(Math.abs(h.pathLength(sh.pts) - L) < L * 0.03);
+  }
+}
+console.log("three points ok");

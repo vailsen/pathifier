@@ -1004,8 +1004,8 @@ export default {
       const res = searchShapes(grid, { start, end, length, ascent: grid ? this.gen.ascent : 0, via: this.gen.via,
                                        seed: this.gen.seed + 1, stops, wantStops: want, direction });
       if (token !== this.genToken) return null;
-      const parts = [`${res.tried.toLocaleString("de-DE")} Formen`];
-      if (grid) parts.push(`Gelände ${res.range[0]}–${res.range[1]} hm`);
+      const parts = [res.tried ? `${res.tried.toLocaleString("de-DE")} Formen` : "Keine Form passt in die Länge – der Server sucht trotzdem"];
+      if (grid && res.tried) parts.push(`Gelände ${res.range[0]}–${res.range[1]} hm`);
       if (want) parts.push(`${this.places.length} Einkehrmöglichkeiten`);
       const found = parts.join(" · ");
       this.terrain = { busy: false, text: found, found };
