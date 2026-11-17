@@ -192,9 +192,12 @@ export function stringRegion(start, end, length, detour = DETOUR, n = 72, spread
   const legs = [];
   for (let i = 1; i < pts.length; i++) legs.push([pts[i - 1], pts[i]]);
   const slack = Math.max(0, L - pathLength(pts));
+  // with direction points the spare length often goes into one leg (the rest run straight
+  // between the points): the whole of it, not only `spread` (else nearly every shape is out)
+  const share = via.length ? 1 : spread;
   const ellipses = legs.map(([A, B]) => {
     const v = toXY(A, B), f = Math.hypot(v[0], v[1]) / 2;
-    const a = f + (spread * slack) / 2;
+    const a = f + (share * slack) / 2;
     return { A, B, f, a, b: Math.sqrt(Math.max(0, a * a - f * f)), ang: Math.atan2(v[1], v[0]), c: [v[0] / 2, v[1] / 2] };
   }).filter((el) => el.a > 1); // a leg without slack (and no length) reaches nothing
   const insideOf = (el, p) => dist(el.A, p) + dist(p, el.B) <= 2 * el.a + 1;
@@ -224,27 +227,45 @@ export function rng(seed = 1) {
   return () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; };
 }
 
-// A shape through `free` points scaled about their anchor so the whole polyline has the straight
-// length L. Round trip: free points scale about the start. A -> B: their offsets from the line
-// S-E scale. Fixed points (the user's direction points) never move. Returns null if impossible.
+// A shape through `free` points so the whole polyline has the straight length L. The fixed
+// points (direction points, places to stop) never move; with start and destination they make
+// the base line start -> fixed (in order around the start / along the line) -> destination.
+// Each free point sits on one leg of it and bends out from its foot there: scaled by s, s = 0
+// is the base line itself (round trip without fixed points: about the start, as a loop).
+// Returns null if impossible.
 function fitLength(start, end, free, fixed, L) {
   const e = end || start;
-  const o = start, B = toXY(o, e), bl = Math.hypot(B[0], B[1]) || 1;
-  const u = [B[0] / bl, B[1] / bl];
-  const along = (p) => { const q = toXY(o, p); return q[0] * u[0] + q[1] * u[1]; };
+  const o = start;
+  const B = toXY(o, e), bl = Math.hypot(B[0], B[1]);
+  const key = end
+    ? (p) => { const q = toXY(o, p); return bl ? (q[0] * B[0] + q[1] * B[1]) / bl : 0; }
+    : (p) => { const q = toXY(o, p); return Math.atan2(q[1], q[0]); };
+  const fx = [...fixed].sort((a, b) => key(a) - key(b));
+  const corners = [start, ...fx, e];
+  const placed = free.map((p) => {
+    const k = key(p);
+    let leg = 0;
+    while (leg < fx.length && key(fx[leg]) < k) leg++;
+    const A = toXY(o, corners[leg]), C = toXY(o, corners[leg + 1]), q = toXY(o, p);
+    const d = [C[0] - A[0], C[1] - A[1]], l2 = d[0] * d[0] + d[1] * d[1];
+    const t = l2 > 1e-6 ? Math.max(0, Math.min(1, ((q[0] - A[0]) * d[0] + (q[1] - A[1]) * d[1]) / l2)) : 0;
+    const foot = [A[0] + d[0] * t, A[1] + d[1] * t];
+    // on a loop's degenerate leg (start -> start) the order follows the angle, else along the leg
+    return { leg, t: l2 > 1e-6 ? t : k, foot, q };
+  });
+  placed.sort((a, b) => a.leg - b.leg || a.t - b.t);
   const build = (s) => {
-    const pts = free.map((p) => {
-      const q = toXY(o, p);
-      if (!end) return fromXY(o, [q[0] * s, q[1] * s]);
-      const t = q[0] * u[0] + q[1] * u[1];
-      const base = [u[0] * t, u[1] * t];
-      return fromXY(o, [base[0] + (q[0] - base[0]) * s, base[1] + (q[1] - base[1]) * s]);
-    });
-    const all = [...pts.map((p) => ({ p, free: true })), ...fixed.map((p) => ({ p, free: false }))];
-    // in order around the start (round trip) or along the line (A -> B)
-    const key = end ? (x) => along(x.p) : (x) => { const q = toXY(o, x.p); return Math.atan2(q[1], q[0]); };
-    all.sort((a, b) => key(a) - key(b));
-    return [start, ...all.map((x) => x.p), e];
+    const out = [start];
+    let i = 0;
+    for (let leg = 0; leg <= fx.length; leg++) {
+      for (; i < placed.length && placed[i].leg === leg; i++) {
+        const { foot, q } = placed[i];
+        out.push(fromXY(o, [foot[0] + (q[0] - foot[0]) * s, foot[1] + (q[1] - foot[1]) * s]));
+      }
+      if (leg < fx.length) out.push(fx[leg]);
+    }
+    out.push(e);
+    return out;
   };
   let lo = 0, hi = 1;
   while (pathLength(build(hi)) < L && hi < 64) hi *= 2;
@@ -268,6 +289,9 @@ export function searchShapes(grid, opts) {
   const L = region.straight;
   const step = grid ? Math.max(20, Math.min(120, grid.cellSize(start[1]) * 1.5)) : 100;
   const reach = end ? L / 2 : L / 2.4;
+  // how far shapes can bend out: with direction points only the spare length is free
+  const spare = L - pathLength([start, ...orderVia(start, end, via), end || start]);
+  const room = via.length ? Math.max(300, Math.min(reach, spare / 2)) : reach;
   // places to stop that the string reaches (not right at the start)
   const firstM = Math.max(START_MIN_M, START_SHARE * length);
   const reachable = wantStops > 0 ? stops.filter((p) => region.inside(p)
@@ -357,7 +381,7 @@ export function searchShapes(grid, opts) {
   all.sort((a, b) => a.err - b.err);
   const top = all.slice(0, Math.max(keep * 8, 120));
   for (let round = 0; round < 3; round++) {
-    const amount = reach * (0.25 - round * 0.07);
+    const amount = room * (0.25 - round * 0.07);
     for (let i = 0; i < top.length; i++) {
       const sh = jitter(top[i], amount);
       if (sh && seen(sh).err < top[i].err) { sh.from = top[i].from || top[i].pts; top[i] = sh; }
@@ -370,7 +394,7 @@ export function searchShapes(grid, opts) {
   for (let i = 0; i < Math.min(polish, top.length); i++) {
     const origin = top[i].from || top[i].pts; // for drawing: the rough shape it started as
     for (let pass = 0; pass < 3; pass++) {
-      const stepM = reach * (0.14 - pass * 0.04);
+      const stepM = room * (0.14 - pass * 0.04);
       const nFree = freeOf(top[i]).length;
       for (let j = 0; j < nFree; j++) {
         let best = top[i];
@@ -406,7 +430,7 @@ export function searchShapes(grid, opts) {
   const near = (a, b) => {
     let sum = 0;
     for (const p of a.pts) sum += Math.min(...b.pts.map((q) => dist(p, q)));
-    return sum / a.pts.length < reach * 0.1;
+    return sum / a.pts.length < room * 0.1;
   };
   for (const sh of top) {
     if (kept.length >= keep) break;
