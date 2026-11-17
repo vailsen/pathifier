@@ -486,7 +486,7 @@ html:has(.pf-map-root), body:has(.pf-map-root) { overscroll-behavior-y: none; }
    stays visible (tap or swipe it closes the menu) - plus a close button top right */
 .q-drawer--mobile { max-width: calc(100vw - 52px) !important; }
 .pf-drawer-close { position: absolute; top: 6px; right: 6px; z-index: 2; background: var(--pf-surface); }
-.q-drawer--mobile .pf-source-tabs { margin-right: 34px; }
+.q-drawer--mobile .pf-source-tabs { width: calc(100% - 34px) !important; } /* room for the close button */
 /* headings in the filter's result list: tours first, POIs below */
 .pf-list-head { display: flex; align-items: center; gap: 6px; padding: 10px 16px 4px; font-size: .7rem;
   font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--pf-muted);
@@ -763,7 +763,6 @@ html:has(.pf-map-root), body:has(.pf-map-root) { overscroll-behavior-y: none; }
 .pf-stop-pop-hours { white-space: pre-wrap; word-break: break-word; }
 .pf-stop-pop-links { display: flex; gap: 12px; margin-top: 4px; }
 .pf-stop-pop-links a { color: var(--q-primary); font-weight: 600; text-decoration: none; }
-.pf-stops-note { bottom: 40px; }
 /* "my position" blocked by the browser / OS: still clickable (it explains why), but muted */
 .maplibregl-ctrl button.pf-geo-blocked .maplibregl-ctrl-icon { opacity: .4; }
 
@@ -818,3 +817,18 @@ html:has(.pf-map-root), body:has(.pf-map-root) { overscroll-behavior-y: none; }
   .pf-planner .pf-panel--plan { z-index: 8; } /* over the planner sheet while open */
   .pf-planner .pf-planner-hint { top: 100px; }
 }
+
+/* layer "Einkehr": its note above the "basemap missing" one (desktop) / under the search (phone) */
+.pf-map-note.pf-stops-note { top: auto; bottom: 34px; }
+@media (max-width: 799px) { .pf-map-note.pf-stops-note { top: 92px; bottom: auto; } }
+/* no browser zoom by pinching the UI (the maps zoom themselves; app-like PWA) */
+html, body { touch-action: pan-x pan-y; }
+
+/* header: the page shown */
+.pf-nav-active { color: var(--q-primary) !important; background: color-mix(in srgb, var(--q-primary) 12%, transparent); }
+/* phone drawer: Bibliothek / Garmin / Routen all fit next to the close button */
+.q-drawer--mobile .pf-source-tabs .q-tab { padding: 0 4px; min-width: 0; }
+.q-drawer--mobile .pf-source-tabs .q-tab__content { min-width: 0; }
+.q-drawer--mobile .pf-source-tabs .q-tab__icon { font-size: 18px; }
+.q-drawer--mobile .pf-source-tabs .q-tab__label { font-size: 13px; }
+.q-drawer--mobile .pf-source-tabs .q-tab__content.q-tab__content--inline .q-tab__label { padding-left: 4px; }

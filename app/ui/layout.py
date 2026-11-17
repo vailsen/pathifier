@@ -131,6 +131,13 @@ def _nav_drawer(user: User) -> tuple[ui.left_drawer, ui.column]:
     return drawer, slot
 
 
+def _current_path() -> str:
+    try:
+        return ui.context.client.request.url.path
+    except (AttributeError, RuntimeError):
+        return ""
+
+
 @contextmanager
 def frame(user: User, *, title: str | None = None, nav: bool = False) -> Iterator[ui.column | None]:
     """Standard page chrome. ``nav=True`` adds the collapsible navigation drawer and yields
@@ -152,15 +159,18 @@ def frame(user: User, *, title: str | None = None, nav: bool = False) -> Iterato
             ui.label(title).classes("text-base pf-muted truncate")
         ui.space()
         with ui.row().classes("items-center gap-0 no-wrap"):
-            ui.button(icon="map", on_click=lambda: ui.navigate.to("/")).props("flat round").classes(
-                "text-grey-8"
-            ).tooltip("Karte").mark("nav-map")
-            ui.button(icon="insights", on_click=lambda: ui.navigate.to("/stats")).props(
-                "flat round"
-            ).classes("text-grey-8").tooltip("Statistik").mark("nav-stats")
-            if get_routing_service().enabled():
-                ui.button(icon="alt_route", on_click=lambda: ui.navigate.to("/plan")).props(
+            # Statistik -> Karte -> Planen; the page shown is marked (the map is the start page)
+            path = _current_path()
+
+            def nav_button(icon: str, target: str, tip: str, mark: str, active: bool) -> None:
+                ui.button(icon=icon, on_click=lambda: ui.navigate.to(target)).props(
                     "flat round"
-                ).classes("text-grey-8").tooltip("Route planen").mark("nav-plan")
+                ).classes("pf-nav-active" if active else "text-grey-8").tooltip(tip).mark(mark)
+
+            nav_button("insights", "/stats", "Statistik", "nav-stats", path.startswith("/stats"))
+            nav_button("map", "/", "Karte", "nav-map", path == "/")
+            if get_routing_service().enabled():
+                on_plan = path.startswith("/plan")
+                nav_button("alt_route", "/plan", "Route planen", "nav-plan", on_plan)
         _user_menu(user)
     yield slot

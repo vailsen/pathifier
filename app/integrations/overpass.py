@@ -4,8 +4,9 @@ Inns, restaurants, cafés, beer gardens, pubs and huts in the area a suggestion 
 Besen-/Straußwirtschaften are mostly mapped as restaurants (or bars) - recognised by name.
 Only the map area of a search leaves the server (no user, no route); requests are throttled
 server-wide and identify themselves (``geocoder_user_agent``). The cache is per tile (``TILE``
-degrees) on disk: an area asks Overpass once for the bounding box of its missing or stale tiles
-(older than ``CACHE_TTL_S`` - the data changes slowly), overlapping areas reuse the rest.
+degrees) on disk and kept: an area asks Overpass once for the bounding box of the tiles it has
+never seen; tiles older than ``FRESH_S`` are answered from the cache right away and refreshed in
+the background (the data changes slowly, waiting for Overpass takes long).
 ``PATHIFIER_OVERPASS_URL`` empty switches it off. Tests plug in a fake via ``_transport``.
 """
 
@@ -22,12 +23,13 @@ from pathlib import Path
 import httpx
 
 from app.config import Settings, get_settings
+from app.jobs import jobs
 
 log = logging.getLogger(__name__)
 
 TILE = 0.05  # degrees: cache tiles (~5 x 4 km); areas snap outwards to them
 MAX_SPAN_DEG = 0.8  # larger areas are refused (Overpass load; tours up to ~100 km)
-CACHE_TTL_S = 7 * 24 * 3600
+FRESH_S = 30 * 24 * 3600  # older tiles: served, then refreshed in the background
 INTERVAL_S = 1.0  # at most one request per second, server-wide
 TIMEOUT = httpx.Timeout(45.0, connect=8.0)
 
@@ -75,10 +77,10 @@ def query(bbox: tuple[float, float, float, float]) -> str:
     area = f"({s:.4f},{w:.4f},{n:.4f},{e:.4f})"
     return (
         "[out:json][timeout:40];("
-        f'nwr["amenity"~"^(restaurant|cafe|biergarten|pub)$"]{area};'
-        f'nwr["amenity"="bar"]["name"~"[Bb]esen|[Ss]trau"]{area};'
-        f'nwr["tourism"="alpine_hut"]{area};'
-        ");out center tags;"
+        f'nw["amenity"~"^(restaurant|cafe|biergarten|pub)$"]{area};'
+        f'nw["amenity"="bar"]["name"~"[Bb]esen|[Ss]trau"]{area};'
+        f'nw["tourism"="alpine_hut"]{area};'
+        ");out center tags qt;"
     )
 
 
@@ -152,6 +154,8 @@ class StopsClient:
         self.cache_dir = cache_dir or settings.cache_dir / "overpass"
         self._lock = asyncio.Lock()
         self._last = 0.0
+        self._refreshing: set[Tile] = set()
+        self._tasks: set[asyncio.Task] = set()
 
     @property
     def enabled(self) -> bool:
@@ -163,14 +167,14 @@ class StopsClient:
     def _cache_file(self, key: Tile) -> Path:
         return self.cache_dir / f"{key[0]}_{key[1]}.json"
 
-    def _cached(self, key: Tile) -> list[Stop] | None:
+    def _cached(self, key: Tile) -> tuple[list[Stop], bool] | None:
+        """(places, fresh) of a tile seen before, None if never."""
         file = self._cache_file(key)
         try:
-            if time.time() - file.stat().st_mtime < CACHE_TTL_S:
-                return [Stop(*row) for row in json.loads(file.read_text())]
+            age = time.time() - file.stat().st_mtime
+            return [Stop(*row) for row in json.loads(file.read_text())], age < FRESH_S
         except (OSError, ValueError, TypeError):
-            pass
-        return None
+            return None
 
     def _store(self, key: Tile, stops: list[Stop]) -> None:
         file = self._cache_file(key)
@@ -182,41 +186,62 @@ class StopsClient:
         except OSError as e:
             log.warning("Einkehr-Cache nicht schreibbar: %s", e)
 
+    async def _fetch(self, keys: list[Tile]) -> dict[Tile, list[Stop]]:
+        """One Overpass request for the box around ``keys``; stores each of them."""
+        async with self._lock:  # one at a time, at most one per second
+            wait = self._last + INTERVAL_S - time.monotonic()
+            if wait > 0:
+                await asyncio.sleep(wait)
+            try:
+                url = str(self.settings.overpass_url)
+                res = await self._http.post(url, data={"data": query(_box(keys))})
+            except httpx.HTTPError as e:
+                raise StopsError(f"Overpass nicht erreichbar: {e}") from e
+            finally:
+                self._last = time.monotonic()
+        if res.status_code != 200:
+            raise StopsError(f"Overpass antwortet mit {res.status_code}")
+        try:
+            fresh = parse(res.json())
+        except ValueError as e:
+            raise StopsError("Overpass-Antwort nicht lesbar") from e
+        per: dict[Tile, list[Stop]] = {k: [] for k in keys}
+        for st in fresh:
+            if (key := tile_of(st.lon, st.lat)) in per:
+                per[key].append(st)
+        for key, rows in per.items():
+            self._store(key, rows)
+        return per
+
+    async def _refresh(self, keys: list[Tile]) -> None:
+        with jobs.track("overpass", f"Einkehr aktualisieren ({len(keys)} Kacheln)") as job:
+            try:
+                await self._fetch(keys)
+            except StopsError as e:  # stays as it was, next time again
+                job.ok, job.message = False, str(e)
+            finally:
+                self._refreshing.difference_update(keys)
+
     async def stops(self, bbox: tuple[float, float, float, float]) -> list[Stop]:
         if not self.enabled:
             raise StopsError("Einkehrsuche ist abgeschaltet.")
         keys = tiles(bbox)
         found: dict[Tile, list[Stop]] = {}
+        stale: list[Tile] = []
         for key in keys:
             if (hit := self._cached(key)) is not None:
-                found[key] = hit
+                found[key] = hit[0]
+                if not hit[1]:
+                    stale.append(key)
         missing = [k for k in keys if k not in found]
         if missing:
-            async with self._lock:  # one at a time, at most one per second
-                wait = self._last + INTERVAL_S - time.monotonic()
-                if wait > 0:
-                    await asyncio.sleep(wait)
-                try:
-                    url = str(self.settings.overpass_url)
-                    res = await self._http.post(url, data={"data": query(_box(missing))})
-                except httpx.HTTPError as e:
-                    raise StopsError(f"Overpass nicht erreichbar: {e}") from e
-                finally:
-                    self._last = time.monotonic()
-            if res.status_code != 200:
-                raise StopsError(f"Overpass antwortet mit {res.status_code}")
-            try:
-                fresh = parse(res.json())
-            except ValueError as e:
-                raise StopsError("Overpass-Antwort nicht lesbar") from e
-            # the answer covers the whole box of the missing tiles: store each of them
-            per: dict[Tile, list[Stop]] = {k: [] for k in missing}
-            for st in fresh:
-                if (key := tile_of(st.lon, st.lat)) in per:
-                    per[key].append(st)
-            for key, rows in per.items():
-                self._store(key, rows)
-                found[key] = rows
+            found.update(await self._fetch(missing))
+        stale = [k for k in stale if k not in self._refreshing]
+        if stale:  # answered from the cache, refreshed for next time
+            self._refreshing.update(stale)
+            task = asyncio.create_task(self._refresh(stale), name="overpass-refresh")
+            self._tasks.add(task)  # keep a reference until it is done
+            task.add_done_callback(self._tasks.discard)
         return [st for key in keys for st in found[key]]
 
 

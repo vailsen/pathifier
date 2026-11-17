@@ -1239,10 +1239,10 @@ export default {
     // layer "Einkehr": inns, cafés, Besen, huts in view (OSM via the server's Overpass cache)
     applyStops() {
       if (!this.stopsLayer && this.mapConfig?.stops && this.map) this.stopsLayer = new StopsLayer(this.map);
-      this.stopsLayer?.set(!!this.prefs.stops, (text) => {
+      this.stopsLayer?.set(!!this.prefs.stops, (text, ms = 3500) => {
         this.stopsNote = text;
         clearTimeout(this.stopsNoteTimer);
-        this.stopsNoteTimer = setTimeout(() => { this.stopsNote = ""; }, 3500);
+        if (text) this.stopsNoteTimer = setTimeout(() => { this.stopsNote = ""; }, ms);
       });
     },
 
@@ -2461,6 +2461,7 @@ export default {
         this.map.getCanvas().style.cursor = id != null ? "pointer" : "";
       });
       this.map.on("click", async (e) => {
+        if (this.map.getLayer("stops-dots") && this.map.queryRenderedFeatures(e.point, { layers: ["stops-dots"] }).length) return;
         const photo = photoAt(e.point);
         if (photo && photo.properties.cluster_id != null) {
           const zoom = await this.map.getSource("photos").getClusterExpansionZoom(photo.properties.cluster_id);

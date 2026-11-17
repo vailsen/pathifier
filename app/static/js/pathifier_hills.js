@@ -14,6 +14,7 @@ const R = 6371008.8;
 const RAD = Math.PI / 180;
 export const HYSTERESIS_M = 5; // as app/ingest/stats.py ASCENT_HYSTERESIS_M
 export const DETOUR = 1.3; // roads vs. the straight shape (the server calibrates its own)
+export const SAMPLE = 400; // shapes handed out for drawing
 export const SPREAD = 0.6; // share of the string's full reach that shapes really use (stringRegion)
 export const DIR_COST = 0.6; // a shape's centre 180° off the wished direction, in the search's error
 export const SPIKE_DEG = 35; // a corner sharper than this: on real ways mostly in and back out
@@ -322,7 +323,7 @@ export function searchShapes(grid, opts) {
     const amount = reach * (0.25 - round * 0.07);
     for (let i = 0; i < top.length; i++) {
       const sh = jitter(top[i], amount);
-      if (sh && seen(sh).err < top[i].err) top[i] = sh;
+      if (sh && seen(sh).err < top[i].err) { sh.from = top[i].from || top[i].pts; top[i] = sh; }
     }
   }
   top.sort((a, b) => a.err - b.err);
@@ -330,6 +331,7 @@ export function searchShapes(grid, opts) {
   // around a hill (random moves of all corners at once rarely do); places to stop: add one
   // or swap one for another
   for (let i = 0; i < Math.min(polish, top.length); i++) {
+    const origin = top[i].from || top[i].pts; // for drawing: the rough shape it started as
     for (let pass = 0; pass < 3; pass++) {
       const stepM = reach * (0.14 - pass * 0.04);
       const nFree = freeOf(top[i]).length;
@@ -359,6 +361,7 @@ export function searchShapes(grid, opts) {
         top[i] = best;
       }
     }
+    if (top[i].pts !== origin) top[i].from = origin;
   }
   top.sort((a, b) => a.err - b.err);
   // diverse: a shape counts only if its points are not all close to an already kept one
@@ -374,7 +377,7 @@ export function searchShapes(grid, opts) {
   }
   // a sample of everything tried, for drawing (worst first, so the good ones end on top)
   const sample = [];
-  const every = Math.max(1, Math.floor(all.length / 80));
+  const every = Math.max(1, Math.floor(all.length / SAMPLE));
   for (let i = all.length - 1; i >= 0; i -= every) sample.push(all[i]);
   const pins = [];
   for (const sh of kept) for (const p of sh.pins) if (!pins.includes(p)) pins.push(p);
@@ -443,3 +446,20 @@ export function breaksAlong(coords, stops, want) {
 }
 
 export function countStops(coords, stops, want) { return breaksAlong(coords, stops, want).length; }
+
+// n points evenly along a polyline (for morphing one shape into another when drawing)
+export function resample(pts, n) {
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + dist(pts[i - 1], pts[i]));
+  const total = cum[cum.length - 1];
+  if (!(total > 0)) return Array.from({ length: n }, () => pts[0]);
+  const out = [];
+  let j = 1;
+  for (let k = 0; k < n; k++) {
+    const d = (total * k) / (n - 1);
+    while (j < pts.length - 1 && cum[j] < d) j++;
+    const a = pts[j - 1], b = pts[j], t = (d - cum[j - 1]) / ((cum[j] - cum[j - 1]) || 1);
+    out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+  }
+  return out;
+}

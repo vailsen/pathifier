@@ -112,7 +112,8 @@ export class StopsLayer {
   }
 
   async update() {
-    if (!this.on || this.busy) return;
+    if (!this.on) return;
+    if (this.busy) { this.again = true; return; } // moved meanwhile: once more afterwards
     if (this.map.getZoom() < MIN_ZOOM) {
       if (!this.places.size) this.note?.("Einkehr: näher heranzoomen");
       return;
@@ -125,14 +126,18 @@ export class StopsLayer {
     const view = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()];
     if (this.boxes.some((k) => k[0] <= view[0] && k[1] <= view[1] && k[2] >= view[2] && k[3] >= view[3])) return;
     this.busy = true;
+    const slow = setTimeout(() => this.note?.("Einkehr wird geladen …", 30000), 600);
     try {
       for (const p of await fetchStops(box)) this.places.set(`${p[0]},${p[1]},${p[2]}`, Object.freeze(p));
       this.boxes.push(box);
       this.draw();
+      this.note?.("");
     } catch (e) {
       this.note?.(`Einkehr: ${e.message}`);
     } finally {
+      clearTimeout(slow);
       this.busy = false;
+      if (this.again) { this.again = false; this.update(); }
     }
   }
 
