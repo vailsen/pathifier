@@ -28,6 +28,7 @@ from app.db import get_db
 from app.integrations.garmin_sync import get_garmin_service
 from app.integrations.geocode import get_geocoder
 from app.integrations.immich_sync import get_immich_service
+from app.integrations.overpass import get_stops_client
 from app.integrations.weather_sync import get_weather_service
 from app.jobs import install_log_buffer
 from app.library.service import get_library_service
@@ -81,6 +82,7 @@ async def shutdown() -> None:
     get_library_service().stop()
     await get_immich_service().client.close()
     await get_geocoder().close()
+    await get_stops_client().close()
     await get_weather_service().client.close()
     await get_routing_service().close()
 

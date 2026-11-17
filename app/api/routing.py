@@ -16,6 +16,8 @@ from app.db import get_db
 from app.ingest.export import to_course
 from app.ingest.models import ParsedTrack
 from app.ingest.pipeline import parse_path
+from app.integrations import overpass
+from app.integrations.overpass import get_stops_client
 from app.library.ops import sanitize_name
 from app.library.paths import PathError, library_root, normalize_rel, resolve_rel
 from app.library.service import get_library_service
@@ -27,6 +29,7 @@ from app.routing.profiles import ProfileError
 from app.routing.service import MAX_LEGS, RoutingConfigError, get_routing_service
 
 MAX_BODY = 256 * 1024
+MAX_STOPS = 3000  # places to stop sent along with a suggestion request (for counting)
 
 
 def _attachment(name: str) -> dict[str, str]:
@@ -151,6 +154,23 @@ def register(app: FastAPI) -> None:
         _require_enabled()
         return _json_response(request, profile_list(user.id))
 
+    @app.get("/api/route/stops", include_in_schema=False)
+    async def route_stops(request: Request, bbox: str = "") -> Response:
+        """Places to stop for a bite in the area of a suggestion (OSM via Overpass)."""
+        require_user()
+        _require_enabled()
+        client = get_stops_client()
+        if not client.enabled:
+            raise HTTPException(status_code=503, detail="Einkehrsuche ist abgeschaltet")
+        try:
+            w, s, e, n = (float(v) for v in bbox.split(","))
+            found = await client.stops((w, s, e, n))
+        except (overpass.AreaTooLarge, ValueError) as e:
+            raise HTTPException(status_code=400, detail=str(e) or "Ungültiger Ausschnitt") from e
+        except overpass.StopsError as e:
+            raise HTTPException(status_code=503, detail=str(e)) from e
+        return _json_response(request, {"stops": [s.compact() for s in found]})
+
     @app.post("/api/route/generate", include_in_schema=False)
     async def route_generate(request: Request) -> Response:
         user = require_user()
@@ -181,6 +201,9 @@ def register(app: FastAPI) -> None:
                     for v in (data.get("seeds") or [])[:30]
                     if isinstance(v, list)
                 ],
+                want_stops=max(0, min(5, int(data.get("want_stops") or 0))),
+                stops=[_point(p) for p in (data.get("stops") or [])[:MAX_STOPS]],
+                pins=[_point(p) for p in (data.get("pins") or [])[:20]],
                 sport="foot" if prof.type_key in pace.FOOT else "bike",
                 seed=int(data.get("seed") or 0),
             )

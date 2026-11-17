@@ -1,0 +1,173 @@
+"""Einkehr: places to stop from OSM (Overpass fake), the shared stop rule, the generator
+building suggestions around them and the API."""
+
+import asyncio
+import json
+from pathlib import Path
+
+import httpx
+import pytest
+from nicegui.testing import User
+
+from app.config import get_settings
+from app.integrations import overpass
+from app.integrations.overpass import AreaTooLarge, StopsClient, StopsError, kind_of, parse, snap
+from app.routing import brouter
+from app.routing.generator import Generator, GenRequest
+from app.routing.stops import count_stops, stops_along
+from tests.brouter_fake import FakeBRouter
+from tests.test_api import logged_in
+from tests.test_routing_generator import START, router
+from tests.test_routing_plan import enable
+
+RULE = json.loads((Path(__file__).parent / "fixtures" / "stops_rule.json").read_text())
+
+
+def _node(lon: float, lat: float, **tags: str) -> dict:
+    return {"type": "node", "lon": lon, "lat": lat, "tags": tags}
+
+
+OSM = {
+    "elements": [
+        _node(11.43, 47.27, amenity="restaurant", name="Gasthof Krone",
+              opening_hours="Mo-Su 11:00-22:00"),
+        {"type": "way", "center": {"lon": 11.36, "lat": 47.24},
+         "tags": {"amenity": "restaurant", "name": "Besenwirtschaft Weber"}},
+        _node(11.41, 47.30, amenity="bar", name="Straußwirtschaft am Berg"),
+        _node(11.45, 47.235, tourism="alpine_hut", name="Almhaus"),
+        _node(11.38, 47.285, amenity="restaurant", name="Waldhütte"),
+        _node(11.39, 47.255, amenity="biergarten", name="Am See"),
+        _node(11.395, 47.25, amenity="cafe"),
+        _node(11.43, 47.27, amenity="restaurant", name="Gasthof Krone"),
+        _node(11.44, 47.27, amenity="fast_food", name="Imbiss"),
+        {"type": "node", "tags": {"amenity": "pub", "name": "ohne Ort"}},
+    ]
+}  # fmt: skip
+
+
+class FakeOverpass:
+    def __init__(self) -> None:
+        self.calls: list[httpx.Request] = []
+        self.status = 200
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        self.calls.append(request)
+        if self.status != 200:
+            return httpx.Response(self.status)
+        return httpx.Response(200, json=OSM)
+
+
+@pytest.fixture
+def osm(monkeypatch: pytest.MonkeyPatch) -> FakeOverpass:
+    """Before ``user``: the app's Overpass client talks to the fake."""
+    fake = FakeOverpass()
+    monkeypatch.setattr(overpass, "_transport", httpx.MockTransport(fake.handler))
+    monkeypatch.setattr(overpass, "INTERVAL_S", 0.0)
+    return fake
+
+
+def test_kinds_and_parse() -> None:
+    stops = parse(OSM)
+    assert [(s.name, s.kind) for s in stops] == [
+        ("Gasthof Krone", "inn"), ("Besenwirtschaft Weber", "besen"),
+        ("Straußwirtschaft am Berg", "besen"), ("Almhaus", "hut"), ("Waldhütte", "hut"),
+        ("Am See", "beergarden"), ("", "cafe"),
+    ]  # fmt: skip
+    assert stops[0].hours == "Mo-Su 11:00-22:00" and stops[1].hours is None
+    assert stops[0].compact() == [11.43, 47.27, "Gasthof Krone", "inn", "Mo-Su 11:00-22:00"]
+    assert kind_of({"amenity": "pub", "name": "Heckenwirtschaft"}) == "besen"
+    assert kind_of({"amenity": "fast_food"}) is None
+
+
+def test_snap_outwards_and_limits() -> None:
+    assert snap((11.401, 47.259, 11.459, 47.301)) == (11.4, 47.24, 11.46, 47.32)
+    with pytest.raises(AreaTooLarge):
+        snap((10.0, 47.0, 11.0, 47.2))
+    with pytest.raises(ValueError):
+        snap((11.5, 47.0, 11.4, 47.2))
+
+
+async def test_client_caches_per_area(osm: FakeOverpass) -> None:
+    client = StopsClient(get_settings())
+    a = await client.stops((11.401, 47.259, 11.459, 47.301))
+    b = await client.stops((11.402, 47.2595, 11.458, 47.3005))  # same snapped area: from the cache
+    assert [s.name for s in a] == [s.name for s in b] and len(osm.calls) == 1
+    req = osm.calls[0]
+    assert "pathifier" in req.headers["user-agent"].lower()
+    body = httpx.QueryParams(req.content.decode())["data"]
+    assert "(47.2400,11.4000,47.3200,11.4600)" in body and "alpine_hut" in body
+    osm.status = 429
+    with pytest.raises(StopsError):
+        await client.stops((12.0, 47.0, 12.1, 47.1))
+    await client.close()
+
+
+async def test_switched_off(monkeypatch: pytest.MonkeyPatch, osm: FakeOverpass) -> None:
+    monkeypatch.setenv("PATHIFIER_OVERPASS_URL", "")
+    get_settings.cache_clear()
+    client = StopsClient(get_settings())
+    assert not client.enabled
+    with pytest.raises(StopsError):
+        await client.stops((11.4, 47.2, 11.5, 47.3))
+    assert not osm.calls
+
+
+def test_stop_rule_shared_vectors() -> None:
+    route, stops, names = RULE["route"], RULE["stops"], RULE["names"]
+    assert [[names[i], round(d)] for d, i in stops_along(route, stops)] == RULE["along"]
+    for want, n in RULE["counts"].items():
+        assert count_stops(route, stops, int(want)) == n
+    assert count_stops(route, stops, 0) == 0
+
+
+async def test_suggestions_are_built_around_places_to_stop(fake: FakeBRouter) -> None:
+    inns = [(s.lon, s.lat) for s in parse(OSM)]
+    pin = inns[0]
+    # a seed through the inn (as the height-map search sends it): the pin is never moved or cut
+    seeds = [[(11.42, 47.29), pin, (11.42, 47.245)], [(11.37, 47.245), (11.38, 47.27)]]
+    req = GenRequest(START, 15_000, seed=1, seeds=seeds, want_stops=1, stops=inns, pins=[pin])
+    res = await Generator(req, router(fake)).run()
+    assert res
+    with_pin = [r for r in res if pin in r.via]
+    assert with_pin and count_stops(with_pin[0].coords, inns, 1) == 1
+    assert not any("Einkehr" in n for n in with_pin[0].notes)
+    # nowhere to stop: said honestly
+    none = GenRequest(START, 12_000, seed=2, want_stops=2, stops=[(12.5, 48.5)])
+    res = await Generator(none, router(fake)).run()
+    assert "keine Einkehr unterwegs gefunden" in res[0].notes
+
+
+@pytest.fixture
+def fake() -> FakeBRouter:
+    return FakeBRouter()
+
+
+async def test_stops_api(osm: FakeOverpass, user: User, monkeypatch: pytest.MonkeyPatch) -> None:
+    http = user.http_client
+    assert (await http.get("/api/route/stops?bbox=11.4,47.2,11.5,47.3")).status_code == 401
+    await logged_in(user)
+    enable()
+    r = await http.get("/api/route/stops?bbox=11.4,47.2,11.5,47.3")
+    assert r.status_code == 200, r.text
+    rows = r.json()["stops"]
+    assert rows[1] == [11.36, 47.24, "Besenwirtschaft Weber", "besen", None]
+    assert (await http.get("/api/route/stops?bbox=1,2,3")).status_code == 400
+    assert (await http.get("/api/route/stops?bbox=10,47,11.5,47.3")).status_code == 400
+    osm.status = 504
+    assert (await http.get("/api/route/stops?bbox=12,47,12.1,47.1")).status_code == 503
+    # a suggestion request carries the wish, the places and the pins
+    f = FakeBRouter()
+    monkeypatch.setattr(brouter, "_transport", f.transport)
+    inns = [row[:2] for row in rows]
+    body = {"profile": "hike", "start": list(START), "length_m": 12000, "seed": 3,
+            "want_stops": 9, "stops": inns, "pins": [inns[0]],
+            "seeds": [[[11.42, 47.29], inns[0], [11.42, 47.245]]]}  # fmt: skip
+    job = (await http.post("/api/route/generate", json=body)).json()["job"]
+    for _ in range(300):
+        d = (await http.get(f"/api/route/generate/{job}")).json()
+        if d["done"]:
+            break
+        await asyncio.sleep(0.02)
+    assert d["done"] and d["results"] and not d["error"]
+    bad = await http.post("/api/route/generate", json={**body, "stops": [[500, 1]]})
+    assert bad.status_code == 400
