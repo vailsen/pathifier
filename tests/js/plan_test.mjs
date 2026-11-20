@@ -150,3 +150,15 @@ console.log("plan ok");
   assert.ok(Math.abs(g.speedToPace(g.paceToSpeed(400)) - 400) < 1e-9);
 }
 console.log("time ok");
+
+// a point along a line
+{
+  const g = await import("../../app/static/js/pathifier_plangeo.js");
+  const line = [[11.0, 47.0], [11.01, 47.0], [11.01, 47.01]];
+  const first = g.haversine(line[0], line[1]);
+  const p = g.pointAlong(line, first / 2);
+  assert.ok(Math.abs(p[0] - 11.005) < 1e-6 && Math.abs(p[1] - 47.0) < 1e-9);
+  assert.deepEqual(g.pointAlong(line, 1e9), [11.01, 47.01]);
+  assert.deepEqual(g.pointAlong(line, 0), [11.0, 47.0]);
+}
+console.log("along ok");

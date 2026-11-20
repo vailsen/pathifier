@@ -842,3 +842,7 @@ html, body { touch-action: pan-x pan-y; }
 /* the previous page's map while this one draws (map <-> planner) */
 .pf-map-handoff { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 1;
   pointer-events: none; transition: opacity .35s ease; }
+
+/* planner: a place to stop as waypoint (amber, as on the profile) */
+.pf-plan-marker.pf-plan-marker--stop, .pf-planner-wp-dot.pf-dot-stop { background: #B45309 !important; color: #fff; }
+.pf-planner-stop .pf-plan-stop-wp { margin-left: auto; }

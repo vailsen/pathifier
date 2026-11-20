@@ -10,12 +10,12 @@ import { loadHeightGrid } from "/static/js/pathifier_demtiles.js";
 import { STOP_COLOR, STOP_KINDS, showPopup } from "/static/js/pathifier_stops.js";
 import { openAt, openWithin } from "/static/js/pathifier_hours.js";
 import { GRADES, gradeClass, gradeProfile, nearestSample } from "/static/js/pathifier_sim.js";
-import { onThemeChange, palette } from "/static/js/pathifier_theme.js";
+import { LIGHT, onThemeChange, palette } from "/static/js/pathifier_theme.js";
 import {
   SURFACES, UndoStack, addPoint, decodeLeg, fmtDuration, fmtKm, insertIndex, insertPoint, legKey, legPairs,
   makeEnd, makeStart, maxGrade, movePoint, nearestOnLegs, paceSeconds, removePoint, reversePoints, routeProfile,
   setPoint, ASCENT_SCALES, LENGTH_SCALES, ascentStep, lengthStep, scaleFor,
-  fmtPace, paceToSpeed, speedToPace, sportOf, timeShares,
+  fmtPace, paceToSpeed, speedToPace, sportOf, timeShares, pointAlong, haversine,
 } from "/static/js/pathifier_plangeo.js";
 import { tileBounds, tileX, tileY } from "/static/js/pathifier_explore.js";
 
@@ -70,6 +70,16 @@ function placesOn(coords, places, want, opts = {}) {
   }
   rows.closed = closed;
   return rows;
+}
+
+// the profile's waypoint lines: dashed, a round numbered dot (or "2–4" pill) above the plot
+function markLineBase(th, data, print = false) {
+  const dot = print ? 22 : 16;
+  return {
+    silent: true, symbol: ["none", "none"], animation: false, lineStyle: { color: th.muted, type: "dashed", width: print ? 1.2 : 1 }, data,
+    label: { show: true, position: "end", distance: print ? 6 : 4, color: "#fff", fontSize: print ? 13 : 10, fontWeight: 600,
+             height: dot, lineHeight: dot, align: "center", verticalAlign: "middle", borderRadius: dot / 2, padding: [0, 5] },
+  };
 }
 
 const clock = (t) => `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`;
@@ -374,7 +384,8 @@ export default {
           <div v-else class="pf-planner-wps">
             <div v-for="(w, i) in wps" :key="i" class="pf-planner-wp" :class="{ 'pf-planner-wp--bad': badPoints.has(i) }"
                  @mouseenter="hoverWp(i)" @mouseleave="hoverWp(null)">
-              <span class="pf-planner-wp-dot" :class="dotClass(i)">{{ dotText(i) }}</span>
+              <span class="pf-planner-wp-dot" :class="[dotClass(i), w.stop ? 'pf-dot-stop' : '']">{{ dotText(i) }}</span>
+              <q-icon v-if="w.stop" name="restaurant" size="14px" class="pf-planner-stop-icon" />
               <span class="pf-planner-wp-name" @click="flyTo(i)">{{ wpLabel(i) }}</span>
               <q-icon v-if="w.straight && (i < wps.length - 1 || loop)" name="straight" size="xs" class="pf-muted"><q-tooltip>Luftlinie zum nächsten Punkt</q-tooltip></q-icon>
               <q-btn flat dense round size="xs" icon="arrow_upward" :disable="i === 0" @click="moveUp(i)" aria-label="Nach oben" />
@@ -434,6 +445,10 @@ export default {
             <div v-if="placesCover && !routeStops.length" class="pf-muted text-xs">{{ routeStops.closed ? 'Alles in der Nähe hat bei deiner Ankunft zu.' : 'Nichts in der Nähe der Route eingetragen (OpenStreetMap).' }}</div>
             <div v-for="p in (stopsAll ? routeStops : routeStops.slice(0, 8))" :key="p.i" class="pf-planner-stop" @click="showPlace(p.i)">
               <q-icon :name="p.icon" size="16px" class="pf-planner-stop-icon" />
+              <q-btn flat round dense size="sm" class="pf-plan-stop-wp order-last"
+                     :icon="stopWpIndex(p) >= 0 ? 'check_circle' : 'add_location_alt'" :color="stopWpIndex(p) >= 0 ? 'primary' : undefined"
+                     @click.stop="toggleStopWaypoint(p)">
+                <q-tooltip>{{ stopWpIndex(p) >= 0 ? 'Als Wegpunkt entfernen' : 'Als Wegpunkt einplanen (am nächsten Punkt der Route)' }}</q-tooltip></q-btn>
               <div class="col">
                 <div class="text-sm"><b>{{ p.name }}</b><q-icon v-if="p.pref" name="star" size="12px" class="pf-planner-stop-pref q-ml-xs" />
                   <span class="pf-muted text-xs"> · {{ p.kind }} · km {{ p.km }}<template v-if="p.at"> · ca. {{ p.at }} Uhr</template></span></div>
@@ -1430,7 +1445,7 @@ export default {
       const start = this.genStart;
       this.snapshot();
       const end = this.genEnd ? [{ lon: this.genEnd[0], lat: this.genEnd[1] }] : [];
-      this.wps = [{ lon: start[0], lat: start[1] }, ...r.via.map(([lon, lat]) => ({ lon, lat })), ...end];
+      this.wps = this.withStopWaypoints({ lon: start[0], lat: start[1] }, r.via.map(([lon, lat]) => ({ lon, lat })), end, r, k);
       this.loop = !this.genEnd;
       // the search had to route differently (climbing wished, profile avoided it): take that over
       if (this.genOptions) {
@@ -1479,7 +1494,7 @@ export default {
       if (this.stage === "setup") { this.markers = this.drawSetupMarkers(); return; }
       this.markers = this.wps.map((w, i) => {
         const el = document.createElement("div");
-        el.className = `pf-plan-marker ${this.dotClass(i)}${this.badPoints.has(i) ? " pf-plan-marker--bad" : ""}`;
+        el.className = `pf-plan-marker ${this.dotClass(i)}${w.stop ? " pf-plan-marker--stop" : ""}${this.badPoints.has(i) ? " pf-plan-marker--bad" : ""}`;
         el.dataset.index = i;
         const icon = i === 0 ? "flag" : i === this.wps.length - 1 && !this.loop ? "sports_score" : "";
         el.innerHTML = icon ? `<span class="material-icons">${icon}</span>` : `<span>${i}</span>`;
@@ -1652,6 +1667,57 @@ export default {
     menuGuard(e) {
       if (Date.now() - (this.pressedAt || 0) < 700) { e.stopPropagation(); e.preventDefault(); }
     },
+    // ---------------------------------------------------------------- places to stop as waypoints
+    // the waypoint of a place along the route: on the route itself (places lie a few metres
+    // off the way - the route must not turn into their driveway), with the place's name
+    stopWaypoint(p, coords) {
+      const row = this.places[p.i];
+      const foot = pointAlong(coords, p.d);
+      return { lon: foot[0], lat: foot[1], name: p.name,
+               stop: { kind: row[3] || "inn", hours: row[4] || null, web: row[5] || null } };
+    },
+    stopWpIndex(p) {
+      const row = this.places[p.i];
+      return this.wps.findIndex((w) => w.stop && w.name === p.name && haversine([w.lon, w.lat], [row[0], row[1]]) < 400);
+    },
+    toggleStopWaypoint(p) {
+      const k = this.stopWpIndex(p);
+      if (k >= 0) { this.removeAt(k); return; }
+      const w = this.stopWaypoint(p, this.routeCoords);
+      const idx = insertIndex(this.legCoords(), [w.lon, w.lat]) ?? this.wps.length - 1;
+      const next = this.wps.slice();
+      next.splice(idx, 0, w);
+      this.change(next);
+      this.say(`„${p.name}“ als Wegpunkt eingeplant`, "good");
+    },
+    // a suggestion with Einkehr: its counted breaks become waypoints (named, on the line) -
+    // the pins it was built around are replaced by them, the others inserted in order
+    withStopWaypoints(start, via, end, r, k) {
+      const rows = (this.altStops[k] || []).filter((p) => p.brk);
+      if (!rows.length) return [start, ...via, ...end];
+      const coords = altCoords(r);
+      const along = (ll) => {
+        let best = Infinity, at = 0, acc = 0;
+        for (let i = 1; i < coords.length; i++) {
+          const seg = haversine(coords[i - 1], coords[i]);
+          const dd = haversine(coords[i], ll);
+          if (dd < best) { best = dd; at = acc + seg; }
+          acc += seg;
+        }
+        return at;
+      };
+      const items = via.map((w) => ({ d: along([w.lon, w.lat]), w }));
+      for (const p of rows) {
+        const row = this.places[p.i];
+        const stop = this.stopWaypoint(p, coords);
+        const pin = items.findIndex((it) => !it.w.stop && haversine([it.w.lon, it.w.lat], [row[0], row[1]]) < 250);
+        if (pin >= 0) items[pin] = { d: p.d, w: stop };
+        else items.push({ d: p.d, w: stop });
+      }
+      items.sort((a, b) => a.d - b.d);
+      return [start, ...items.map((it) => it.w), ...end];
+    },
+
     // a new point at the end of the route (a round trip: before the return to the start)
     append(ll) {
       if (this.loop && this.wps.length >= 2) this.change(insertPoint(this.wps, this.wps.length, ll));
@@ -1993,27 +2059,43 @@ export default {
           this.groupMarks();
         });
       }
-      const th = palette();
       const cls = prof.map((p) => gradeClass(p.grade));
       const used = new Set(cls);
       this.seriesOf = {};
       GRADES.forEach((_, k) => { if (used.has(k)) this.seriesOf[k] = Object.keys(this.seriesOf).length; });
       const eles = prof.map((p) => p.ele);
-      const lo = Math.min(...eles), hi = Math.max(...eles), pad = Math.max(5, (hi - lo) * 0.1);
+      const lo = Math.min(...eles), hi = Math.max(...eles);
       const km = prof[prof.length - 1].d / 1000;
       this.profileInfo = `${NUM.format(km)} km · ${Math.round(lo)}–${Math.round(hi)} m`;
       // the waypoints between start and destination: dashed lines with a numbered dot on top
       // (above the plot, never on the curve) - the same numbers as on the map, places to stop amber
       this.markKm = r.marks.slice(1, -1).map((d, k) => ({ km: d / 1000, n: k + 1, stop: !!this.wps[k + 1]?.stop }));
-      const marks = this.markKm.map((m) => ({ xAxis: m.km }));
       this.profZoomed = false;
-      this.chart.setOption({
+      this.chart.setOption(this.profileOption(palette(), false), true);
+      this.groupMarks();
+    },
+
+    // waypoint numbers on the profile: one dot each, close ones (< 22 px at the current zoom)
+    // as one pill "2–4" - regrouped on zoom and resize
+    // the profile's option: on screen (zoomable, tooltip) or for the PDF (print: larger, white)
+    profileOption(th, print) {
+      const prof = this.prof, r = this.route;
+      const cls = prof.map((p) => gradeClass(p.grade));
+      const used = new Set(cls);
+      const eles = prof.map((p) => p.ele);
+      const lo = Math.min(...eles), hi = Math.max(...eles), pad = Math.max(5, (hi - lo) * 0.1);
+      const km = prof[prof.length - 1].d / 1000;
+      const marks = this.markKm.map((m) => ({ xAxis: m.km }));
+      return {
         animation: false,
-        grid: { left: 46, right: 12, top: marks.length ? 24 : 8, bottom: 22 },
+        backgroundColor: print ? "#ffffff" : undefined,
+        textStyle: print ? { fontFamily: "Inter, sans-serif" } : undefined,
+        grid: print ? { left: 58, right: 18, top: marks.length ? 34 : 12, bottom: 30 }
+          : { left: 46, right: 12, top: marks.length ? 24 : 8, bottom: 22 },
         // zoom: mouse wheel / pinch, drag moves along (the dots regroup, see groupMarks)
-        dataZoom: [{ type: "inside", xAxisIndex: 0, filterMode: "none", minValueSpan: 0.2,
+        dataZoom: print ? [] : [{ type: "inside", xAxisIndex: 0, filterMode: "none", minValueSpan: 0.2,
                      zoomOnMouseWheel: true, moveOnMouseMove: true, moveOnMouseWheel: false }],
-        tooltip: {
+        tooltip: print ? { show: false } : {
           trigger: "axis", backgroundColor: th.surface, borderColor: th.border, textStyle: { color: th.ink },
           formatter: (ps) => {
             const v = ps.find((p) => p.value?.[1] != null)?.value;
@@ -2025,41 +2107,39 @@ export default {
             return `${NUM.format(v[0])} km<br>${Math.round(v[1])} m · <b>${NUM.format(v[2])} %</b>${surf}${when}`;
           },
         },
-        xAxis: { type: "value", min: 0, max: km, axisLabel: { color: th.muted, formatter: (v) => `${NUM.format(v)} km` }, splitLine: { show: false } },
+        xAxis: { type: "value", min: 0, max: km, axisLabel: { color: th.muted, fontSize: print ? 13 : 12, formatter: (v) => `${NUM.format(v)} km` }, splitLine: { show: false } },
         yAxis: { type: "value", min: Math.floor(lo - pad), max: Math.ceil(hi + pad),
-                 axisLabel: { color: th.muted, formatter: (v) => `${Math.round(v)} m` }, splitLine: { lineStyle: { color: th.grid } } },
+                 axisLabel: { color: th.muted, fontSize: print ? 13 : 12, formatter: (v) => `${Math.round(v)} m` }, splitLine: { lineStyle: { color: th.grid } } },
         series: GRADES.map((g, k) => ({
           type: "line", showSymbol: false, connectNulls: false, z: 2,
-          lineStyle: { width: 2, color: g.color }, itemStyle: { color: g.color }, areaStyle: { color: g.color, opacity: 0.45 },
-          markLine: k === [...used][0] && marks.length ? { silent: true, symbol: "none", lineStyle: { color: th.muted, type: "dashed" }, data: marks,
-            label: { show: true, position: "end", distance: 3, color: "#fff", fontSize: 10, fontWeight: 600,
-                     height: 16, lineHeight: 16, align: "center", borderRadius: 8, padding: [0, 5] } } : undefined,
+          lineStyle: { width: 2, color: g.color }, itemStyle: { color: g.color }, areaStyle: { color: g.color, opacity: print ? 0.55 : 0.45 },
+          markLine: k === [...used][0] && marks.length ? markLineBase(th, marks, print) : undefined,
           data: prof.map((p, i) => [p.d / 1000, cls[i] === k || (i > 0 && cls[i - 1] === k) ? p.ele : null, Math.round(p.grade * 10) / 10]),
         })).filter((_, k) => used.has(k)),
-      }, true);
-      this.groupMarks();
+      };
     },
 
-    // waypoint numbers on the profile: one dot each, close ones (< 22 px at the current zoom)
-    // as one pill "2–4" - regrouped on zoom and resize
-    groupMarks() {
-      const chart = this.chart, marks = this.markKm || [];
+    groupMarks(chart = this.chart, print = false) {
+      const marks = this.markKm || [];
+      const dot = print ? 22 : 16;
       if (!chart || !marks.length) return;
       const px = marks.map((m) => chart.convertToPixel({ xAxisIndex: 0 }, m.km));
       const data = marks.map((m) => ({ xAxis: m.km, label: { show: false } }));
       for (let i = 0; i < marks.length;) {
         let j = i;
-        while (j + 1 < marks.length && px[j + 1] - px[j] < 22) j++;
+        while (j + 1 < marks.length && px[j + 1] - px[j] < dot + 6) j++;
         const one = i === j;
         const color = marks.slice(i, j + 1).some((m) => m.stop) && marks.slice(i, j + 1).every((m) => m.stop) ? STOP_COLOR : "#2F6B4F";
         const label = { show: true, formatter: one ? String(marks[i].n) : `${marks[i].n}–${marks[j].n}`, backgroundColor: color,
-                        width: one ? 16 : undefined, padding: one ? 0 : [0, 5] };
+                        color: "#fff", borderRadius: dot / 2, height: dot, lineHeight: dot, align: "center",
+                        fontSize: print ? 13 : 10, width: one ? dot : undefined, padding: one ? 0 : [0, print ? 7 : 5] };
         // the lines stay where the waypoints are; a group's pill sits on an invisible line in its middle
         if (one) data[i].label = label;
         else data.push({ xAxis: (marks[i].km + marks[j].km) / 2, lineStyle: { opacity: 0 }, label });
         i = j + 1;
       }
-      chart.setOption({ series: [{ markLine: { data } }] });
+      // the whole markLine again: ECharts drops the series-level look when only `data` is merged
+      chart.setOption({ series: [{ markLine: markLineBase(print ? LIGHT : palette(), data, print) }] });
     },
     resetProfileZoom() {
       this.chart?.dispatchAction({ type: "dataZoom", start: 0, end: 100 });

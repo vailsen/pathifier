@@ -361,3 +361,18 @@ export function fmtPace(secPerKm) {
   const s = Math.round(secPerKm);
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")} min/km`;
 }
+
+// the point `d` metres along a line of [lon, lat] (the end if beyond)
+export function pointAlong(coords, d) {
+  if (!coords.length) return null;
+  let acc = 0;
+  for (let i = 1; i < coords.length; i++) {
+    const seg = haversine(coords[i - 1], coords[i]);
+    if (acc + seg >= d && seg > 0) {
+      const t = (d - acc) / seg;
+      return [coords[i - 1][0] + (coords[i][0] - coords[i - 1][0]) * t, coords[i - 1][1] + (coords[i][1] - coords[i - 1][1]) * t];
+    }
+    acc += seg;
+  }
+  return coords[coords.length - 1].slice(0, 2);
+}
