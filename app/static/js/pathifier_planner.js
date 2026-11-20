@@ -49,9 +49,11 @@ const ERROR_TEXT = {
 // places to stop ("Einkehr", OSM via /api/route/stops): [lon, lat, name, kind, opening hours]
 const COMPASS = { N: 0, NO: 45, O: 90, SO: 135, S: 180, SW: 225, W: 270, NW: 315 };
 
-// the places along a line: [{i, km, name, kind, icon, hours, brk, pref, open, at}] - places closed
-// at the arrival are left out (with opening hours), breaks (brk) are counted among the preferred
-// ones if there are any along the line, else among all (opts: preferred(p), arrive(d) -> Date|null)
+// the places along a line: [{i, km, name, kind, icon, hours, brk, pref, open, at}] - with opening
+// hours, places closed during the whole tour (window [start, end]) are left out: one that is open
+// at some time of the tour counts, whenever the arrival (open = at the arrival, for showing);
+// breaks (brk) are counted among the preferred ones if there are any along the line, else among
+// all (opts: preferred(p), arrive(d) -> Date|null, window: [Date, Date])
 function placesOn(coords, places, want, opts = {}) {
   if (!places.length || coords.length < 2) return [];
   const pts = places.map((p) => [p[0], p[1]]);
@@ -62,7 +64,8 @@ function placesOn(coords, places, want, opts = {}) {
     const [label, icon] = STOP_KINDS[kind] || STOP_KINDS.inn;
     const when = opts.arrive?.(d) || null;
     const open = when ? openAt(hours, when) : null;
-    if (open === false) { closed++; continue; }
+    const during = opts.window ? openWithin(hours, opts.window[0], opts.window[1]) : open;
+    if (during === false) { closed++; continue; }
     rows.push({ i, d, km: NUM.format(d / 1000), name: name || label, kind: label, icon, hours, open,
                 pref: !!opts.preferred?.(places[i]), at: when ? clock(when) : "", brk: false });
   }
@@ -77,7 +80,7 @@ function placesOn(coords, places, want, opts = {}) {
 
 // the share dialog's choices, per device (map look of the picture)
 function loadShareOpts() {
-  const d = { base: "map", explore: false, heat: false };
+  const d = { base: "map", explore: false, heat: false, relief: false, contours: false };
   try { return { ...d, ...JSON.parse(localStorage.getItem("pf-share-opts") || "{}") }; } catch (e) { return d; }
 }
 
@@ -150,34 +153,46 @@ export default {
                                     'pf-planner--prof': showProfile, 'pf-planner--prof-closed': !profileOpen }">
     <!-- the overview map in plan mode underneath: own tours + their filter, heatmap and explorer
          tiles, map layers, place search and "my position" come from there -->
-    <!-- share as a picture: the map's look first, then build (with a preview); the system's share
-         sheet needs a fresh tap (it only opens right after a user action) -->
-    <q-dialog v-model="shareOpen" class="pf-share-dialog" @hide="dropShareImage">
+    <!-- share as a picture: the preview is made right away and follows every option; the system's
+         share sheet needs a fresh tap (it only opens right after a user action) -->
+    <q-dialog v-model="shareOpen" class="pf-share-dialog" @hide="closeShare">
       <q-card class="pf-share-card">
         <q-card-section class="q-pb-none"><div class="text-h6">Route teilen</div>
           <div class="pf-muted text-sm">Ein Bild mit Karte, Höhenprofil{{ stopWps.length ? ' und Einkehr' : '' }} – zum Weiterschicken.</div></q-card-section>
-        <q-card-section v-if="shareImage" class="q-pb-none">
-          <img :src="shareImage.url" class="pf-share-preview" alt="Vorschau" />
+        <q-card-section class="q-pb-none">
+          <div class="pf-share-frame" :class="{ 'pf-share-frame--busy': shareBusy }">
+            <img v-if="shareImage" :src="shareImage.url" class="pf-share-preview" alt="Vorschau" @click="shareViewer = true" title="Groß ansehen" />
+            <div v-else class="pf-share-placeholder pf-muted text-sm">{{ shareBusy ? 'Bild entsteht …' : '' }}</div>
+            <q-spinner v-if="shareBusy" size="34px" color="primary" class="pf-share-spinner" />
+          </div>
         </q-card-section>
         <q-card-section>
           <div class="pf-muted text-xs q-mb-xs">Karte</div>
-          <q-option-group dense inline v-model="shareOpts.base" :options="shareBases" class="pf-share-base" @update:model-value="dropShareImage" />
+          <q-option-group dense inline v-model="shareOpts.base" :options="shareBases" class="pf-share-base" />
+          <template v-if="shareDem">
+            <div class="pf-muted text-xs q-mt-md q-mb-xs">Gelände</div>
+            <q-checkbox dense v-model="shareOpts.relief" label="Relief" class="pf-share-relief" />
+            <q-checkbox dense v-model="shareOpts.contours" label="Höhenlinien" class="q-ml-md pf-share-contours" />
+          </template>
           <div class="pf-muted text-xs q-mt-md q-mb-xs">Meine Touren darauf</div>
-          <q-checkbox dense v-model="shareOpts.explore" label="Entdeckte Kacheln" class="pf-share-explore" @update:model-value="dropShareImage" />
-          <q-checkbox dense v-model="shareOpts.heat" label="Heatmap" class="q-ml-md pf-share-heat" @update:model-value="dropShareImage" />
+          <q-checkbox dense v-model="shareOpts.explore" label="Entdeckte Kacheln" class="pf-share-explore" />
+          <q-checkbox dense v-model="shareOpts.heat" label="Heatmap" class="q-ml-md pf-share-heat" />
           <div v-if="shareError" class="text-negative text-sm q-mt-sm">{{ shareError }}</div>
         </q-card-section>
         <q-card-actions align="right" class="pf-share-actions">
           <q-btn flat no-caps label="Schließen" v-close-popup />
-          <template v-if="shareImage">
-            <q-btn v-if="shareCopy" flat no-caps icon="content_copy" label="Kopieren" @click="copyShareImage" class="pf-share-copy" />
-            <q-btn flat no-caps icon="download" label="Speichern" @click="downloadImage" class="pf-share-download" />
-            <q-btn v-if="shareCan" unelevated no-caps color="primary" icon="ios_share" label="Teilen" @click="sendImage" class="pf-share-send" />
-          </template>
-          <q-btn v-else unelevated no-caps color="primary" icon="image" label="Bild erstellen" :loading="shareBusy"
-                 @click="makeImage" class="pf-share-make" />
+          <q-btn v-if="shareCopy" flat no-caps icon="content_copy" label="Kopieren" :disable="!shareImage || shareBusy" @click="copyShareImage" class="pf-share-copy" />
+          <q-btn flat no-caps icon="download" label="Speichern" :disable="!shareImage || shareBusy" @click="downloadImage" class="pf-share-download" />
+          <q-btn v-if="shareCan" unelevated no-caps color="primary" icon="ios_share" label="Teilen" :disable="!shareImage || shareBusy" @click="sendImage" class="pf-share-send" />
         </q-card-actions>
       </q-card>
+    </q-dialog>
+    <!-- the picture full size: tap to zoom (scrolls), × or a tap outside closes -->
+    <q-dialog v-model="shareViewer" maximized class="pf-share-viewer">
+      <div class="pf-share-viewer-box" :class="{ 'pf-share-viewer-box--full': shareFull }" @click.self="shareViewer = false">
+        <img v-if="shareImage" :src="shareImage.url" alt="Bild" @click="shareFull = !shareFull" />
+        <q-btn round unelevated icon="close" color="white" text-color="black" class="pf-share-viewer-close" @click="shareViewer = false" aria-label="Schließen" />
+      </div>
     </q-dialog>
 
     <overview-map ref="base" class="pf-planner-map" plan-mode :stop-words="stopWords" @plan-place="onPlanPlace" :handoff="!planId0 && !start && !end && !template" :map-config="mapConfig" :cache-key="cacheKey"
@@ -245,7 +260,7 @@ export default {
         <div v-if="wps[menu.index] && wps[menu.index].stop" class="pf-planner-menu-stop">
           <div>{{ stopInfo(menu.index).kind }}<template v-if="stopInfo(menu.index).at"> · Ankunft ca. {{ stopInfo(menu.index).at }} Uhr</template></div>
           <div v-if="stopInfo(menu.index).open != null" :class="stopInfo(menu.index).open ? 'pf-planner-stop-open' : 'text-negative'">
-            {{ stopInfo(menu.index).open ? 'bei Ankunft geöffnet' : 'bei Ankunft laut Angabe geschlossen' }}</div>
+            {{ stopInfo(menu.index).open ? 'bei Ankunft geöffnet' : 'bei Ankunft laut Angabe zu (während der Tour geöffnet)' }}</div>
           <div v-if="stopInfo(menu.index).hours" class="pf-muted">{{ stopInfo(menu.index).hours }}</div>
           <div v-else class="pf-muted">Öffnungszeiten nicht eingetragen</div>
         </div>
@@ -492,7 +507,7 @@ export default {
                      label="Entlang der Route suchen" @click="placesForRoute" class="pf-plan-stops-load" />
             </div>
             ${STOP_OPTS}
-            <div v-if="placesCover && !routeStops.length" class="pf-muted text-xs">{{ routeStops.closed ? 'Alles in der Nähe hat bei deiner Ankunft zu.' : 'Nichts in der Nähe der Route eingetragen (OpenStreetMap).' }}</div>
+            <div v-if="placesCover && !routeStops.length" class="pf-muted text-xs">{{ routeStops.closed ? 'Alles in der Nähe hat während der Tour zu.' : 'Nichts in der Nähe der Route eingetragen (OpenStreetMap).' }}</div>
             <div v-for="p in shownStops" :key="p.i" class="pf-planner-stop" @click="showPlace(p.i)">
               <q-icon :name="p.icon" size="16px" class="pf-planner-stop-icon" />
               <q-btn flat round dense size="sm" class="pf-plan-stop-wp order-last"
@@ -502,11 +517,11 @@ export default {
               <div class="col">
                 <div class="text-sm"><b>{{ p.name }}</b><q-icon v-if="p.pref" name="star" size="12px" class="pf-planner-stop-pref q-ml-xs" />
                   <span class="pf-muted text-xs"> · {{ p.kind }} · km {{ p.km }}<template v-if="p.at"> · ca. {{ p.at }} Uhr</template></span></div>
-                <div v-if="useHours" class="text-xs" :class="p.open ? 'pf-planner-stop-open' : 'pf-muted'">{{ p.open ? 'bei Ankunft geöffnet' : 'Öffnungszeiten unbekannt' }}</div>
+                <div v-if="useHours" class="text-xs" :class="p.open ? 'pf-planner-stop-open' : 'pf-muted'">{{ p.open ? 'bei Ankunft geöffnet' : p.open === false ? 'bei Ankunft zu, aber während der Tour geöffnet' : 'Öffnungszeiten unbekannt' }}</div>
                 <div v-if="p.hours" class="pf-muted text-xs pf-planner-stop-hours">{{ p.hours }}</div>
               </div>
             </div>
-            <div v-if="routeStops.closed" class="pf-muted text-xs">{{ routeStops.closed }} bei Ankunft geschlossen – ausgeblendet</div>
+            <div v-if="routeStops.closed" class="pf-muted text-xs">{{ routeStops.closed }} während der Tour geschlossen – ausgeblendet</div>
             <q-btn v-if="shownStops.length < routeStops.length || stopsAll && routeStops.length > 8" flat dense no-caps size="sm" :icon="stopsAll ? 'expand_less' : 'expand_more'"
                    :label="stopsAll ? 'Weniger' : (prefOnly ? (routeStops.length - shownStops.length) + ' weitere (nicht bevorzugt) zeigen' : 'Alle ' + routeStops.length + ' zeigen')"
                    @click="stopsAll = !stopsAll" class="pf-plan-stops-all" />
@@ -583,7 +598,8 @@ export default {
   data() {
     return {
       profiles: [], profile: null, options: {}, wps: [], loop: false, legs: [], name: "",
-      shareOpen: false, shareOpts: loadShareOpts(), shareBusy: false, shareError: "", shareImage: null, shareCan: false, shareCopy: false, shareBases: [],
+      shareOpen: false, shareOpts: loadShareOpts(), shareBusy: false, shareError: "", shareImage: null, shareCan: false, shareCopy: canCopy(), shareBases: [],
+      shareDem: false, shareViewer: false, shareFull: false, shareToken: 0,
       planId: this.planId0, dirty: false, busy: false, saving: false, canUndo: false, canRedo: false,
       // workflow: "setup" = start/destination + suggestions (tab "Vorschlag"), "route" = the route
       // to refine by hand; a new plan starts with setting up, a saved one / a tour with the route
@@ -667,6 +683,7 @@ export default {
       return this.genResults.map((r) => placesOn(altCoords(r), this.places, this.genStops, {
         preferred: this.preferStops ? this.isPreferred : null,
         arrive: t0 ? (d) => new Date(t0.getTime() + (d / v) * 1000) : null,
+        window: t0 ? [t0, new Date(t0.getTime() + ((r.length_m || 0) / v) * 1000)] : null,
       }));
     },
     stopWps() { return this.wps.filter((w) => w.stop); },
@@ -685,6 +702,7 @@ export default {
       return placesOn(this.routeCoords, this.places, 0, {
         preferred: this.preferStops ? this.isPreferred : null,
         arrive: t0 ? (d) => new Date(t0.getTime() + (this.timeTo(d) ?? 0) * 1000) : null,
+        window: this.tourWindow(),
       });
     },
     placesCover() {
@@ -723,6 +741,7 @@ export default {
     },
     // another pace: other arrival times at the places to stop
     speedOverride() { this.recheckLater(); },
+    shareOpts: { deep: true, handler() { this.shareOptsChanged(); } },
     // direction points / destination far out: the wished length grows with them
     lenMin(v) {
       if (this.gen.km < v) this.gen.km = v;
@@ -1752,6 +1771,12 @@ export default {
       const p = this.places.find((q) => q[2] === w.name && haversine([q[0], q[1]], [w.lon, w.lat]) < 400);
       return googleUrl(p || [w.lon, w.lat, w.name]);
     },
+    // with opening hours: [start, end] of the tour (a place open at some time of it counts)
+    tourWindow() {
+      const t0 = this.tripStart();
+      if (!t0) return null;
+      return [t0, new Date(t0.getTime() + (this.duration(this.route) || 0) * 1000)];
+    },
     recheckLater() {
       clearTimeout(this.recheckTimer);
       this.recheckTimer = setTimeout(() => this.recheckStops().catch((e) => console.warn("Einkehr check failed", e)), 700);
@@ -1764,11 +1789,12 @@ export default {
       if (!t0 || !this.stopWps.length || !this.hasProfile || !this.route?.marks) return;
       const marks = this.route.marks;
       const arrive = (d) => new Date(t0.getTime() + (this.timeTo(d) ?? 0) * 1000);
-      const closed = this.wps.map((w, i) => !!w.stop?.hours && openAt(w.stop.hours, arrive(marks[i])) === false);
+      const [from, to] = this.tourWindow();
+      const closed = this.wps.map((w) => !!w.stop?.hours && openWithin(w.stop.hours, from, to) === false);
       if (!closed.some(Boolean)) return;
       if (!this.placesCover) await this.placesForRoute();
       const coords = this.routeCoords;
-      const rows = placesOn(coords, this.places, 0, { preferred: this.preferStops ? this.isPreferred : null, arrive });
+      const rows = placesOn(coords, this.places, 0, { preferred: this.preferStops ? this.isPreferred : null, arrive, window: [from, to] });
       const last = this.loop ? this.wps.length : this.wps.length - 1;
       const inner = [];
       for (let i = 1; i < last; i++) inner.push({ d: marks[i], w: this.wps[i] });
@@ -1788,7 +1814,7 @@ export default {
         it.w = this.stopWaypoint(best, coords);
         it.d = best.d;
       }
-      if (stuck.length) this.say(`${stuck.join(", ")}: bei Ankunft geschlossen – nichts Offenes in der Nähe`, "warning", 6000);
+      if (stuck.length) this.say(`${stuck.join(", ")}: während der Tour geschlossen – nichts Offenes in der Nähe`, "warning", 6000);
       if (!swapped.length) return;
       inner.sort((a, b) => a.d - b.d);
       const end = this.loop ? [] : [this.wps[this.wps.length - 1]];
@@ -1798,33 +1824,48 @@ export default {
 
     // ---------------------------------------------------------------- share as a picture
     openShare() {
-      const sat = !!this.$refs.base?.offer?.satellite; // what the map underneath offers
-      this.shareBases = [{ label: "Karte", value: "map" }, ...(sat ? [{ label: "Satellit", value: "satellite" }] : [])];
-      if (this.shareOpts.base === "satellite" && !sat) this.shareOpts.base = "map";
+      const offer = this.$refs.base?.offer || {}; // what the map underneath offers
+      this.shareBases = [{ label: "Karte", value: "map" }, ...(offer.satellite ? [{ label: "Satellit", value: "satellite" }] : [])];
+      if (this.shareOpts.base === "satellite" && !offer.satellite) this.shareOpts.base = "map";
+      this.shareDem = !!offer.dem;
       this.dropShareImage();
       this.shareError = "";
       this.shareOpen = true;
+      this.makeImage(); // the preview right away
+    },
+    closeShare() {
+      this.shareToken++; // a picture still being made is dropped
+      this.shareBusy = false;
+      this.dropShareImage();
+    },
+    // an option changed: a new picture (the newest wins, older ones are dropped)
+    shareOptsChanged() {
+      try { localStorage.setItem("pf-share-opts", JSON.stringify(this.shareOpts)); } catch (e) { /* private mode */ }
+      if (!this.shareOpen) return;
+      clearTimeout(this.shareTimer);
+      this.shareTimer = setTimeout(() => this.makeImage(), 250);
     },
     dropShareImage() {
       if (this.shareImage) URL.revokeObjectURL(this.shareImage.url);
       this.shareImage = null;
     },
     async makeImage() {
+      const token = ++this.shareToken;
       this.shareBusy = true;
       this.shareError = "";
-      this.dropShareImage();
-      try { localStorage.setItem("pf-share-opts", JSON.stringify(this.shareOpts)); } catch (e) { /* private mode */ }
       try {
         const blob = await this.buildImage();
+        if (token !== this.shareToken) return; // options changed meanwhile: a newer one comes
         const name = fileName(this.name || "Route");
+        this.dropShareImage();
         this.shareImage = Object.freeze({ blob, name, url: URL.createObjectURL(blob) });
         this.shareCan = canShareFile(blob, name);
-        this.shareCopy = canCopy();
       } catch (e) {
+        if (token !== this.shareToken) return;
         console.error(e);
         this.shareError = `Bild fehlgeschlagen: ${e.message || e}`;
       } finally {
-        this.shareBusy = false;
+        if (token === this.shareToken) this.shareBusy = false;
       }
     },
     downloadImage() { if (this.shareImage) download(this.shareImage.blob, this.shareImage.name); },
@@ -1874,7 +1915,8 @@ export default {
       const top = layout.kind === "landscape" ? 210 : 230; // the title sits on the map
       const style = this.$refs.base.shareStyle({ ...this.shareOpts, bounds: paddedBounds(coords) });
       const [mapCanvas, profile] = await Promise.all([
-        renderMap(style, { coords, points, box: layout.map, pad: { top, bottom: 70, left: 60, right: 60 } }),
+        renderMap(style, { coords, points, box: layout.map, pad: { top, bottom: 70, left: 60, right: 60 }, config: this.mapConfig,
+                           layers: { base: this.shareOpts.base, relief: !!this.shareOpts.relief, contours: !!this.shareOpts.contours } }),
         this.hasProfile ? this.profileImage(layout.panel.w - 2 * layout.pad + 16, layout.profileH) : null,
       ]);
       const st = this.stats;

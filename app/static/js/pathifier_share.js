@@ -5,6 +5,7 @@
 // one picture (it grows taller rather than spilling over). Only the planner's numbers;
 // estimates and OSM opening hours are marked as such.
 import * as maplibregl from "/static/vendor/maplibre/maplibre-gl.mjs";
+import { applyLayers } from "/static/js/pathifier_style.js";
 
 const ACCENT = "#2F6B4F";
 const STOP = "#B45309";
@@ -138,7 +139,8 @@ function scaleBar(g, map, x, y, k) {
 // casing and direction chevrons, numbered waypoints, start and destination, scale bar and
 // attribution. pad: the margins the fit keeps free (the title sits on top of the map).
 // points: [{lon, lat, kind: start|end|via|stop, n}]
-export async function renderMap(style, { coords, points, box, pad, timeoutMs = 30000 }) {
+// layers/config: the map look ({base, relief, contours}) as on the map (pathifier_style.applyLayers)
+export async function renderMap(style, { coords, points, box, pad, layers = null, config = null, timeoutMs = 30000 }) {
   const container = document.createElement("div");
   container.style.cssText = `position:fixed;left:-${box.w + 4000}px;top:0;width:${box.w}px;height:${box.h}px;pointer-events:none;`;
   document.body.appendChild(container);
@@ -153,6 +155,13 @@ export async function renderMap(style, { coords, points, box, pad, timeoutMs = 3
       const t = setTimeout(() => reject(new Error("Karte lädt nicht")), timeoutMs);
       map.once("load", () => { clearTimeout(t); resolve(); });
     });
+    if (layers) {
+      try {
+        await applyLayers(map, config, layers); // satellite, relief, contour lines
+      } catch (e) {
+        console.warn("Map look for the picture incomplete", e);
+      }
+    }
     map.addImage("pf-share-arrow", arrowImage(), { pixelRatio: 2 });
     map.addSource("share-route", { type: "geojson", data: { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: coords } } });
     map.addLayer({ id: "share-casing", type: "line", source: "share-route", layout: { "line-cap": "round", "line-join": "round" },
