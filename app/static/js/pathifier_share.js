@@ -1,27 +1,73 @@
-// A planned route as a designed PDF to pass around (planner: "Teilen"). Everything happens in
-// the browser: the map is an offscreen copy of the planner's map (style from
+// A planned route as one picture to pass around (planner: "Teilen"): a PNG composed in the
+// browser - the map is an offscreen copy of the planner's map (style from
 // OverviewMap.shareStyle - the live map stays untouched), the elevation profile is the
-// planner's own chart option for print, the page is laid out with jsPDF (vendored, loaded on
-// demand) in Inter (TTF, loaded on demand). Numbers and times are the planner's - estimated
-// times and OSM opening hours are marked as such on the page.
+// planner's own chart option for print. Landscape or portrait after the route's shape; always
+// one picture (it grows taller rather than spilling over). Only the planner's numbers;
+// estimates and OSM opening hours are marked as such.
 import * as maplibregl from "/static/vendor/maplibre/maplibre-gl.mjs";
-import { loadScript } from "/static/js/pathifier_style.js";
 
 const ACCENT = "#2F6B4F";
 const STOP = "#B45309";
 const INK = "#26241F";
 const MUTED = "#6E685E";
-const SOFT = "#F4F0E8"; // the app's warm neutral
+const SOFT = "#F4F0E8";
 const LINE = "#E6E0D6";
+const CLOSED = "#B42318";
+export const SCALE = 2; // device pixels per layout pixel
+export const PROJECT_URL = "github.com/vailsen/pathifier";
+const FONT = "Inter, system-ui, sans-serif";
 
-const PAGE_W = 210, PAGE_H = 297, MARGIN = 14;
-const CONTENT_W = PAGE_W - 2 * MARGIN;
-const MAP_CSS_W = 900; // css px across the map: labels read ~7 pt on paper
-const MAP_RATIO = 2.5; // device pixels per css px (~310 dpi)
+// ------------------------------------------------------------------------------ geometry
 
-// ------------------------------------------------------------------------------- the map
+function boundsOf(coords) {
+  let w = Infinity, s = Infinity, e = -Infinity, n = -Infinity;
+  for (const [x, y] of coords) {
+    if (x < w) w = x;
+    if (x > e) e = x;
+    if (y < s) s = y;
+    if (y > n) n = y;
+  }
+  return [w, s, e, n];
+}
 
-const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+const mercY = (lat) => (Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) * 180) / Math.PI;
+
+// a route wider than tall (as the map draws it) gets a landscape picture
+export function orientation(coords) {
+  const [w, s, e, n] = boundsOf(coords);
+  const h = mercY(n) - mercY(s);
+  return (e - w) > 1.15 * Math.max(h, 1e-9) ? "landscape" : "portrait";
+}
+
+// a little extra around the route, so that the bounds of the explorer grid cover the picture
+export function paddedBounds(coords, frac = 0.35) {
+  const [w, s, e, n] = boundsOf(coords);
+  const dx = Math.max(0.01, (e - w) * frac), dy = Math.max(0.01, (n - s) * frac);
+  return [w - dx, s - dy, e + dx, n + dy];
+}
+
+// ------------------------------------------------------------------------------- layout
+
+const STAT_H = 92, PROFILE_H = 190, SURF_H = 44, GRADE_H = 30, ROW_H = 50, STOPS_HEAD = 40, NOTE_H = 26, FOOT_H = 64;
+
+// where everything goes: {W, H, map: box, panel: box} in layout pixels; stops: how many rows
+export function layoutFor(kind, stops) {
+  const stopsH = stops ? STOPS_HEAD + stops * ROW_H + 12 : 0;
+  if (kind === "landscape") {
+    const W = 1600, mapW = 1000, pad = 36;
+    const need = pad + STAT_H * 2 + 18 + PROFILE_H + GRADE_H + 14 + SURF_H + 10 + stopsH + NOTE_H + FOOT_H + 8;
+    const H = Math.max(1000, need);
+    // the profile takes what the panel has left (up to a sensible height)
+    const profileH = Math.min(420, PROFILE_H + (H - need));
+    return { kind, W, H, pad, profileH, map: { x: 0, y: 0, w: mapW, h: H }, panel: { x: mapW, y: 0, w: W - mapW, h: H } };
+  }
+  const W = 1080, pad = 40;
+  const below = 26 + STAT_H + 22 + PROFILE_H + GRADE_H + 10 + SURF_H + 10 + stopsH + NOTE_H + FOOT_H + 8;
+  const mapH = Math.max(560, 1350 - below);
+  return { kind, W, H: mapH + below, pad, profileH: PROFILE_H, map: { x: 0, y: 0, w: W, h: mapH }, panel: { x: 0, y: mapH, w: W, h: below } };
+}
+
+// -------------------------------------------------------------------------------- the map
 
 function arrowImage() {
   const size = 32;
@@ -40,7 +86,6 @@ function arrowImage() {
   return g.getImageData(0, 0, size, size);
 }
 
-// the visible text of an attribution (sources carry HTML links)
 function plainText(html) {
   const doc = new DOMParser().parseFromString(`<body>${html}</body>`, "text/html");
   return (doc.body.textContent || "").replace(/\s+/g, " ").trim();
@@ -56,25 +101,7 @@ function attributionOf(style) {
   return parts.join(" · ");
 }
 
-function boundsOf(coords) {
-  let w = Infinity, s = Infinity, e = -Infinity, n = -Infinity;
-  for (const [x, y] of coords) {
-    if (x < w) w = x;
-    if (x > e) e = x;
-    if (y < s) s = y;
-    if (y > n) n = y;
-  }
-  return [w, s, e, n];
-}
-
-// a little extra around the route, so that the bounds of the explorer grid cover the picture
-export function paddedBounds(coords, frac = 0.25) {
-  const [w, s, e, n] = boundsOf(coords);
-  const dx = Math.max(0.005, (e - w) * frac), dy = Math.max(0.005, (n - s) * frac);
-  return [w - dx, s - dy, e + dx, n + dy];
-}
-
-function circle(g, x, y, r, fill, ring = "#ffffff", ringW = 0) {
+function circle(g, x, y, r, fill, ring, ringW) {
   g.beginPath();
   g.arc(x, y, r, 0, Math.PI * 2);
   g.fillStyle = fill;
@@ -86,35 +113,55 @@ function circle(g, x, y, r, fill, ring = "#ffffff", ringW = 0) {
   }
 }
 
-// The map as a JPEG: the route (white casing, direction chevrons), numbered waypoints, start
-// and destination, rounded corners. points: [{lon, lat, kind: start|end|startend|via|stop, n}]
-export async function renderMap(style, { coords, points, widthMm, heightMm, timeoutMs = 30000 }) {
-  const cssW = MAP_CSS_W, cssH = Math.round((MAP_CSS_W * heightMm) / widthMm);
-  const box = document.createElement("div");
-  box.style.cssText = `position:fixed;left:-${cssW + 4000}px;top:0;width:${cssW}px;height:${cssH}px;pointer-events:none;`;
-  document.body.appendChild(box);
+// a scale bar: a round length that fills ~120-240 px
+function scaleBar(g, map, x, y, k) {
+  const lat = map.getCenter().lat;
+  const mpp = (40075016.686 * Math.cos((lat * Math.PI) / 180)) / (512 * 2 ** map.getZoom()); // m per css px
+  const steps = [100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000];
+  const m = [...steps].reverse().find((s) => s / mpp <= 200) || steps[0]; // 100-200 px
+  const px = (m / mpp) * k;
+  const label = m >= 1000 ? `${m / 1000} km` : `${m} m`;
+  g.fillStyle = "rgba(255,255,255,0.85)";
+  roundRect(g, x - 8 * k, y - 24 * k, px + 16 * k, 34 * k, 6 * k);
+  g.fill();
+  g.fillStyle = INK;
+  g.fillRect(x, y, px, 3 * k);
+  g.fillRect(x, y - 5 * k, 2 * k, 8 * k);
+  g.fillRect(x + px - 2 * k, y - 5 * k, 2 * k, 8 * k);
+  g.font = `600 ${12 * k}px ${FONT}`;
+  g.textAlign = "left";
+  g.textBaseline = "alphabetic";
+  g.fillText(label, x, y - 8 * k);
+}
+
+// The map as a canvas (box.w x box.h layout px, SCALE device px each): route with white
+// casing and direction chevrons, numbered waypoints, start and destination, scale bar and
+// attribution. pad: the margins the fit keeps free (the title sits on top of the map).
+// points: [{lon, lat, kind: start|end|via|stop, n}]
+export async function renderMap(style, { coords, points, box, pad, timeoutMs = 30000 }) {
+  const container = document.createElement("div");
+  container.style.cssText = `position:fixed;left:-${box.w + 4000}px;top:0;width:${box.w}px;height:${box.h}px;pointer-events:none;`;
+  document.body.appendChild(container);
   const [w, s, e, n] = boundsOf(coords);
   const map = new maplibregl.Map({
-    container: box, style, interactive: false, attributionControl: false, fadeDuration: 0,
-    pixelRatio: MAP_RATIO, canvasContextAttributes: { preserveDrawingBuffer: true },
-    bounds: [[w, s], [e, n]], fitBoundsOptions: { padding: { top: 70, bottom: 60, left: 60, right: 60 }, maxZoom: 16 },
+    container, style, interactive: false, attributionControl: false, fadeDuration: 0,
+    pixelRatio: SCALE, canvasContextAttributes: { preserveDrawingBuffer: true },
+    bounds: [[w, s], [e, n]], fitBoundsOptions: { padding: pad, maxZoom: 16 },
   });
   try {
     await new Promise((resolve, reject) => {
-      map.once("load", resolve);
-      map.once("error", (ev) => { if (!map.loaded()) reject(ev.error || new Error("Karte nicht ladbar")); });
-      setTimeout(() => reject(new Error("Karte lädt nicht")), timeoutMs);
+      const t = setTimeout(() => reject(new Error("Karte lädt nicht")), timeoutMs);
+      map.once("load", () => { clearTimeout(t); resolve(); });
     });
     map.addImage("pf-share-arrow", arrowImage(), { pixelRatio: 2 });
     map.addSource("share-route", { type: "geojson", data: { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: coords } } });
     map.addLayer({ id: "share-casing", type: "line", source: "share-route", layout: { "line-cap": "round", "line-join": "round" },
-                   paint: { "line-color": "#ffffff", "line-width": 9, "line-opacity": 0.95 } });
+                   paint: { "line-color": "#ffffff", "line-width": 10, "line-opacity": 0.95 } });
     map.addLayer({ id: "share-line", type: "line", source: "share-route", layout: { "line-cap": "round", "line-join": "round" },
-                   paint: { "line-color": ACCENT, "line-width": 5 } });
+                   paint: { "line-color": ACCENT, "line-width": 5.5 } });
     map.addLayer({ id: "share-arrows", type: "symbol", source: "share-route",
-                   layout: { "symbol-placement": "line", "symbol-spacing": 110, "icon-image": "pf-share-arrow", "icon-size": 0.62,
+                   layout: { "symbol-placement": "line", "symbol-spacing": 140, "icon-image": "pf-share-arrow", "icon-size": 0.85,
                              "icon-allow-overlap": true, "icon-ignore-placement": true, "icon-rotation-alignment": "map" } });
-    // all tiles there (or as many as come within the time)
     await new Promise((resolve) => {
       const done = () => { clearTimeout(t); resolve(); };
       const t = setTimeout(done, timeoutMs);
@@ -125,266 +172,326 @@ export async function renderMap(style, { coords, points, widthMm, heightMm, time
     out.width = src.width;
     out.height = src.height;
     const g = out.getContext("2d");
-    const k = MAP_RATIO;
-    const radius = 14 * k;
-    g.fillStyle = "#ffffff"; // JPEG has no transparency: the rounded corners white like the page
-    g.fillRect(0, 0, out.width, out.height);
-    g.save();
-    g.beginPath();
-    g.roundRect(0, 0, out.width, out.height, radius);
-    g.clip();
+    const k = SCALE;
     g.drawImage(src, 0, 0);
-    // markers: on top of the picture, in the page's font (no glyphs needed from the map style)
     for (const p of points) {
       const xy = map.project([p.lon, p.lat]);
       const x = xy.x * k, y = xy.y * k;
+      g.textAlign = "center";
+      g.textBaseline = "middle";
       if (p.kind === "via" || p.kind === "stop") {
-        circle(g, x, y, 11 * k, p.kind === "stop" ? STOP : ACCENT, "#ffffff", 2.5 * k);
+        circle(g, x, y, 12 * k, p.kind === "stop" ? STOP : ACCENT, "#ffffff", 2.5 * k);
         g.fillStyle = "#ffffff";
-        g.font = `600 ${12 * k}px Inter, sans-serif`;
-        g.textAlign = "center";
-        g.textBaseline = "middle";
+        g.font = `700 ${12.5 * k}px ${FONT}`;
         g.fillText(String(p.n), x, y + 0.5 * k);
       } else {
-        const end = p.kind === "end";
-        circle(g, x, y, 14 * k, end ? INK : ACCENT, "#ffffff", 3 * k);
+        circle(g, x, y, 16 * k, p.kind === "end" ? INK : ACCENT, "#ffffff", 3 * k);
         g.fillStyle = "#ffffff";
-        g.font = `${17 * k}px "Material Icons"`;
-        g.textAlign = "center";
-        g.textBaseline = "middle";
+        g.font = `${19 * k}px "Material Icons"`;
         g.fillText(p.kind === "start" ? "play_arrow" : "flag", x + (p.kind === "start" ? 1 * k : 0), y + 1 * k);
       }
     }
-    // attribution, as on every map
+    scaleBar(g, map, 22 * k, out.height - 22 * k, k);
     const text = attributionOf(map.getStyle());
     if (text) {
-      g.font = `${9 * k}px Inter, sans-serif`;
-      const tw = Math.min(out.width - 16 * k, g.measureText(text).width);
+      g.font = `${10 * k}px ${FONT}`;
+      const tw = Math.min(out.width * 0.6, g.measureText(text).width);
       g.fillStyle = "rgba(255,255,255,0.8)";
-      g.fillRect(out.width - tw - 12 * k, out.height - 16 * k, tw + 12 * k, 16 * k);
+      g.fillRect(out.width - tw - 14 * k, out.height - 18 * k, tw + 14 * k, 18 * k);
       g.fillStyle = "#3b3a36";
       g.textAlign = "right";
       g.textBaseline = "middle";
-      g.fillText(text, out.width - 6 * k, out.height - 8 * k, out.width - 16 * k);
+      g.fillText(text, out.width - 7 * k, out.height - 9 * k, out.width * 0.6);
     }
-    g.restore();
-    return { url: out.toDataURL("image/jpeg", 0.88), attribution: text, heightMm };
+    return out;
   } finally {
     map.remove();
-    box.remove();
+    container.remove();
   }
 }
 
-// --------------------------------------------------------------------------------- fonts
+// ----------------------------------------------------------------------------- drawing
 
-const FONTS = [["Inter_400Regular.ttf", "Inter"], ["Inter_600SemiBold.ttf", "InterSemi"], ["Inter_700Bold.ttf", "InterBold"]];
-let fontData = null;
-
-function base64(buf) {
-  const bytes = new Uint8Array(buf);
-  let s = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-  return btoa(s);
+function roundRect(g, x, y, w, h, r) {
+  g.beginPath();
+  g.roundRect(x, y, w, h, r);
 }
 
-async function loadFonts() {
-  fontData ??= Promise.all(FONTS.map(async ([file]) => {
-    const res = await fetch(`/static/fonts/ttf/${file}`);
-    if (!res.ok) throw new Error(`Schrift fehlt (${res.status})`);
-    return base64(await res.arrayBuffer());
-  })).catch((e) => { fontData = null; throw e; });
-  return fontData;
+// text cut to a width with "…"
+function fit(g, text, width) {
+  if (g.measureText(text).width <= width) return text;
+  let t = text;
+  while (t.length > 1 && g.measureText(`${t}…`).width > width) t = t.slice(0, -1);
+  return `${t.trimEnd()}…`;
 }
 
-// -------------------------------------------------------------------------------- the PDF
-
-const STAT_H = 17, ROW_H = 8.4, FOOT_H = 12, PROFILE_ASPECT = 1000 / 250;
-const titleLines = (title) => (title.length > 34 ? 2 : 1); // Inter Bold 25 pt: ~36 characters a line
-
-// the map's height on the page: what the rest leaves on page one (95-150 mm), worked out
-// before the map is drawn so that the picture has the right shape
-export function mapHeight({ title, when, profile, surfaces, stops }) {
-  let y = MARGIN + 2 + 6 + titleLines(title) * 25 * 0.3528 * 1.1 + 1 + (when ? 11 * 0.3528 + 3 : 0) + 3 + STAT_H + 5;
-  const below = (profile ? CONTENT_W / PROFILE_ASPECT + 9 : 0) + (surfaces ? 9 : 0) + (stops ? 9 + 7 + stops * ROW_H + 4 : 0);
-  const room = PAGE_H - MARGIN - FOOT_H - y - below - 5;
-  return Math.round(Math.max(95, Math.min(150, room)));
+// words onto at most `lines` lines
+function wrap(g, text, width, lines) {
+  const words = text.split(/\s+/);
+  const out = [];
+  let cur = "";
+  for (const w of words) {
+    const next = cur ? `${cur} ${w}` : w;
+    if (g.measureText(next).width <= width || !cur) cur = next;
+    else {
+      out.push(cur);
+      cur = w;
+    }
+  }
+  if (cur) out.push(cur);
+  if (out.length > lines) {
+    const rest = out.slice(lines - 1).join(" ");
+    out.length = lines - 1;
+    out.push(fit(g, rest, width));
+  }
+  return out;
 }
 
-// data: {title, kicker, when, stats: [{label, value, note}], map: {url, attribution},
-//        profile: {url, aspect} | null, surfaces: [{label, color, pct}], stops: [{n, name, kind,
-//        km, after, clock, open, hours}], notes: [text], created}
-export async function buildPdf(data) {
-  const [jspdf, fonts] = await Promise.all([loadScript("/static/vendor/jspdf/jspdf.umd.min.js", "jspdf"), loadFonts()]);
-  const doc = new jspdf.jsPDF({ unit: "mm", format: "a4", compress: true });
-  FONTS.forEach(([file, name], i) => {
-    doc.addFileToVFS(file, fonts[i]);
-    doc.addFont(file, name, "normal");
-  });
-  doc.setProperties({ title: data.title, creator: "Pathifier" });
-  const font = (name, size, color = INK) => {
-    doc.setFont(name, "normal");
-    doc.setFontSize(size);
-    doc.setTextColor(...rgb(color));
-  };
-  const fill = (hex) => doc.setFillColor(...rgb(hex));
-  const pt = (size) => size * 0.3528; // pt -> mm
+const loadImage = (src) => new Promise((resolve, reject) => {
+  const img = new Image();
+  img.onload = () => resolve(img);
+  img.onerror = () => reject(new Error("Bild nicht ladbar"));
+  img.src = src;
+});
 
-  // ---- head: kicker, title, date
-  let y = MARGIN + 2;
-  doc.setCharSpace(0.35);
-  font("InterSemi", 8.5, ACCENT);
-  doc.text(data.kicker.toUpperCase(), MARGIN, y + pt(8.5));
-  doc.setCharSpace(0);
-  y += 6;
-  font("InterBold", 25);
-  const title = doc.splitTextToSize(data.title, CONTENT_W).slice(0, 2);
-  doc.text(title, MARGIN, y + pt(25) * 0.8, { lineHeightFactor: 1.1 });
-  y += title.length * pt(25) * 1.1 + 1;
+// data: {title, kicker, when, stats: [{label, value, note}], surfaces: [{label, color, pct}],
+//        stops: [{n, name, kind, km, after, clock, open, hours}], notes: [text], created,
+//        grades: [{label, color, pct}] (most common first), profile: url | null}; layout from layoutFor, mapCanvas from renderMap
+export async function compose(layout, mapCanvas, data) {
+  await Promise.all([
+    document.fonts.load(`700 40px Inter`), document.fonts.load(`600 20px Inter`), document.fonts.load(`400 16px Inter`),
+  ]).catch(() => {});
+  const [profile, icon] = await Promise.all([
+    data.profile ? loadImage(data.profile) : null,
+    loadImage("/static/pwa/icon-192.png").catch(() => null),
+  ]);
+  const k = SCALE;
+  const out = document.createElement("canvas");
+  out.width = layout.W * k;
+  out.height = layout.H * k;
+  const g = out.getContext("2d");
+  g.scale(k, k);
+  g.fillStyle = "#ffffff";
+  g.fillRect(0, 0, layout.W, layout.H);
+  const M = layout.map;
+  g.drawImage(mapCanvas, M.x, M.y, M.w, M.h);
+
+  // title on the map: a soft dark veil from the top
+  const veilH = layout.kind === "landscape" ? 230 : 250;
+  const veil = g.createLinearGradient(0, M.y, 0, M.y + veilH);
+  veil.addColorStop(0, "rgba(20,24,20,0.72)");
+  veil.addColorStop(0.6, "rgba(20,24,20,0.35)");
+  veil.addColorStop(1, "rgba(20,24,20,0)");
+  g.fillStyle = veil;
+  g.fillRect(M.x, M.y, M.w, veilH);
+  const tx = M.x + layout.pad;
+  let ty = M.y + layout.pad + 4;
+  g.textBaseline = "top";
+  g.textAlign = "left";
+  g.fillStyle = "#BFE3CC";
+  g.font = `600 15px ${FONT}`;
+  g.letterSpacing = "2px";
+  g.fillText(data.kicker.toUpperCase(), tx, ty);
+  g.letterSpacing = "0px";
+  ty += 28;
+  g.fillStyle = "#ffffff";
+  g.font = `700 ${layout.kind === "landscape" ? 46 : 50}px ${FONT}`;
+  g.shadowColor = "rgba(0,0,0,0.35)";
+  g.shadowBlur = 12;
+  for (const line of wrap(g, data.title, M.w - 2 * layout.pad, 2)) {
+    g.fillText(line, tx, ty);
+    ty += layout.kind === "landscape" ? 54 : 58;
+  }
   if (data.when) {
-    font("Inter", 11, MUTED);
-    doc.text(data.when, MARGIN, y + pt(11));
-    y += pt(11) + 3;
+    g.font = `500 19px ${FONT}`;
+    g.fillStyle = "rgba(255,255,255,0.92)";
+    g.fillText(data.when, tx, ty + 2);
   }
-  y += 3;
+  g.shadowBlur = 0;
+  g.shadowColor = "transparent";
 
-  // ---- key figures: one soft band, values large
-  const statH = STAT_H;
-  fill(SOFT);
-  doc.roundedRect(MARGIN, y, CONTENT_W, statH, 3, 3, "F");
-  const cell = CONTENT_W / data.stats.length;
+  // the panel: figures, profile, surfaces, stops, notes, credit
+  const P = layout.panel;
+  const px = P.x + layout.pad, pw = P.w - 2 * layout.pad;
+  let y = P.y + (layout.kind === "landscape" ? layout.pad : 26);
+  const cols = layout.kind === "landscape" ? 3 : data.stats.length;
+  const rows = Math.ceil(data.stats.length / cols);
+  const cw = pw / cols;
+  g.fillStyle = SOFT;
+  roundRect(g, px, y, pw, STAT_H * rows - (rows > 1 ? 0 : 0), 16);
+  g.fill();
   data.stats.forEach((s, i) => {
-    const x = MARGIN + i * cell + 5;
-    font("Inter", 7.5, MUTED);
-    doc.text(s.label, x, y + 5.6);
-    font("InterSemi", 14.5);
-    doc.text(s.value, x, y + 12.4);
-    if (s.note) {
-      font("Inter", 6.5, MUTED);
-      doc.text(s.note, x, y + 15.4);
+    const cx = px + (i % cols) * cw + 18, cy = y + Math.floor(i / cols) * STAT_H;
+    if (i % cols) {
+      g.strokeStyle = LINE;
+      g.lineWidth = 1;
+      g.beginPath();
+      g.moveTo(px + (i % cols) * cw, cy + 16);
+      g.lineTo(px + (i % cols) * cw, cy + STAT_H - 16);
+      g.stroke();
     }
-    if (i) {
-      doc.setDrawColor(...rgb(LINE));
-      doc.setLineWidth(0.25);
-      doc.line(MARGIN + i * cell, y + 3.5, MARGIN + i * cell, y + statH - 3.5);
+    g.textBaseline = "top";
+    g.fillStyle = MUTED;
+    g.font = `500 14px ${FONT}`;
+    g.fillText(fit(g, s.label, cw - 24), cx, cy + 16);
+    g.fillStyle = INK;
+    g.font = `600 ${cols > 5 ? 25 : 28}px ${FONT}`;
+    g.fillText(fit(g, s.value, cw - 24), cx, cy + 36);
+    if (s.note) {
+      g.fillStyle = MUTED;
+      g.font = `400 12px ${FONT}`;
+      g.fillText(fit(g, s.note, cw - 24), cx, cy + 70);
     }
   });
-  y += statH + 5;
+  y += STAT_H * rows + (layout.kind === "landscape" ? 18 : 22);
 
-  // ---- the map (its height from mapHeight), then profile, surfaces, stops
-  const profH = data.profile ? CONTENT_W / data.profile.aspect : 0;
-  const surfH = data.surfaces.length ? 9 : 0;
-  const rowH = ROW_H, footH = FOOT_H;
-  const mapH = data.map.heightMm;
-  doc.addImage(data.map.url, "JPEG", MARGIN, y, CONTENT_W, mapH, "map", "NONE");
-  doc.setDrawColor(...rgb(LINE));
-  doc.setLineWidth(0.3);
-  doc.roundedRect(MARGIN, y, CONTENT_W, mapH, 1.55, 1.55, "S");
-  y += mapH + 6;
-
-  const section = (text) => {
-    font("InterSemi", 11);
-    doc.text(text, MARGIN, y + pt(11));
-    y += 5.5;
-  };
-  const footer = () => {
-    const fy = PAGE_H - MARGIN + 2;
-    doc.setDrawColor(...rgb(LINE));
-    doc.setLineWidth(0.25);
-    doc.line(MARGIN, fy - 7.5, PAGE_W - MARGIN, fy - 7.5);
-    font("Inter", 6.8, MUTED);
-    doc.text(doc.splitTextToSize(data.notes.join(" · "), CONTENT_W - 30), MARGIN, fy - 4);
-    font("InterSemi", 8, ACCENT);
-    doc.text("Pathifier", PAGE_W - MARGIN, fy - 4, { align: "right" });
-    font("Inter", 6.8, MUTED);
-    doc.text(data.created, PAGE_W - MARGIN, fy - 0.8, { align: "right" });
-  };
-  const ensure = (h) => {
-    if (y + h <= PAGE_H - MARGIN - footH) return;
-    footer();
-    doc.addPage();
-    y = MARGIN;
-  };
-
-  // ---- elevation profile
-  if (data.profile) {
-    ensure(profH + 9);
-    section("Höhenprofil");
-    doc.addImage(data.profile.url, "PNG", MARGIN, y, CONTENT_W, profH, "profile", "FAST");
-    y += profH + 3;
+  if (profile) {
+    g.drawImage(profile, px - 8, y, pw + 16, layout.profileH);
+    y += layout.profileH + 4;
   }
-  // ---- surfaces: one bar, a legend under it
-  if (data.surfaces.length) {
-    ensure(surfH);
-    let x = MARGIN;
-    for (const s of data.surfaces) {
-      const w = (CONTENT_W * s.pct) / 100;
-      fill(s.color);
-      doc.rect(x, y, w, 1.8, "F");
+  // the profile's colours: grade classes with their share of the route
+  if (data.grades?.length) {
+    let x = px;
+    g.font = `400 13px ${FONT}`;
+    g.textBaseline = "middle";
+    g.textAlign = "left";
+    g.fillStyle = MUTED;
+    g.fillText("Steigung:", x, y + 10);
+    x += g.measureText("Steigung:").width + 10;
+    for (const s of data.grades) {
+      const label = `${s.label} (${s.pct} %)`;
+      const w = 16 + g.measureText(label).width + 14;
+      if (x + w > px + pw) break; // no room for more (the rarest come last)
+      g.fillStyle = s.color;
+      roundRect(g, x, y + 4, 11, 11, 2);
+      g.fill();
+      g.fillStyle = MUTED;
+      g.fillText(label, x + 16, y + 10);
       x += w;
     }
-    x = MARGIN;
-    font("Inter", 7.5, MUTED);
+    y += GRADE_H - 4;
+  }
+  if (data.surfaces.length) {
+    let x = px;
+    g.save();
+    roundRect(g, px, y, pw, 8, 4);
+    g.clip();
     for (const s of data.surfaces) {
-      fill(s.color);
-      doc.rect(x, y + 3.6, 2.2, 2.2, "F");
-      const label = `${s.label} ${s.pct} %`;
-      doc.text(label, x + 3.2, y + 5.5);
-      x += 3.2 + doc.getTextWidth(label) + 5;
+      const w = (pw * s.pct) / 100;
+      g.fillStyle = s.color;
+      g.fillRect(x, y, w + 1, 8);
+      x += w;
     }
-    y += surfH;
+    g.restore();
+    x = px;
+    g.font = `400 14px ${FONT}`;
+    g.textBaseline = "middle";
+    for (const s of data.surfaces) {
+      g.fillStyle = s.color;
+      roundRect(g, x, y + 21, 11, 11, 2);
+      g.fill();
+      g.fillStyle = MUTED;
+      const label = `${s.label} ${s.pct} %`;
+      g.fillText(label, x + 16, y + 27);
+      x += 16 + g.measureText(label).width + 18;
+    }
+    y += SURF_H + 10;
   }
-  // ---- places to stop
+
   if (data.stops.length) {
-    y += 4;
-    ensure(9 + 7 + rowH);
-    section("Einkehr unterwegs");
-    const cols = { n: MARGIN + 1, name: MARGIN + 9, km: MARGIN + 110, after: MARGIN + 128, clock: MARGIN + 150 };
-    const hasClock = data.stops.some((s) => s.clock);
-    font("Inter", 7.5, MUTED);
-    doc.text("Ort", cols.name, y + 3);
-    doc.text("km", cols.km, y + 3);
-    doc.text("nach Start", cols.after, y + 3);
-    if (hasClock) doc.text("ca. Uhrzeit", cols.clock, y + 3);
-    y += 5;
+    g.textBaseline = "top";
+    g.fillStyle = INK;
+    g.font = `600 19px ${FONT}`;
+    g.fillText("Einkehr unterwegs", px, y + 6);
+    y += STOPS_HEAD;
+    const right = px + pw;
     data.stops.forEach((s, i) => {
-      ensure(rowH);
       if (i % 2 === 0) {
-        fill(SOFT);
-        doc.roundedRect(MARGIN, y, CONTENT_W, rowH, 1.5, 1.5, "F");
+        g.fillStyle = SOFT;
+        roundRect(g, px, y, pw, ROW_H - 4, 10);
+        g.fill();
       }
-      fill(STOP);
-      doc.circle(cols.n + 2.4, y + rowH / 2, 2.4, "F");
-      font("InterSemi", 7.5, "#ffffff");
-      doc.text(String(s.n), cols.n + 2.4, y + rowH / 2 + 0.95, { align: "center" });
-      font("InterSemi", 9.5);
-      const name = doc.splitTextToSize(s.name, cols.km - cols.name - 4)[0];
-      doc.text(name, cols.name, y + 3.6);
-      font("Inter", 7, MUTED);
-      const sub = [s.kind, s.hours].filter(Boolean).join(" · ");
-      doc.text(doc.splitTextToSize(sub, cols.km - cols.name - 4)[0] || "", cols.name, y + 6.9);
-      font("Inter", 9.5);
-      doc.text(s.km, cols.km, y + 5.2);
-      doc.text(s.after, cols.after, y + 5.2);
-      if (s.clock) {
-        doc.text(s.clock, cols.clock, y + (s.open == null ? 5.2 : 3.9));
-        // at arrival, by the OSM hours (unknown: nothing said)
-        if (s.open != null) {
-          font("InterSemi", 6.8, s.open ? ACCENT : "#B42318");
-          doc.text(s.open ? "geöffnet" : "laut Angabe geschlossen", cols.clock, y + 7.1);
-        }
+      const mid = y + (ROW_H - 4) / 2;
+      circle(g, px + 22, mid, 13, STOP);
+      g.fillStyle = "#ffffff";
+      g.font = `700 13px ${FONT}`;
+      g.textAlign = "center";
+      g.textBaseline = "middle";
+      g.fillText(String(s.n), px + 22, mid + 0.5);
+      // the right side: km · after the start · clock (+ open then)
+      g.textAlign = "right";
+      g.font = `600 16px ${FONT}`;
+      g.fillStyle = INK;
+      const when = s.clock || `nach ${s.after}`;
+      g.fillText(when, right - 14, s.open == null ? mid : mid - 8);
+      if (s.open != null) {
+        g.font = `600 12px ${FONT}`;
+        g.fillStyle = s.open ? ACCENT : CLOSED;
+        g.fillText(s.open ? "geöffnet" : "laut Angabe zu", right - 14, mid + 11);
       }
-      y += rowH;
+      const whenW = Math.max(110, g.measureText(when).width + 20);
+      g.font = `400 14px ${FONT}`;
+      g.fillStyle = MUTED;
+      const meta = s.clock ? `km ${s.km} · nach ${s.after}` : `km ${s.km}`;
+      g.fillText(meta, right - 14 - whenW, mid);
+      const metaW = g.measureText(meta).width;
+      // the left side: name, kind and opening hours
+      g.textAlign = "left";
+      const nameW = right - 14 - whenW - metaW - 20 - (px + 46);
+      g.fillStyle = INK;
+      g.font = `600 16px ${FONT}`;
+      g.fillText(fit(g, s.name, nameW), px + 46, mid - 9);
+      g.fillStyle = MUTED;
+      g.font = `400 12.5px ${FONT}`;
+      g.fillText(fit(g, [s.kind, s.hours].filter(Boolean).join(" · "), nameW), px + 46, mid + 10);
+      y += ROW_H;
     });
+    y += 12;
   }
-  footer();
-  return doc.output("blob");
+
+  // notes and credit at the bottom of the panel
+  const footY = P.y + P.h - FOOT_H;
+  g.textAlign = "left";
+  g.textBaseline = "middle";
+  g.font = `400 12.5px ${FONT}`;
+  g.fillStyle = MUTED;
+  g.fillText(fit(g, data.notes.join(" · "), pw), px, footY - NOTE_H / 2 + 4);
+  g.strokeStyle = LINE;
+  g.lineWidth = 1;
+  g.beginPath();
+  g.moveTo(px, footY + 6);
+  g.lineTo(px + pw, footY + 6);
+  g.stroke();
+  const fy = footY + FOOT_H / 2 + 3;
+  let fx = px;
+  if (icon) {
+    g.save();
+    roundRect(g, fx, fy - 14, 28, 28, 7);
+    g.clip();
+    g.drawImage(icon, fx, fy - 14, 28, 28);
+    g.restore();
+    fx += 38;
+  }
+  g.fillStyle = INK;
+  g.font = `600 15px ${FONT}`;
+  g.fillText("Erstellt mit Pathifier", fx, fy - 8);
+  g.fillStyle = MUTED;
+  g.font = `400 13px ${FONT}`;
+  g.fillText(PROJECT_URL, fx, fy + 10);
+  g.textAlign = "right";
+  g.fillText(data.created, px + pw, fy);
+  return out;
 }
 
-// a file name from the title: "Rund um den Hohberg" -> "Rund-um-den-Hohberg.pdf"
+export const toBlob = (canvas) => new Promise((resolve, reject) => {
+  canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Bild nicht erzeugt"))), "image/png");
+});
+
+// a file name from the title: "Rund um den Hohberg" -> "Rund-um-den-Hohberg.png"
 export function fileName(title) {
-  const base = (title || "Route").normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/ß/g, "ss")
+  const base = (title || "Route").replace(/ß/g, "ss").normalize("NFKD").replace(/[̀-ͯ]/g, "")
     .replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
-  return `${base || "Route"}.pdf`;
+  return `${base || "Route"}.png`;
 }
 
 export function download(blob, name) {
@@ -397,15 +504,23 @@ export function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
 
-// the system's share sheet (phones), if it takes PDF files
+const asFile = (blob, name) => new File([blob], name, { type: "image/png" });
+
+// the system's share sheet (phones), if it takes image files
 export function canShareFile(blob, name) {
   try {
-    return !!navigator.canShare?.({ files: [new File([blob], name, { type: "application/pdf" })] });
+    return !!navigator.canShare?.({ files: [asFile(blob, name)] });
   } catch (e) {
     return false;
   }
 }
 
 export async function shareFile(blob, name, title) {
-  await navigator.share({ files: [new File([blob], name, { type: "application/pdf" })], title });
+  await navigator.share({ files: [asFile(blob, name)], title });
+}
+
+export const canCopy = () => typeof window.ClipboardItem === "function" && !!navigator.clipboard?.write;
+
+export async function copyImage(blob) {
+  await navigator.clipboard.write([new window.ClipboardItem({ "image/png": blob })]);
 }
