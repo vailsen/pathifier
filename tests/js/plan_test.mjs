@@ -162,3 +162,17 @@ console.log("time ok");
   assert.deepEqual(g.pointAlong(line, 0), [11.0, 47.0]);
 }
 console.log("along ok");
+
+// how important places to stop are -> how many breaks
+{
+  const g = await import("../../app/static/js/pathifier_plangeo.js");
+  assert.equal(g.stopsWanted(0, 30, "foot"), 0);
+  assert.equal(g.stopsWanted(1, 80, "bike"), 1);
+  assert.equal(g.stopsWanted(3, 30, "foot"), 4);
+  assert.equal(g.stopsWanted(3, 80, "bike"), 4);
+  assert.equal(g.stopsWanted(2, 30, "foot"), 2);
+  assert.equal(g.stopsWanted(2, 5, "foot"), 1); // short: still one
+  assert.equal(g.stopsWanted(3, 5, "foot"), 2);
+  assert.equal(g.stopsWanted(3, 300, "bike"), g.MAX_WANT_STOPS);
+}
+console.log("stop levels ok");

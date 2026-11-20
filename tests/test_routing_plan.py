@@ -262,3 +262,41 @@ def test_js_opening_hours() -> None:
     r = subprocess.run(["node", str(ROOT / "js" / "hours_test.mjs")], capture_output=True,
                        text=True, timeout=60)  # fmt: skip
     assert r.returncode == 0, r.stderr + r.stdout
+
+
+async def test_saved_route_stays_as_saved(fake: FakeBRouter, user: User) -> None:
+    """The leg cache lives in memory: after a restart (or new map data) a saved route must
+    come back as it was saved, not routed again."""
+    await ready(user)
+    http = user.http_client
+    body = {"name": "Runde", "profile": "hike", "loop": True,
+            "waypoints": [{"lon": A[0], "lat": A[1]}, {"lon": B[0], "lat": B[1]},
+                          {"lon": C[0], "lat": C[1]}]}  # fmt: skip
+    p = (await http.post("/api/plans", json=body)).json()
+    pairs = [[A, B], [B, C], [C, A]]
+    first = (await http.post("/api/route/legs", json={"profile": "hike", "legs": pairs})).json()[
+        "legs"
+    ]
+    service = get_routing_service()
+    service._leg_cache.clear()  # a restart
+    before = len(fake.requests)
+    assert (await http.get(f"/api/plans/{p['id']}")).status_code == 200
+    again = (await http.post("/api/route/legs", json={"profile": "hike", "legs": pairs})).json()[
+        "legs"
+    ]
+    assert len(fake.requests) == before  # nothing routed again
+    assert [(leg["lon"], leg["lat"]) for leg in again] == [
+        (leg["lon"], leg["lat"]) for leg in first
+    ]
+
+    # saved before the legs were kept: cut from the GPX
+    plans.legs_path(get_settings(), "admin", p["id"]).unlink()
+    service._leg_cache.clear()
+    assert (await http.get(f"/api/plans/{p['id']}")).status_code == 200
+    old = (await http.post("/api/route/legs", json={"profile": "hike", "legs": pairs})).json()[
+        "legs"
+    ]
+    assert len(fake.requests) == before
+    assert all(leg["ok"] for leg in old) and len(old) == 3
+    assert (await http.delete(f"/api/plans/{p['id']}")).status_code == 204
+    assert not plans.legs_path(get_settings(), "admin", p["id"]).exists()

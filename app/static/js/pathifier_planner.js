@@ -7,7 +7,7 @@ import OverviewMap from "/static/js/pathifier_map.js";
 import { addDem, darkBasemap } from "/static/js/pathifier_style.js";
 import { DETOUR, SPREAD, breaksAlong, minLength, resample, searchShapes, stopsAlong, stringRegion } from "/static/js/pathifier_hills.js";
 import { loadHeightGrid } from "/static/js/pathifier_demtiles.js";
-import { STOP_COLOR, STOP_KINDS, showPopup } from "/static/js/pathifier_stops.js";
+import { STOP_COLOR, STOP_KINDS, googleUrl, isPreferred, showPopup } from "/static/js/pathifier_stops.js";
 import { hoursText, openAt, openWithin } from "/static/js/pathifier_hours.js";
 import { GRADES, gradeClass, gradeProfile, nearestSample } from "/static/js/pathifier_sim.js";
 import { LIGHT, onThemeChange, palette } from "/static/js/pathifier_theme.js";
@@ -15,7 +15,7 @@ import {
   SURFACES, UndoStack, addPoint, decodeLeg, fmtDuration, fmtKm, insertIndex, insertPoint, legKey, legPairs,
   makeEnd, makeStart, maxGrade, movePoint, nearestOnLegs, paceSeconds, removePoint, reversePoints, routeProfile,
   setPoint, ASCENT_SCALES, LENGTH_SCALES, ascentStep, lengthStep, scaleFor,
-  fmtPace, paceToSpeed, speedToPace, sportOf, timeShares, pointAlong, haversine,
+  fmtPace, paceToSpeed, speedToPace, sportOf, timeShares, pointAlong, haversine, STOP_LEVELS, stopsWanted,
 } from "/static/js/pathifier_plangeo.js";
 import { tileBounds, tileX, tileY } from "/static/js/pathifier_explore.js";
 import { buildPdf, canShareFile, download, fileName, mapHeight, paddedBounds, renderMap, shareFile } from "/static/js/pathifier_share.js";
@@ -174,7 +174,7 @@ export default {
       </q-card>
     </q-dialog>
 
-    <overview-map ref="base" class="pf-planner-map" plan-mode @plan-place="onPlanPlace" :handoff="!planId0 && !start && !end && !template" :map-config="mapConfig" :cache-key="cacheKey"
+    <overview-map ref="base" class="pf-planner-map" plan-mode :stop-words="stopWords" @plan-place="onPlanPlace" :handoff="!planId0 && !start && !end && !template" :map-config="mapConfig" :cache-key="cacheKey"
                   :view-prefs="viewPrefs" :hidden-sources="hiddenSources" :geocoder="geocoder" @ready="onBaseReady" />
 
 
@@ -236,13 +236,24 @@ export default {
     <div v-if="menu" class="pf-planner-menu" :style="{ left: menu.x + 'px', top: menu.y + 'px' }" @click.stop @click.capture="menuGuard">
       <template v-if="menu.kind === 'marker'">
         <div class="pf-planner-menu-title">{{ wpLabel(menu.index) }}</div>
+        <div v-if="wps[menu.index] && wps[menu.index].stop" class="pf-planner-menu-stop">
+          <div>{{ stopInfo(menu.index).kind }}<template v-if="stopInfo(menu.index).at"> · Ankunft ca. {{ stopInfo(menu.index).at }} Uhr</template></div>
+          <div v-if="stopInfo(menu.index).open != null" :class="stopInfo(menu.index).open ? 'pf-planner-stop-open' : 'text-negative'">
+            {{ stopInfo(menu.index).open ? 'bei Ankunft geöffnet' : 'bei Ankunft laut Angabe geschlossen' }}</div>
+          <div v-if="stopInfo(menu.index).hours" class="pf-muted">{{ stopInfo(menu.index).hours }}</div>
+          <div v-else class="pf-muted">Öffnungszeiten nicht eingetragen</div>
+        </div>
+        <q-btn v-if="wps[menu.index] && wps[menu.index].stop && wps[menu.index].stop.web" flat dense no-caps align="left" icon="language" label="Website"
+               :href="wps[menu.index].stop.web" target="_blank" rel="noopener noreferrer" />
+        <q-btn v-if="wps[menu.index] && wps[menu.index].stop" flat dense no-caps align="left" icon="map" label="Google Maps"
+               :href="stopGoogle(menu.index)" target="_blank" rel="noopener noreferrer" class="pf-plan-menu-google" />
         <q-btn flat dense no-caps align="left" icon="delete" label="Entfernen" @click="removeAt(menu.index)" class="pf-plan-menu-remove" />
         <q-btn v-if="menu.index !== 0" flat dense no-caps align="left" icon="flag" label="Als Start" @click="asStart(menu.index)" />
         <q-btn v-if="!loop && menu.index !== wps.length - 1" flat dense no-caps align="left" icon="sports_score" label="Als Ziel" @click="asEnd(menu.index)" />
         <q-btn v-if="menu.index < wps.length - 1 || loop" flat dense no-caps align="left"
                :icon="wps[menu.index].straight ? 'route' : 'straight'"
                :label="wps[menu.index].straight ? 'Wieder routen' : 'Luftlinie bis zum nächsten Punkt'" @click="toggleStraight(menu.index)" />
-        <q-btn flat dense no-caps align="left" icon="edit" label="Name" @click="renamePoint(menu.index)" />
+        <q-btn v-if="!(wps[menu.index] && wps[menu.index].stop)" flat dense no-caps align="left" icon="edit" label="Name" @click="renamePoint(menu.index)" />
       </template>
       <template v-else-if="menu.kind === 'line'">
         <q-btn flat dense no-caps align="left" icon="add_location_alt" label="Zwischenpunkt einfügen" @click="insertFromMenu" class="pf-plan-menu-insert" />
@@ -354,9 +365,9 @@ export default {
             <div class="pf-planner-param"><span class="pf-muted">Kacheln</span>
               <q-btn-toggle dense no-caps unelevated size="sm" toggle-color="primary" v-model="gen.tiles"
                             :options="[{label: 'aus', value: 'off'}, {label: 'neue entdecken', value: 'new'}]" class="pf-plan-gen-tiles" /></div>
-            <div class="pf-planner-param"><span class="pf-muted">Einkehr</span>
+            <div class="pf-planner-param"><span class="pf-muted">Einkehr <span v-if="wantStops" class="pf-plan-gen-stops-n">· ≈ {{ wantStops }} {{ wantStops === 1 ? 'Pause' : 'Pausen' }}</span></span>
               <q-btn-toggle dense no-caps unelevated size="sm" toggle-color="primary" v-model="gen.stops" class="pf-plan-gen-stops"
-                            :options="[{label: 'aus', value: 0}, ...[1, 2, 3, 4, 5].map(n => ({label: String(n), value: n}))]" /></div>
+                            :options="STOP_LEVELS" /></div>
             <template v-if="gen.stops > 0">${STOP_OPTS}</template>
             <div class="row items-center q-gutter-xs q-mt-xs">
               <q-btn unelevated no-caps color="primary" icon="auto_awesome" :label="genJob ? 'Sucht …' : gen.end ? 'Strecken zum Ziel vorschlagen' : 'Rundtour vorschlagen'"
@@ -476,7 +487,7 @@ export default {
             </div>
             ${STOP_OPTS}
             <div v-if="placesCover && !routeStops.length" class="pf-muted text-xs">{{ routeStops.closed ? 'Alles in der Nähe hat bei deiner Ankunft zu.' : 'Nichts in der Nähe der Route eingetragen (OpenStreetMap).' }}</div>
-            <div v-for="p in (stopsAll ? routeStops : routeStops.slice(0, 8))" :key="p.i" class="pf-planner-stop" @click="showPlace(p.i)">
+            <div v-for="p in shownStops" :key="p.i" class="pf-planner-stop" @click="showPlace(p.i)">
               <q-icon :name="p.icon" size="16px" class="pf-planner-stop-icon" />
               <q-btn flat round dense size="sm" class="pf-plan-stop-wp order-last"
                      :icon="stopWpIndex(p) >= 0 ? 'check_circle' : 'add_location_alt'" :color="stopWpIndex(p) >= 0 ? 'primary' : undefined"
@@ -490,8 +501,9 @@ export default {
               </div>
             </div>
             <div v-if="routeStops.closed" class="pf-muted text-xs">{{ routeStops.closed }} bei Ankunft geschlossen – ausgeblendet</div>
-            <q-btn v-if="routeStops.length > 8" flat dense no-caps size="sm" :icon="stopsAll ? 'expand_less' : 'expand_more'"
-                   :label="stopsAll ? 'Weniger' : 'Alle ' + routeStops.length + ' zeigen'" @click="stopsAll = !stopsAll" class="pf-plan-stops-all" />
+            <q-btn v-if="shownStops.length < routeStops.length || stopsAll && routeStops.length > 8" flat dense no-caps size="sm" :icon="stopsAll ? 'expand_less' : 'expand_more'"
+                   :label="stopsAll ? 'Weniger' : (prefOnly ? (routeStops.length - shownStops.length) + ' weitere (nicht bevorzugt) zeigen' : 'Alle ' + routeStops.length + ' zeigen')"
+                   @click="stopsAll = !stopsAll" class="pf-plan-stops-all" />
             <div v-if="routeStops.length" class="pf-muted text-xs">Öffnungszeiten wie in OpenStreetMap eingetragen – vorher prüfen.</div>
           </div>
 
@@ -583,6 +595,7 @@ export default {
       terrain: null, // the height-map search: {text, busy}
       genJob: null, genProgress: 0, genMessage: "", genResults: [], genHover: null, genPick: 0, rerolling: false, genOptions: null,
       ALT_COLORS: ["#2A78D6", "#EB6834", "#1BAF7A", "#E87BA4", "#1F5F99"],
+      STOP_LEVELS,
     };
   },
 
@@ -651,6 +664,14 @@ export default {
       }));
     },
     stopWps() { return this.wps.filter((w) => w.stop); },
+    wantStops() { return stopsWanted(this.gen.stops, this.gen.km || 10, this.sport); },
+    // "Bevorzugte zuerst": only the preferred ones (if there are any), the rest on request
+    prefOnly() { return this.preferStops && this.routeStops.some((p) => p.pref); },
+    shownStops() {
+      const rows = this.routeStops;
+      if (this.stopsAll) return rows;
+      return this.prefOnly ? rows.filter((p) => p.pref || this.stopWpIndex(p) >= 0) : rows.slice(0, 8);
+    },
     routeCoords() { return this.route.lon.map((x, k) => [x, this.route.lat[k]]); },
     routeStops() {
       if (!this.placesCover) return [];
@@ -692,7 +713,10 @@ export default {
         localStorage.setItem("pf-plan-stop-opts", JSON.stringify({ preferStops: this.preferStops, useHours: this.useHours, tripTime: this.tripTime }));
       } catch (e) { /* convenience only */ }
       this.drawStops();
+      this.recheckLater();
     },
+    // another pace: other arrival times at the places to stop
+    speedOverride() { this.recheckLater(); },
     // direction points / destination far out: the wished length grows with them
     lenMin(v) {
       if (this.gen.km < v) this.gen.km = v;
@@ -1124,7 +1148,7 @@ export default {
         this.terrain = { busy: true, text: "Einkehrmöglichkeiten suchen …" };
         try {
           await this.loadPlaces(region.bbox);
-          want = this.gen.stops;
+          want = this.wantStops;
         } catch (e) {
           this.say(`Einkehr: ${e.message}`, "warning", 5000);
         }
@@ -1412,7 +1436,7 @@ export default {
     // a popup with name, kind, opening hours and links (pathifier_stops.js: OSM text as text)
     placePopup(i) {
       const p = this.places[i];
-      if (p) this.popup = showPopup(this.map, p, this.popup);
+      if (p) this.popup = showPopup(this.map, p, this.popup, this.isPreferred(p));
     },
     showPlace(i) {
       const p = this.places[i];
@@ -1703,6 +1727,69 @@ export default {
     menuGuard(e) {
       if (Date.now() - (this.pressedAt || 0) < 700) { e.stopPropagation(); e.preventDefault(); }
     },
+    // ---------------------------------------------------------------- places to stop: details, opening hours
+    // a stop waypoint in its menu: kind, arrival, open then, the OSM hours (as text)
+    stopInfo(i) {
+      const w = this.wps[i];
+      if (!w?.stop) return {};
+      const [kind] = STOP_KINDS[w.stop.kind] || STOP_KINDS.inn;
+      const d = this.route?.marks?.[i];
+      const t = d == null ? null : this.timeTo(d);
+      const t0 = this.tripStart();
+      const when = t0 && t != null ? new Date(t0.getTime() + t * 1000) : null;
+      return { kind, hours: w.stop.hours ? hoursText(w.stop.hours) : "",
+               at: when ? `${String(when.getHours()).padStart(2, "0")}:${String(when.getMinutes()).padStart(2, "0")}` : "",
+               open: when && w.stop.hours ? openAt(w.stop.hours, when) : null };
+    },
+    stopGoogle(i) {
+      const w = this.wps[i];
+      const p = this.places.find((q) => q[2] === w.name && haversine([q[0], q[1]], [w.lon, w.lat]) < 400);
+      return googleUrl(p || [w.lon, w.lat, w.name]);
+    },
+    recheckLater() {
+      clearTimeout(this.recheckTimer);
+      this.recheckTimer = setTimeout(() => this.recheckStops().catch((e) => console.warn("Einkehr check failed", e)), 700);
+    },
+    // Opening hours count and the day, start time or pace changed: a place to stop that is
+    // closed at the new arrival gives way to an open one near it on the route (preferred ones
+    // first with "Bevorzugte zuerst"). Unknown hours stay - never guessed closed.
+    async recheckStops() {
+      const t0 = this.tripStart();
+      if (!t0 || !this.stopWps.length || !this.hasProfile || !this.route?.marks) return;
+      const marks = this.route.marks;
+      const arrive = (d) => new Date(t0.getTime() + (this.timeTo(d) ?? 0) * 1000);
+      const closed = this.wps.map((w, i) => !!w.stop?.hours && openAt(w.stop.hours, arrive(marks[i])) === false);
+      if (!closed.some(Boolean)) return;
+      if (!this.placesCover) await this.placesForRoute();
+      const coords = this.routeCoords;
+      const rows = placesOn(coords, this.places, 0, { preferred: this.preferStops ? this.isPreferred : null, arrive });
+      const last = this.loop ? this.wps.length : this.wps.length - 1;
+      const inner = [];
+      for (let i = 1; i < last; i++) inner.push({ d: marks[i], w: this.wps[i] });
+      const taken = new Set(this.stopWps.map((w) => w.name));
+      const window = Math.max(2000, 0.15 * (this.route.total || 0));
+      const swapped = [], stuck = [];
+      for (const it of inner) {
+        const i = this.wps.indexOf(it.w);
+        if (!closed[i]) continue;
+        const near = rows.filter((p) => Math.abs(p.d - it.d) <= window && !taken.has(p.name));
+        const pool = this.preferStops && near.some((p) => p.pref) ? near.filter((p) => p.pref) : near;
+        pool.sort((a, b) => (b.open === true) - (a.open === true) || Math.abs(a.d - it.d) - Math.abs(b.d - it.d));
+        const best = pool[0];
+        if (!best) { stuck.push(it.w.name); continue; }
+        taken.add(best.name);
+        swapped.push(`${best.name} statt ${it.w.name}`);
+        it.w = this.stopWaypoint(best, coords);
+        it.d = best.d;
+      }
+      if (stuck.length) this.say(`${stuck.join(", ")}: bei Ankunft geschlossen – nichts Offenes in der Nähe`, "warning", 6000);
+      if (!swapped.length) return;
+      inner.sort((a, b) => a.d - b.d);
+      const end = this.loop ? [] : [this.wps[this.wps.length - 1]];
+      this.change([this.wps[0], ...inner.map((it) => it.w), ...end]);
+      this.say(`Einkehr angepasst (Öffnungszeiten): ${swapped.join(", ")}`, "good", 6000);
+    },
+
     // ---------------------------------------------------------------- share as PDF
     openShare() {
       const sat = !!this.offer?.satellite; // what this map offers (set when the map is ready)
@@ -2303,10 +2390,7 @@ export default {
       return Number.isNaN(t.getTime()) ? null : t;
     },
     // a place whose name (or kind) holds one of the user's words
-    isPreferred(p) {
-      const text = (p[2] || "").toLowerCase(); // the place's own name, not the provider's category
-      return this.stopWords.some((w) => w && text.includes(String(w).toLowerCase()));
-    },
+    isPreferred(p) { return isPreferred(p, this.stopWords); }, // the place's own name, not its category
     // the places a suggestion may stop at: not closed during the whole trip (with opening hours)
     stopPool() {
       const t0 = this.tripStart();

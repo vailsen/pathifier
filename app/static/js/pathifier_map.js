@@ -12,7 +12,7 @@ import {
   saveLastFilter, typeInfo, WEATHER, weatherText,
 } from "/static/js/pathifier_data.js";
 import { ensurePhotoImage } from "/static/js/pathifier_photos.js";
-import { StopsLayer } from "/static/js/pathifier_stops.js";
+import { StopsLayer, isPreferred } from "/static/js/pathifier_stops.js";
 import { flowGradient } from "/static/js/pathifier_sim.js";
 import {
   DEFAULT_DIAMETER, SLIDER_MAX, circlePolygon, circleStats, diameterToSlider, distanceM, formatDiameter,
@@ -459,6 +459,7 @@ export default {
     handoff: { type: Boolean, default: true },
     viewPrefs: { type: Object, default: null }, // the user's display settings (all devices)
     hiddenSources: { type: Array, default: () => [] }, // "library" / "garmin" switched off
+    stopWords: { type: Array, default: () => [] }, // preferred places to stop (name contains one)
     planning: { type: Boolean, default: false }, // route planner unlocked: "Route von hier planen"
     // inside the planner: tours only as orientation (no popups, selection, photos, circle, 3D),
     // filter panel closed until asked for, own map settings and view; emits "ready" with the map
@@ -1287,7 +1288,9 @@ export default {
 
     // layer "Einkehr": inns, cafés, Besen, huts in view (OSM via the server's Overpass cache)
     applyStops() {
-      if (!this.stopsLayer && this.mapConfig?.stops && this.map) this.stopsLayer = new StopsLayer(this.map);
+      if (!this.stopsLayer && this.mapConfig?.stops && this.map) {
+        this.stopsLayer = new StopsLayer(this.map, { preferred: (p) => isPreferred(p, this.stopWords) });
+      }
       this.stopsLayer?.set(!!this.prefs.stops, (text, ms = 3500) => {
         this.stopsNote = text;
         clearTimeout(this.stopsNoteTimer);

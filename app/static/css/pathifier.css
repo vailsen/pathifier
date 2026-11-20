@@ -846,3 +846,8 @@ html, body { touch-action: pan-x pan-y; }
 /* planner: a place to stop as waypoint (amber, as on the profile) */
 .pf-plan-marker.pf-plan-marker--stop, .pf-planner-wp-dot.pf-dot-stop { background: #B45309 !important; color: #fff; }
 .pf-planner-stop .pf-plan-stop-wp { margin-left: auto; }
+/* planner: details of a place to stop in its waypoint menu */
+.pf-planner-menu-stop { font-size: 12px; line-height: 1.4; padding: 0 8px 6px; max-width: 280px; border-bottom: 1px solid var(--pf-border); margin-bottom: 4px; }
+.pf-planner-menu .q-btn[href] { color: inherit; }
+.pf-stop-pop-pref { font-size: 15px; color: #B45309; }
+.pf-plan-gen-stops-n { font-weight: 400; }

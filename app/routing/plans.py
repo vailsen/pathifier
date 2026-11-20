@@ -18,7 +18,7 @@ from shapely.geometry import LineString
 
 from app.config import Settings
 from app.routing import codec, profiles
-from app.routing.service import MAX_LEGS, RoutingService
+from app.routing.service import FAR_LIMIT_M, MAX_LEGS, RoutingService
 
 NAME_MAX = 120
 NOTES_MAX = 4000
@@ -120,6 +120,48 @@ def plans_dir(settings: Settings, username: str) -> Path:
 
 def gpx_path(settings: Settings, username: str, plan_id: int) -> Path:
     return plans_dir(settings, username) / f"{plan_id}.gpx"
+
+
+def legs_path(settings: Settings, username: str, plan_id: int) -> Path:
+    return plans_dir(settings, username) / f"{plan_id}.legs.json"
+
+
+def restore_legs(settings: Settings, service: RoutingService, username: str, plan: dict) -> None:
+    """A saved route stays as it was saved: its routed legs go back into the leg cache before
+    the planner asks for them. Without that, a restart (the cache is in memory) or new map data
+    would route the points again - often differently, above all for an adopted suggestion,
+    which was routed in one piece. Routes saved before the legs were kept: cut from their GPX
+    (no surfaces then)."""
+    try:
+        wps = parse_waypoints(plan["waypoints"])
+    except PlanError:
+        return
+    pairs = leg_list(wps, bool(plan.get("loop")))
+    legs: list | None = None
+    path = legs_path(settings, username, plan["id"])
+    try:
+        stored = json.loads(path.read_text())
+        if isinstance(stored, list) and len(stored) == len(pairs):
+            legs = stored
+    except (OSError, ValueError):
+        legs = None
+    if legs is None:
+        gpx = gpx_path(settings, username, plan["id"])
+        try:
+            coords = read_coords(gpx)
+        except Exception:  # no GPX or a broken one: route as usual
+            return
+        if len(coords) < 2:
+            return
+        points = [(w.lon, w.lat) for w in wps] + (
+            [(wps[0].lon, wps[0].lat)] if plan.get("loop") else []
+        )
+        legs = codec.split_legs(coords, [], points, float(plan.get("duration_s") or 0), 0.0,
+                                FAR_LIMIT_M)  # fmt: skip
+    keep = [(a, b, leg) for (a, b, straight), leg in zip(pairs, legs, strict=True)
+            if not straight and isinstance(leg, dict) and leg.get("ok")]  # fmt: skip
+    if keep:
+        service.seed_leg_pairs(plan["profile"], plan.get("options"), keep)
 
 
 def to_gpx(name: str, profile: str, coords: list[tuple], wps: list[Waypoint]) -> bytes:
@@ -239,6 +281,7 @@ async def save_plan(
                 raise PlanError("Route nicht gefunden.")
         bump_rev(conn, owner_id)
         _write_atomic(gpx_path(settings, username, plan_id), to_gpx(name, profile, coords, wps))
+        _write_atomic(legs_path(settings, username, plan_id), json.dumps(legs).encode())
         return get_plan(conn, owner_id, plan_id)
 
 
@@ -276,6 +319,7 @@ def delete_plan(
         return False
     bump_rev(conn, owner_id)
     gpx_path(settings, username, plan_id).unlink(missing_ok=True)
+    legs_path(settings, username, plan_id).unlink(missing_ok=True)
     return True
 
 
