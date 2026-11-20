@@ -90,7 +90,7 @@ export default {
                                     'pf-planner--prof': showProfile, 'pf-planner--prof-closed': !profileOpen }">
     <!-- the overview map in plan mode underneath: own tours + their filter, heatmap and explorer
          tiles, map layers, place search and "my position" come from there -->
-    <overview-map ref="base" class="pf-planner-map" plan-mode :map-config="mapConfig" :cache-key="cacheKey"
+    <overview-map ref="base" class="pf-planner-map" plan-mode @plan-place="onPlanPlace" :map-config="mapConfig" :cache-key="cacheKey"
                   :view-prefs="viewPrefs" :hidden-sources="hiddenSources" :geocoder="geocoder" @ready="onBaseReady" />
 
 
@@ -166,7 +166,7 @@ export default {
       <template v-else-if="stage === 'setup'">
         <q-btn flat dense no-caps align="left" icon="flag" label="Start hier" @click="setupHere('start')" class="pf-plan-setup-start" />
         <q-btn flat dense no-caps align="left" icon="sports_score" label="Ziel hier" @click="setupHere('end')" class="pf-plan-setup-end" />
-        <q-btn v-if="gen.via.length < 3" flat dense no-caps align="left" icon="navigation" :label="'Richtungspunkt hier (' + (gen.via.length + 1) + '/3)'" @click="viaPointHere" class="pf-plan-setup-via" />
+        <q-btn v-if="gen.via.length < 3" flat dense no-caps align="left" icon="navigation" :label="'Zwischenziel hier (' + (gen.via.length + 1) + '/3)'" @click="viaPointHere" class="pf-plan-setup-via" />
         <q-btn v-if="gen.end" flat dense no-caps align="left" icon="loop" label="Ohne Ziel (Rundtour)" @click="menu = null; setSetup('end', null)" />
       </template>
       <template v-else>
@@ -231,7 +231,7 @@ export default {
             </div>
             <div class="pf-planner-end pf-plan-setup-end-row">
               <span class="pf-planner-wp-dot" :class="gen.end ? 'pf-dot-end' : 'pf-dot-none'"><q-icon :name="gen.end ? 'sports_score' : 'loop'" size="12px" /></span>
-              <span class="col">{{ gen.end ? 'Ziel · ' + fmtKm(setupDistance) + ' Luftlinie' : (coarse ? 'Kein Ziel: Rundtour (lange drücken: „Ziel hier“)' : 'Kein Ziel: Rundtour (nächster Klick setzt ein Ziel)') }}</span>
+              <span class="col">{{ gen.end ? 'Ziel · ' + fmtKm(setupDistance) + ' Luftlinie' : (coarse ? 'Kein Ziel: Rundtour (lange drücken: „Ziel hier“)' : 'Kein Ziel: Rundtour (Klick auf die Karte: „Ziel hier“)') }}</span>
               <q-btn v-if="gen.end" flat round dense size="xs" icon="close" @click="setSetup('end', null)" aria-label="Ziel entfernen" />
             </div>
           </div>
@@ -241,7 +241,7 @@ export default {
               <b class="pf-plan-gen-km-val">{{ kmLabel }}</b></div>
             <q-slider :key="'len' + lenMax + '-' + lenMin" dense :min="lenMin" :max="lenMax" :step="lenStep" v-model="gen.km"
                       @change="rescale('km')" @pointerdown="armRescale('km')" class="pf-planner-slider pf-plan-gen-km" />
-            <div class="pf-planner-scale"><span>{{ lenMin }}<template v-if="lenMin > 1"> km – kürzer geht es durch {{ gen.via.length ? 'die Richtungspunkte' : 'das Ziel' }} nicht</template></span><span>{{ lenMax }} km</span></div>
+            <div class="pf-planner-scale"><span>{{ lenMin }}<template v-if="lenMin > 1"> km – kürzer geht es durch {{ gen.via.length ? 'die Zwischenziele' : 'das Ziel' }} nicht</template></span><span>{{ lenMax }} km</span></div>
             <div class="pf-planner-param pf-planner-slider-head"><span class="pf-muted">Höhenmeter</span>
               <b class="pf-plan-gen-asc-val">{{ gen.ascent > 0 ? gen.ascent + ' hm' : 'egal' }}
                 <span v-if="ascentPerKm != null" class="pf-muted text-xs"> · ≈ {{ ascentPerKm }} hm/km</span></b></div>
@@ -260,8 +260,8 @@ export default {
             </template>
             <div class="row items-center no-wrap q-gutter-xs pf-muted text-xs pf-plan-via-info">
               <q-icon name="navigation" size="xs" />
-              <span class="col">{{ gen.via.length ? gen.via.length + ' / 3 Richtungspunkte (ziehen zum Verschieben, antippen entfernt)'
-                : 'Richtungspunkte: ' + (coarse ? 'lange' : 'mit Rechtsklick') + ' auf die Karte ' + (coarse ? 'drücken' : 'klicken') + ' – „Richtungspunkt hier“' }}</span>
+              <span class="col">{{ gen.via.length ? gen.via.length + ' / 3 Zwischenziele (ziehen zum Verschieben, antippen entfernt)'
+                : 'Zwischenziele: ' + (coarse ? 'lange auf die Karte drücken' : 'auf die Karte klicken') + ' – „Zwischenziel hier“' }}</span>
               <q-btn v-if="gen.via.length" flat dense no-caps size="sm" label="Alle entfernen" @click="clearVia" class="pf-plan-via-clear" />
             </div>
             <div class="pf-planner-param"><span class="pf-muted">Neu ↔ Bekannt</span>
@@ -542,6 +542,7 @@ export default {
   },
 
   watch: {
+    menu(v) { if (v) this.menuOpenedAt = Date.now(); },
     // direction points / destination far out: the wished length grows with them
     lenMin(v) {
       if (this.gen.km < v) this.gen.km = v;
@@ -592,7 +593,10 @@ export default {
     window.addEventListener("pf-back", this.onBack);
     this.onUnload = (e) => { if (this.dirty) { e.preventDefault(); e.returnValue = ""; } };
     window.addEventListener("beforeunload", this.onUnload);
-    this.onDocClick = () => { if (Date.now() - (this.pressedAt || 0) > 800) this.menu = null; };
+    // a click elsewhere closes a menu - not the very click on the map that opened it
+    this.onDocClick = () => {
+      if (Date.now() - (this.pressedAt || 0) > 800 && Date.now() - (this.menuOpenedAt || 0) > 300) this.menu = null;
+    };
     document.addEventListener("click", this.onDocClick);
 
     // the chart itself: it starts hidden on the phone (sheet open) and must follow when it shows
@@ -603,6 +607,7 @@ export default {
     this.map = await this.baseMap; // the overview map underneath, loaded (its layers below ours)
     this.map.doubleClickZoom.disable();
     this.$el.pfMap = this.map; // for the browser smoke tests
+    this.$el.pfBase = this.$refs.base;
     if (this.start) this.map.jumpTo({ center: this.start, zoom: 13 });
     this.addLayers();
     this.bindMap();
@@ -785,6 +790,24 @@ export default {
     reach(start, end) {
       return stringRegion(start, end, (this.gen.km || 10) * 1000, DETOUR, 72, SPREAD, this.gen.via);
     },
+    // a place from the search: start, destination or Zwischenziel - in the setup of a suggestion
+    // or in the route itself
+    onPlanPlace({ which, lon, lat }) {
+      const ll = [lon, lat];
+      if (this.stage === "setup") {
+        if (which === "via") {
+          if (this.gen.via.length >= 3) { this.say("Höchstens 3 Zwischenziele", "warning"); return; }
+          this.gen.via.push(ll);
+          this.drawGenVia();
+        } else this.setSetup(which, ll);
+        return;
+      }
+      this.menu = { lngLat: ll };
+      if (which === "start") this.startHere();
+      else if (which === "end") this.endHere();
+      else if (this.wps.length >= 2) this.viaHere();
+      else this.appendHere();
+    },
     // long press / right click: a direction point there (at most 3)
     viaPointHere() {
       const ll = this.menu.lngLat;
@@ -887,7 +910,7 @@ export default {
         const el = document.createElement("div");
         el.className = "pf-plan-gen-pin";
         el.innerHTML = '<span class="material-icons">navigation</span>';
-        el.title = `Richtungspunkt ${k + 1} (ziehen verschiebt, antippen entfernt)`;
+        el.title = `Zwischenziel ${k + 1} (ziehen verschiebt, anklicken entfernt)`;
         let moved = false;
         el.addEventListener("click", (e) => {
           e.stopPropagation();
@@ -1387,9 +1410,10 @@ export default {
         if (this.map.getLayer("stops-dots") && this.map.queryRenderedFeatures(e.point, { layers: ["stops-dots"] }).length) return;
         if (this.menu) { this.menu = null; return; }
         if (this.stage === "setup") { // 1: the first click is the start, the next one the destination
-          // touch: only via the long-press menu ("Start hier", "Ziel hier") - a tap is for the map
-          if (COARSE.matches) this.say("Lange drücken: „Start hier“ / „Ziel hier“", "info", 2500);
-          else this.setSetup(this.gen.start ? "end" : "start", [e.lngLat.lng, e.lngLat.lat]);
+          // touch: only via the long-press menu - a tap is for the map; a click opens the menu
+          // (Start, Ziel, Zwischenziel) - which one it is shows there, not guessed
+          if (COARSE.matches) this.say("Lange drücken: Start, Ziel oder Zwischenziel", "info", 2500);
+          else this.menu = { kind: "map", lngLat: [e.lngLat.lng, e.lngLat.lat], ...this.menuPos(e.point.x + 8, e.point.y - 10) };
           return;
         }
         const hit = lineAt(e.point);

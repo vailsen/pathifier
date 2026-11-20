@@ -829,3 +829,6 @@ html, body { touch-action: pan-x pan-y; }
 .q-drawer--mobile .pf-source-tabs .q-tab__icon { font-size: 18px; }
 .q-drawer--mobile .pf-source-tabs .q-tab__label { font-size: 13px; }
 .q-drawer--mobile .pf-source-tabs .q-tab__content.q-tab__content--inline .q-tab__label { padding-left: 4px; }
+
+/* planner: a searched place as start / Zwischenziel / destination */
+.pf-place-plan { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
