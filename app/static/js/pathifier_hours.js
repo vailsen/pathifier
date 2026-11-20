@@ -124,3 +124,17 @@ export function openWithin(text, from, to, stepMin = 15) {
   for (let t = from.getTime(); t <= to.getTime(); t += stepMin * 60000) if (openAt(rules, new Date(t))) return true;
   return false;
 }
+
+// the OSM text for people: German day names, "off" -> "Ruhetag", a little air ("Mo,Tu" -> "Mo, Di")
+const DE_DAYS = { Mo: "Mo", Tu: "Di", We: "Mi", Th: "Do", Fr: "Fr", Sa: "Sa", Su: "So", PH: "Feiertag" };
+const DE_MONTHS = { Mar: "Mär", May: "Mai", Oct: "Okt", Dec: "Dez" };
+export function hoursText(text) {
+  if (typeof text !== "string") return "";
+  return text
+    .replace(/\b(Mo|Tu|We|Th|Fr|Sa|Su|PH)\b/g, (d) => DE_DAYS[d])
+    .replace(/\b(Mar|May|Oct|Dec)\b/g, (m) => DE_MONTHS[m])
+    .replace(/\b(off|closed)\b/gi, "Ruhetag")
+    .replace(/\s*;\s*/g, "; ")
+    .replace(/,(?=\S)/g, ", ")
+    .replace(/(\d)-(\d)/g, "$1–$2");
+}
