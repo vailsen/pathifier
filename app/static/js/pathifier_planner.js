@@ -8,7 +8,7 @@ import { addDem, darkBasemap } from "/static/js/pathifier_style.js";
 import { DETOUR, SPREAD, breaksAlong, minLength, resample, searchShapes, stopsAlong, stringRegion } from "/static/js/pathifier_hills.js";
 import { loadHeightGrid } from "/static/js/pathifier_demtiles.js";
 import { STOP_COLOR, STOP_KINDS, showPopup } from "/static/js/pathifier_stops.js";
-import { openAt, openWithin } from "/static/js/pathifier_hours.js";
+import { hoursText, openAt, openWithin } from "/static/js/pathifier_hours.js";
 import { GRADES, gradeClass, gradeProfile, nearestSample } from "/static/js/pathifier_sim.js";
 import { LIGHT, onThemeChange, palette } from "/static/js/pathifier_theme.js";
 import {
@@ -18,6 +18,7 @@ import {
   fmtPace, paceToSpeed, speedToPace, sportOf, timeShares, pointAlong, haversine,
 } from "/static/js/pathifier_plangeo.js";
 import { tileBounds, tileX, tileY } from "/static/js/pathifier_explore.js";
+import { buildPdf, canShareFile, download, fileName, mapHeight, paddedBounds, renderMap, shareFile } from "/static/js/pathifier_share.js";
 
 const EMPTY = { type: "FeatureCollection", features: [] };
 function loadStopOpts() {
@@ -70,6 +71,12 @@ function placesOn(coords, places, want, opts = {}) {
   }
   rows.closed = closed;
   return rows;
+}
+
+// the share dialog's choices, per device (map look of the PDF)
+function loadShareOpts() {
+  const d = { base: "map", explore: false, heat: false };
+  try { return { ...d, ...JSON.parse(localStorage.getItem("pf-share-opts") || "{}") }; } catch (e) { return d; }
 }
 
 // the profile's waypoint lines: dashed, a round numbered dot (or "2–4" pill) above the plot
@@ -141,6 +148,32 @@ export default {
                                     'pf-planner--prof': showProfile, 'pf-planner--prof-closed': !profileOpen }">
     <!-- the overview map in plan mode underneath: own tours + their filter, heatmap and explorer
          tiles, map layers, place search and "my position" come from there -->
+    <!-- share as PDF: the map's look first, then build; sharing needs a fresh tap (the system's
+         share sheet only opens right after a user action) -->
+    <q-dialog v-model="shareOpen" class="pf-share-dialog">
+      <q-card style="width: 360px; max-width: 92vw">
+        <q-card-section class="q-pb-none"><div class="text-h6">Route teilen</div>
+          <div class="pf-muted text-sm">Ein PDF mit Karte, Höhenprofil{{ stopWps.length ? ' und Einkehr' : '' }} – zum Weiterschicken.</div></q-card-section>
+        <q-card-section>
+          <div class="pf-muted text-xs q-mb-xs">Karte</div>
+          <q-option-group dense inline v-model="shareOpts.base" :options="shareBases" class="pf-share-base" />
+          <div class="pf-muted text-xs q-mt-md q-mb-xs">Meine Touren darauf</div>
+          <q-checkbox dense v-model="shareOpts.explore" label="Entdeckte Kacheln" class="pf-share-explore" />
+          <q-checkbox dense v-model="shareOpts.heat" label="Heatmap" class="q-ml-md pf-share-heat" />
+          <div v-if="shareError" class="text-negative text-sm q-mt-sm">{{ shareError }}</div>
+        </q-card-section>
+        <q-card-actions align="right">
+          <q-btn flat no-caps label="Schließen" v-close-popup />
+          <template v-if="sharePdf">
+            <q-btn flat no-caps icon="download" label="Herunterladen" @click="downloadPdf" class="pf-share-download" />
+            <q-btn v-if="shareCan" unelevated no-caps color="primary" icon="ios_share" label="Teilen" @click="sendPdf" class="pf-share-send" />
+          </template>
+          <q-btn v-else unelevated no-caps color="primary" icon="picture_as_pdf" label="PDF erstellen" :loading="shareBusy"
+                 @click="makePdf" class="pf-share-make" />
+        </q-card-actions>
+      </q-card>
+    </q-dialog>
+
     <overview-map ref="base" class="pf-planner-map" plan-mode @plan-place="onPlanPlace" :handoff="!planId0 && !start && !end && !template" :map-config="mapConfig" :cache-key="cacheKey"
                   :view-prefs="viewPrefs" :hidden-sources="hiddenSources" :geocoder="geocoder" @ready="onBaseReady" />
 
@@ -483,6 +516,7 @@ export default {
                   </q-item>
                 </q-list>
               </q-btn-dropdown>
+              <q-btn flat no-caps icon="ios_share" label="Teilen" :disable="!stats || !hasProfile && !routeCoords.length" @click="openShare" class="pf-plan-share" />
             </div>
             <div v-if="planId && dirty" class="pf-muted text-xs q-mt-xs">Export nach dem Speichern.</div>
           </div>
@@ -531,6 +565,7 @@ export default {
   data() {
     return {
       profiles: [], profile: null, options: {}, wps: [], loop: false, legs: [], name: "",
+      shareOpen: false, shareOpts: loadShareOpts(), shareBusy: false, shareError: "", sharePdf: null, shareCan: false, shareBases: [],
       planId: this.planId0, dirty: false, busy: false, saving: false, canUndo: false, canRedo: false,
       // workflow: "setup" = start/destination + suggestions (tab "Vorschlag"), "route" = the route
       // to refine by hand; a new plan starts with setting up, a saved one / a tour with the route
@@ -615,6 +650,7 @@ export default {
         arrive: t0 ? (d) => new Date(t0.getTime() + (d / v) * 1000) : null,
       }));
     },
+    stopWps() { return this.wps.filter((w) => w.stop); },
     routeCoords() { return this.route.lon.map((x, k) => [x, this.route.lat[k]]); },
     routeStops() {
       if (!this.placesCover) return [];
@@ -1667,6 +1703,105 @@ export default {
     menuGuard(e) {
       if (Date.now() - (this.pressedAt || 0) < 700) { e.stopPropagation(); e.preventDefault(); }
     },
+    // ---------------------------------------------------------------- share as PDF
+    openShare() {
+      const sat = !!this.offer?.satellite; // what this map offers (set when the map is ready)
+      this.shareBases = [{ label: "Karte", value: "map" }, ...(sat ? [{ label: "Satellit", value: "satellite" }] : [])];
+      if (this.shareOpts.base === "satellite" && !sat) this.shareOpts.base = "map";
+      this.sharePdf = null;
+      this.shareError = "";
+      this.shareOpen = true;
+    },
+    async makePdf() {
+      this.shareBusy = true;
+      this.shareError = "";
+      try { localStorage.setItem("pf-share-opts", JSON.stringify(this.shareOpts)); } catch (e) { /* private mode */ }
+      try {
+        const blob = await buildPdf(await this.shareData());
+        this.sharePdf = Object.freeze({ blob, name: fileName(this.name || "Route") });
+        this.shareCan = canShareFile(blob, this.sharePdf.name);
+        if (!this.shareCan) this.downloadPdf(); // desktop: straight into the downloads
+      } catch (e) {
+        console.error(e);
+        this.shareError = `PDF fehlgeschlagen: ${e.message || e}`;
+      } finally {
+        this.shareBusy = false;
+      }
+    },
+    downloadPdf() { if (this.sharePdf) download(this.sharePdf.blob, this.sharePdf.name); },
+    async sendPdf() {
+      try {
+        await shareFile(this.sharePdf.blob, this.sharePdf.name, this.name || "Route");
+      } catch (e) {
+        if (e?.name !== "AbortError") this.shareError = `Teilen nicht möglich: ${e.message || e}`;
+      }
+    },
+    // everything the page shows - the planner's own numbers
+    async shareData() {
+      const r = this.route, coords = this.routeCoords;
+      const marks = r.marks || [];
+      const t0 = this.tripStart();
+      const date = t0 ? new Intl.DateTimeFormat("de-DE", { weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(t0) : "";
+      // points on the map: start, numbered waypoints (places to stop amber), destination
+      const n = this.wps.length;
+      const points = this.wps.map((w, i) => {
+        const last = i === n - 1 && !this.loop;
+        return { lon: w.lon, lat: w.lat, n: i, kind: i === 0 ? "start" : last ? "end" : w.stop ? "stop" : "via" };
+      });
+      if (this.loop) points.push({ ...points[0], kind: "end" });
+      const order = { via: 0, stop: 0, start: 1, end: 2 }; // drawn in this order: start/flag on top
+      points.sort((a, b) => order[a.kind] - order[b.kind]);
+      const style = this.$refs.base.shareStyle({ ...this.shareOpts, bounds: paddedBounds(coords) });
+      const heightMm = mapHeight({ title: this.name || "Route", when: !!t0, profile: this.hasProfile,
+                                   surfaces: this.stats.surfaces.length > 0, stops: this.stopWps.length });
+      const map = await renderMap(style, { coords, points, widthMm: 182, heightMm });
+      const profile = this.hasProfile ? await this.profileImage() : null;
+      const st = this.stats;
+      const stops = [];
+      this.wps.forEach((w, i) => {
+        if (!w.stop || marks[i] == null) return;
+        const t = this.timeTo(marks[i]);
+        const [label] = STOP_KINDS[w.stop.kind] || STOP_KINDS.inn;
+        const clock = t != null && t0 ? new Date(t0.getTime() + t * 1000) : null;
+        stops.push({ n: i, name: w.name || label, kind: label, hours: hoursText(w.stop.hours || ""),
+                     open: clock && w.stop.hours ? openAt(w.stop.hours, clock) : null, km: `${NUM.format(marks[i] / 1000)} km`,
+                     after: t != null ? `${fmtDuration(t)}` : "–",
+                     clock: clock ? `${String(clock.getHours()).padStart(2, "0")}:${String(clock.getMinutes()).padStart(2, "0")} Uhr` : "" });
+      });
+      const notes = [`Dauer geschätzt: Ø ${this.speedLabel}, Steigung und Wegbelag eingerechnet`];
+      if (stops.some((s) => s.hours)) notes.push("Öffnungszeiten laut OpenStreetMap – vorher prüfen");
+      return {
+        title: this.name || "Route",
+        kicker: [this.currentProfile?.label, this.loop ? "Rundtour" : "Strecke"].filter(Boolean).join(" · "),
+        when: t0 ? `${date} · Start ${this.tripTime} Uhr` : "",
+        stats: [
+          { label: "Länge", value: st.length }, { label: "Aufstieg", value: `↑ ${st.ascent}` },
+          { label: "Abstieg", value: `↓ ${st.descent}` }, { label: "Dauer", value: st.duration, note: `Ø ${this.speedLabel}` },
+          { label: "Höchster Punkt", value: st.maxEle },
+        ],
+        map, profile, stops, notes,
+        surfaces: st.surfaces.map((s) => ({ label: s.label, color: s.color, pct: s.pct })),
+        created: `Erstellt am ${new Intl.DateTimeFormat("de-DE", { day: "numeric", month: "numeric", year: "numeric" }).format(new Date())}`,
+      };
+    },
+    // the profile as on screen, but for paper: own chart offscreen, white, larger
+    async profileImage() {
+      const echarts = await loadEcharts();
+      const w = 1000, h = 250; // PROFILE_ASPECT in pathifier_share.js
+      const box = document.createElement("div");
+      box.style.cssText = `position:fixed;left:-${w + 4000}px;top:0;width:${w}px;height:${h}px;`;
+      document.body.appendChild(box);
+      const chart = echarts.init(box, null, { renderer: "canvas", devicePixelRatio: 3, width: w, height: h });
+      try {
+        chart.setOption(this.profileOption(LIGHT, true), true);
+        this.groupMarks(chart, true);
+        return { url: chart.getDataURL({ type: "png", pixelRatio: 3, backgroundColor: "#ffffff" }), aspect: w / h };
+      } finally {
+        chart.dispose();
+        box.remove();
+      }
+    },
+
     // ---------------------------------------------------------------- places to stop as waypoints
     // the waypoint of a place along the route: on the route itself (places lie a few metres
     // off the way - the route must not turn into their driveway), with the place's name

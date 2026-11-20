@@ -1,6 +1,6 @@
 // OSM opening_hours subset (app/static/js/pathifier_hours.js)
 import assert from "node:assert/strict";
-import { openAt, openWithin, parseHours } from "../../app/static/js/pathifier_hours.js";
+import { hoursText, openAt, openWithin, parseHours } from "../../app/static/js/pathifier_hours.js";
 
 // 2026-06-17 is a Wednesday, 2026-06-20 a Saturday, 2026-01-14 a Wednesday
 const at = (iso) => new Date(iso);
@@ -32,4 +32,7 @@ assert.equal(openAt('Mo-Fr 11:00-22:00 "nur bei schönem Wetter"', wed("12:00"))
 assert.equal(openWithin("Mo-Fr 17:00-22:00", wed("10:00"), wed("16:30")), false);
 assert.equal(openWithin("Mo-Fr 17:00-22:00", wed("10:00"), wed("17:30")), true);
 assert.equal(openWithin("kaputt", wed("10:00"), wed("17:30")), null);
+// for people
+assert.equal(hoursText("We-Su 11:30-14:00,17:30-22:00; Mo,Tu off"), "Mi-So 11:30–14:00, 17:30–22:00; Mo, Di Ruhetag");
+assert.equal(hoursText("Mar-May Sa 10:00-18:00"), "Mär-Mai Sa 10:00–18:00");
 console.log("hours ok");
