@@ -36,6 +36,8 @@ class Waypoint:
     lat: float
     name: str | None = None
     straight: bool = False  # the leg *from* this point is a beeline
+    # a place to stop ("Einkehr") the route passes here: {kind, hours, web} from OSM, as text
+    stop: tuple | None = None
 
     def as_dict(self) -> dict:
         d: dict = {"lon": self.lon, "lat": self.lat}
@@ -43,7 +45,20 @@ class Waypoint:
             d["name"] = self.name
         if self.straight:
             d["straight"] = True
+        if self.stop:
+            d["stop"] = dict(self.stop)
         return d
+
+
+def _stop(raw) -> tuple | None:
+    """The stop info of a waypoint, cleaned (it comes from the browser, OSM text)."""
+    if not isinstance(raw, dict):
+        return None
+    kind = str(raw.get("kind") or "inn")[:20]
+    hours = str(raw.get("hours") or "")[:120] or None
+    web = str(raw.get("web") or "")[:200]
+    web = web if web.lower().startswith(("http://", "https://")) and " " not in web else None
+    return (("kind", kind), ("hours", hours), ("web", web))
 
 
 def parse_waypoints(raw) -> list[Waypoint]:
@@ -58,7 +73,8 @@ def parse_waypoints(raw) -> list[Waypoint]:
         if not (-180 <= lon <= 180 and -85 <= lat <= 85) or math.isnan(lon + lat):
             raise PlanError("Wegpunkt außerhalb der Karte.")
         name = str(w.get("name") or "").strip()[:NAME_MAX] or None
-        out.append(Waypoint(round(lon, 6), round(lat, 6), name, bool(w.get("straight"))))
+        out.append(Waypoint(round(lon, 6), round(lat, 6), name, bool(w.get("straight")),
+                            _stop(w.get("stop"))))  # fmt: skip
     return out
 
 
@@ -113,8 +129,9 @@ def to_gpx(name: str, profile: str, coords: list[tuple], wps: list[Waypoint]) ->
            f"  <metadata><name>{escape(name)}</name></metadata>\n"]  # fmt: skip
     for i, w in enumerate(wps):
         label = w.name or ("Start" if i == 0 else "Ziel" if i == len(wps) - 1 else f"Punkt {i}")
+        extra = "<sym>Restaurant</sym><type>Einkehr</type>" if w.stop else ""
         out.append(f"  <wpt lat={quoteattr(f'{w.lat:.6f}')} lon={quoteattr(f'{w.lon:.6f}')}>"
-                   f"<name>{escape(label)}</name></wpt>\n")  # fmt: skip
+                   f"<name>{escape(label)}</name>{extra}</wpt>\n")  # fmt: skip
     out.append(f"  <trk>\n    <name>{escape(name)}</name>\n")
     if type_key:
         out.append(f"    <type>{escape(type_key)}</type>\n")

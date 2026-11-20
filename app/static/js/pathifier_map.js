@@ -1427,8 +1427,16 @@ export default {
         return;
       }
       this.updateExploreGrid();
+      const { features, square, info } = this.exploreFeatures(this.exploreIds());
+      this.map.getSource("explore").setData({ type: "FeatureCollection", features });
+      this.exploreSquare = square; // {size, x, y} of the largest square (non-reactive)
+      this.exploreInfo = info;
+    },
+
+    // the explorer tiles of these tours as features (tiles, missing ones, the largest square)
+    exploreFeatures(ids) {
       const tiles = new Set();
-      for (const id of this.exploreIds()) {
+      for (const id of ids) {
         const coords = this.coords.get(id);
         if (!coords) continue;
         let keys = this.exploreTiles.get(id);
@@ -1457,10 +1465,8 @@ export default {
         features.push({ type: "Feature", geometry: { type: "Polygon", coordinates: poly(tileBounds(tileX(k), tileY(k))) },
                         properties: { k: "missing" } });
       }
-      this.map.getSource("explore").setData({ type: "FeatureCollection", features });
-      this.exploreSquare = square; // {size, x, y} of the largest square (non-reactive)
-      this.exploreInfo = { tiles: tiles.size, square: square?.size ?? 0, cluster: cluster.size,
-                           next: next?.size ?? 0, missing: next?.missing.length ?? 0 };
+      return { features, square, info: { tiles: tiles.size, square: square?.size ?? 0, cluster: cluster.size,
+                                         next: next?.size ?? 0, missing: next?.missing.length ?? 0 } };
     },
 
     // heat on: tracks give way to heatmap + glow lines; points follow the current filter
@@ -1470,10 +1476,13 @@ export default {
       for (const id of ["heat", "heat-lines"]) this.map.setLayoutProperty(id, "visibility", on ? "visible" : "none");
       this.applyTrackLayers();
       if (!on) return;
+      this.map.getSource("heat").setData({ type: "FeatureCollection", features: this.heatFeatures(this.visibleIds) });
+    },
+    heatFeatures(ids) {
       // one MultiPoint per track instead of a feature per point: little memory, and the
       // tiling worker can still skip tracks outside a tile by their bbox
       const features = [];
-      for (const id of this.visibleIds) {
+      for (const id of ids) {
         const coords = this.coords.get(id);
         if (!coords) continue;
         let pts = this.heatSamples.get(id);
@@ -1483,7 +1492,41 @@ export default {
         }
         features.push({ type: "Feature", geometry: { type: "MultiPoint", coordinates: pts }, properties: {} });
       }
-      this.map.getSource("heat").setData({ type: "FeatureCollection", features });
+      return features;
+    },
+
+    // The style for a picture of a route (the planner's PDF): this map's basemap with satellite
+    // or not, the own tours as heatmap and/or explorer tiles (all own recorded tours, as the
+    // planner counts them) - everything else of this map off. The live map stays untouched.
+    shareStyle({ base = "map", heat = false, explore = false, bounds = null } = {}) {
+      const style = this.map.getStyle();
+      delete style.terrain;
+      delete style.sky;
+      style.projection = { type: "mercator" };
+      const ids = this.exploreIds();
+      const fc = (features) => ({ type: "FeatureCollection", features });
+      if (style.sources.heat) style.sources.heat = { ...style.sources.heat, data: fc(heat ? this.heatFeatures(ids) : []) };
+      if (style.sources.explore) style.sources.explore = { ...style.sources.explore, data: fc(explore ? this.exploreFeatures(ids).features : []) };
+      if (style.sources["explore-grid"]) {
+        const lines = explore && bounds ? gridLines(bounds) || [] : [];
+        style.sources["explore-grid"] = { ...style.sources["explore-grid"],
+          data: fc(lines.map((coordinates) => ({ type: "Feature", geometry: { type: "LineString", coordinates }, properties: {} }))) };
+      }
+      // only the own recorded tours under heatmap/tile lines (the overview's filter does not apply)
+      const own = ["in", ["get", "id"], ["literal", ids]];
+      const satellite = base === "satellite" && style.sources.satellite;
+      const own_layers = /^(plan-|tracks-|pois|photos|stops|circle|seg-|known|sim|search|place|selected)/;
+      style.layers = style.layers.filter((l) => !own_layers.test(l.id)).map((l) => {
+        const vis = (on) => ({ ...l, layout: { ...(l.layout || {}), visibility: on ? "visible" : "none" } });
+        if (l.id === "satellite") return vis(!!satellite);
+        if (l.id === "plain" || l.id === "plain-water") return vis(false);
+        if (l.id === "heat") return vis(heat);
+        if (l.id === "heat-lines") return { ...vis(heat), filter: l.filter ? ["all", l.filter, own] : own };
+        if (l.id === "explore-lines") return { ...vis(explore && !heat), filter: ["all", l.filter, own] };
+        if (l.id.startsWith("explore-")) return vis(explore);
+        return l;
+      });
+      return style;
     },
 
     // ------------------------------------------------------------ photos (Immich)

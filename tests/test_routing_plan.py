@@ -131,7 +131,10 @@ async def test_plan_crud_gpx_course_library(fake: FakeBRouter, user: User) -> No
     await ready(user)
     http = user.http_client
     body = {"name": "Feierabendrunde", "profile": "hike", "loop": True,
-            "waypoints": [{"lon": A[0], "lat": A[1]}, {"lon": B[0], "lat": B[1], "name": "Hütte"},
+            "waypoints": [{"lon": A[0], "lat": A[1]},
+                          {"lon": B[0], "lat": B[1], "name": "Hütte",
+                           "stop": {"kind": "hut", "hours": "Sa,Su 10:00-18:00",
+                                    "web": "javascript:x"}},
                           {"lon": C[0], "lat": C[1], "straight": True}]}  # fmt: skip
     r = await http.post("/api/plans", json=body)
     assert r.status_code == 200, r.text
@@ -139,9 +142,12 @@ async def test_plan_crud_gpx_course_library(fake: FakeBRouter, user: User) -> No
     assert p["name"] == "Feierabendrunde" and p["loop"] and p["length_m"] > 5000
     assert p["ascent_m"] > 0 and p["waypoints"][1]["name"] == "Hütte"  # a loop climbs
     assert p["waypoints"][2]["straight"]
+    # a place to stop on the way: kept (OSM text), links only http(s)
+    assert p["waypoints"][1]["stop"] == {"kind": "hut", "hours": "Sa,Su 10:00-18:00", "web": None}
     path = plans.gpx_path(get_settings(), "admin", p["id"])
     gpx = path.read_text()
     assert "<wpt" in gpx and "Hütte" in gpx and "<type>hiking</type>" in gpx and "<ele>" in gpx
+    assert "<sym>Restaurant</sym>" in gpx
 
     lst = await http.get("/api/plans")
     assert [x["id"] for x in lst.json()["plans"]] == [p["id"]]
