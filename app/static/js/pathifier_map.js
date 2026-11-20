@@ -97,6 +97,31 @@ const PHOTO_QUICK = 10; // photo search: the best hits shown first, the full pag
 const FLOW_MS = 2400, FLOW_PASSES = 3;
 const REDUCED_MOTION = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
 
+const HANDOFF_KEY = "pf-map-handoff";
+// the previous page's camera and snapshot, if it just left for this one (read once)
+function takeHandoff() {
+  try {
+    const h = JSON.parse(sessionStorage.getItem(HANDOFF_KEY) || "null");
+    sessionStorage.removeItem(HANDOFF_KEY);
+    return h && Date.now() - h.t < 15000 && Array.isArray(h.center) ? h : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+// an entry in a map popup: icon + text, the look of the planner's click menu (flat, black on white)
+function menuButton(icon, label, cls, handler) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = `pf-menu-item ${cls}`;
+  const i = document.createElement("i");
+  i.className = "material-icons";
+  i.textContent = icon;
+  b.append(i, document.createTextNode(label));
+  b.addEventListener("click", handler);
+  return b;
+}
+
 export default {
   template: `
   <div class="pf-map-root">
@@ -429,6 +454,9 @@ export default {
     cacheKey: String,
     photosUrl: { type: String, default: "" }, // set if the user has Immich connected
     geocoder: { type: String, default: "photon" }, // photon | nominatim | off (place search)
+    // take over the camera and a snapshot of the map the previous page showed (no blank map
+    // when switching between the map and the planner); off when the page sets its own view
+    handoff: { type: Boolean, default: true },
     viewPrefs: { type: Object, default: null }, // the user's display settings (all devices)
     hiddenSources: { type: Array, default: () => [] }, // "library" / "garmin" switched off
     planning: { type: Boolean, default: false }, // route planner unlocked: "Route von hier planen"
@@ -640,12 +668,15 @@ export default {
     if (this.planMode) this.prefs = { ...loadPrefs(this.prefsKey, this.prefs), threeD: false };
     const { style, ok } = await loadStyle(this.mapConfig);
     this.basemapMissing = !ok;
-    const view = this.savedView();
+    const hand = this.handoff ? takeHandoff() : null;
+    const view = hand || this.savedView();
     this.map = new maplibregl.Map({
       container: this.$refs.map,
       style,
       center: view?.center ?? [10.5, 47.8],
       zoom: view?.zoom ?? 6,
+      bearing: hand?.bearing ?? 0,
+      pitch: hand?.pitch ?? 0,
       attributionControl: { compact: true },
       locale: {
         "GeolocateControl.FindMyLocation": "Auf meinen Standort zentrieren",
@@ -655,6 +686,11 @@ export default {
       maxPitch: 75,
     });
     this.map.touchZoomRotate.disableRotation();
+    const veil = hand?.img ? this.showHandoff(hand.img) : null;
+    // leaving for the other map page (header, the planner's close): hand the camera and a
+    // snapshot over before the navigation starts
+    this.onLeave = (e) => { if (e.target.closest?.(".q-header, .pf-nav-leave")) this.handOver(); };
+    document.addEventListener("pointerdown", this.onLeave, true);
     this.map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
     // "where am I": the device's location service (the browser asks once; needs HTTPS). The
     // position stays in the browser - nothing goes to the server.
@@ -699,6 +735,8 @@ export default {
     // the planner shows its route, not all tours: it never fits the map to them
     if (this.planMode) this.$emit("ready", this.map);
     await this.load(!view && !this.planMode, dataPromise);
+    // the snapshot of the previous page goes once the tours are drawn
+    if (veil) this.map.once("idle", () => { veil.style.opacity = "0"; setTimeout(() => veil.remove(), 400); });
     const chips = this.viewPrefs?.chips;
     if (chips && this.planMode) {
       const off = new Set(chips.hiddenTypes || []);
@@ -727,6 +765,7 @@ export default {
 
   unmounted() {
     if (this.flowFrame) cancelAnimationFrame(this.flowFrame);
+    document.removeEventListener("pointerdown", this.onLeave, true);
     document.removeEventListener("keydown", this.onFocusKey);
     window.removeEventListener("pf-back", this.onBack);
     WIDE.removeEventListener("change", this.onWide);
@@ -1117,11 +1156,7 @@ export default {
       const title = document.createElement("div");
       title.className = "pf-photo-popup-title";
       title.textContent = p.name;
-      const save = document.createElement("button");
-      save.type = "button";
-      save.className = "pf-popup-details pf-save-place";
-      save.textContent = "Als POI speichern";
-      save.addEventListener("click", () => {
+      const save = menuButton("bookmark_add", "Als POI speichern", "pf-save-place", () => {
         this.placePopup?.remove();
         this.$emit("save-place", { name: p.name, detail: p.detail, lat: p.lat, lon: p.lon, kind: p.kind });
       });
@@ -1129,17 +1164,13 @@ export default {
       if (this.planMode) { // the planner: the place as start, destination or Zwischenziel
         const row = document.createElement("div");
         row.className = "pf-place-plan";
-        for (const [which, text] of [["start", "Als Start"], ["via", "Als Zwischenziel"], ["end", "Als Ziel"]]) {
-          const b = document.createElement("button");
-          b.type = "button";
-          b.className = `pf-popup-details pf-place-${which}`;
-          b.textContent = text;
-          b.addEventListener("click", () => {
+        for (const [which, text, icon] of [["start", "Als Start", "flag"], ["via", "Als Zwischenziel", "navigation"],
+          ["end", "Als Ziel", "sports_score"]]) {
+          row.appendChild(menuButton(icon, text, `pf-place-${which}`, () => {
             this.placePopup?.remove();
             this.placeMarker?.remove();
             this.$emit("plan-place", { which, lon: p.lon, lat: p.lat, name: p.name });
-          });
-          row.appendChild(b);
+          }));
         }
         box.prepend(title);
         box.insertBefore(row, save);
@@ -1562,19 +1593,13 @@ export default {
       };
       const row = document.createElement("div");
       row.className = "pf-photo-popup-row";
-      const button = (label, handler) => {
-        const b = document.createElement("button");
-        b.type = "button";
-        b.textContent = label;
-        b.addEventListener("click", handler);
-        row.append(b);
-      };
-      button(it ? "Ansehen" : "Groß ansehen", view);
+      const button = (label, handler, icon) => row.append(menuButton(icon, label, "", handler));
+      button(it ? "Ansehen" : "Groß ansehen", view, "photo");
       if (it) {
         button("Tour öffnen", () => {
           this.popup?.remove();
           this.$emit("open", { id: item });
-        });
+        }, "open_in_full");
       }
       img.addEventListener("click", view);
       img.style.cursor = "zoom-in";
@@ -1607,14 +1632,7 @@ export default {
         return row;
       };
       const button = (row, label, icon, cls, handler) => {
-        const b = document.createElement("button");
-        b.type = "button";
-        b.className = cls;
-        const i = document.createElement("i");
-        i.className = "material-icons";
-        i.textContent = icon;
-        b.append(i, document.createTextNode(label));
-        b.addEventListener("click", () => {
+        const b = menuButton(icon, label, cls, () => {
           this.popup?.remove();
           handler();
         });
@@ -1668,22 +1686,11 @@ export default {
       const where = document.createElement("div");
       where.className = "pf-popup-coords";
       where.textContent = `${lat.toFixed(5)}, ${lon.toFixed(5)}`.replace(/\./g, ",").replace(/, (?=\d)/, " · ");
-      const save = document.createElement("button");
-      save.type = "button";
-      save.className = "pf-popup-details pf-save-point";
-      save.textContent = "Hier einen POI speichern";
-      save.addEventListener("click", () => {
+      const save = menuButton("add_location", "Hier einen POI speichern", "pf-save-point", () => {
         this.popup?.remove();
         this.$emit("save-place", { name: "", detail: "", lat, lon, kind: "" });
       });
-      const circle = document.createElement("button");
-      circle.type = "button";
-      circle.className = "pf-popup-group pf-circle-point";
-      const icon = document.createElement("i");
-      icon.className = "material-icons";
-      icon.textContent = "radar";
-      circle.append(icon, document.createTextNode("Umkreis auswerten"));
-      circle.addEventListener("click", () => {
+      const circle = menuButton("radar", "Umkreis auswerten", "pf-circle-point", () => {
         this.popup?.remove();
         this.startCircle([lngLat.lng, lngLat.lat]);
       });
@@ -1697,15 +1704,8 @@ export default {
         plan.className = "pf-item-popup-row";
         const at = `${lngLat.lng.toFixed(6)},${lngLat.lat.toFixed(6)}`;
         for (const [label, query, cls] of [["Route von hier", "start", "pf-plan-from"], ["Route hierher", "end", "pf-plan-to"]]) {
-          const b = document.createElement("button");
-          b.type = "button";
-          b.className = `pf-popup-group ${cls}`;
-          const i = document.createElement("i");
-          i.className = "material-icons";
-          i.textContent = "alt_route";
-          b.append(i, document.createTextNode(label));
-          b.addEventListener("click", () => { window.location.href = `/plan?${query}=${at}`; });
-          plan.append(b);
+          plan.append(menuButton(query === "start" ? "flag" : "sports_score", label, cls,
+            () => { this.handOver(); setTimeout(() => { window.location.href = `/plan?${query}=${at}`; }, 50); }));
         }
         box.append(plan);
       }
@@ -2587,11 +2587,7 @@ export default {
           const t = document.createElement("div");
           t.className = "pf-popup-title";
           t.textContent = f.properties.name;
-          const b = document.createElement("button");
-          b.type = "button";
-          b.className = "pf-popup-details pf-plan-edit";
-          b.textContent = "Bearbeiten";
-          b.addEventListener("click", () => { window.location.href = `/plan/${f.properties.id}`; });
+          const b = menuButton("edit", "Bearbeiten", "pf-plan-edit", () => { window.location.href = `/plan/${f.properties.id}`; });
           box.append(t, b);
           this.popup = new maplibregl.Popup({ maxWidth: "240px", offset: 6 }).setLngLat(e.lngLat).setDOMContent(box).addTo(this.map);
         });
@@ -2836,6 +2832,38 @@ export default {
     fitPadding() {
       const wide = window.innerWidth >= 800 && this.panelOpen;
       return { top: 40, bottom: 40, left: wide ? 380 : 30, right: 40 };
+    },
+
+    // camera + a small JPEG of the map for the next page (sessionStorage, this tab only). The
+    // canvas is read inside the "render" event, while the frame is still in the drawing buffer.
+    handOver() {
+      const map = this.map;
+      if (!map) return;
+      map.once("render", () => {
+        try {
+          const src = map.getCanvas();
+          const w = src.clientWidth, h = src.clientHeight;
+          const c = document.createElement("canvas");
+          c.width = w;
+          c.height = h;
+          c.getContext("2d").drawImage(src, 0, 0, w, h);
+          const ctr = map.getCenter();
+          sessionStorage.setItem(HANDOFF_KEY, JSON.stringify({
+            t: Date.now(), center: [ctr.lng, ctr.lat], zoom: map.getZoom(), bearing: map.getBearing(),
+            pitch: map.getPitch(), img: c.toDataURL("image/jpeg", 0.72),
+          }));
+        } catch (e) { /* only a nicer transition */ }
+      });
+      map.triggerRepaint();
+    },
+    showHandoff(img) {
+      const el = document.createElement("img");
+      el.className = "pf-map-handoff";
+      el.src = img;
+      el.alt = "";
+      this.$refs.map.appendChild(el);
+      setTimeout(() => { el.style.opacity = "0"; setTimeout(() => el.remove(), 400); }, 6000); // never stays
+      return el;
     },
 
     savedView() {

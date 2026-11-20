@@ -41,17 +41,20 @@ export function popupContent(p) {
   }
   const links = el.appendChild(document.createElement("div"));
   links.className = "pf-stop-pop-links";
-  const link = (href, text, cls) => {
+  const link = (href, text, cls, icon) => {
     const a = links.appendChild(document.createElement("a"));
     a.href = href;
     a.target = "_blank";
     a.rel = "noopener noreferrer";
-    a.className = cls;
-    a.textContent = text;
+    a.className = `pf-menu-item ${cls}`;
+    const i = a.appendChild(document.createElement("i"));
+    i.className = "material-icons";
+    i.textContent = icon;
+    a.appendChild(document.createTextNode(text));
   };
   const web = safeLink(p[5]);
-  if (web) link(web, "Website", "pf-stop-web");
-  link(googleUrl(p), "Google Maps", "pf-stop-google");
+  if (web) link(web, "Website", "pf-stop-web", "language");
+  link(googleUrl(p), "Google Maps", "pf-stop-google", "map");
   return el;
 }
 

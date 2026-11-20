@@ -78,7 +78,7 @@ const clock = (t) => `${String(t.getHours()).padStart(2, "0")}:${String(t.getMin
 const STOP_OPTS = `
             <div class="pf-planner-stopopts">
               <q-toggle dense size="sm" v-model="preferStops" class="pf-plan-stops-prefer"
-                        :label="'Bevorzugte zuerst' + (stopWords.length ? ' (' + stopWords.slice(0, 3).join(', ') + (stopWords.length > 3 ? ' …' : '') + ')' : '')">
+                        label="Bevorzugte zuerst (Begriffe in den Einstellungen)">
                 <q-tooltip>Wörter unter Konto → Einkehr. Andere Orte nur, wenn es keine bevorzugten gibt.</q-tooltip></q-toggle>
               <q-toggle dense size="sm" v-model="useHours" label="Öffnungszeiten berücksichtigen" class="pf-plan-stops-hours" />
               <div v-if="useHours" class="row no-wrap q-gutter-x-sm q-mt-xs">
@@ -131,7 +131,7 @@ export default {
                                     'pf-planner--prof': showProfile, 'pf-planner--prof-closed': !profileOpen }">
     <!-- the overview map in plan mode underneath: own tours + their filter, heatmap and explorer
          tiles, map layers, place search and "my position" come from there -->
-    <overview-map ref="base" class="pf-planner-map" plan-mode @plan-place="onPlanPlace" :map-config="mapConfig" :cache-key="cacheKey"
+    <overview-map ref="base" class="pf-planner-map" plan-mode @plan-place="onPlanPlace" :handoff="!planId0 && !start && !end && !template" :map-config="mapConfig" :cache-key="cacheKey"
                   :view-prefs="viewPrefs" :hidden-sources="hiddenSources" :geocoder="geocoder" @ready="onBaseReady" />
 
 
@@ -252,7 +252,7 @@ export default {
           <b class="pf-planner-summary">{{ summary }}</b>
           <q-space />
           <q-spinner v-if="busy" size="18px" color="primary" />
-          <q-btn v-if="!narrow" flat round dense icon="close" @click.stop="close" aria-label="Planer schließen" class="pf-plan-close" />
+          <q-btn v-if="!narrow" flat round dense icon="close" @click.stop="close" aria-label="Planer schließen" class="pf-plan-close pf-nav-leave" />
         </div>
       </div>
       <div class="pf-planner-body" v-show="!narrow || sheetOpen">
@@ -471,7 +471,7 @@ export default {
             </div>
             <div v-if="planId && dirty" class="pf-muted text-xs q-mt-xs">Export nach dem Speichern.</div>
           </div>
-          <div v-if="narrow" class="row q-mt-sm"><q-btn flat no-caps icon="close" label="Planer schließen" @click="close" /></div>
+          <div v-if="narrow" class="row q-mt-sm"><q-btn flat no-caps icon="close" label="Planer schließen" @click="close" class="pf-nav-leave" /></div>
         </div>
       </div>
     </div>
@@ -1979,10 +1979,15 @@ export default {
       const lo = Math.min(...eles), hi = Math.max(...eles), pad = Math.max(5, (hi - lo) * 0.1);
       const km = prof[prof.length - 1].d / 1000;
       this.profileInfo = `${NUM.format(km)} km · ${Math.round(lo)}–${Math.round(hi)} m`;
-      const marks = r.marks.slice(1, -1).map((d) => ({ xAxis: d / 1000 }));
+      // the waypoints between start and destination: dashed lines with a numbered dot on top
+      // (above the plot, never on the curve) - the same numbers as on the map, places to stop amber
+      const marks = r.marks.slice(1, -1).map((d, k) => {
+        const stop = !!this.wps[k + 1]?.stop;
+        return { xAxis: d / 1000, label: { formatter: String(k + 1), backgroundColor: stop ? STOP_COLOR : "#2F6B4F" } };
+      });
       this.chart.setOption({
         animation: false,
-        grid: { left: 46, right: 12, top: 8, bottom: 22 },
+        grid: { left: 46, right: 12, top: marks.length ? 24 : 8, bottom: 22 },
         tooltip: {
           trigger: "axis", backgroundColor: th.surface, borderColor: th.border, textStyle: { color: th.ink },
           formatter: (ps) => {
@@ -2001,7 +2006,9 @@ export default {
         series: GRADES.map((g, k) => ({
           type: "line", showSymbol: false, connectNulls: false, z: 2,
           lineStyle: { width: 2, color: g.color }, itemStyle: { color: g.color }, areaStyle: { color: g.color, opacity: 0.45 },
-          markLine: k === [...used][0] && marks.length ? { silent: true, symbol: "none", lineStyle: { color: th.muted, type: "dashed" }, label: { show: false }, data: marks } : undefined,
+          markLine: k === [...used][0] && marks.length ? { silent: true, symbol: "none", lineStyle: { color: th.muted, type: "dashed" }, data: marks,
+            label: { show: true, position: "end", distance: 3, color: "#fff", fontSize: 10, fontWeight: 600,
+                     width: 16, height: 16, lineHeight: 16, align: "center", borderRadius: 8, padding: 0 } } : undefined,
           data: prof.map((p, i) => [p.d / 1000, cls[i] === k || (i > 0 && cls[i - 1] === k) ? p.ele : null, Math.round(p.grade * 10) / 10]),
         })).filter((_, k) => used.has(k)),
       }, true);
