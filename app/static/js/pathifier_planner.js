@@ -80,8 +80,8 @@ function placesOn(coords, places, want, opts = {}) {
 
 // the share dialog's choices, per device (map look of the picture)
 function loadShareOpts() {
-  const d = { base: "map", explore: false, heat: false, relief: false, contours: false };
-  try { return { ...d, ...JSON.parse(localStorage.getItem("pf-share-opts") || "{}") }; } catch (e) { return d; }
+  const d = { base: "map", explore: false, heat: false, relief: true, contours: false };
+  try { return { ...d, ...JSON.parse(localStorage.getItem("pf-share-opts2") || "{}") }; } catch (e) { return d; }
 }
 
 // the profile's waypoint lines: dashed, a round numbered dot (or "2–4" pill) above the plot
@@ -1149,6 +1149,13 @@ export default {
     async runGenerate(reroll) {
       if (reroll) this.gen.seed += 1;
       else this.rerolling = false;
+      // the same search again (e.g. back from "Route"): new variants, not the cached ones -
+      // identical inputs would bring the same suggestions back at once
+      const wish = JSON.stringify([this.profile, this.options, this.gen.start, this.gen.end, this.gen.km, this.gen.ascent,
+                                   this.gen.direction, this.gen.via, this.gen.novelty, this.gen.tiles, this.gen.stops, this.gen.seed]);
+      if (!reroll && wish === this.lastWish) this.gen.seed += 1;
+      this.lastWish = JSON.stringify([this.profile, this.options, this.gen.start, this.gen.end, this.gen.km, this.gen.ascent,
+                                      this.gen.direction, this.gen.via, this.gen.novelty, this.gen.tiles, this.gen.stops, this.gen.seed]);
       this.genOptions = null;
       const c = this.map.getCenter();
       if (!this.gen.start) this.setSetup("start", [c.lng, c.lat]); // the map centre, shown as the start
@@ -1840,7 +1847,7 @@ export default {
     },
     // an option changed: a new picture (the newest wins, older ones are dropped)
     shareOptsChanged() {
-      try { localStorage.setItem("pf-share-opts", JSON.stringify(this.shareOpts)); } catch (e) { /* private mode */ }
+      try { localStorage.setItem("pf-share-opts2", JSON.stringify(this.shareOpts)); } catch (e) { /* private mode */ }
       if (!this.shareOpen) return;
       clearTimeout(this.shareTimer);
       this.shareTimer = setTimeout(() => this.makeImage(), 250);
@@ -1917,7 +1924,7 @@ export default {
       const [mapCanvas, profile] = await Promise.all([
         renderMap(style, { coords, points, box: layout.map, pad: { top, bottom: 70, left: 60, right: 60 }, config: this.mapConfig,
                            layers: { base: this.shareOpts.base, relief: !!this.shareOpts.relief, contours: !!this.shareOpts.contours } }),
-        this.hasProfile ? this.profileImage(layout.panel.w - 2 * layout.pad + 16, layout.profileH) : null,
+        this.hasProfile ? this.profileImage(layout.profile.w, layout.profile.h) : null,
       ]);
       const st = this.stats;
       const notes = [`Dauer geschätzt (Ø ${this.speedLabel}, Steigung und Wegbelag eingerechnet)`];
@@ -2433,7 +2440,7 @@ export default {
                         fontSize: print ? 13 : 10, width: one ? dot : undefined, padding: one ? 0 : [0, print ? 7 : 5] };
         // the lines stay where the waypoints are; a group's pill sits on an invisible line in its middle
         if (one) data[i].label = label;
-        else data.push({ xAxis: (marks[i].km + marks[j].km) / 2, lineStyle: { opacity: 0 }, label });
+        else data.push({ xAxis: (marks[i].km + marks[j].km) / 2, lineStyle: { color: "rgba(0,0,0,0)", width: 0 }, label });
         i = j + 1;
       }
       // the whole markLine again: ECharts drops the series-level look when only `data` is merged

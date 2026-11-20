@@ -49,23 +49,40 @@ export function paddedBounds(coords, frac = 0.35) {
 
 // ------------------------------------------------------------------------------- layout
 
-const STAT_H = 92, PROFILE_H = 190, SURF_H = 44, GRADE_H = 30, ROW_H = 50, STOPS_HEAD = 40, NOTE_H = 26, FOOT_H = 64;
+const STAT_H = 92, PROFILE_H = 190, BAND_H = 230, SURF_H = 44, GRADE_H = 30, ROW_H = 50, STOPS_HEAD = 40, NOTE_H = 42, FOOT_H = 64;
 
-// where everything goes: {W, H, map: box, panel: box} in layout pixels; stops: how many rows
+// Where everything goes, in layout pixels: {W, H, pad, map, stats, profile, grades, surfaces,
+// stops, foot} (boxes {x, y, w[, h, cols]}); stops: how many rows.
+// Portrait: map on top, everything else below it. Landscape: map left, a column on the right
+// (figures, surfaces, places to stop, credit) and the profile as a band across the bottom.
 export function layoutFor(kind, stops) {
   const stopsH = stops ? STOPS_HEAD + stops * ROW_H + 12 : 0;
   if (kind === "landscape") {
-    const W = 1600, mapW = 1000, pad = 36;
-    const need = pad + STAT_H * 2 + 18 + PROFILE_H + GRADE_H + 14 + SURF_H + 10 + stopsH + NOTE_H + FOOT_H + 8;
-    const H = Math.max(1000, need);
-    // the profile takes what the panel has left (up to a sensible height)
-    const profileH = Math.min(420, PROFILE_H + (H - need));
-    return { kind, W, H, pad, profileH, map: { x: 0, y: 0, w: mapW, h: H }, panel: { x: mapW, y: 0, w: W - mapW, h: H } };
+    const W = 1600, mapW = 1060, pad = 32;
+    const cx = mapW + pad, cw = W - mapW - 2 * pad;
+    const colNeed = pad + STAT_H * 2 + 18 + SURF_H + 10 + stopsH + NOTE_H + FOOT_H + 8;
+    const mapH = Math.max(700, colNeed);
+    const stats = { x: cx, y: pad, w: cw, cols: 3 };
+    const surfaces = { x: cx, y: pad + STAT_H * 2 + 18, w: cw };
+    const profile = { x: pad - 8, y: mapH + 18, w: W - 2 * pad + 16, h: BAND_H };
+    const grades = { x: pad, y: profile.y + BAND_H + 4, w: W - 2 * pad };
+    return {
+      kind, W, H: grades.y + GRADE_H + 14, pad, map: { x: 0, y: 0, w: mapW, h: mapH }, stats, surfaces, profile, grades,
+      stops: { x: cx, y: surfaces.y + SURF_H + 10, w: cw }, foot: { x: cx, y: mapH - FOOT_H, w: cw },
+    };
   }
   const W = 1080, pad = 40;
   const below = 26 + STAT_H + 22 + PROFILE_H + GRADE_H + 10 + SURF_H + 10 + stopsH + NOTE_H + FOOT_H + 8;
   const mapH = Math.max(560, 1350 - below);
-  return { kind, W, H: mapH + below, pad, profileH: PROFILE_H, map: { x: 0, y: 0, w: W, h: mapH }, panel: { x: 0, y: mapH, w: W, h: below } };
+  const stats = { x: pad, y: mapH + 26, w: W - 2 * pad, cols: 6 };
+  const profile = { x: pad - 8, y: stats.y + STAT_H + 22, w: W - 2 * pad + 16, h: PROFILE_H };
+  const grades = { x: pad, y: profile.y + PROFILE_H + 4, w: W - 2 * pad };
+  const surfaces = { x: pad, y: grades.y + GRADE_H + 6, w: W - 2 * pad };
+  const H = mapH + below;
+  return {
+    kind, W, H, pad, map: { x: 0, y: 0, w: W, h: mapH }, stats, profile, grades, surfaces,
+    stops: { x: pad, y: surfaces.y + SURF_H + 10, w: W - 2 * pad }, foot: { x: pad, y: H - FOOT_H, w: W - 2 * pad },
+  };
 }
 
 // -------------------------------------------------------------------------------- the map
@@ -319,48 +336,48 @@ export async function compose(layout, mapCanvas, data) {
   g.shadowBlur = 0;
   g.shadowColor = "transparent";
 
-  // the panel: figures, profile, surfaces, stops, notes, credit
-  const P = layout.panel;
-  const px = P.x + layout.pad, pw = P.w - 2 * layout.pad;
-  let y = P.y + (layout.kind === "landscape" ? layout.pad : 26);
-  const cols = layout.kind === "landscape" ? 3 : data.stats.length;
-  const rows = Math.ceil(data.stats.length / cols);
-  const cw = pw / cols;
-  g.fillStyle = SOFT;
-  roundRect(g, px, y, pw, STAT_H * rows - (rows > 1 ? 0 : 0), 16);
-  g.fill();
-  data.stats.forEach((s, i) => {
-    const cx = px + (i % cols) * cw + 18, cy = y + Math.floor(i / cols) * STAT_H;
-    if (i % cols) {
-      g.strokeStyle = LINE;
-      g.lineWidth = 1;
-      g.beginPath();
-      g.moveTo(px + (i % cols) * cw, cy + 16);
-      g.lineTo(px + (i % cols) * cw, cy + STAT_H - 16);
-      g.stroke();
-    }
-    g.textBaseline = "top";
-    g.fillStyle = MUTED;
-    g.font = `500 14px ${FONT}`;
-    g.fillText(fit(g, s.label, cw - 24), cx, cy + 16);
-    g.fillStyle = INK;
-    g.font = `600 ${cols > 5 ? 25 : 28}px ${FONT}`;
-    g.fillText(fit(g, s.value, cw - 24), cx, cy + 36);
-    if (s.note) {
+  // figures: a soft band, one cell each
+  {
+    const { x: px, y, w: pw, cols } = layout.stats;
+    const rows = Math.ceil(data.stats.length / cols);
+    const cw = pw / cols;
+    g.fillStyle = SOFT;
+    roundRect(g, px, y, pw, STAT_H * rows, 16);
+    g.fill();
+    data.stats.forEach((s, i) => {
+      const cx = px + (i % cols) * cw + 18, cy = y + Math.floor(i / cols) * STAT_H;
+      if (i % cols) {
+        g.strokeStyle = LINE;
+        g.lineWidth = 1;
+        g.beginPath();
+        g.moveTo(px + (i % cols) * cw, cy + 16);
+        g.lineTo(px + (i % cols) * cw, cy + STAT_H - 16);
+        g.stroke();
+      }
+      g.textAlign = "left";
+      g.textBaseline = "top";
       g.fillStyle = MUTED;
-      g.font = `400 12px ${FONT}`;
-      g.fillText(fit(g, s.note, cw - 24), cx, cy + 70);
-    }
-  });
-  y += STAT_H * rows + (layout.kind === "landscape" ? 18 : 22);
+      g.font = `500 14px ${FONT}`;
+      g.fillText(fit(g, s.label, cw - 24), cx, cy + 16);
+      g.fillStyle = INK;
+      g.font = `600 ${cols > 5 ? 25 : 28}px ${FONT}`;
+      g.fillText(fit(g, s.value, cw - 24), cx, cy + 36);
+      if (s.note) {
+        g.fillStyle = MUTED;
+        g.font = `400 12px ${FONT}`;
+        g.fillText(fit(g, s.note, cw - 24), cx, cy + 70);
+      }
+    });
+  }
 
   if (profile) {
-    g.drawImage(profile, px - 8, y, pw + 16, layout.profileH);
-    y += layout.profileH + 4;
+    const b = layout.profile;
+    g.drawImage(profile, b.x, b.y, b.w, b.h);
   }
   // the profile's colours: grade classes with their share of the route
   if (data.grades?.length) {
-    let x = px;
+    const { x: gx, y, w } = layout.grades;
+    let x = gx;
     g.font = `400 13px ${FONT}`;
     g.textBaseline = "middle";
     g.textAlign = "left";
@@ -369,45 +386,50 @@ export async function compose(layout, mapCanvas, data) {
     x += g.measureText("Steigung:").width + 10;
     for (const s of data.grades) {
       const label = `${s.label} (${s.pct} %)`;
-      const w = 16 + g.measureText(label).width + 14;
-      if (x + w > px + pw) break; // no room for more (the rarest come last)
+      const lw = 16 + g.measureText(label).width + 14;
+      if (x + lw > gx + w) break; // no room for more (the rarest come last)
       g.fillStyle = s.color;
       roundRect(g, x, y + 4, 11, 11, 2);
       g.fill();
       g.fillStyle = MUTED;
       g.fillText(label, x + 16, y + 10);
-      x += w;
+      x += lw;
     }
-    y += GRADE_H - 4;
   }
   if (data.surfaces.length) {
-    let x = px;
+    const { x: sx, y, w: sw } = layout.surfaces;
+    let x = sx;
     g.save();
-    roundRect(g, px, y, pw, 8, 4);
+    roundRect(g, sx, y, sw, 8, 4);
     g.clip();
     for (const s of data.surfaces) {
-      const w = (pw * s.pct) / 100;
+      const w = (sw * s.pct) / 100;
       g.fillStyle = s.color;
       g.fillRect(x, y, w + 1, 8);
       x += w;
     }
     g.restore();
-    x = px;
+    x = sx;
     g.font = `400 14px ${FONT}`;
     g.textBaseline = "middle";
+    g.textAlign = "left";
     for (const s of data.surfaces) {
+      const label = `${s.label} ${s.pct} %`;
+      const lw = 16 + g.measureText(label).width + 18;
+      if (x + lw - 18 > sx + sw) break;
       g.fillStyle = s.color;
       roundRect(g, x, y + 21, 11, 11, 2);
       g.fill();
       g.fillStyle = MUTED;
-      const label = `${s.label} ${s.pct} %`;
       g.fillText(label, x + 16, y + 27);
-      x += 16 + g.measureText(label).width + 18;
+      x += lw;
     }
-    y += SURF_H + 10;
   }
 
   if (data.stops.length) {
+    const { x: px, w: pw } = layout.stops;
+    let y = layout.stops.y;
+    g.textAlign = "left";
     g.textBaseline = "top";
     g.fillStyle = INK;
     g.font = `600 19px ${FONT}`;
@@ -436,9 +458,9 @@ export async function compose(layout, mapCanvas, data) {
       if (s.open != null) {
         g.font = `600 12px ${FONT}`;
         g.fillStyle = s.open ? ACCENT : CLOSED;
-        g.fillText(s.open ? "geöffnet" : "laut Angabe zu", right - 14, mid + 11);
+        g.fillText(s.open ? "geöffnet" : "bei Ankunft zu", right - 14, mid + 11);
       }
-      const whenW = Math.max(110, g.measureText(when).width + 20);
+      const whenW = Math.max(100, g.measureText(when).width + 20);
       g.font = `400 14px ${FONT}`;
       g.fillStyle = MUTED;
       const meta = s.clock ? `km ${s.km} · nach ${s.after}` : `km ${s.km}`;
@@ -455,16 +477,16 @@ export async function compose(layout, mapCanvas, data) {
       g.fillText(fit(g, [s.kind, s.hours].filter(Boolean).join(" · "), nameW), px + 46, mid + 10);
       y += ROW_H;
     });
-    y += 12;
   }
 
-  // notes and credit at the bottom of the panel
-  const footY = P.y + P.h - FOOT_H;
+  // notes and credit
+  const { x: px, y: footY, w: pw } = layout.foot;
   g.textAlign = "left";
   g.textBaseline = "middle";
   g.font = `400 12.5px ${FONT}`;
   g.fillStyle = MUTED;
-  g.fillText(fit(g, data.notes.join(" · "), pw), px, footY - NOTE_H / 2 + 4);
+  const notes = wrap(g, data.notes.join(" · "), pw, 2);
+  notes.forEach((line, i) => g.fillText(line, px, footY - NOTE_H / 2 + 4 - (notes.length - 1 - i) * 17));
   g.strokeStyle = LINE;
   g.lineWidth = 1;
   g.beginPath();

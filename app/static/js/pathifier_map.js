@@ -669,7 +669,8 @@ export default {
     if (this.planMode) this.prefs = { ...loadPrefs(this.prefsKey, this.prefs), threeD: false };
     const { style, ok } = await loadStyle(this.mapConfig);
     this.basemapMissing = !ok;
-    const hand = this.handoff ? takeHandoff() : null;
+    const taken = takeHandoff(); // always used up: a reload must not show an old snapshot
+    const hand = this.handoff ? taken : null;
     const view = hand || this.savedView();
     this.map = new maplibregl.Map({
       container: this.$refs.map,
@@ -688,6 +689,8 @@ export default {
     });
     this.map.touchZoomRotate.disableRotation();
     const veil = hand?.img ? this.showHandoff(hand.img) : null;
+    // the snapshot the page showed from its first paint (pwa.py): this map's own copy takes over
+    requestAnimationFrame(() => document.getElementById("pf-early-handoff")?.remove());
     // leaving for the other map page (header, the planner's close): hand the camera and a
     // snapshot over before the navigation starts
     this.onLeave = (e) => { if (e.target.closest?.(".q-header, .pf-nav-leave")) this.handOver(); };
@@ -2894,9 +2897,11 @@ export default {
           c.height = h;
           c.getContext("2d").drawImage(src, 0, 0, w, h);
           const ctr = map.getCenter();
+          const r = src.getBoundingClientRect(); // where the next page shows it from its first paint (pwa.py)
           sessionStorage.setItem(HANDOFF_KEY, JSON.stringify({
             t: Date.now(), center: [ctr.lng, ctr.lat], zoom: map.getZoom(), bearing: map.getBearing(),
             pitch: map.getPitch(), img: c.toDataURL("image/jpeg", 0.72),
+            rect: { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) },
           }));
         } catch (e) { /* only a nicer transition */ }
       });

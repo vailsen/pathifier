@@ -212,3 +212,31 @@ def test_stop_words_prefs(db) -> None:
         saved = prefs.set_stop_words(conn, uid, [" Besen ", "besen", "", "Gasthof", 7])
         assert saved == ["Besen", "Gasthof", "7"]
         assert prefs.stop_words(conn, uid) == saved
+
+
+async def test_prefetch_fills_the_cache_in_chunks(
+    osm: FakeOverpass, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The routing areas ahead of time: one request per chunk, fresh chunks are skipped, the
+    planner then answers from the cache; old tiles come again on the next run."""
+    from app.routing.segments import bounds_of
+
+    monkeypatch.setattr(overpass, "CHUNK_PAUSE_S", 0.0)
+    assert bounds_of("E5_N45") == (5.0, 45.0, 10.0, 50.0)
+    assert bounds_of("W10_S5") == (-10.0, -5.0, -5.0, 0.0)
+    assert bounds_of("nonsense") is None
+    client = StopsClient(get_settings())
+    area = (11.0, 47.0, 12.0, 47.5)  # two 0.5° chunks
+    assert await client.prefetch(area) == (2, 0)
+    assert len(osm.calls) == 2
+    assert await client.prefetch(area) == (0, 0)  # everything fresh: nothing to do
+    rows = await client.stops((11.40, 47.25, 11.46, 47.30))
+    assert len(osm.calls) == 2 and {"Gasthof Krone"} <= {s.name for s in rows}
+    # a chunk that got old is loaded again, a failing one is counted and left for next time
+    old = time.time() - overpass.FRESH_S - 10
+    for key in tiles((11.0, 47.0, 11.5, 47.5)):
+        os.utime(client._cache_file(key), (old, old))
+    osm.status = 504
+    assert await client.prefetch(area) == (0, 1)
+    osm.status = 200
+    assert await client.prefetch(area) == (1, 0)
