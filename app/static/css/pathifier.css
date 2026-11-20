@@ -133,13 +133,9 @@
 .pf-photo-popup { display: flex; flex-direction: column; gap: 6px; }
 .pf-photo-popup img { width: 184px; height: 124px; object-fit: cover; border-radius: 8px;
   cursor: pointer; background: var(--pf-soft); }
-.pf-photo-popup-row { display: flex; gap: 6px; flex-wrap: wrap; }
-.pf-photo-popup-row button + button { background: transparent; color: var(--pf-accent);
-  box-shadow: inset 0 0 0 1px var(--pf-accent); }
+.pf-photo-popup-row { display: flex; flex-direction: column; gap: 0; }
 .pf-photo-popup-title { font-size: .85rem; font-weight: 600; color: var(--pf-text);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 184px; }
-.pf-photo-popup button { align-self: flex-start; border: 0; border-radius: 999px; cursor: pointer;
-  background: var(--pf-accent); color: var(--pf-on-accent); font: inherit; font-size: .8rem; padding: 4px 12px; }
 .maplibregl-popup-close-button { font-size: 20px; width: 30px; height: 30px; line-height: 28px; }
 
 /* map display tools: 3D, relief, heatmap (right edge, below the zoom buttons) */
@@ -285,14 +281,9 @@
 .pf-best { color: var(--pf-good); font-weight: 600; }
 /* click popup on a tour */
 .pf-item-popup { display: flex; flex-direction: column; gap: 6px; min-width: 150px; }
-.pf-item-popup-row { display: flex; flex-wrap: wrap; gap: 6px; }
-.pf-item-popup button { border: 0; border-radius: 999px; cursor: pointer; font: inherit;
-  font-size: .8rem; padding: 5px 12px 5px 9px; display: inline-flex; align-items: center; gap: 5px; }
-.pf-item-popup button .material-icons { font-size: 15px; }
+.pf-item-popup-row { display: flex; flex-direction: column; gap: 0; }
 .pf-popup-section { margin-top: 4px; font-size: .66rem; font-weight: 600; letter-spacing: .06em;
   text-transform: uppercase; color: var(--pf-muted); }
-.pf-item-popup .pf-popup-details { background: var(--pf-accent); color: var(--pf-on-accent); }
-.pf-item-popup .pf-popup-group { background: var(--pf-accent-soft); color: var(--pf-accent); }
 /* photo strip: arrows on devices with a mouse, thin visible scrollbar */
 .pf-photo-strip-wrap { position: relative; flex: 1; min-width: 0; }
 .pf-photo-strip-wrap .pf-photo-strip { width: 100%; scrollbar-width: thin; }
@@ -761,8 +752,6 @@ html:has(.pf-map-root), body:has(.pf-map-root) { overscroll-behavior-y: none; }
 .pf-stop-pop-head { display: flex; align-items: center; gap: 6px; }
 .pf-stop-pop .material-icons { font-size: 16px; color: var(--pf-orange-text); }
 .pf-stop-pop-hours { white-space: pre-wrap; word-break: break-word; }
-.pf-stop-pop-links { display: flex; gap: 12px; margin-top: 4px; }
-.pf-stop-pop-links a { color: var(--q-primary); font-weight: 600; text-decoration: none; }
 /* "my position" blocked by the browser / OS: still clickable (it explains why), but muted */
 .maplibregl-ctrl button.pf-geo-blocked .maplibregl-ctrl-icon { opacity: .4; }
 
@@ -831,7 +820,7 @@ html, body { touch-action: pan-x pan-y; }
 .q-drawer--mobile .pf-source-tabs .q-tab__content.q-tab__content--inline .q-tab__label { padding-left: 4px; }
 
 /* planner: a searched place as start / Zwischenziel / destination */
-.pf-place-plan { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
+.pf-place-plan { display: flex; flex-direction: column; }
 
 /* planner: the average speed (route tab) */
 .pf-planner-speed { margin-top: 8px; }
@@ -841,3 +830,15 @@ html, body { touch-action: pan-x pan-y; }
 .pf-planner-stopopts { margin: 2px 0 6px; display: flex; flex-direction: column; gap: 2px; }
 .pf-planner-stop-pref { color: var(--pf-orange-text); vertical-align: -1px; }
 .pf-planner-stop-open { color: var(--pf-accent); }
+
+/* entries in map popups: the look of the planner's click menu (flat, black on white, icon + text) */
+.pf-menu-item { display: flex; align-items: center; gap: 10px; width: 100%; border: 0; border-radius: 6px;
+  background: transparent; color: var(--pf-text); font: inherit; font-size: .85rem; font-weight: 500;
+  padding: 6px 8px; cursor: pointer; text-align: left; text-decoration: none; }
+.pf-menu-item:hover, .pf-menu-item:focus-visible { background: var(--pf-soft); outline: none; }
+.pf-menu-item .material-icons { font-size: 19px; color: var(--pf-text); }
+.pf-stop-pop-links { display: flex; flex-direction: column; margin-top: 4px; }
+
+/* the previous page's map while this one draws (map <-> planner) */
+.pf-map-handoff { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 1;
+  pointer-events: none; transition: opacity .35s ease; }
