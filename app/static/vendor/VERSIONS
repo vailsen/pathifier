@@ -3,4 +3,3 @@ maplibre-contour 0.1.1 (BSD-3-Clause, dist/index.mjs)
 three 0.170.0 (MIT, build/three.module.min.js + examples/jsm/controls/OrbitControls.js with the 'three' import made relative)
 three 0.170.0 examples: webxr/XRControllerModelFactory, loaders/GLTFLoader, utils/BufferGeometryUtils, libs/motion-controllers, lines/* (imports of 'three' made relative) - under three/jsm/
 @webxr-input-profiles/assets 1.0.20 (MIT): Quest controller profiles only (webxr-profiles/)
-jspdf 4.2.1 (MIT, dist/jspdf.umd.min.js; html2canvas/dompurify/canvg not vendored - unused)

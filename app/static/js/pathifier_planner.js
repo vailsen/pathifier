@@ -18,7 +18,9 @@ import {
   fmtPace, paceToSpeed, speedToPace, sportOf, timeShares, pointAlong, haversine, STOP_LEVELS, stopsWanted,
 } from "/static/js/pathifier_plangeo.js";
 import { tileBounds, tileX, tileY } from "/static/js/pathifier_explore.js";
-import { buildPdf, canShareFile, download, fileName, mapHeight, paddedBounds, renderMap, shareFile } from "/static/js/pathifier_share.js";
+import {
+  SCALE, canCopy, canShareFile, compose, copyImage, download, fileName, layoutFor, orientation, paddedBounds, renderMap, shareFile, toBlob,
+} from "/static/js/pathifier_share.js";
 
 const EMPTY = { type: "FeatureCollection", features: [] };
 function loadStopOpts() {
@@ -73,7 +75,7 @@ function placesOn(coords, places, want, opts = {}) {
   return rows;
 }
 
-// the share dialog's choices, per device (map look of the PDF)
+// the share dialog's choices, per device (map look of the picture)
 function loadShareOpts() {
   const d = { base: "map", explore: false, heat: false };
   try { return { ...d, ...JSON.parse(localStorage.getItem("pf-share-opts") || "{}") }; } catch (e) { return d; }
@@ -148,28 +150,32 @@ export default {
                                     'pf-planner--prof': showProfile, 'pf-planner--prof-closed': !profileOpen }">
     <!-- the overview map in plan mode underneath: own tours + their filter, heatmap and explorer
          tiles, map layers, place search and "my position" come from there -->
-    <!-- share as PDF: the map's look first, then build; sharing needs a fresh tap (the system's
-         share sheet only opens right after a user action) -->
-    <q-dialog v-model="shareOpen" class="pf-share-dialog">
-      <q-card style="width: 360px; max-width: 92vw">
+    <!-- share as a picture: the map's look first, then build (with a preview); the system's share
+         sheet needs a fresh tap (it only opens right after a user action) -->
+    <q-dialog v-model="shareOpen" class="pf-share-dialog" @hide="dropShareImage">
+      <q-card class="pf-share-card">
         <q-card-section class="q-pb-none"><div class="text-h6">Route teilen</div>
-          <div class="pf-muted text-sm">Ein PDF mit Karte, Höhenprofil{{ stopWps.length ? ' und Einkehr' : '' }} – zum Weiterschicken.</div></q-card-section>
+          <div class="pf-muted text-sm">Ein Bild mit Karte, Höhenprofil{{ stopWps.length ? ' und Einkehr' : '' }} – zum Weiterschicken.</div></q-card-section>
+        <q-card-section v-if="shareImage" class="q-pb-none">
+          <img :src="shareImage.url" class="pf-share-preview" alt="Vorschau" />
+        </q-card-section>
         <q-card-section>
           <div class="pf-muted text-xs q-mb-xs">Karte</div>
-          <q-option-group dense inline v-model="shareOpts.base" :options="shareBases" class="pf-share-base" />
+          <q-option-group dense inline v-model="shareOpts.base" :options="shareBases" class="pf-share-base" @update:model-value="dropShareImage" />
           <div class="pf-muted text-xs q-mt-md q-mb-xs">Meine Touren darauf</div>
-          <q-checkbox dense v-model="shareOpts.explore" label="Entdeckte Kacheln" class="pf-share-explore" />
-          <q-checkbox dense v-model="shareOpts.heat" label="Heatmap" class="q-ml-md pf-share-heat" />
+          <q-checkbox dense v-model="shareOpts.explore" label="Entdeckte Kacheln" class="pf-share-explore" @update:model-value="dropShareImage" />
+          <q-checkbox dense v-model="shareOpts.heat" label="Heatmap" class="q-ml-md pf-share-heat" @update:model-value="dropShareImage" />
           <div v-if="shareError" class="text-negative text-sm q-mt-sm">{{ shareError }}</div>
         </q-card-section>
-        <q-card-actions align="right">
+        <q-card-actions align="right" class="pf-share-actions">
           <q-btn flat no-caps label="Schließen" v-close-popup />
-          <template v-if="sharePdf">
-            <q-btn flat no-caps icon="download" label="Herunterladen" @click="downloadPdf" class="pf-share-download" />
-            <q-btn v-if="shareCan" unelevated no-caps color="primary" icon="ios_share" label="Teilen" @click="sendPdf" class="pf-share-send" />
+          <template v-if="shareImage">
+            <q-btn v-if="shareCopy" flat no-caps icon="content_copy" label="Kopieren" @click="copyShareImage" class="pf-share-copy" />
+            <q-btn flat no-caps icon="download" label="Speichern" @click="downloadImage" class="pf-share-download" />
+            <q-btn v-if="shareCan" unelevated no-caps color="primary" icon="ios_share" label="Teilen" @click="sendImage" class="pf-share-send" />
           </template>
-          <q-btn v-else unelevated no-caps color="primary" icon="picture_as_pdf" label="PDF erstellen" :loading="shareBusy"
-                 @click="makePdf" class="pf-share-make" />
+          <q-btn v-else unelevated no-caps color="primary" icon="image" label="Bild erstellen" :loading="shareBusy"
+                 @click="makeImage" class="pf-share-make" />
         </q-card-actions>
       </q-card>
     </q-dialog>
@@ -577,7 +583,7 @@ export default {
   data() {
     return {
       profiles: [], profile: null, options: {}, wps: [], loop: false, legs: [], name: "",
-      shareOpen: false, shareOpts: loadShareOpts(), shareBusy: false, shareError: "", sharePdf: null, shareCan: false, shareBases: [],
+      shareOpen: false, shareOpts: loadShareOpts(), shareBusy: false, shareError: "", shareImage: null, shareCan: false, shareCopy: false, shareBases: [],
       planId: this.planId0, dirty: false, busy: false, saving: false, canUndo: false, canRedo: false,
       // workflow: "setup" = start/destination + suggestions (tab "Vorschlag"), "route" = the route
       // to refine by hand; a new plan starts with setting up, a saved one / a tour with the route
@@ -1790,41 +1796,56 @@ export default {
       this.say(`Einkehr angepasst (Öffnungszeiten): ${swapped.join(", ")}`, "good", 6000);
     },
 
-    // ---------------------------------------------------------------- share as PDF
+    // ---------------------------------------------------------------- share as a picture
     openShare() {
-      const sat = !!this.offer?.satellite; // what this map offers (set when the map is ready)
+      const sat = !!this.$refs.base?.offer?.satellite; // what the map underneath offers
       this.shareBases = [{ label: "Karte", value: "map" }, ...(sat ? [{ label: "Satellit", value: "satellite" }] : [])];
       if (this.shareOpts.base === "satellite" && !sat) this.shareOpts.base = "map";
-      this.sharePdf = null;
+      this.dropShareImage();
       this.shareError = "";
       this.shareOpen = true;
     },
-    async makePdf() {
+    dropShareImage() {
+      if (this.shareImage) URL.revokeObjectURL(this.shareImage.url);
+      this.shareImage = null;
+    },
+    async makeImage() {
       this.shareBusy = true;
       this.shareError = "";
+      this.dropShareImage();
       try { localStorage.setItem("pf-share-opts", JSON.stringify(this.shareOpts)); } catch (e) { /* private mode */ }
       try {
-        const blob = await buildPdf(await this.shareData());
-        this.sharePdf = Object.freeze({ blob, name: fileName(this.name || "Route") });
-        this.shareCan = canShareFile(blob, this.sharePdf.name);
-        if (!this.shareCan) this.downloadPdf(); // desktop: straight into the downloads
+        const blob = await this.buildImage();
+        const name = fileName(this.name || "Route");
+        this.shareImage = Object.freeze({ blob, name, url: URL.createObjectURL(blob) });
+        this.shareCan = canShareFile(blob, name);
+        this.shareCopy = canCopy();
       } catch (e) {
         console.error(e);
-        this.shareError = `PDF fehlgeschlagen: ${e.message || e}`;
+        this.shareError = `Bild fehlgeschlagen: ${e.message || e}`;
       } finally {
         this.shareBusy = false;
       }
     },
-    downloadPdf() { if (this.sharePdf) download(this.sharePdf.blob, this.sharePdf.name); },
-    async sendPdf() {
+    downloadImage() { if (this.shareImage) download(this.shareImage.blob, this.shareImage.name); },
+    async sendImage() {
       try {
-        await shareFile(this.sharePdf.blob, this.sharePdf.name, this.name || "Route");
+        await shareFile(this.shareImage.blob, this.shareImage.name, this.name || "Route");
       } catch (e) {
         if (e?.name !== "AbortError") this.shareError = `Teilen nicht möglich: ${e.message || e}`;
       }
     },
-    // everything the page shows - the planner's own numbers
-    async shareData() {
+    async copyShareImage() {
+      try {
+        await copyImage(this.shareImage.blob);
+        this.say("Bild in der Zwischenablage", "good");
+      } catch (e) {
+        this.shareError = `Kopieren nicht möglich: ${e.message || e}`;
+      }
+    },
+    // the picture: map (landscape or portrait after the route's shape), figures, profile,
+    // surfaces, places to stop - the planner's own numbers
+    async buildImage() {
       const r = this.route, coords = this.routeCoords;
       const marks = r.marks || [];
       const t0 = this.tripStart();
@@ -1838,12 +1859,6 @@ export default {
       if (this.loop) points.push({ ...points[0], kind: "end" });
       const order = { via: 0, stop: 0, start: 1, end: 2 }; // drawn in this order: start/flag on top
       points.sort((a, b) => order[a.kind] - order[b.kind]);
-      const style = this.$refs.base.shareStyle({ ...this.shareOpts, bounds: paddedBounds(coords) });
-      const heightMm = mapHeight({ title: this.name || "Route", when: !!t0, profile: this.hasProfile,
-                                   surfaces: this.stats.surfaces.length > 0, stops: this.stopWps.length });
-      const map = await renderMap(style, { coords, points, widthMm: 182, heightMm });
-      const profile = this.hasProfile ? await this.profileImage() : null;
-      const st = this.stats;
       const stops = [];
       this.wps.forEach((w, i) => {
         if (!w.stop || marks[i] == null) return;
@@ -1851,38 +1866,57 @@ export default {
         const [label] = STOP_KINDS[w.stop.kind] || STOP_KINDS.inn;
         const clock = t != null && t0 ? new Date(t0.getTime() + t * 1000) : null;
         stops.push({ n: i, name: w.name || label, kind: label, hours: hoursText(w.stop.hours || ""),
-                     open: clock && w.stop.hours ? openAt(w.stop.hours, clock) : null, km: `${NUM.format(marks[i] / 1000)} km`,
-                     after: t != null ? `${fmtDuration(t)}` : "–",
+                     open: clock && w.stop.hours ? openAt(w.stop.hours, clock) : null, km: NUM.format(marks[i] / 1000),
+                     after: t != null ? fmtDuration(t) : "–",
                      clock: clock ? `${String(clock.getHours()).padStart(2, "0")}:${String(clock.getMinutes()).padStart(2, "0")} Uhr` : "" });
       });
-      const notes = [`Dauer geschätzt: Ø ${this.speedLabel}, Steigung und Wegbelag eingerechnet`];
+      const layout = layoutFor(orientation(coords), stops.length);
+      const top = layout.kind === "landscape" ? 210 : 230; // the title sits on the map
+      const style = this.$refs.base.shareStyle({ ...this.shareOpts, bounds: paddedBounds(coords) });
+      const [mapCanvas, profile] = await Promise.all([
+        renderMap(style, { coords, points, box: layout.map, pad: { top, bottom: 70, left: 60, right: 60 } }),
+        this.hasProfile ? this.profileImage(layout.panel.w - 2 * layout.pad + 16, layout.profileH) : null,
+      ]);
+      const st = this.stats;
+      const notes = [`Dauer geschätzt (Ø ${this.speedLabel}, Steigung und Wegbelag eingerechnet)`];
       if (stops.some((s) => s.hours)) notes.push("Öffnungszeiten laut OpenStreetMap – vorher prüfen");
-      return {
+      const canvas = await compose(layout, mapCanvas, {
         title: this.name || "Route",
         kicker: [this.currentProfile?.label, this.loop ? "Rundtour" : "Strecke"].filter(Boolean).join(" · "),
         when: t0 ? `${date} · Start ${this.tripTime} Uhr` : "",
         stats: [
           { label: "Länge", value: st.length }, { label: "Aufstieg", value: `↑ ${st.ascent}` },
           { label: "Abstieg", value: `↓ ${st.descent}` }, { label: "Dauer", value: st.duration, note: `Ø ${this.speedLabel}` },
-          { label: "Höchster Punkt", value: st.maxEle },
+          { label: "Höchster Punkt", value: st.maxEle }, { label: "Max. Steigung", value: st.maxGrade },
         ],
-        map, profile, stops, notes,
+        profile, stops, notes,
         surfaces: st.surfaces.map((s) => ({ label: s.label, color: s.color, pct: s.pct })),
-        created: `Erstellt am ${new Intl.DateTimeFormat("de-DE", { day: "numeric", month: "numeric", year: "numeric" }).format(new Date())}`,
-      };
+        grades: this.gradeShares(),
+        created: new Intl.DateTimeFormat("de-DE", { day: "numeric", month: "numeric", year: "numeric" }).format(new Date()),
+      });
+      return toBlob(canvas);
     },
-    // the profile as on screen, but for paper: own chart offscreen, white, larger
-    async profileImage() {
+    // how much of the route climbs/descends how steeply (the profile's colours explained)
+    gradeShares() {
+      const prof = this.prof || [];
+      if (prof.length < 2) return [];
+      const m = new Array(GRADES.length).fill(0);
+      for (let i = 1; i < prof.length; i++) m[gradeClass(prof[i].grade)] += prof[i].d - prof[i - 1].d;
+      const total = prof[prof.length - 1].d - prof[0].d || 1;
+      return GRADES.map((g, k) => ({ label: g.label, color: g.color, pct: Math.round((m[k] / total) * 100) }))
+        .filter((g) => g.pct > 0).sort((a, b) => b.pct - a.pct); // the most common first
+    },
+    // the profile as on screen, but for the picture: own chart offscreen, white
+    async profileImage(w, h) {
       const echarts = await loadEcharts();
-      const w = 1000, h = 250; // PROFILE_ASPECT in pathifier_share.js
       const box = document.createElement("div");
       box.style.cssText = `position:fixed;left:-${w + 4000}px;top:0;width:${w}px;height:${h}px;`;
       document.body.appendChild(box);
-      const chart = echarts.init(box, null, { renderer: "canvas", devicePixelRatio: 3, width: w, height: h });
+      const chart = echarts.init(box, null, { renderer: "canvas", devicePixelRatio: SCALE, width: w, height: h });
       try {
         chart.setOption(this.profileOption(LIGHT, true), true);
         this.groupMarks(chart, true);
-        return { url: chart.getDataURL({ type: "png", pixelRatio: 3, backgroundColor: "#ffffff" }), aspect: w / h };
+        return chart.getDataURL({ type: "png", pixelRatio: SCALE, backgroundColor: "#ffffff" });
       } finally {
         chart.dispose();
         box.remove();
