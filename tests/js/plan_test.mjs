@@ -126,3 +126,27 @@ console.log("plan ok");
   assert.equal(lengthStep(10), 0.5);
   assert.equal(ascentStep(1000), 25);
 }
+
+// time along the route: climbs and rough surfaces take longer, the shares add up to the whole
+{
+  const g = await import("../../app/static/js/pathifier_plangeo.js");
+  assert.ok(g.gradeCost(10, "bike") > 2.5 && g.gradeCost(-5, "bike") < 1 && g.gradeCost(0, "bike") === 1);
+  assert.ok(g.gradeCost(-5, "foot") < 1 && g.gradeCost(15, "foot") > 1.5);
+  assert.equal(g.sportOf("hiking"), "foot");
+  assert.equal(g.sportOf("cycling"), "bike");
+  // 2 km flat on asphalt, then 2 km at 8 % on gravel
+  const prof = [];
+  for (let d = 0; d <= 4000; d += 100) prof.push({ d, grade: d <= 2000 ? 0 : 8 });
+  const sections = [{ from: 0, to: 2000, surface: 1 }, { from: 2000, to: 4000, surface: 3 }];
+  for (const sport of ["bike", "foot"]) {
+    const sh = g.timeShares(prof, sections, sport);
+    assert.equal(sh[0], 0);
+    assert.ok(Math.abs(sh[sh.length - 1] - 1) < 1e-9);
+    for (let i = 1; i < sh.length; i++) assert.ok(sh[i] >= sh[i - 1]);
+    const half = sh[20]; // at 2 km: half the distance, clearly less than half the time
+    assert.ok(half < (sport === "bike" ? 0.3 : 0.45), `${sport}: ${half}`);
+  }
+  assert.equal(g.fmtPace(390), "6:30 min/km");
+  assert.ok(Math.abs(g.speedToPace(g.paceToSpeed(400)) - 400) < 1e-9);
+}
+console.log("time ok");
