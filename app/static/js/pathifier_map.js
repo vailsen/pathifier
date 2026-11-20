@@ -437,7 +437,7 @@ export default {
     planMode: { type: Boolean, default: false },
   },
 
-  emits: ["select", "open", "group", "loaded", "save-filter", "save-place", "view-prefs", "photo", "focus", "ready"],
+  emits: ["select", "open", "group", "loaded", "save-filter", "save-place", "view-prefs", "photo", "focus", "ready", "plan-place"],
 
   data() {
     return {
@@ -1126,6 +1126,24 @@ export default {
         this.$emit("save-place", { name: p.name, detail: p.detail, lat: p.lat, lon: p.lon, kind: p.kind });
       });
       box.append(title, save);
+      if (this.planMode) { // the planner: the place as start, destination or Zwischenziel
+        const row = document.createElement("div");
+        row.className = "pf-place-plan";
+        for (const [which, text] of [["start", "Als Start"], ["via", "Als Zwischenziel"], ["end", "Als Ziel"]]) {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = `pf-popup-details pf-place-${which}`;
+          b.textContent = text;
+          b.addEventListener("click", () => {
+            this.placePopup?.remove();
+            this.placeMarker?.remove();
+            this.$emit("plan-place", { which, lon: p.lon, lat: p.lat, name: p.name });
+          });
+          row.appendChild(b);
+        }
+        box.prepend(title);
+        box.insertBefore(row, save);
+      }
       this.placePopup = new maplibregl.Popup({ closeButton: true, maxWidth: "260px", offset: 34 }).setDOMContent(box);
       this.placeMarker = new maplibregl.Marker({ element: el, anchor: "bottom" }).setLngLat([p.lon, p.lat])
         .setPopup(this.placePopup).addTo(this.map);

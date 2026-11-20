@@ -285,7 +285,7 @@ class Generator:
         if req.length_m < 1000:
             raise GeneratorError("Mindestens 1 km.")
         if len(req.via) > 3:
-            raise GeneratorError("Höchstens 3 Richtungspunkte.")
+            raise GeneratorError("Höchstens 3 Zwischenziele.")
         self.req = req
         self.route_fn = route_fn
         self.grid = grid or KnownGrid.empty()
