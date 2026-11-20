@@ -27,6 +27,8 @@ class OverviewMap(ui.element, component=JS_DIR / "pathifier_map.js"):
             with get_db().connect() as conn:
                 self._props["viewPrefs"] = prefs.map_view(conn, user_id)
                 self._props["hiddenSources"] = prefs.hidden_sources(conn, user_id)
+                # layer "Einkehr": the user's preferred places stand out
+                self._props["stopWords"] = prefs.stop_words(conn, user_id)
             self.on("view-prefs", self._save_view)
         self._props["geocoder"] = geocoder  # photon | nominatim | off
         self._props["mapConfig"] = map_config

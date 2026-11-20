@@ -201,7 +201,7 @@ def register(app: FastAPI) -> None:
                     for v in (data.get("seeds") or [])[:30]
                     if isinstance(v, list)
                 ],
-                want_stops=max(0, min(5, int(data.get("want_stops") or 0))),
+                want_stops=max(0, min(8, int(data.get("want_stops") or 0))),
                 stops=[_point(p) for p in (data.get("stops") or [])[:MAX_STOPS]],
                 pins=[_point(p) for p in (data.get("pins") or [])[:20]],
                 sport="foot" if prof.type_key in pace.FOOT else "bike",
@@ -258,7 +258,10 @@ def register(app: FastAPI) -> None:
     @app.get("/api/plans/{plan_id}", include_in_schema=False)
     async def plan_get(request: Request, plan_id: int) -> Response:
         user = require_user()
-        return _json_response(request, _own_plan(user.id, plan_id))
+        plan = _own_plan(user.id, plan_id)
+        # the saved legs back into the cache: the planner shows the route as it was saved
+        plans.restore_legs(get_settings(), get_routing_service(), user.username, plan)
+        return _json_response(request, plan)
 
     @app.post("/api/plans", include_in_schema=False)
     async def plan_create(request: Request) -> Response:

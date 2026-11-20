@@ -2,6 +2,7 @@
 // [lon, lat, name, kind, opening hours, website]. Shared by the overview map (layer "Einkehr")
 // and the planner (suggestions with stops). OSM text only ever as text, links only http(s).
 import * as maplibregl from "/static/vendor/maplibre/maplibre-gl.mjs";
+import { hoursText } from "/static/js/pathifier_hours.js";
 
 export const STOP_KINDS = {
   inn: ["Gasthaus", "restaurant"], besen: ["Besen", "wine_bar"], hut: ["Hütte", "cottage"],
@@ -13,6 +14,12 @@ const MAX_SPAN = 0.75; // degrees, below the server's limit
 
 export const kindOf = (p) => STOP_KINDS[p[3]] || STOP_KINDS.inn;
 
+// one of the user's words in the place's own name (not the provider's category), any case
+export function isPreferred(p, words) {
+  const text = (p?.[2] || "").toLowerCase();
+  return !!text && (words || []).some((w) => w && text.includes(String(w).toLowerCase()));
+}
+
 // Google Maps: a search for the name right there (finds the place's card with reviews/hours)
 export function googleUrl(p) {
   const at = `${p[1].toFixed(6)},${p[0].toFixed(6)}`;
@@ -23,7 +30,7 @@ export function googleUrl(p) {
 const safeLink = (url) => (typeof url === "string" && /^https?:\/\/[^\s/]+/i.test(url) ? url : null);
 
 // the popup's content: name, kind, opening hours, links
-export function popupContent(p) {
+export function popupContent(p, pref = false) {
   const [label, icon] = kindOf(p);
   const el = document.createElement("div");
   el.className = "pf-stop-pop";
@@ -33,11 +40,17 @@ export function popupContent(p) {
   ic.className = "material-icons";
   ic.textContent = icon;
   head.appendChild(document.createElement("b")).textContent = p[2] || label;
+  if (pref) {
+    const star = head.appendChild(document.createElement("i"));
+    star.className = "material-icons pf-stop-pop-pref";
+    star.textContent = "star";
+    star.title = "Bevorzugt (Begriff aus deinen Einstellungen)";
+  }
   el.appendChild(document.createElement("div")).textContent = label;
   if (p[4]) {
     const h = el.appendChild(document.createElement("div"));
     h.className = "pf-muted pf-stop-pop-hours";
-    h.textContent = p[4];
+    h.textContent = hoursText(p[4]);
   }
   const links = el.appendChild(document.createElement("div"));
   links.className = "pf-stop-pop-links";
@@ -58,10 +71,10 @@ export function popupContent(p) {
   return el;
 }
 
-export function showPopup(map, p, old) {
+export function showPopup(map, p, old, pref = false) {
   old?.remove();
   return new maplibregl.Popup({ closeButton: true, maxWidth: "260px", offset: 10 })
-    .setLngLat([p[0], p[1]]).setDOMContent(popupContent(p)).addTo(map);
+    .setLngLat([p[0], p[1]]).setDOMContent(popupContent(p, pref)).addTo(map);
 }
 
 export async function fetchStops(bbox) {
@@ -75,18 +88,20 @@ export async function fetchStops(bbox) {
 // The map layer "Einkehr": places in view, loaded once the map is close enough and kept for the
 // page's life (the server caches per tile, the browser per loaded area).
 export class StopsLayer {
-  constructor(map, { before } = {}) {
+  constructor(map, { before, preferred } = {}) {
     this.map = map;
+    this.preferred = preferred || (() => false); // preferred places: filled and larger
     this.on = false;
     this.places = new Map(); // "lon,lat,name" -> row
     this.boxes = []; // loaded areas [w, s, e, n]
     this.popup = null;
     map.addSource("stops", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
     map.addLayer({
-      id: "stops-dots", type: "circle", source: "stops", minzoom: 11, layout: { visibility: "none" },
+      id: "stops-dots", type: "circle", source: "stops", minzoom: 11, layout: { visibility: "none", "circle-sort-key": ["case", ["get", "pref"], 1, 0] },
       paint: {
-        "circle-radius": ["interpolate", ["linear"], ["zoom"], 11, 3, 15, 6],
-        "circle-color": "#ffffff", "circle-stroke-color": STOP_COLOR,
+        "circle-radius": ["interpolate", ["linear"], ["zoom"], 11, ["case", ["get", "pref"], 4.5, 3], 15, ["case", ["get", "pref"], 8, 6]],
+        "circle-color": ["case", ["get", "pref"], STOP_COLOR, "#ffffff"],
+        "circle-stroke-color": ["case", ["get", "pref"], "#ffffff", STOP_COLOR],
         "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 11, 1.5, 15, 2.5],
       },
     }, before && map.getLayer(before) ? before : undefined);
@@ -95,7 +110,7 @@ export class StopsLayer {
       if (!f || e.defaultPrevented) return;
       e.preventDefault();
       const p = this.places.get(f.properties.key);
-      if (p) this.popup = showPopup(map, p, this.popup);
+      if (p) this.popup = showPopup(map, p, this.popup, this.preferred(p));
     });
     map.on("mouseenter", "stops-dots", () => { map.getCanvas().style.cursor = "pointer"; });
     map.on("mouseleave", "stops-dots", () => { map.getCanvas().style.cursor = ""; });
@@ -147,7 +162,7 @@ export class StopsLayer {
   draw() {
     const features = [];
     for (const [key, p] of this.places) {
-      features.push({ type: "Feature", properties: { key }, geometry: { type: "Point", coordinates: [p[0], p[1]] } });
+      features.push({ type: "Feature", properties: { key, pref: this.preferred(p) }, geometry: { type: "Point", coordinates: [p[0], p[1]] } });
     }
     this.map.getSource("stops")?.setData({ type: "FeatureCollection", features });
   }

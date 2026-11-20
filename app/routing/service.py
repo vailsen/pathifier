@@ -254,6 +254,17 @@ class RoutingService:
         while len(self._leg_cache) > LEG_CACHE_SIZE:
             self._leg_cache.popitem(last=False)
 
+    def seed_leg_pairs(self, profile: str, options: dict | None,
+                       pairs: list[tuple[Point, Point, dict]]) -> None:  # fmt: skip
+        """Legs of a saved route back into the leg cache (``plans.restore_legs``)."""
+        name, _, extra, stamp = self._leg_key_base(profile, options)
+        for a, b, leg in pairs:
+            key = (name, extra, stamp, *(round(v, 6) for v in (*a, *b)))
+            self._leg_cache[key] = leg
+            self._leg_cache.move_to_end(key)
+        while len(self._leg_cache) > LEG_CACHE_SIZE:
+            self._leg_cache.popitem(last=False)
+
     async def route_points(
         self, profile: str, options: dict | None, points: list[Point], **kw
     ) -> brouter.Route:

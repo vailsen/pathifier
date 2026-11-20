@@ -319,6 +319,20 @@ export const SURFACE_COST = {
   mtb: [1.05, 1.0, 1.0, 1.1, 1.2],
 };
 
+// how important places to stop are ("Einkehr"): none, one, some, many. Many = about four on a
+// 30 km hike or an 80 km ride, some = half of that; the count the search aims for
+export const STOP_LEVELS = [
+  { label: "keine", value: 0 }, { label: "eine", value: 1 }, { label: "mittel", value: 2 }, { label: "groß", value: 3 },
+];
+const KM_PER_STOP = { foot: 30 / 4, bike: 80 / 4, mtb: 50 / 4 };
+export const MAX_WANT_STOPS = 8;
+export function stopsWanted(level, km, sport) {
+  if (!(level > 0)) return 0;
+  if (level === 1) return 1;
+  const per = (KM_PER_STOP[sport] || KM_PER_STOP.foot) * (level === 2 ? 2 : 1);
+  return Math.max(level === 2 ? 1 : 2, Math.min(MAX_WANT_STOPS, Math.round(km / per)));
+}
+
 export function sportOf(type) {
   if (FOOT_TYPES.has(type)) return "foot";
   return type === "mtb" ? "mtb" : "bike";
