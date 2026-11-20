@@ -836,3 +836,8 @@ html, body { touch-action: pan-x pan-y; }
 /* planner: the average speed (route tab) */
 .pf-planner-speed { margin-top: 8px; }
 .pf-planner-speed .pf-planner-scale { align-items: center; }
+
+/* planner: preferred places / opening hours */
+.pf-planner-stopopts { margin: 2px 0 6px; display: flex; flex-direction: column; gap: 2px; }
+.pf-planner-stop-pref { color: var(--pf-orange-text); vertical-align: -1px; }
+.pf-planner-stop-open { color: var(--pf-accent); }

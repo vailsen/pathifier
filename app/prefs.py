@@ -228,3 +228,25 @@ def set_plan(conn: sqlite3.Connection, user_id: int, profile: str, options: dict
     current["profile"] = profile
     current["options"][profile] = options
     set_pref(conn, user_id, "plan", current)
+
+
+# Einkehr: words a good place to stop has in its name (or kind) - preferred in the planner
+STOP_WORDS_DEFAULT = ["Biergarten", "Besen", "Strauß", "Gasthof", "Gasthaus", "Wirtshaus", "Hütte"]
+
+
+def stop_words(conn: sqlite3.Connection, user_id: int) -> list[str]:
+    raw = _load(conn, user_id).get("stop_words")
+    if not isinstance(raw, list):
+        return list(STOP_WORDS_DEFAULT)
+    return [w for w in raw if isinstance(w, str) and w]
+
+
+def set_stop_words(conn: sqlite3.Connection, user_id: int, words: object) -> list[str]:
+    out: list[str] = []
+    for w in words if isinstance(words, list) else []:
+        w = str(w).strip()[:40]
+        if w and w.lower() not in {o.lower() for o in out}:
+            out.append(w)
+    out = out[:30]
+    set_pref(conn, user_id, "stop_words", out)
+    return out

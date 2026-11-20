@@ -200,3 +200,15 @@ async def test_stops_api(osm: FakeOverpass, user: User, monkeypatch: pytest.Monk
     assert d["done"] and d["results"] and not d["error"]
     bad = await http.post("/api/route/generate", json={**body, "stops": [[500, 1]]})
     assert bad.status_code == 400
+
+
+def test_stop_words_prefs(db) -> None:
+    from app import prefs
+    from app.auth import users
+
+    uid = users.create_user(db, "anna", "anna-secret-123").id
+    with db.connect() as conn:
+        assert "Biergarten" in prefs.stop_words(conn, uid)
+        saved = prefs.set_stop_words(conn, uid, [" Besen ", "besen", "", "Gasthof", 7])
+        assert saved == ["Besen", "Gasthof", "7"]
+        assert prefs.stop_words(conn, uid) == saved

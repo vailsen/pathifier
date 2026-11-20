@@ -8,6 +8,7 @@ import { addDem, darkBasemap } from "/static/js/pathifier_style.js";
 import { DETOUR, SPREAD, breaksAlong, minLength, resample, searchShapes, stopsAlong, stringRegion } from "/static/js/pathifier_hills.js";
 import { loadHeightGrid } from "/static/js/pathifier_demtiles.js";
 import { STOP_COLOR, STOP_KINDS, showPopup } from "/static/js/pathifier_stops.js";
+import { openAt, openWithin } from "/static/js/pathifier_hours.js";
 import { GRADES, gradeClass, gradeProfile, nearestSample } from "/static/js/pathifier_sim.js";
 import { onThemeChange, palette } from "/static/js/pathifier_theme.js";
 import {
@@ -19,6 +20,13 @@ import {
 import { tileBounds, tileX, tileY } from "/static/js/pathifier_explore.js";
 
 const EMPTY = { type: "FeatureCollection", features: [] };
+function loadStopOpts() {
+  const today = new Date();
+  const iso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem("pf-plan-stop-opts") || "{}") || {}; } catch (e) { /* defaults */ }
+  return { preferStops: saved.preferStops !== false, useHours: !!saved.useHours, tripDate: iso, tripTime: saved.tripTime || "10:00" };
+}
 function loadSpeeds() {
   try { return JSON.parse(localStorage.getItem("pf-plan-speeds") || "{}") || {}; } catch (e) { return {}; }
 }
@@ -38,17 +46,46 @@ const ERROR_TEXT = {
 // places to stop ("Einkehr", OSM via /api/route/stops): [lon, lat, name, kind, opening hours]
 const COMPASS = { N: 0, NO: 45, O: 90, SO: 135, S: 180, SW: 225, W: 270, NW: 315 };
 
-// the places along a line: [{i, km, name, kind, icon, hours, brk}] (brk: counted as a break)
-function placesOn(coords, places, want) {
+// the places along a line: [{i, km, name, kind, icon, hours, brk, pref, open, at}] - places closed
+// at the arrival are left out (with opening hours), breaks (brk) are counted among the preferred
+// ones if there are any along the line, else among all (opts: preferred(p), arrive(d) -> Date|null)
+function placesOn(coords, places, want, opts = {}) {
   if (!places.length || coords.length < 2) return [];
   const pts = places.map((p) => [p[0], p[1]]);
-  const brk = new Set(breaksAlong(coords, pts, Math.max(1, want)).map(([, i]) => i));
-  return stopsAlong(coords, pts).map(([d, i]) => {
+  const rows = [];
+  let closed = 0;
+  for (const [d, i] of stopsAlong(coords, pts)) {
     const [, , name, kind, hours] = places[i];
     const [label, icon] = STOP_KINDS[kind] || STOP_KINDS.inn;
-    return { i, km: NUM.format(d / 1000), name: name || label, kind: label, icon, hours, brk: want > 0 && brk.has(i) };
-  });
+    const when = opts.arrive?.(d) || null;
+    const open = when ? openAt(hours, when) : null;
+    if (open === false) { closed++; continue; }
+    rows.push({ i, d, km: NUM.format(d / 1000), name: name || label, kind: label, icon, hours, open,
+                pref: !!opts.preferred?.(places[i]), at: when ? clock(when) : "", brk: false });
+  }
+  if (want > 0) {
+    const pool = rows.some((r) => r.pref) && opts.preferred ? rows.filter((r) => r.pref) : rows;
+    const brk = new Set(breaksAlong(coords, pool.map((r) => pts[r.i]), want).map(([, k]) => pool[k].i));
+    rows.forEach((r) => { r.brk = brk.has(r.i); });
+  }
+  rows.closed = closed;
+  return rows;
 }
+
+const clock = (t) => `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`;
+
+// the switches for places to stop (Vorschlag and Route): preferred words, opening hours, start
+const STOP_OPTS = `
+            <div class="pf-planner-stopopts">
+              <q-toggle dense size="sm" v-model="preferStops" class="pf-plan-stops-prefer"
+                        :label="'Bevorzugte zuerst' + (stopWords.length ? ' (' + stopWords.slice(0, 3).join(', ') + (stopWords.length > 3 ? ' …' : '') + ')' : '')">
+                <q-tooltip>Wörter unter Konto → Einkehr. Andere Orte nur, wenn es keine bevorzugten gibt.</q-tooltip></q-toggle>
+              <q-toggle dense size="sm" v-model="useHours" label="Öffnungszeiten berücksichtigen" class="pf-plan-stops-hours" />
+              <div v-if="useHours" class="row no-wrap q-gutter-x-sm q-mt-xs">
+                <q-input dense outlined type="date" v-model="tripDate" label="Tag" class="col pf-plan-trip-date" />
+                <q-input dense outlined type="time" v-model="tripTime" label="Start" class="col pf-plan-trip-time" />
+              </div>
+            </div>`;
 
 // a generator suggestion's line: delta-coded 1e-5 degrees (app/routing/codec.encode_coords)
 function altCoords(r) {
@@ -277,6 +314,7 @@ export default {
             <div class="pf-planner-param"><span class="pf-muted">Einkehr</span>
               <q-btn-toggle dense no-caps unelevated size="sm" toggle-color="primary" v-model="gen.stops" class="pf-plan-gen-stops"
                             :options="[{label: 'aus', value: 0}, ...[1, 2, 3, 4, 5].map(n => ({label: String(n), value: n}))]" /></div>
+            <template v-if="gen.stops > 0">${STOP_OPTS}</template>
             <div class="row items-center q-gutter-xs q-mt-xs">
               <q-btn unelevated no-caps color="primary" icon="auto_awesome" :label="genJob ? 'Sucht …' : gen.end ? 'Strecken zum Ziel vorschlagen' : 'Rundtour vorschlagen'"
                      :loading="!!genJob" @click="generate()" class="pf-plan-generate" />
@@ -392,14 +430,18 @@ export default {
               <q-btn v-if="!placesCover" flat dense no-caps size="sm" icon="restaurant" :loading="placesBusy"
                      label="Entlang der Route suchen" @click="placesForRoute" class="pf-plan-stops-load" />
             </div>
-            <div v-if="placesCover && !routeStops.length" class="pf-muted text-xs">Nichts in der Nähe der Route eingetragen (OpenStreetMap).</div>
+            ${STOP_OPTS}
+            <div v-if="placesCover && !routeStops.length" class="pf-muted text-xs">{{ routeStops.closed ? 'Alles in der Nähe hat bei deiner Ankunft zu.' : 'Nichts in der Nähe der Route eingetragen (OpenStreetMap).' }}</div>
             <div v-for="p in (stopsAll ? routeStops : routeStops.slice(0, 8))" :key="p.i" class="pf-planner-stop" @click="showPlace(p.i)">
               <q-icon :name="p.icon" size="16px" class="pf-planner-stop-icon" />
               <div class="col">
-                <div class="text-sm"><b>{{ p.name }}</b> <span class="pf-muted text-xs">· {{ p.kind }} · km {{ p.km }}</span></div>
+                <div class="text-sm"><b>{{ p.name }}</b><q-icon v-if="p.pref" name="star" size="12px" class="pf-planner-stop-pref q-ml-xs" />
+                  <span class="pf-muted text-xs"> · {{ p.kind }} · km {{ p.km }}<template v-if="p.at"> · ca. {{ p.at }} Uhr</template></span></div>
+                <div v-if="useHours" class="text-xs" :class="p.open ? 'pf-planner-stop-open' : 'pf-muted'">{{ p.open ? 'bei Ankunft geöffnet' : 'Öffnungszeiten unbekannt' }}</div>
                 <div v-if="p.hours" class="pf-muted text-xs pf-planner-stop-hours">{{ p.hours }}</div>
               </div>
             </div>
+            <div v-if="routeStops.closed" class="pf-muted text-xs">{{ routeStops.closed }} bei Ankunft geschlossen – ausgeblendet</div>
             <q-btn v-if="routeStops.length > 8" flat dense no-caps size="sm" :icon="stopsAll ? 'expand_less' : 'expand_more'"
                    :label="stopsAll ? 'Weniger' : 'Alle ' + routeStops.length + ' zeigen'" @click="stopsAll = !stopsAll" class="pf-plan-stops-all" />
             <div v-if="routeStops.length" class="pf-muted text-xs">Öffnungszeiten wie in OpenStreetMap eingetragen – vorher prüfen.</div>
@@ -456,6 +498,7 @@ export default {
     viewPrefs: { type: Object, default: null },
     hiddenSources: { type: Array, default: () => [] },
     geocoder: { type: String, default: "photon" },
+    stopWords: { type: Array, default: () => [] }, // Konto -> Einkehr: preferred places
     planId0: { type: Number, default: null },
     start: { type: Array, default: null }, // [lon, lat]
     end: { type: Array, default: null },
@@ -478,6 +521,7 @@ export default {
       paces: null, showTiles: true, avoidKnown: false,
       gen: { km: 20, ascent: null, direction: "egal", via: [], novelty: 0, tiles: "off", stops: 0, seed: 0, start: null, end: null },
       speeds: loadSpeeds(), // the user's average speed per profile (m/s), set on the slider
+      ...loadStopOpts(), // preferStops, useHours, tripDate, tripTime
       places: Object.freeze([]), placesBox: null, placesBusy: false, genStops: 0, stopsAll: false, // Einkehr of the shown results; the whole list // places to stop in the area (frozen: no reactivity)
       lenMax: scaleFor(20, LENGTH_SCALES), ascMax: ASCENT_SCALES[0],
       genRange: null, // [min, max] climbing of variants about as long as wished: what the area gives
@@ -540,13 +584,26 @@ export default {
     },
     placesWish() { return this.gen.stops > 0 ? JSON.stringify([this.gen.start, this.gen.end, this.gen.km, this.gen.via]) : ""; },
     pickedAlt() { return this.genResults[this.genPick] || this.genResults[0] || {}; },
-    // places to stop along each suggestion / the route (the same rule as the search)
+    stopOptsKey() { return [this.preferStops, this.useHours, this.tripDate, this.tripTime].join("|"); },
+    // places to stop along each suggestion / the route (the same rule as the search); with opening
+    // hours: arrival along a suggestion linear (no profile yet), along the route as in the profile
     altStops() {
       if (!this.genStops) return []; // searched without Einkehr: no list of places under it
-      return this.genResults.map((r) => placesOn(altCoords(r), this.places, this.genStops));
+      const t0 = this.tripStart(), v = this.speedNow;
+      return this.genResults.map((r) => placesOn(altCoords(r), this.places, this.genStops, {
+        preferred: this.preferStops ? this.isPreferred : null,
+        arrive: t0 ? (d) => new Date(t0.getTime() + (d / v) * 1000) : null,
+      }));
     },
     routeCoords() { return this.route.lon.map((x, k) => [x, this.route.lat[k]]); },
-    routeStops() { return this.placesCover ? placesOn(this.routeCoords, this.places, 0) : []; },
+    routeStops() {
+      if (!this.placesCover) return [];
+      const t0 = this.tripStart();
+      return placesOn(this.routeCoords, this.places, 0, {
+        preferred: this.preferStops ? this.isPreferred : null,
+        arrive: t0 ? (d) => new Date(t0.getTime() + (this.timeTo(d) ?? 0) * 1000) : null,
+      });
+    },
     placesCover() {
       const b = this.placesBox, c = this.routeCoords;
       if (!b || c.length < 2) return false;
@@ -574,6 +631,12 @@ export default {
 
   watch: {
     menu(v) { if (v) this.menuOpenedAt = Date.now(); },
+    stopOptsKey() {
+      try {
+        localStorage.setItem("pf-plan-stop-opts", JSON.stringify({ preferStops: this.preferStops, useHours: this.useHours, tripTime: this.tripTime }));
+      } catch (e) { /* convenience only */ }
+      this.drawStops();
+    },
     // direction points / destination far out: the wished length grows with them
     lenMin(v) {
       if (this.gen.km < v) this.gen.km = v;
@@ -1017,7 +1080,7 @@ export default {
           priority: this.gen.ascent > 0 ? "ascent" : "length",
           seeds: found?.seeds || [],
           // breaks wished, the places to count them and those the shapes were built around
-          want_stops: want, stops: want ? this.places.slice(0, 3000).map((p) => [p[0], p[1]]) : [],
+          want_stops: want, stops: want ? (found ? this.searchStops : this.stopPool()).slice(0, 3000).map((p) => [p[0], p[1]]) : [],
           pins: found?.pins || [],
         });
         if (this.terrain) this.terrain = { ...this.terrain, busy: true, text: `${this.terrain.found} · auf Wege legen …` };
@@ -1054,14 +1117,25 @@ export default {
       }
       this.terrain = { busy: true, text: grid ? "Formen auf dem Höhenmodell prüfen …" : "Formen mit Einkehr prüfen …" };
       await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))); // let the text show
-      const stops = want ? this.places.map((p) => [p[0], p[1]]) : [];
       const direction = COMPASS[this.gen.direction] ?? null; // "egal": any
-      const res = searchShapes(grid, { start, end, length, ascent: grid ? this.gen.ascent : 0, via: this.gen.via,
-                                       seed: this.gen.seed + 1, stops, wantStops: want, direction });
+      const run = (list) => searchShapes(grid, { start, end, length, ascent: grid ? this.gen.ascent : 0, via: this.gen.via,
+                                                 seed: this.gen.seed + 1, stops: list.map((p) => [p[0], p[1]]), wantStops: want, direction });
+      // places to stop: the preferred ones first; the others only if those do not give the breaks
+      const pool = want ? this.stopPool() : [];
+      const preferred = want && this.preferStops ? pool.filter(this.isPreferred) : pool;
+      let res = run(preferred);
+      this.searchStops = preferred;
+      if (want && preferred.length < pool.length && (res.best[0]?.stops ?? 0) < want) {
+        const all = run(pool);
+        if ((all.best[0]?.stops ?? 0) > (res.best[0]?.stops ?? 0)) { res = all; this.searchStops = pool; }
+      }
       if (token !== this.genToken) return null;
       const parts = [res.tried ? `${res.tried.toLocaleString("de-DE")} Formen` : "Keine Form passt in die Länge – der Server sucht trotzdem"];
       if (grid && res.tried) parts.push(`Gelände ${res.range[0]}–${res.range[1]} hm`);
-      if (want) parts.push(`${this.places.length} Einkehrmöglichkeiten`);
+      if (want) {
+        const pref = this.preferStops ? ` (${pool.filter(this.isPreferred).length} bevorzugt)` : "";
+        parts.push(`${pool.length} Einkehrmöglichkeiten${pref}`);
+      }
       const found = parts.join(" · ");
       this.terrain = { busy: false, text: found, found };
       this.drawStops();
@@ -1283,7 +1357,7 @@ export default {
       const brk = list.filter((p) => p.brk);
       const shown = brk.length ? brk : list;
       const more = list.length - shown.length;
-      return shown.map((p) => `${p.name} (km ${p.km})`).join(" · ") + (more ? ` · +${more} weitere` : "");
+      return shown.map((p) => `${p.name} (km ${p.km}${p.at ? ` · ${p.at}` : ""})`).join(" · ") + (more ? ` · +${more} weitere` : "");
     },
 
     // Make a bbox visible without the map jumping around: only pans / zooms out if needed,
@@ -1949,7 +2023,24 @@ export default {
       const t = new Date(t0.getTime() + sec * 1000);
       return ` · ca. ${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")} Uhr`;
     },
-    tripStart() { return null; },
+    // the planned start (date + time) when opening hours count, else null
+    tripStart() {
+      if (!this.useHours || !this.tripDate || !this.tripTime) return null;
+      const t = new Date(`${this.tripDate}T${this.tripTime}:00`);
+      return Number.isNaN(t.getTime()) ? null : t;
+    },
+    // a place whose name (or kind) holds one of the user's words
+    isPreferred(p) {
+      const text = `${p[2] || ""} ${(STOP_KINDS[p[3]] || [""])[0]}`.toLowerCase();
+      return this.stopWords.some((w) => w && text.includes(String(w).toLowerCase()));
+    },
+    // the places a suggestion may stop at: not closed during the whole trip (with opening hours)
+    stopPool() {
+      const t0 = this.tripStart();
+      if (!t0) return this.places;
+      const t1 = new Date(t0.getTime() + ((this.gen.km || 10) * 1000 / this.speedNow) * 1000);
+      return this.places.filter((p) => openWithin(p[4], t0, t1) !== false);
+    },
 
     setCursor(lonlat) {
       const src = this.map?.getSource("plan-cursor");
