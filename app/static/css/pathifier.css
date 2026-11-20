@@ -865,3 +865,7 @@ html, body { touch-action: pan-x pan-y; }
 .pf-share-viewer-box--full img { max-width: none; max-height: none; width: auto; cursor: zoom-out; }
 .pf-share-viewer-close { position: fixed; top: 14px; right: 14px; z-index: 2; }
 .pf-share-actions { flex-wrap: wrap; }
+
+/* page to page (map <-> planner, header): the browser keeps the old page until the new one
+   paints and crossfades (cross-document view transitions; ignored where unsupported) */
+@view-transition { navigation: auto; }

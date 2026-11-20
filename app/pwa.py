@@ -92,6 +92,27 @@ BACK_JS = """
 })();
 """
 
+# Map <-> planner: the leaving page stored camera + snapshot (pathifier_map.js handOver). The
+# snapshot shows from the very first paint of the next page, where the map will be (before Vue
+# and MapLibre are up); the map component removes it once its own copy is in place.
+EARLY_HANDOFF_JS = """
+(() => {
+  try {
+    if (!["/", "/plan"].includes(location.pathname)) return;
+    const h = JSON.parse(sessionStorage.getItem("pf-map-handoff") || "null");
+    if (!h || !h.img || !h.rect || Date.now() - h.t > 15000) return;
+    const r = h.rect;
+    const st = document.createElement("style");
+    st.id = "pf-early-handoff";
+    st.textContent = `html::after{content:'';position:fixed;left:${r.x}px;top:${r.y}px;`
+      + `width:${r.w}px;height:${r.h}px;background:#eee url(${h.img}) center/cover no-repeat;`
+      + "z-index:5;pointer-events:none}";
+    document.head.appendChild(st);
+    setTimeout(() => st.remove(), 8000); // never stays
+  } catch (e) { /* only a nicer transition */ }
+})();
+"""
+
 HEAD = (
     f'<meta name="theme-color" content="{ACCENT}">'
     '<meta name="mobile-web-app-capable" content="yes">'
@@ -105,6 +126,7 @@ HEAD = (
     "<script>if ('serviceWorker' in navigator) window.addEventListener('load', () =>"
     " navigator.serviceWorker.register('/sw.js').catch(() => {}));</script>"
     f"<script>{BACK_JS}</script>"
+    f"<script>{EARLY_HANDOFF_JS}</script>"
     # pinching buttons/panels must not zoom the page (the maps zoom on their own); NiceGUI
     # writes its own viewport tag, so adjust that one
     "<script>document.addEventListener('DOMContentLoaded', () => {"

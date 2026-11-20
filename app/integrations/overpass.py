@@ -31,6 +31,8 @@ TILE = 0.05  # degrees: cache tiles (~5 x 4 km); areas snap outwards to them
 MAX_SPAN_DEG = 0.8  # larger areas are refused (Overpass load; tours up to ~100 km)
 FRESH_S = 30 * 24 * 3600  # older tiles: served, then refreshed in the background
 INTERVAL_S = 1.0  # at most one request per second, server-wide
+CHUNK_DEG = 0.5  # prefetching the routing areas: one request per chunk ...
+CHUNK_PAUSE_S = 5.0  # ... and a pause after each (Overpass is a shared service)
 TIMEOUT = httpx.Timeout(45.0, connect=8.0)
 
 _transport: httpx.AsyncBaseTransport | None = None  # tests plug in a fake Overpass
@@ -221,6 +223,37 @@ class StopsClient:
                 job.ok, job.message = False, str(e)
             finally:
                 self._refreshing.difference_update(keys)
+
+    async def prefetch(self, area: tuple[float, float, float, float], job=None) -> tuple[int, int]:
+        """Fill the tile cache for a whole area (the routing areas: the planner then never waits
+        for Overpass there) in chunks, skipping chunks whose tiles are all fresh - run again
+        later, it only renews what got old (FRESH_S). Returns (loaded, failed) chunks."""
+        if not self.enabled:
+            return 0, 0
+        w, s, e, n = area
+        chunks = []
+        lat = s
+        while lat < n - 1e-9:
+            lon = w
+            while lon < e - 1e-9:
+                chunks.append((lon, lat, min(e, lon + CHUNK_DEG), min(n, lat + CHUNK_DEG)))
+                lon += CHUNK_DEG
+            lat += CHUNK_DEG
+        loaded = failed = 0
+        for k, box in enumerate(chunks):
+            keys = tiles(box)
+            if all((hit := self._cached(key)) is not None and hit[1] for key in keys):
+                continue
+            if job is not None:
+                job.message = f"{k + 1}/{len(chunks)}"
+            try:
+                await self._fetch(keys)
+                loaded += 1
+            except StopsError as err:  # the next run tries again
+                log.info("Einkehr vorab laden %s: %s", box, err)
+                failed += 1
+            await asyncio.sleep(CHUNK_PAUSE_S)
+        return loaded, failed
 
     async def stops(self, bbox: tuple[float, float, float, float]) -> list[Stop]:
         if not self.enabled:

@@ -58,6 +58,16 @@ def valid_name(name: str) -> bool:
     return bool(NAME_RE.match(name))
 
 
+def bounds_of(name: str) -> tuple[float, float, float, float] | None:
+    """The area a segment file covers: "E5_N45" = 5..10 °E, 45..50 °N (BRouter's 5° grid)."""
+    if not valid_name(name):
+        return None
+    lon_part, lat_part = name.split("_")
+    lon = int(lon_part[1:]) * (1 if lon_part[0] == "E" else -1)
+    lat = int(lat_part[1:]) * (1 if lat_part[0] == "N" else -1)
+    return (float(lon), float(lat), float(lon + 5), float(lat + 5))
+
+
 def parse_listing(html: str) -> dict[str, Remote]:
     return {m.group(1): Remote(int(m.group(3)), m.group(2)) for m in _LISTING_RE.finditer(html)}
 

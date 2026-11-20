@@ -19,8 +19,9 @@ from nicegui import background_tasks
 
 from app.config import Settings, get_settings
 from app.db import Database, get_db
+from app.integrations.overpass import get_stops_client
 from app.jobs import jobs
-from app.routing import brouter, codec, profiles
+from app.routing import brouter, codec, profiles, segments
 from app.routing.brouter import BRouterClient, Health, RouteError
 from app.routing.segments import Remote, SegmentError, SegmentStore, is_newer, valid_name
 
@@ -81,6 +82,7 @@ class RoutingService:
         self.progress: dict[str, tuple[int, int | None]] = {}
         self.queue: list[str] = []
         self._sync_lock = asyncio.Lock()
+        self._stops_lock = asyncio.Lock()
         self._client: BRouterClient | None = None
         self._stale: list[BRouterClient] = []
         self._leg_cache: OrderedDict[tuple, dict] = OrderedDict()
@@ -379,12 +381,37 @@ class RoutingService:
             return loaded, failed
 
     def request_sync(self, *, check_updates: bool = False) -> None:
-        background_tasks.create(self.sync_tiles(check_updates=check_updates), name="routing-sync")
+        async def run() -> None:
+            await self.sync_tiles(check_updates=check_updates)
+            await self.prefetch_stops()  # places to stop for the (new) areas
+
+        background_tasks.create(run(), name="routing-sync")
 
     def syncing(self) -> bool:
         return self._sync_lock.locked()
 
     # ------------------------------------------------------------------ lifecycle
+
+    async def prefetch_stops(self) -> tuple[int, int]:
+        """Places to stop for the routing areas, ahead of time (overpass.StopsClient.prefetch):
+        the planner and the map layer answer there from the cache. Only what is missing or old
+        is loaded, so running it after every data check renews it about monthly."""
+        client = get_stops_client()
+        names = self.config().tiles
+        if not client.enabled or not names or self._stops_lock.locked():
+            return 0, 0
+        loaded = failed = 0
+        async with self._stops_lock:
+            with jobs.track("overpass", "Einkehr für die Routing-Gebiete laden") as job:
+                for name in names:
+                    if (area := segments.bounds_of(name)) is None:
+                        continue
+                    a, b = await client.prefetch(area, job)
+                    loaded, failed = loaded + a, failed + b
+                failures = f", {failed} fehlgeschlagen" if failed else ""
+                job.message = f"{loaded} Bereiche geladen{failures}"
+                job.ok = failed == 0
+        return loaded, failed
 
     async def _periodic(self) -> None:
         await asyncio.sleep(300)
@@ -392,6 +419,7 @@ class RoutingService:
             try:
                 if self.config().tiles:
                     await self.sync_tiles(check_updates=True)
+                    await self.prefetch_stops()
                 if self.config().brouter_url:
                     await self.check()
             except Exception:
