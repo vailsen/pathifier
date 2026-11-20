@@ -7,12 +7,14 @@ from app.auth import users as users_repo
 from app.auth.users import User, UserError
 from app.db import get_db
 from app.integrations.immich_sync import get_immich_service
+from app.routing.service import get_routing_service
 from app.ui.appearance import appearance_card
 from app.ui.garmin_settings import GarminCard
 from app.ui.immich_geofix import GeofixCard
 from app.ui.immich_settings import ImmichCard
 from app.ui.layout import frame
 from app.ui.map_settings import map_card
+from app.ui.stops_settings import stops_card
 
 
 def _password_card(user: User) -> None:
@@ -111,6 +113,8 @@ def account_page(request: Request) -> RedirectResponse | None:
                 _sso_card()
             appearance_card(user)
             map_card(user)
+            if get_routing_service().enabled():
+                stops_card(user)
             GarminCard(user)
             ImmichCard(user)
             if get_immich_service().status(user.id).connected:

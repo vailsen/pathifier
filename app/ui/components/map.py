@@ -239,6 +239,7 @@ class Planner(ui.element, component=JS_DIR / "pathifier_planner.js"):
             with get_db().connect() as conn:
                 self._props["viewPrefs"] = prefs.map_view(conn, user_id)
                 self._props["hiddenSources"] = prefs.hidden_sources(conn, user_id)
+                self._props["stopWords"] = prefs.stop_words(conn, user_id)
         self._props["planId0"] = plan_id
         self._props["start"] = list(start) if start else None
         self._props["end"] = list(end) if end else None

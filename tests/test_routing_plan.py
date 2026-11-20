@@ -250,3 +250,9 @@ async def test_tour_as_template(fake: FakeBRouter, user: User, library) -> None:
     assert t is not None and 2 <= len(t["points"]) <= 8
     bob = users.create_user(get_db(), "bob", "bob-password-1")
     assert template_from_item(bob, item_id) is None  # not visible to bob
+
+
+def test_js_opening_hours() -> None:
+    r = subprocess.run(["node", str(ROOT / "js" / "hours_test.mjs")], capture_output=True,
+                       text=True, timeout=60)  # fmt: skip
+    assert r.returncode == 0, r.stderr + r.stdout
