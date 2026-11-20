@@ -482,6 +482,10 @@ export default {
         <q-icon :name="profileOpen ? 'expand_more' : 'expand_less'" size="xs" />
         <span class="pf-filter-label">Höhenprofil</span>
         <span class="pf-muted text-xs">{{ profileInfo }}</span>
+        <q-space />
+        <q-btn v-if="profZoomed && profileOpen" flat dense no-caps size="sm" icon="zoom_out_map" label="Ganzes Profil"
+               @click.stop="resetProfileZoom" class="pf-plan-prof-reset" />
+        <span v-else-if="profileOpen && !narrow" class="pf-muted text-xs">Mausrad zoomt</span>
       </div>
       <div v-show="profileOpen" ref="chart" class="pf-planner-chart"></div>
       <div v-show="profileOpen" class="pf-planner-band">
@@ -520,6 +524,7 @@ export default {
       profileOpen: true, profileInfo: "", band: [], hasProfile: false, errors: [], badPoints: new Set(),
       paces: null, showTiles: true, avoidKnown: false,
       gen: { km: 20, ascent: null, direction: "egal", via: [], novelty: 0, tiles: "off", stops: 0, seed: 0, start: null, end: null },
+      profZoomed: false, // the elevation profile is zoomed in
       speeds: loadSpeeds(), // the user's average speed per profile (m/s), set on the slider
       ...loadStopOpts(), // preferStops, useHours, tripDate, tripTime
       places: Object.freeze([]), placesBox: null, placesBusy: false, genStops: 0, stopsAll: false, // Einkehr of the shown results; the whole list // places to stop in the area (frozen: no reactivity)
@@ -694,7 +699,7 @@ export default {
     document.addEventListener("click", this.onDocClick);
 
     // the chart itself: it starts hidden on the phone (sheet open) and must follow when it shows
-    this.resizeObserver = new ResizeObserver(() => this.chart?.resize());
+    this.resizeObserver = new ResizeObserver(() => { this.chart?.resize(); this.groupMarks(); });
     this.resizeObserver.observe(this.$el);
     this.resizeObserver.observe(this.$refs.chart);
     this.bindSheetSwipe();
@@ -702,6 +707,7 @@ export default {
     this.map.doubleClickZoom.disable();
     this.$el.pfMap = this.map; // for the browser smoke tests
     this.$el.pfBase = this.$refs.base;
+    this.$el.pfPlanner = this;
     if (this.start) this.map.jumpTo({ center: this.start, zoom: 13 });
     this.addLayers();
     this.bindMap();
@@ -1028,7 +1034,19 @@ export default {
       this.generate(true);
     },
 
+    // any unexpected error of a search shows up instead of the button silently doing nothing
     async generate(reroll = false) {
+      try {
+        await this.runGenerate(reroll);
+      } catch (e) {
+        console.error("Suggestion search failed", e);
+        this.genJob = null;
+        this.rerolling = false;
+        this.clearTerrain();
+        this.say(`Vorschlag fehlgeschlagen: ${e.message || e}`, "bad", 8000);
+      }
+    },
+    async runGenerate(reroll) {
       if (reroll) this.gen.seed += 1;
       else this.rerolling = false;
       this.genOptions = null;
@@ -1969,6 +1987,11 @@ export default {
           this.setCursor(p ? [p.lon, p.lat] : null);
         });
         this.chart.getZr().on("globalout", () => this.setCursor(null));
+        this.chart.on("datazoom", () => {
+          const dz = this.chart.getOption().dataZoom?.[0];
+          this.profZoomed = !!dz && (dz.start > 0.5 || dz.end < 99.5);
+          this.groupMarks();
+        });
       }
       const th = palette();
       const cls = prof.map((p) => gradeClass(p.grade));
@@ -1981,13 +2004,15 @@ export default {
       this.profileInfo = `${NUM.format(km)} km · ${Math.round(lo)}–${Math.round(hi)} m`;
       // the waypoints between start and destination: dashed lines with a numbered dot on top
       // (above the plot, never on the curve) - the same numbers as on the map, places to stop amber
-      const marks = r.marks.slice(1, -1).map((d, k) => {
-        const stop = !!this.wps[k + 1]?.stop;
-        return { xAxis: d / 1000, label: { formatter: String(k + 1), backgroundColor: stop ? STOP_COLOR : "#2F6B4F" } };
-      });
+      this.markKm = r.marks.slice(1, -1).map((d, k) => ({ km: d / 1000, n: k + 1, stop: !!this.wps[k + 1]?.stop }));
+      const marks = this.markKm.map((m) => ({ xAxis: m.km }));
+      this.profZoomed = false;
       this.chart.setOption({
         animation: false,
         grid: { left: 46, right: 12, top: marks.length ? 24 : 8, bottom: 22 },
+        // zoom: mouse wheel / pinch, drag moves along (the dots regroup, see groupMarks)
+        dataZoom: [{ type: "inside", xAxisIndex: 0, filterMode: "none", minValueSpan: 0.2,
+                     zoomOnMouseWheel: true, moveOnMouseMove: true, moveOnMouseWheel: false }],
         tooltip: {
           trigger: "axis", backgroundColor: th.surface, borderColor: th.border, textStyle: { color: th.ink },
           formatter: (ps) => {
@@ -2008,10 +2033,36 @@ export default {
           lineStyle: { width: 2, color: g.color }, itemStyle: { color: g.color }, areaStyle: { color: g.color, opacity: 0.45 },
           markLine: k === [...used][0] && marks.length ? { silent: true, symbol: "none", lineStyle: { color: th.muted, type: "dashed" }, data: marks,
             label: { show: true, position: "end", distance: 3, color: "#fff", fontSize: 10, fontWeight: 600,
-                     width: 16, height: 16, lineHeight: 16, align: "center", borderRadius: 8, padding: 0 } } : undefined,
+                     height: 16, lineHeight: 16, align: "center", borderRadius: 8, padding: [0, 5] } } : undefined,
           data: prof.map((p, i) => [p.d / 1000, cls[i] === k || (i > 0 && cls[i - 1] === k) ? p.ele : null, Math.round(p.grade * 10) / 10]),
         })).filter((_, k) => used.has(k)),
       }, true);
+      this.groupMarks();
+    },
+
+    // waypoint numbers on the profile: one dot each, close ones (< 22 px at the current zoom)
+    // as one pill "2–4" - regrouped on zoom and resize
+    groupMarks() {
+      const chart = this.chart, marks = this.markKm || [];
+      if (!chart || !marks.length) return;
+      const px = marks.map((m) => chart.convertToPixel({ xAxisIndex: 0 }, m.km));
+      const data = marks.map((m) => ({ xAxis: m.km, label: { show: false } }));
+      for (let i = 0; i < marks.length;) {
+        let j = i;
+        while (j + 1 < marks.length && px[j + 1] - px[j] < 22) j++;
+        const one = i === j;
+        const color = marks.slice(i, j + 1).some((m) => m.stop) && marks.slice(i, j + 1).every((m) => m.stop) ? STOP_COLOR : "#2F6B4F";
+        const label = { show: true, formatter: one ? String(marks[i].n) : `${marks[i].n}–${marks[j].n}`, backgroundColor: color,
+                        width: one ? 16 : undefined, padding: one ? 0 : [0, 5] };
+        // the lines stay where the waypoints are; a group's pill sits on an invisible line in its middle
+        if (one) data[i].label = label;
+        else data.push({ xAxis: (marks[i].km + marks[j].km) / 2, lineStyle: { opacity: 0 }, label });
+        i = j + 1;
+      }
+      chart.setOption({ series: [{ markLine: { data } }] });
+    },
+    resetProfileZoom() {
+      this.chart?.dispatchAction({ type: "dataZoom", start: 0, end: 100 });
     },
 
     // seconds from the start to the point `d` metres along (null without a profile)
@@ -2038,7 +2089,7 @@ export default {
     },
     // a place whose name (or kind) holds one of the user's words
     isPreferred(p) {
-      const text = `${p[2] || ""} ${(STOP_KINDS[p[3]] || [""])[0]}`.toLowerCase();
+      const text = (p[2] || "").toLowerCase(); // the place's own name, not the provider's category
       return this.stopWords.some((w) => w && text.includes(String(w).toLowerCase()));
     },
     // the places a suggestion may stop at: not closed during the whole trip (with opening hours)
