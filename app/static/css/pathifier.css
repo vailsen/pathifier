@@ -853,5 +853,15 @@ html, body { touch-action: pan-x pan-y; }
 .pf-plan-gen-stops-n { font-weight: 400; }
 /* planner: share as a picture */
 .pf-share-card { width: 440px; max-width: 94vw; }
-.pf-share-preview { display: block; width: 100%; max-height: 46vh; object-fit: contain; border-radius: 8px; border: 1px solid var(--pf-border); background: #fff; }
+.pf-share-frame { position: relative; min-height: 180px; border-radius: 8px; border: 1px solid var(--pf-border); background: var(--pf-surface);
+  display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.pf-share-preview { display: block; width: 100%; max-height: 46vh; object-fit: contain; background: #fff; cursor: zoom-in; transition: opacity .2s; }
+.pf-share-frame--busy .pf-share-preview { opacity: .45; }
+.pf-share-spinner { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
+.pf-share-viewer-box { position: relative; width: 100vw; height: 100vh; background: rgba(15,15,13,.92); overflow: auto;
+  display: flex; align-items: center; justify-content: center; }
+.pf-share-viewer-box img { max-width: 96vw; max-height: 96vh; object-fit: contain; cursor: zoom-in; box-shadow: 0 8px 40px rgba(0,0,0,.5); }
+.pf-share-viewer-box--full { display: block; }
+.pf-share-viewer-box--full img { max-width: none; max-height: none; width: auto; cursor: zoom-out; }
+.pf-share-viewer-close { position: fixed; top: 14px; right: 14px; z-index: 2; }
 .pf-share-actions { flex-wrap: wrap; }
