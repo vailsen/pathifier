@@ -832,3 +832,7 @@ html, body { touch-action: pan-x pan-y; }
 
 /* planner: a searched place as start / Zwischenziel / destination */
 .pf-place-plan { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
+
+/* planner: the average speed (route tab) */
+.pf-planner-speed { margin-top: 8px; }
+.pf-planner-speed .pf-planner-scale { align-items: center; }

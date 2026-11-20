@@ -14,10 +14,14 @@ import {
   SURFACES, UndoStack, addPoint, decodeLeg, fmtDuration, fmtKm, insertIndex, insertPoint, legKey, legPairs,
   makeEnd, makeStart, maxGrade, movePoint, nearestOnLegs, paceSeconds, removePoint, reversePoints, routeProfile,
   setPoint, ASCENT_SCALES, LENGTH_SCALES, ascentStep, lengthStep, scaleFor,
+  fmtPace, paceToSpeed, speedToPace, sportOf, timeShares,
 } from "/static/js/pathifier_plangeo.js";
 import { tileBounds, tileX, tileY } from "/static/js/pathifier_explore.js";
 
 const EMPTY = { type: "FeatureCollection", features: [] };
+function loadSpeeds() {
+  try { return JSON.parse(localStorage.getItem("pf-plan-speeds") || "{}") || {}; } catch (e) { return {}; }
+}
 const NARROW = window.matchMedia("(max-width: 760px)");
 const REDUCED = window.matchMedia("(prefers-reduced-motion: reduce)");
 // valleys blue -> hills red (diverging ColorBrewer RdBu: safe for colour-blind eyes)
@@ -356,6 +360,22 @@ export default {
                 <q-btn v-if="stats.newTiles" flat round dense size="xs" :icon="showTiles ? 'visibility' : 'visibility_off'"
                        @click="toggleTiles" aria-label="Neue Kacheln zeigen" /></b></div>
           </div>
+          <!-- the average speed in motion: everyone knows theirs; duration and the times along the
+               profile follow it (pathifier_plangeo.timeShares) -->
+          <div v-if="stats" class="pf-planner-speed">
+            <div class="pf-planner-param pf-planner-slider-head">
+              <span class="pf-muted">Ø Tempo<template v-if="!speedOverride"> · automatisch</template></span>
+              <b class="pf-plan-speed-val">{{ speedLabel }}</b></div>
+            <q-slider v-if="sport === 'foot'" dense :min="180" :max="1200" :step="5" :model-value="Math.round(paceNow)"
+                      @update:model-value="setSpeed(paceToSpeed($event))" class="pf-planner-slider pf-plan-speed" />
+            <q-slider v-else dense :min="5" :max="45" :step="0.5" :model-value="Math.round(speedNow * 3.6 * 2) / 2"
+                      @update:model-value="setSpeed($event / 3.6)" class="pf-planner-slider pf-plan-speed" />
+            <div class="pf-planner-scale">
+              <span>{{ sport === 'foot' ? '3:00' : '5 km/h' }}</span>
+              <q-btn v-if="speedOverride" flat dense no-caps size="sm" label="Automatisch" @click="setSpeed(null)" class="pf-plan-speed-auto" />
+              <span>{{ sport === 'foot' ? '20:00 min/km' : '45 km/h' }}</span>
+            </div>
+          </div>
           <div v-if="stats && stats.surfaces.length" class="pf-planner-surfaces">
             <div class="pf-planner-surface-bar">
               <i v-for="s in stats.surfaces" :key="s.key" :style="{ width: s.pct + '%', background: s.color }"></i>
@@ -457,6 +477,7 @@ export default {
       profileOpen: true, profileInfo: "", band: [], hasProfile: false, errors: [], badPoints: new Set(),
       paces: null, showTiles: true, avoidKnown: false,
       gen: { km: 20, ascent: null, direction: "egal", via: [], novelty: 0, tiles: "off", stops: 0, seed: 0, start: null, end: null },
+      speeds: loadSpeeds(), // the user's average speed per profile (m/s), set on the slider
       places: Object.freeze([]), placesBox: null, placesBusy: false, genStops: 0, stopsAll: false, // Einkehr of the shown results; the whole list // places to stop in the area (frozen: no reactivity)
       lenMax: scaleFor(20, LENGTH_SCALES), ascMax: ASCENT_SCALES[0],
       genRange: null, // [min, max] climbing of variants about as long as wished: what the area gives
@@ -471,6 +492,16 @@ export default {
       return this.gen.ascent > 0 && this.gen.km > 0 ? Math.round(this.gen.ascent / this.gen.km) : null;
     },
     lenStep() { return lengthStep(this.lenMax); },
+    sport() { return sportOf(this.currentProfile?.type); },
+    speedOverride() { return this.speeds[this.profile] || null; },
+    // m/s in motion: the user's, else what the pace model gives for this route
+    speedNow() {
+      if (this.speedOverride) return this.speedOverride;
+      const r = this.route, t = this.autoDuration(r);
+      return r.total > 0 && t > 0 ? r.total / t : (this.currentProfile?.speed || 15) / 3.6;
+    },
+    paceNow() { return speedToPace(this.speedNow); },
+    speedLabel() { return this.sport === "foot" ? fmtPace(this.paceNow) : `${NUM.format(this.speedNow * 3.6)} km/h`; },
     ascStep() { return ascentStep(this.ascMax); },
     kmLabel() { return `${String(this.gen.km).replace(".", ",")} km`; },
     currentProfile() { return this.profiles.find((p) => p.key === this.profile) || null; },
@@ -1713,9 +1744,20 @@ export default {
     paceNote() {
       const own = this.paces?.[this.profile];
       const label = this.currentProfile?.label || "";
+      if (this.speedOverride) return `Aus deinem Ø Tempo ${this.speedLabel}`;
       return own?.tours ? `Dein Tempo beim ${label} (aus ${own.tours} Touren)` : "Schätzung (zu wenige eigene Touren)";
     },
+    paceToSpeed,
+    setSpeed(ms) {
+      const next = { ...this.speeds };
+      if (ms) next[this.profile] = ms; else delete next[this.profile];
+      this.speeds = next;
+      try { localStorage.setItem("pf-plan-speeds", JSON.stringify(next)); } catch (e) { /* convenience only */ }
+    },
     duration(r) {
+      return this.speedOverride && r.total > 0 ? r.total / this.speedOverride : this.autoDuration(r);
+    },
+    autoDuration(r) {
       // own pace (app/routing/pace.py), else BRouter's time for bikes / DIN 33466 on foot
       const own = this.paces?.[this.profile];
       if (own) return paceSeconds(own, r.total, r.ascent, r.descent);
@@ -1833,6 +1875,8 @@ export default {
       const r = this.route;
       const streams = { lat: r.lat, lon: r.lon, dist: r.dist, ele: r.ele };
       const prof = r.ele.some((v) => v != null) ? gradeProfile(streams, { maxSamples: 500 }) : [];
+      // where the user is when: shares of the duration along the profile (not linear)
+      this.timeline = Object.freeze({ d: prof.map((p) => p.d), share: timeShares(prof, r.sections, this.sport) });
       this.prof = prof;
       this.hasProfile = prof.length >= 2;
       const total = r.total || 1;
@@ -1872,7 +1916,9 @@ export default {
             if (!v) return "";
             const sec = r.sections.find((s) => v[0] * 1000 >= s.from && v[0] * 1000 <= s.to);
             const surf = sec ? ` · ${SURFACES[sec.surface]?.label}` : "";
-            return `${NUM.format(v[0])} km<br>${Math.round(v[1])} m · <b>${NUM.format(v[2])} %</b>${surf}`;
+            const t = this.timeTo(v[0] * 1000);
+            const when = t == null ? "" : `<br>nach ${fmtDuration(t)}${this.clockAt(t)}`;
+            return `${NUM.format(v[0])} km<br>${Math.round(v[1])} m · <b>${NUM.format(v[2])} %</b>${surf}${when}`;
           },
         },
         xAxis: { type: "value", min: 0, max: km, axisLabel: { color: th.muted, formatter: (v) => `${NUM.format(v)} km` }, splitLine: { show: false } },
@@ -1886,6 +1932,24 @@ export default {
         })).filter((_, k) => used.has(k)),
       }, true);
     },
+
+    // seconds from the start to the point `d` metres along (null without a profile)
+    timeTo(d) {
+      const tl = this.timeline;
+      if (!tl?.d.length) return null;
+      let lo = 0, hi = tl.d.length - 1;
+      while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (tl.d[mid] <= d) lo = mid; else hi = mid; }
+      const f = tl.d[hi] > tl.d[lo] ? Math.min(1, Math.max(0, (d - tl.d[lo]) / (tl.d[hi] - tl.d[lo]))) : 0;
+      return this.duration(this.route) * (tl.share[lo] + f * (tl.share[hi] - tl.share[lo]));
+    },
+    // " · ca. 11:42 Uhr" when a start time is set (Einkehr: opening hours), else ""
+    clockAt(sec) {
+      const t0 = this.tripStart();
+      if (!t0) return "";
+      const t = new Date(t0.getTime() + sec * 1000);
+      return ` · ca. ${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")} Uhr`;
+    },
+    tripStart() { return null; },
 
     setCursor(lonlat) {
       const src = this.map?.getSource("plan-cursor");

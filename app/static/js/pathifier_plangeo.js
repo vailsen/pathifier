@@ -306,3 +306,58 @@ export function lengthStep(max) {
 export function ascentStep(max) {
   return max / 40;
 }
+
+// ------------------------------------------------------------------ time along the route
+// Where the user is when: the whole duration (distance / average speed) spread over the route
+// by how hard each piece is - climbs and rough surfaces take longer, gentle descents less. The
+// shares always add up to the whole, so the chosen average speed holds.
+export const FOOT_TYPES = new Set(["hiking", "walking", "running", "trail_running"]);
+// surface factors in SURFACES order: unknown, paved, compact, gravel, natural
+export const SURFACE_COST = {
+  foot: [1.02, 1.0, 1.0, 1.03, 1.08],
+  bike: [1.1, 1.0, 1.1, 1.25, 1.45],
+  mtb: [1.05, 1.0, 1.0, 1.1, 1.2],
+};
+
+export function sportOf(type) {
+  if (FOOT_TYPES.has(type)) return "foot";
+  return type === "mtb" ? "mtb" : "bike";
+}
+
+// how much longer a stretch with this grade (%) takes than a flat one
+export function gradeCost(grade, sport) {
+  const g = grade / 100;
+  if (sport === "foot") return Math.exp(3.5 * (Math.abs(g + 0.05) - 0.05)); // Tobler's hiking function
+  if (g >= 0) return 1 + 22 * g; // 5 %: about twice the time, 10 %: three times
+  return Math.max(0.6, 1 + 6 * g); // downhill faster, but braking from about -7 %
+}
+
+// prof: [{d, grade}] (pathifier_sim.gradeProfile), sections: [{from, to, surface}] ->
+// cumulative share of the whole duration at each prof point (0 ... 1)
+export function timeShares(prof, sections, sport) {
+  if (!prof.length) return [];
+  const surf = SURFACE_COST[sport] || SURFACE_COST.bike;
+  let k = 0;
+  const surfaceAt = (d) => {
+    while (k < sections.length - 1 && d > sections[k].to) k++;
+    const s = sections[k];
+    return s && d >= s.from - 1 ? surf[s.surface] ?? surf[0] : surf[0];
+  };
+  const cum = [0];
+  for (let i = 1; i < prof.length; i++) {
+    const len = prof[i].d - prof[i - 1].d;
+    const mid = (prof[i].d + prof[i - 1].d) / 2;
+    const grade = (prof[i].grade + prof[i - 1].grade) / 2;
+    cum.push(cum[i - 1] + len * gradeCost(grade, sport) * surfaceAt(mid));
+  }
+  const total = cum[cum.length - 1] || 1;
+  return cum.map((c) => c / total);
+}
+
+// pace (s/km) <-> m/s for the speed slider on foot
+export const paceToSpeed = (secPerKm) => 1000 / secPerKm;
+export const speedToPace = (ms) => 1000 / ms;
+export function fmtPace(secPerKm) {
+  const s = Math.round(secPerKm);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")} min/km`;
+}
