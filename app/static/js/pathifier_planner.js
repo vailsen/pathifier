@@ -28,7 +28,8 @@ function loadStopOpts() {
   const iso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem("pf-plan-stop-opts") || "{}") || {}; } catch (e) { /* defaults */ }
-  return { preferStops: saved.preferStops !== false, useHours: !!saved.useHours, tripDate: iso, tripTime: saved.tripTime || "10:00" };
+  return { preferStops: saved.preferStops !== false, useHours: !!saved.useHours, tripDate: iso, tripTime: saved.tripTime || "10:00",
+           routeStopsOn: !!saved.routeStopsOn };
 }
 function loadSpeeds() {
   try { return JSON.parse(localStorage.getItem("pf-plan-speeds") || "{}") || {}; } catch (e) { return {}; }
@@ -100,8 +101,9 @@ const clock = (t) => `${String(t.getHours()).padStart(2, "0")}:${String(t.getMin
 const STOP_OPTS = `
             <div class="pf-planner-stopopts">
               <q-toggle dense size="sm" v-model="preferStops" class="pf-plan-stops-prefer"
-                        label="Bevorzugte zuerst (Begriffe in den Einstellungen)">
-                <q-tooltip>Wörter unter Konto → Einkehr. Andere Orte nur, wenn es keine bevorzugten gibt.</q-tooltip></q-toggle>
+                        :label="stage === 'route' ? 'Bevorzugte hervorheben (Begriffe in den Einstellungen)' : 'Bevorzugte zuerst (Begriffe in den Einstellungen)'">
+                <q-tooltip>{{ stage === 'route' ? 'Wörter unter Konto → Einkehr. Andere Orte bleiben sichtbar, aber blass.'
+                  : 'Wörter unter Konto → Einkehr. Andere Orte nur, wenn es keine bevorzugten gibt.' }}</q-tooltip></q-toggle>
               <q-toggle dense size="sm" v-model="useHours" label="Öffnungszeiten berücksichtigen" class="pf-plan-stops-hours" />
               <div v-if="useHours" class="row no-wrap q-gutter-x-sm q-mt-xs">
                 <q-input dense outlined type="date" v-model="tripDate" label="Tag" class="col pf-plan-trip-date" />
@@ -502,13 +504,13 @@ export default {
 
           <div v-if="stats" class="pf-planner-stops q-mt-sm">
             <div class="row items-center no-wrap">
-              <span class="pf-filter-label col">Einkehr unterwegs</span>
-              <q-btn v-if="!placesCover" flat dense no-caps size="sm" icon="restaurant" :loading="placesBusy"
-                     label="Entlang der Route suchen" @click="placesForRoute" class="pf-plan-stops-load" />
+              <q-toggle dense v-model="routeStopsOn" class="col pf-plan-stops-on" label="Einkehr unterwegs" />
+              <q-spinner v-if="routeStopsOn && placesBusy" size="16px" color="primary" />
             </div>
+            <template v-if="routeStopsOn">
             ${STOP_OPTS}
             <div v-if="placesCover && !routeStops.length" class="pf-muted text-xs">{{ routeStops.closed ? 'Alles in der Nähe hat während der Tour zu.' : 'Nichts in der Nähe der Route eingetragen (OpenStreetMap).' }}</div>
-            <div v-for="p in shownStops" :key="p.i" class="pf-planner-stop" @click="showPlace(p.i)">
+            <div v-for="p in shownStops" :key="p.i" class="pf-planner-stop" :class="{ 'pf-planner-stop--dim': preferStops && !p.pref && stopWpIndex(p) < 0 }" @click="showPlace(p.i)">
               <q-icon :name="p.icon" size="16px" class="pf-planner-stop-icon" />
               <q-btn flat round dense size="sm" class="pf-plan-stop-wp order-last"
                      :icon="stopWpIndex(p) >= 0 ? 'check_circle' : 'add_location_alt'" :color="stopWpIndex(p) >= 0 ? 'primary' : undefined"
@@ -522,10 +524,10 @@ export default {
               </div>
             </div>
             <div v-if="routeStops.closed" class="pf-muted text-xs">{{ routeStops.closed }} während der Tour geschlossen – ausgeblendet</div>
-            <q-btn v-if="shownStops.length < routeStops.length || stopsAll && routeStops.length > 8" flat dense no-caps size="sm" :icon="stopsAll ? 'expand_less' : 'expand_more'"
-                   :label="stopsAll ? 'Weniger' : (prefOnly ? (routeStops.length - shownStops.length) + ' weitere (nicht bevorzugt) zeigen' : 'Alle ' + routeStops.length + ' zeigen')"
-                   @click="stopsAll = !stopsAll" class="pf-plan-stops-all" />
+            <q-btn v-if="routeStops.length > 8" flat dense no-caps size="sm" :icon="stopsAll ? 'expand_less' : 'expand_more'"
+                   :label="stopsAll ? 'Weniger' : 'Alle ' + routeStops.length + ' zeigen'" @click="stopsAll = !stopsAll" class="pf-plan-stops-all" />
             <div v-if="routeStops.length" class="pf-muted text-xs">Öffnungszeiten wie in OpenStreetMap eingetragen – vorher prüfen.</div>
+            </template>
           </div>
 
           <div class="pf-planner-save q-mt-sm">
@@ -674,7 +676,7 @@ export default {
     },
     placesWish() { return this.gen.stops > 0 ? JSON.stringify([this.gen.start, this.gen.end, this.gen.km, this.gen.via]) : ""; },
     pickedAlt() { return this.genResults[this.genPick] || this.genResults[0] || {}; },
-    stopOptsKey() { return [this.preferStops, this.useHours, this.tripDate, this.tripTime].join("|"); },
+    stopOptsKey() { return [this.preferStops, this.useHours, this.tripDate, this.tripTime, this.routeStopsOn].join("|"); },
     // places to stop along each suggestion / the route (the same rule as the search); with opening
     // hours: arrival along a suggestion linear (no profile yet), along the route as in the profile
     altStops() {
@@ -687,13 +689,13 @@ export default {
       }));
     },
     stopWps() { return this.wps.filter((w) => w.stop); },
+    routeNeedsPlaces() { return this.stage === "route" && this.routeStopsOn && !!this.stats && !this.placesCover && !this.placesBusy; },
     wantStops() { return stopsWanted(this.gen.stops, this.gen.km || 10, this.sport); },
-    // "Bevorzugte zuerst": only the preferred ones (if there are any), the rest on request
-    prefOnly() { return this.preferStops && this.routeStops.some((p) => p.pref); },
+    // the route's places to stop: all that fit the opening hours; with "Bevorzugte" the preferred
+    // ones stand out and the others are dimmed (still there to pick); preferred ones first
     shownStops() {
-      const rows = this.routeStops;
-      if (this.stopsAll) return rows;
-      return this.prefOnly ? rows.filter((p) => p.pref || this.stopWpIndex(p) >= 0) : rows.slice(0, 8);
+      const rows = this.preferStops ? [...this.routeStops].sort((a, b) => b.pref - a.pref) : this.routeStops;
+      return this.stopsAll ? rows : rows.slice(0, 8);
     },
     routeCoords() { return this.route.lon.map((x, k) => [x, this.route.lat[k]]); },
     routeStops() {
@@ -734,13 +736,16 @@ export default {
     menu(v) { if (v) this.menuOpenedAt = Date.now(); },
     stopOptsKey() {
       try {
-        localStorage.setItem("pf-plan-stop-opts", JSON.stringify({ preferStops: this.preferStops, useHours: this.useHours, tripTime: this.tripTime }));
+        localStorage.setItem("pf-plan-stop-opts", JSON.stringify({ preferStops: this.preferStops, useHours: this.useHours, tripTime: this.tripTime,
+                                                                   routeStopsOn: this.routeStopsOn }));
       } catch (e) { /* convenience only */ }
       this.drawStops();
       this.recheckLater();
     },
     // another pace: other arrival times at the places to stop
     speedOverride() { this.recheckLater(); },
+    // "Einkehr unterwegs" on: the places along the route (again when the route leaves them)
+    routeNeedsPlaces(v) { if (v) this.placesForRoute(); },
     shareOpts: { deep: true, handler() { this.shareOptsChanged(); } },
     // direction points / destination far out: the wished length grows with them
     lenMin(v) {
@@ -931,10 +936,12 @@ export default {
         layout: { "circle-sort-key": ["case", ["get", "brk"], 2, ["get", "on"], 1, 0] },
         paint: {
           "circle-radius": ["case", ["get", "brk"], 7, ["get", "on"], 6, 3.5],
-          "circle-color": ["case", ["get", "brk"], STOP_COLOR, "#ffffff"],
+          // breaks / waypoints filled, preferred ones filled light, the rest white; dimmed: not preferred
+          "circle-color": ["case", ["get", "brk"], STOP_COLOR, ["get", "pref"], "#F4C989", "#ffffff"],
           "circle-stroke-color": ["case", ["get", "brk"], "#ffffff", STOP_COLOR],
           "circle-stroke-width": ["case", ["get", "on"], 2.5, 1.5],
-          "circle-opacity": ["case", ["get", "on"], 1, 0.75],
+          "circle-opacity": ["case", ["get", "dim"], 0.35, ["get", "on"], 1, 0.75],
+          "circle-stroke-opacity": ["case", ["get", "dim"], 0.35, 1],
         } });
       this.map.on("click", "plan-stops", (e) => {
         const f = e.features?.[0];
@@ -1451,7 +1458,8 @@ export default {
       let along = [];
       let show = false;
       if (this.stage === "route") {
-        show = this.placesCover;
+        // the route's places: only when switched on, only those that fit the opening hours
+        show = this.routeStopsOn && this.placesCover;
         along = this.routeStops;
       } else if ((this.genResults.length && this.genStops) || (this.terrain && this.gen.stops > 0)) {
         show = true;
@@ -1460,10 +1468,18 @@ export default {
       }
       if (!show || !this.places.length) { src.setData(EMPTY); return; }
       const on = new Map(along.map((p) => [p.i, p.brk]));
-      src.setData({ type: "FeatureCollection", features: this.places.map((p, i) => ({
-        type: "Feature", properties: { i, on: on.has(i), brk: !!on.get(i) },
-        geometry: { type: "Point", coordinates: [p[0], p[1]] },
-      })) });
+      const win = this.useHours ? this.tourWindow() : null;
+      const route = this.stage === "route";
+      const features = [];
+      this.places.forEach((p, i) => {
+        if (win && !on.has(i) && openWithin(p[4], win[0], win[1]) === false) return; // closed the whole tour
+        const pref = this.preferStops && this.isPreferred(p);
+        const name = p[2] || (STOP_KINDS[p[3]] || STOP_KINDS.inn)[0];
+        const brk = route ? this.stopWpIndex({ i, name }) >= 0 : !!on.get(i);
+        features.push({ type: "Feature", geometry: { type: "Point", coordinates: [p[0], p[1]] },
+                        properties: { i, on: on.has(i), brk, pref, dim: this.preferStops && !pref && !brk } });
+      });
+      src.setData({ type: "FeatureCollection", features });
     },
     // a popup with name, kind, opening hours and links (pathifier_stops.js: OSM text as text)
     placePopup(i) {
@@ -2418,7 +2434,7 @@ export default {
         series: GRADES.map((g, k) => ({
           type: "line", showSymbol: false, connectNulls: false, z: 2,
           lineStyle: { width: 2, color: g.color }, itemStyle: { color: g.color }, areaStyle: { color: g.color, opacity: print ? 0.55 : 0.45 },
-          markLine: k === [...used][0] && marks.length ? markLineBase(th, marks, print) : undefined,
+          markLine: k === Math.min(...used) && marks.length ? markLineBase(th, marks, print) : undefined,
           data: prof.map((p, i) => [p.d / 1000, cls[i] === k || (i > 0 && cls[i - 1] === k) ? p.ele : null, Math.round(p.grade * 10) / 10]),
         })).filter((_, k) => used.has(k)),
       };
