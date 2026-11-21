@@ -11,6 +11,9 @@ All profiles use BRouter's stock profiles (MIT, shipped with BRouter 1.7.10).
 """
 
 from dataclasses import dataclass, field
+from pathlib import Path
+
+BRF_DIR = Path(__file__).parent / "brf"
 
 
 @dataclass(frozen=True)
@@ -31,6 +34,9 @@ class Profile:
     speed_kmh: float  # for straight legs and fallback durations
     fixed: dict[str, str] = field(default_factory=dict)
     params: tuple[Param, ...] = ()
+    # a profile of our own (app/routing/brf/<name>.brf), uploaded to BRouter as a custom
+    # profile; ``brouter`` is then the stock profile it builds on (used if the upload fails)
+    custom: str | None = None
 
 
 _ELEVATION = Param("consider_elevation", "Höhenmeter", (("0", "neutral"), ("1", "meiden")))
@@ -105,6 +111,7 @@ PROFILES: dict[str, Profile] = {
             "cycling",
             "cycling",
             18.0,
+            custom="pathifier-trekking",
             params=(
                 Param("avoid_unsafe", "Hauptstraßen", (("0", "egal"), ("1", "meiden"))),
                 Param(
@@ -113,6 +120,8 @@ PROFILES: dict[str, Profile] = {
                     (("0", "bevorzugen"), ("1", "nur Radrouten")),
                 ),
                 Param("consider_elevation", "Höhenmeter", (("1", "meiden"), ("0", "neutral"))),
+                # downhill on asphalt rather than on loose forest tracks (pathifier-trekking.brf)
+                Param("smooth_descents", "Abfahrten", (("0", "egal"), ("1", "auf Asphalt"))),
             ),
         ),
         Profile(
@@ -179,7 +188,19 @@ def clean_options(profile: Profile, options: dict | None) -> dict[str, str]:
 
 
 def request_params(key: str, options: dict | None = None) -> tuple[str, dict[str, str]]:
-    """BRouter profile name and the ``profile:<var>`` query parameters for a planner profile."""
+    """BRouter profile name and the ``profile:<var>`` query parameters for a planner profile.
+    For a profile of our own the name is that of the bundled file (the service swaps in the
+    id BRouter gave it on upload)."""
     profile = get(key)
     variables = {**clean_options(profile, options), **profile.fixed}
-    return profile.brouter, {f"profile:{k}": v for k, v in sorted(variables.items())}
+    return profile.custom or profile.brouter, {
+        f"profile:{k}": v for k, v in sorted(variables.items())
+    }
+
+
+CUSTOM: dict[str, str] = {p.custom: p.brouter for p in PROFILES.values() if p.custom}
+
+
+def custom_text(name: str) -> str:
+    """The text of a bundled profile (app/routing/brf)."""
+    return (BRF_DIR / f"{name}.brf").read_text(encoding="utf-8")
