@@ -869,3 +869,6 @@ html, body { touch-action: pan-x pan-y; }
 /* page to page (map <-> planner, header): the browser keeps the old page until the new one
    paints and crossfades (cross-document view transitions; ignored where unsupported) */
 @view-transition { navigation: auto; }
+/* planner: places to stop that do not match the preferred words - still there, but quiet */
+.pf-planner-stop--dim { opacity: .5; }
+.pf-planner-stop--dim:hover { opacity: .85; }
