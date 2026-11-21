@@ -105,7 +105,8 @@ EARLY_HANDOFF_JS = """
     const st = document.createElement("style");
     st.id = "pf-early-handoff";
     st.textContent = `html::after{content:'';position:fixed;left:${r.x}px;top:${r.y}px;`
-      + `width:${r.w}px;height:${r.h}px;background:#eee url(${h.img}) center/cover no-repeat;`
+      + `width:${r.w}px;height:${r.h}px;background:${h.dark ? "#161512" : "#eee"} `
+      + `url(${h.img}) center/cover no-repeat;`
       + "z-index:5;pointer-events:none}";
     document.head.appendChild(st);
     setTimeout(() => st.remove(), 8000); // never stays
@@ -114,6 +115,9 @@ EARLY_HANDOFF_JS = """
       const hd = document.createElement("div");
       hd.id = "pf-early-header";
       hd.style.cssText = "position:fixed;left:0;top:0;right:0;z-index:2100;pointer-events:none";
+      // outside <body>: dark mode's tokens come from the scope class (theme.py), Quasar's
+      // dark rules from "body--dark" on the wrapper
+      if (h.dark) hd.className = "body--dark pf-dark-scope";
       hd.innerHTML = h.header;
       document.documentElement.appendChild(hd);
       const until = Date.now() + 8000;
