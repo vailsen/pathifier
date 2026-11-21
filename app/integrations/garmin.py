@@ -59,6 +59,14 @@ class GarminClient(Protocol):
         """Garmin's raw JSON for one health source (``garmin_wellness.KINDS``) and date range."""
         ...
 
+    def gear(self) -> Any:
+        """Garmin's raw list of the user's equipment (``garmin_gear.parse_gear``)."""
+        ...
+
+    def gear_activities(self, uuid: str) -> Any:
+        """Garmin's raw list of the activities one piece of equipment was used for."""
+        ...
+
     def dump_tokens(self) -> str: ...
 
 
@@ -208,6 +216,18 @@ class _ConnectClient:
         }
         try:
             return calls[kind]()
+        except Exception as e:
+            raise _translate(e) from e
+
+    def gear(self) -> Any:
+        try:
+            return self.garmin.get_gear(self.garmin.profile_id)
+        except Exception as e:
+            raise _translate(e) from e
+
+    def gear_activities(self, uuid: str) -> Any:
+        try:
+            return self.garmin.get_gear_activities(uuid, 1000)
         except Exception as e:
             raise _translate(e) from e
 

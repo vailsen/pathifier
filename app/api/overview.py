@@ -18,14 +18,17 @@ from fastapi.responses import Response
 from app.api.common import compress, encoded_response, require_user
 from app.db import get_db
 from app.ingest.symbols import SYMBOLS
+from app.integrations import garmin_gear as gg
 from app.library import repo
 from app.library.access import Share, direct_items, scope_token, shared_links, shares_for
 from app.library.styles import Resolver, load_links, load_styles, load_visibility
 
-FORMAT_VERSION = 7  # 7: "wx" (weather during the tour)
+FORMAT_VERSION = 8  # 7: "wx" (weather during the tour), 8: "gear" (Garmin equipment)
 FIELDS = ["id", "kind", "type", "start", "dist", "dur", "moving", "asc", "name", "geom",
           "lon", "lat", "icon", "color", "pattern", "hidden", "owner", "dup", "src",
-          "plan", "grp", "linked", "wx"]  # fmt: skip
+          "plan", "grp", "linked", "wx", "gear"]  # fmt: skip
+# "gear": the viewer's own Garmin equipment used on the tour - [uuid, ...] or null; the
+# pieces are listed in the payload's "gear" (app/integrations/garmin_gear.py)
 # "wx": weather during the tour or null - [category, °C mean, °C min, °C max, mm, cm snow,
 # km/h wind max, km/h gusts] (see app/integrations/weather.py)
 
@@ -93,6 +96,10 @@ def build_payload(
         # the viewer's own group of similar tours (groups are private)
         "(SELECT m.series_id FROM merged_members m JOIN series s ON s.id = m.series_id "
         " WHERE m.item_id = i.id AND s.owner_id = ?) AS grp, "
+        # equipment (Garmin, private: only on the viewer's own tours)
+        "(SELECT group_concat(ag.uuid, '|') FROM garmin_activity_gear ag "
+        " WHERE ag.user_id = i.owner_id AND i.owner_id = ? "
+        f" AND ag.activity_id = {gg.ITEM_ACTIVITY_SQL}) AS gear, "
         "w.cat AS wx_cat, w.temp_avg, w.temp_min, w.temp_max, w.precip, w.snow, w.wind_max, "
         "w.gust_max "
         "FROM items i JOIN files f ON f.id = i.file_id JOIN users u ON u.id = i.owner_id "
@@ -101,7 +108,7 @@ def build_payload(
         "LEFT JOIN recorded_overrides ro ON ro.item_id = i.id "
         "LEFT JOIN activity_types t ON t.id = COALESCE(o.type_id, i.type_id) "
         f"WHERE {where} AND i.updated_rev > ? ORDER BY i.id",
-        (user_id, *params, 0 if full else since),
+        (user_id, user_id, *params, 0 if full else since),
     ).fetchall()
     deleted: list[int] = []
     if not full:
@@ -175,6 +182,7 @@ def build_payload(
                 r["wx_cat"], r["temp_avg"], r["temp_min"], r["temp_max"], r["precip"],
                 r["snow"], r["wind_max"], r["gust_max"],
             ],
+            r["gear"].split("|") if r["gear"] else None,
         ])  # fmt: skip
     payload = {
         "v": FORMAT_VERSION,
@@ -184,6 +192,7 @@ def build_payload(
         "types": types,
         "symbols": {s.key: s.glyph for s in SYMBOLS},
         "fields": FIELDS,
+        "gear": gg.catalogue(conn, user_id),
         "items": items,
         "deleted": deleted,
     }

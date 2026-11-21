@@ -381,6 +381,19 @@ export default {
           <q-range v-model="tempRange" :min="tempLo" :max="tempHi" :step="1" dense color="primary" class="pf-range" />
         </div>
 
+        <!-- equipment from Garmin (bikes, shoes): only once tours have some -->
+        <div v-if="presentGear.length" class="pf-filter-block pf-gear-filter">
+          <div class="pf-filter-label">Ausrüstung</div>
+          <div class="pf-chips">
+            <q-chip v-for="g in presentGear" :key="g.id" clickable dense size="md"
+                    class="pf-type-chip pf-gear-chip" :class="{ 'pf-type-chip--off': !activeGear.includes(g.id), 'pf-gear-chip--retired': g.retired }"
+                    :aria-pressed="activeGear.includes(g.id)" @click="toggleGear(g.id)">
+              <q-icon :name="'img:/static/icons/gear-' + g.icon + '.svg'" size="18px" class="q-mr-xs pf-gear-icon" />{{ g.name }}
+              <q-tooltip>{{ g.label }}{{ g.retired ? ' · ausgemustert' : '' }}</q-tooltip>
+            </q-chip>
+          </div>
+        </div>
+
         <q-virtual-scroll class="pf-list" :items="listRows" :virtual-scroll-item-size="52" separator v-slot="{ item }">
           <div v-if="item.header" :key="item.key" class="pf-list-head">
             <q-icon :name="item.icon" size="16px" /> {{ item.label }}
@@ -513,6 +526,8 @@ export default {
       photoKind: "tours", // which photos the photo button shows: of the tours / all
       presentWx: [], // weather categories some tour has (WEATHER entries)
       activeWx: [],
+      presentGear: [], // the viewer's equipment some tour was done with ({id, name, icon, label})
+      activeGear: [],
       tempLo: -10,
       tempHi: 35,
       tempRange: { min: -10, max: 35 },
@@ -579,6 +594,7 @@ export default {
         this.ascRange.min > 0 || this.ascRange.max < this.ascMax ||
         this.spdRange.min > 0 || this.spdRange.max < this.spdMax ||
         this.activeWx.length !== this.presentWx.length ||
+        this.activeGear.length !== this.presentGear.length ||
         this.tempRange.min > this.tempLo || this.tempRange.max < this.tempHi
       );
     },
@@ -596,6 +612,7 @@ export default {
     ascRange(r) { this.noteWant("asc", r); this.scheduleFilter(); },
     spdRange(r) { this.noteWant("spd", r); this.scheduleFilter(); },
     activeWx() { this.scheduleFilter(); },
+    activeGear() { this.scheduleFilter(); },
     tempRange() { this.scheduleFilter(); },
     hiddenSources() { if (this.store) this.rebuild(false); },
     // "Nur das zeigen" on or off: the sidebar shows its own "Alle zeigen" meanwhile
@@ -1868,7 +1885,7 @@ export default {
         text: f.text || "", types: f.types, from: f.from, to: f.to,
         distMin: f.distMin, distMax: f.distMax, durMin: f.durMin, durMax: f.durMax,
         ascMin: f.ascMin, ascMax: f.ascMax, spdMin: f.spdMin, spdMax: f.spdMax, pois: this.showPois,
-        rec: f.rec, wx: f.wx, tempMin: f.tempMin, tempMax: f.tempMax,
+        rec: f.rec, wx: f.wx, tempMin: f.tempMin, tempMax: f.tempMax, gear: f.gear,
       };
     },
 
@@ -1901,6 +1918,8 @@ export default {
       }
       this.activeWx = f.wx ? this.presentWx.map((w) => w.key).filter((k) => f.wx.includes(k))
         : this.presentWx.map((w) => w.key);
+      this.activeGear = f.gear ? this.presentGear.map((g) => g.id).filter((k) => f.gear.includes(k))
+        : this.presentGear.map((g) => g.id);
       this.tempRange = {
         min: Math.max(this.tempLo, f.tempMin ?? this.tempLo), max: Math.min(this.tempHi, f.tempMax ?? this.tempHi),
       };
@@ -1919,6 +1938,7 @@ export default {
       let pois = 0, hidden = 0, planned = 0, tracks = 0;
       let tempLo = Infinity, tempHi = -Infinity;
       const presentWx = new Set();
+      const presentGear = new Set();
       const poiSpots = new Set();
       this.bboxes.clear();
       this.entries.clear();
@@ -1971,12 +1991,14 @@ export default {
             plan: !!it.plan, start: it.start ?? -1, dist: (it.dist ?? 0) / 1000, dur: (it.dur ?? -3600) / 3600, asc: it.asc ?? -1, search,
             spd: tempoOf(it) ?? -1,
             wx: it.wx?.[0] ?? "", temp: it.wx?.[1] ?? -999,
+            gear: it.gear ? `|${it.gear.join("|")}|` : "", // a string: arrays do not survive tiling
           },
         });
         if (it.start != null) {
           const m = monthIndex(it.start);
           months.set(m, (months.get(m) || 0) + 1);
         }
+        for (const g of it.gear || []) presentGear.add(g);
         if (it.wx) {
           presentWx.add(it.wx[0]);
           if (it.wx[1] != null) { tempLo = Math.min(tempLo, it.wx[1]); tempHi = Math.max(tempHi, it.wx[1]); }
@@ -2025,6 +2047,11 @@ export default {
       }
       this.fitView();
 
+      // equipment: as the weather - new pieces start switched on
+      const oldGear = new Set(this.presentGear.map((g) => g.id));
+      this.presentGear = (this.store.gear || []).filter((g) => presentGear.has(g.id));
+      this.activeGear = [...this.activeGear.filter((k) => presentGear.has(k)),
+                         ...this.presentGear.map((g) => g.id).filter((k) => !oldGear.has(k))];
       // weather: new categories start switched on; the temperature range follows the data
       const oldWx = new Set(this.presentWx.map((w) => w.key));
       this.presentWx = WEATHER.filter((w) => presentWx.has(w.key));
@@ -2131,6 +2158,7 @@ export default {
         spdMin: this.spdRange.min > 0 ? this.spdRange.min : null,
         spdMax: this.spdRange.max < this.spdMax ? this.spdRange.max : null,
         wx: this.activeWx.length === this.presentWx.length ? null : this.activeWx,
+        gear: this.activeGear.length === this.presentGear.length ? null : this.activeGear,
         tempMin: this.tempRange.min > this.tempLo ? this.tempRange.min : null,
         tempMax: this.tempRange.max < this.tempHi ? this.tempRange.max : null,
         // recorded activities / planned routes: null = both
@@ -2161,6 +2189,8 @@ export default {
       if (f.spdMax != null) track.push(["<=", ["get", "spd"], f.spdMax]);
       // weather: tours without it drop out once it filters (same as matchesFilter)
       if (f.wx) track.push(["in", ["get", "wx"], ["literal", f.wx]]);
+      // equipment: "|a|b|" contains "|a|" (the same as matchesFilter)
+      if (f.gear) track.push(["any", ...f.gear.map((g) => ["in", `|${g}|`, ["get", "gear"]])]);
       if (f.tempMin != null || f.tempMax != null) track.push([">", ["get", "temp"], -900]);
       if (f.tempMin != null) track.push([">=", ["get", "temp"], f.tempMin]);
       if (f.tempMax != null) track.push(["<=", ["get", "temp"], f.tempMax]);
@@ -2269,6 +2299,7 @@ export default {
         this.setRange(k, { min: 0, max: this[`${k}Max`] });
       }
       this.activeWx = this.presentWx.map((w) => w.key);
+      this.activeGear = this.presentGear.map((g) => g.id);
       this.tempRange = { min: this.tempLo, max: this.tempHi };
     },
 
@@ -2300,6 +2331,9 @@ export default {
 
     toggleWx(key) {
       this.activeWx = pickChip(this.activeWx, this.presentWx.map((w) => w.key), key);
+    },
+    toggleGear(id) {
+      this.activeGear = pickChip(this.activeGear, this.presentGear.map((g) => g.id), id);
     },
 
     // every type on, or (all on) every type off - recorded/planned stay as they are

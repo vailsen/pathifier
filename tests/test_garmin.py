@@ -6,11 +6,13 @@ from pathlib import Path
 
 import pytest
 
+from app.api.items import load_item
 from app.api.overview import FIELDS, build_payload, scope_token
 from app.auth import secrets, users
 from app.config import get_settings
 from app.db import Database
 from app.ingest.fit import parse_fit
+from app.integrations import garmin_gear as gg
 from app.integrations import garmin_sync
 from app.integrations.garmin import (
     Activity,
@@ -23,6 +25,7 @@ from app.integrations.garmin_sync import GarminService, garmin_dir
 from app.library import organise
 from app.library.garmin_tree import GarminTree
 from app.library.service import LibraryService
+from app.ui.detail import _share_info
 from tests.synth.generator import Config, generate
 
 PW = "password-1234"
@@ -53,6 +56,10 @@ class FakeServer:
         self.health_calls: list[tuple[str, date, date]] = []
         self.health_failing: set[str] = set()  # sources that answer with an error
         self.rate_limit_after: int | None = None  # health requests until Garmin says "slow down"
+        # equipment: Garmin's raw gear list and, per uuid, the activities it was used for
+        self.gear: list = []
+        self.gear_acts: dict[str, list[int]] = {}
+        self.gear_calls: list[str] = []
 
     def activities(self) -> list[Activity]:  # newest first, like Garmin Connect
         def listed(i: int, name: str, type_key: str, start: float) -> Activity:
@@ -92,6 +99,16 @@ class FakeClient:
         if activity_id not in self.server.gpx:
             raise GarminError("Kein GPX")
         return self.server.gpx[activity_id]
+
+    def gear(self) -> object:
+        self.server.gear_calls.append("list")
+        return self.server.gear
+
+    def gear_activities(self, uuid: str) -> object:
+        self.server.gear_calls.append(uuid)
+        types = self.server.types
+        return [{"activityId": aid, "activityType": {"typeKey": types.get(aid, "road_biking")}}
+                for aid in self.server.gear_acts.get(uuid, [])]  # fmt: skip
 
     def wellness(self, kind: str, start: date, end: date) -> object:
         """Garmin-shaped JSON for the days in [start, end] (as the real endpoints answer)."""
@@ -849,3 +866,72 @@ async def test_garmin_activities_shared_directly(
     user_groups.delete_group(db, team)
     with db.connect() as conn:
         assert conn.execute("SELECT count(*) FROM garmin_shares").fetchone()[0] == 0
+
+
+async def test_equipment_from_garmin(
+    db: Database, anna: users.User, services, server: FakeServer
+) -> None:
+    """Bikes and shoes from Garmin: which activity used which, a bike's style from its rides,
+    on the items (own ones only), in the filter's catalogue and in the details; read once a
+    day, retired gear only once."""
+    garmin, _ = services
+    ids = sorted(server.fits)
+    server.types.update({ids[0]: "mountain_biking", ids[1]: "mountain_biking"})
+    server.gear = [
+        {"uuid": "b1", "displayName": "Trailbike", "gearTypeName": "Bike",
+         "gearStatusName": "active", "gearMakeName": "Other", "gearModelName": "Unknown"},
+        {"uuid": "s1", "customMakeModel": "Pegasus 40", "gearTypeName": "Shoes",
+         "gearStatusName": "retired"},
+        {"displayName": "ohne uuid"},
+        "kaputt",
+    ]  # fmt: skip
+    server.gear_acts = {"b1": ids[:2], "s1": [ids[2]]}
+    await connect(garmin, anna)
+    await garmin.sync(anna.id)
+    assert server.gear_calls == ["list", "b1", "s1"]
+    with db.connect() as conn:
+        cat = gg.catalogue(conn, anna.id)
+        assert [(g["id"], g["icon"], g["retired"]) for g in cat] == [
+            ("b1", "mtb", False), ("s1", "shoe", True)]  # fmt: skip
+        item = conn.execute(
+            "SELECT i.id FROM items i JOIN files f ON f.id = i.file_id "
+            "WHERE f.garmin_activity_id = ?",
+            (ids[0],),
+        ).fetchone()[0]
+        detail = gg.for_item(conn, anna.id, item)
+        assert [(g["name"], g["label"]) for g in detail] == [("Trailbike", "Mountainbike")]
+        assert gg.for_item(conn, anna.id + 99, item) == []  # someone else: nothing
+        _, _, raw = build_payload(conn, anna.id, 0, None)
+    assert [g["id"] for g in json.loads(raw)["gear"]] == ["b1", "s1"]
+    by_item = {r["id"]: r["gear"] for r in rows(db, anna.id)}
+    assert by_item[item] == ["b1"]
+    # ... and on the tour's picture (detail "Teilen")
+    found = load_item(anna, item)
+    assert found is not None
+    info = _share_info(anna, found[0], pace=False)
+    assert info["gear"] == [{"name": "Trailbike", "label": "Mountainbike", "icon": "mtb"}]
+    assert info["stats"][0]["label"] == "Länge" and len(info["stats"]) <= 9
+    assert sum(1 for g in by_item.values() if g) >= 3  # (+ library twins of those activities)
+    # the next sync on the same day does not ask again; a day later only active gear
+    server.gear_calls.clear()
+    await garmin.sync(anna.id)
+    assert server.gear_calls == []
+    with db.transaction() as conn:
+        conn.execute(
+            "UPDATE garmin_state SET gear_at = gear_at - 2 * 86400 WHERE user_id = ?", (anna.id,)
+        )
+    server.gear_acts["b1"] = ids[:3]
+    await garmin.sync(anna.id)
+    assert server.gear_calls == ["list", "b1"]
+    after = {r["id"]: r["gear"] for r in rows(db, anna.id)}
+    assert sum(1 for g in after.values() if g and "b1" in g) > sum(
+        1 for g in by_item.values() if g and "b1" in g)  # fmt: skip
+
+
+def test_parse_gear_defensively() -> None:
+    assert gg.parse_gear(None) == [] and gg.parse_gear({"x": 1}) == []
+    g = gg.parse_gear([{"uuid": "x", "gearTypeName": "Running Shoes"}])[0]
+    assert g.kind == "shoes" and g.name == "Schuhe"
+    assert gg.parse_activities([{"activityId": "12"}, {"activityId": None}, 5]) == [(12, None)]
+    assert gg.bike_style(["road_biking", "road_biking", "gravel_cycling"]) == "road"
+    assert gg.bike_style([]) == "bike"

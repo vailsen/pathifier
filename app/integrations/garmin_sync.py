@@ -26,6 +26,7 @@ from app.auth.users import get_user
 from app.config import Settings, get_settings, local_tz
 from app.db import Database, get_db
 from app.ingest.fit import fit_summary
+from app.integrations import garmin_gear as gg
 from app.integrations import garmin_import as gi
 from app.integrations import garmin_summary as gs
 from app.integrations import garmin_wellness as gw
@@ -314,6 +315,7 @@ class GarminService:
         retitled = await self._apply_titles(user_id)
         await self._fill_from_fit(user_id, folder)
         wellness_note = await self._sync_wellness(user_id, client)
+        gear_note = await self._sync_gear(user_id, client, force=full)
         secrets.store(self.db, user_id, "garmin", await run.io_bound(client.dump_tokens))
         message = f"{len(todo) - errors} neue Aktivitäten" if todo else "Alles aktuell"
         if updated:
@@ -324,6 +326,8 @@ class GarminService:
             message += f", {errors} nicht ladbar (z. B. ohne GPS-Datei)"
         if wellness_note:
             message += f" · {wellness_note}"
+        if gear_note:
+            message += f" · {gear_note}"
         self._set_state(
             user_id, state="idle", message=message, initial_done=1,
             last_sync_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -366,6 +370,51 @@ class GarminService:
                 with self.db.transaction() as conn:
                     gw.store(conn, user_id, kind, *span, rows)
                 await asyncio.sleep(self.settings.garmin_download_delay_s)
+        return None
+
+    async def _sync_gear(
+        self, user_id: int, client: GarminClient, force: bool = False
+    ) -> str | None:
+        """Equipment and which activity used it (``garmin_gear``), once a day: the list, then the
+        activities of each piece. Never fails the sync except for an expired login; a change
+        reaches the map with the next revision."""
+        with self.db.connect() as conn:
+            if not force and not gg.due(conn, user_id):
+                return None
+        self._set_state(user_id, message="Lade Ausrüstung …")
+        try:
+            gear = gg.parse_gear(await run.io_bound(client.gear))
+        except GarminAuthError:
+            raise
+        except GarminError as e:
+            log.info("Garmin gear for user %s skipped: %s", user_id, e)
+            return None
+        now = time.time()
+        with self.db.transaction() as conn:
+            before = gg.catalogue(conn, user_id)
+            todo = gg.store_gear(conn, user_id, gear, now)
+            changed = gg.catalogue(conn, user_id) != before  # renamed, new, retired, gone
+        for piece in todo:
+            try:
+                acts = gg.parse_activities(await run.io_bound(client.gear_activities, piece.uuid))
+            except GarminAuthError:
+                raise
+            except GarminRateLimited:
+                return "Ausrüstung: Garmin bremst, Rest beim nächsten Sync"
+            except GarminError as e:
+                log.info("Garmin gear %s skipped: %s", piece.uuid, e)
+                continue
+            with self.db.transaction() as conn:
+                changed = gg.store_activities(conn, user_id, piece, acts, now) or changed
+            await asyncio.sleep(self.settings.garmin_download_delay_s)
+        if changed:  # the map's filter and the items' equipment: a new revision
+            with self.db.transaction() as conn:
+                rev = repo.bump_revision(conn, user_id)
+                conn.execute(
+                    "UPDATE items SET updated_rev = ? WHERE owner_id = ? AND (duplicate_of "
+                    "IS NOT NULL OR file_id IN (SELECT id FROM files WHERE source = 'garmin'))",
+                    (rev, user_id),
+                )
         return None
 
     # ------------------------------------------------------------ export import

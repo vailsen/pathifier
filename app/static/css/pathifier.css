@@ -872,3 +872,6 @@ html, body { touch-action: pan-x pan-y; }
 /* planner: places to stop that do not match the preferred words - still there, but quiet */
 .pf-planner-stop--dim { opacity: .5; }
 .pf-planner-stop--dim:hover { opacity: .85; }
+/* Garmin equipment: icons (SVG, dark grey lines) - light on dark backgrounds */
+body.body--dark .pf-gear-icon img, body.body--dark .pf-gear-icon { filter: invert(.85); }
+.pf-gear-chip--retired { font-style: italic; }

@@ -11,6 +11,10 @@ import {
   SPEEDS, bearing, fmtClock, fmtPace, gradeAt, indexAt, metricGradient, profilePaths, scaleColor,
   simRows, stateAt, timeline, turnTowards, valueRange,
 } from "/static/js/pathifier_sim.js";
+import {
+  baseStyle, canCopy, canShareFile, compose, copyImage, download, fileName, gradeShares, layoutFor, orientation,
+  profileImage, profileOf, renderMap, shareFile, toBlob,
+} from "/static/js/pathifier_share.js";
 
 const CLOCK = new Intl.DateTimeFormat("de-DE", { hour: "2-digit", minute: "2-digit" });
 // what the simulation can colour the route by (and show in its running profile)
@@ -41,6 +45,16 @@ const METRICS = [
 // the same metrics on a dark background: lighter tones of the same hues (elevation: muted)
 const DARK_METRIC = { speed: "#6F9BF2", hr: "#F07A7A", cadence: "#3DBFAE", power: "#E5A443" };
 const THUMB_W = 480, THUMB_H = 320;
+// the share picture's choices, per device
+function loadShareOpts() {
+  const d = { base: "map", relief: true, contours: false, photos: true };
+  try { return { ...d, ...JSON.parse(localStorage.getItem("pf-share-tour") || "{}") }; } catch { return d; }
+}
+// photos for the picture: spread over the tour (the order is the tour's)
+function spread(list, n) {
+  if (list.length <= n) return list;
+  return Array.from({ length: n }, (_, k) => list[Math.round((k * (list.length - 1)) / (n - 1))]);
+}
 
 
 let echartsPromise = null;
@@ -198,6 +212,47 @@ export default {
       <div ref="chart" class="pf-detail-chart"></div>
     </div>
     <div v-if="error" class="text-negative">{{ error }}</div>
+    <!-- the tour as one picture (header "Teilen"): preview right away, follows every option -->
+    <q-dialog v-model="shareOpen" class="pf-share-dialog" @hide="closeShare">
+      <q-card class="pf-share-card">
+        <q-card-section class="q-pb-none"><div class="text-h6">Tour teilen</div>
+          <div class="pf-muted text-sm">Ein Bild mit Karte, Kennzahlen und Höhenprofil – zum Weiterschicken.</div></q-card-section>
+        <q-card-section class="q-pb-none">
+          <div class="pf-share-frame" :class="{ 'pf-share-frame--busy': shareBusy }">
+            <img v-if="shareImage" :src="shareImage.url" class="pf-share-preview" alt="Vorschau" @click="shareViewer = true" title="Groß ansehen" />
+            <div v-else class="pf-share-placeholder pf-muted text-sm">{{ shareBusy ? 'Bild entsteht …' : '' }}</div>
+            <q-spinner v-if="shareBusy" size="34px" color="primary" class="pf-share-spinner" />
+          </div>
+        </q-card-section>
+        <q-card-section>
+          <div class="pf-muted text-xs q-mb-xs">Karte</div>
+          <q-option-group dense inline v-model="shareOpts.base" :options="shareBases" class="pf-share-base" />
+          <template v-if="offer.dem">
+            <div class="pf-muted text-xs q-mt-md q-mb-xs">Gelände</div>
+            <q-checkbox dense v-model="shareOpts.relief" label="Relief" class="pf-share-relief" />
+            <q-checkbox dense v-model="shareOpts.contours" label="Höhenlinien" class="q-ml-md pf-share-contours" />
+          </template>
+          <template v-if="photos.length">
+            <div class="pf-muted text-xs q-mt-md q-mb-xs">Dazu</div>
+            <q-checkbox dense v-model="shareOpts.photos" label="Fotos der Tour" class="pf-share-photos" />
+          </template>
+          <div v-if="shareError" class="text-negative text-sm q-mt-sm">{{ shareError }}</div>
+          <div v-if="shareNote" class="text-positive text-sm q-mt-sm">{{ shareNote }}</div>
+        </q-card-section>
+        <q-card-actions align="right" class="pf-share-actions">
+          <q-btn flat no-caps label="Schließen" v-close-popup />
+          <q-btn v-if="shareCopy" flat no-caps icon="content_copy" label="Kopieren" :disable="!shareImage || shareBusy" @click="copyShareImage" class="pf-share-copy" />
+          <q-btn flat no-caps icon="download" label="Speichern" :disable="!shareImage || shareBusy" @click="downloadImage" class="pf-share-download" />
+          <q-btn v-if="shareCan" unelevated no-caps color="primary" icon="ios_share" label="Teilen" :disable="!shareImage || shareBusy" @click="sendImage" class="pf-share-send" />
+        </q-card-actions>
+      </q-card>
+    </q-dialog>
+    <q-dialog v-model="shareViewer" maximized class="pf-share-viewer">
+      <div class="pf-share-viewer-box" :class="{ 'pf-share-viewer-box--full': shareFull }" @click.self="shareViewer = false">
+        <img v-if="shareImage" :src="shareImage.url" alt="Bild" @click="shareFull = !shareFull" />
+        <q-btn round unelevated icon="close" color="white" text-color="black" class="pf-share-viewer-close" @click="shareViewer = false" aria-label="Schließen" />
+      </div>
+    </q-dialog>
   </div>`,
 
   props: {
@@ -221,10 +276,15 @@ export default {
       canSim: false, sim: null, speeds: SPEEDS, exaggeration: 1.5, simCam: loadSimCam(),
       simMetric: "ele", simMetricOptions: [], simProfile: null, exporting: null, recNote: null,
       recRange: { min: 0, max: 1 },
-      offer: { satellite: false, dem: false }, layers: { ...LAYERS_DEFAULT } };
+      offer: { satellite: false, dem: false }, layers: { ...LAYERS_DEFAULT },
+      shareOpen: false, shareOpts: loadShareOpts(), shareBusy: false, shareError: "", shareNote: "", shareImage: null,
+      shareCan: false, shareCopy: canCopy(), shareViewer: false, shareFull: false, shareToken: 0 };
   },
 
   computed: {
+    shareBases() {
+      return [{ label: "Karte", value: "map" }, ...(this.offer.satellite ? [{ label: "Satellit", value: "satellite" }] : [])];
+    },
     // the marked part and how long its video will be at the current tempo
     recLabel() {
       const v = (this.recRange.max - this.recRange.min) / (this.sim?.speed || 1);
@@ -238,6 +298,7 @@ export default {
     xMode() { this.renderChart(); },
     pace() { this.renderChart(); },
     known() { this.drawKnown(); },
+    shareOpts: { deep: true, handler() { this.shareOptsChanged(); } },
   },
 
   async mounted() {
@@ -315,6 +376,105 @@ export default {
   },
 
   methods: {
+    // ---------------------------------------------------------------- share as a picture
+    // info from Python (detail._share_info): title, kicker, when, stats, notes, gear, created
+    openShare(info) {
+      if (!this.streams?.lat?.length || !this.map) return;
+      this.shareInfo = info || {};
+      if (this.shareOpts.base === "satellite" && !this.offer.satellite) this.shareOpts.base = "map";
+      this.dropShareImage();
+      this.shareError = "";
+      this.shareNote = "";
+      this.shareOpen = true;
+      this.makeShareImage();
+    },
+    closeShare() {
+      this.shareToken++; // a picture still being made is dropped
+      this.shareBusy = false;
+      this.dropShareImage();
+    },
+    shareOptsChanged() {
+      try { localStorage.setItem("pf-share-tour", JSON.stringify(this.shareOpts)); } catch { /* private mode */ }
+      if (!this.shareOpen) return;
+      clearTimeout(this.shareTimer);
+      this.shareTimer = setTimeout(() => this.makeShareImage(), 250);
+    },
+    dropShareImage() {
+      if (this.shareImage) URL.revokeObjectURL(this.shareImage.url);
+      this.shareImage = null;
+    },
+    async makeShareImage() {
+      const token = ++this.shareToken;
+      this.shareBusy = true;
+      this.shareError = "";
+      try {
+        const blob = await this.buildShareImage();
+        if (token !== this.shareToken) return; // options changed meanwhile: a newer one comes
+        const name = fileName(this.shareInfo.title || "Tour");
+        this.dropShareImage();
+        this.shareImage = Object.freeze({ blob, name, url: URL.createObjectURL(blob) });
+        this.shareCan = canShareFile(blob, name);
+      } catch (e) {
+        if (token !== this.shareToken) return;
+        console.error(e);
+        this.shareError = `Bild fehlgeschlagen: ${e.message || e}`;
+      } finally {
+        if (token === this.shareToken) this.shareBusy = false;
+      }
+    },
+    downloadImage() { if (this.shareImage) download(this.shareImage.blob, this.shareImage.name); },
+    async sendImage() {
+      try {
+        await shareFile(this.shareImage.blob, this.shareImage.name, this.shareInfo.title || "Tour");
+      } catch (e) {
+        if (e?.name !== "AbortError") this.shareError = `Teilen nicht möglich: ${e.message || e}`;
+      }
+    },
+    async copyShareImage() {
+      try {
+        await copyImage(this.shareImage.blob);
+        this.shareNote = "Bild in der Zwischenablage";
+      } catch (e) {
+        this.shareError = `Kopieren nicht möglich: ${e.message || e}`;
+      }
+    },
+    // the picture: the map (landscape or portrait after the tour's shape) with the tour,
+    // the figures, equipment, a few photos and the profile coloured by grade
+    async buildShareImage() {
+      const s = this.streams, info = this.shareInfo;
+      const coords = [];
+      for (let i = 0; i < s.lat.length; i++) if (s.lat[i] != null && s.lon[i] != null) coords.push([s.lon[i], s.lat[i]]);
+      if (coords.length < 2) throw new Error("Keine Strecke");
+      const first = coords[0], last = coords[coords.length - 1];
+      const loop = Math.hypot(first[0] - last[0], (first[1] - last[1]) * 1.5) < 0.002; // ~150 m
+      const points = loop ? [{ lon: first[0], lat: first[1], kind: "end" }]
+        : [{ lon: first[0], lat: first[1], kind: "start" }, { lon: last[0], lat: last[1], kind: "end" }];
+      const prof = profileOf(s);
+      const photoIds = this.shareOpts.photos ? spread(this.photos.map((p) => p.id), 5) : [];
+      const gear = info.gear || [];
+      const layout = layoutFor(orientation(coords), {
+        gear: gear.length > 0, photos: photoIds.length, surfaces: false, profile: prof.length > 1, stats: (info.stats || []).length,
+      });
+      const top = layout.kind === "landscape" ? 210 : 230; // the title sits on the map
+      const [mapCanvas, echarts] = await Promise.all([
+        renderMap(baseStyle(this.map), {
+          coords, points, box: layout.map, pad: { top, bottom: 70, left: 60, right: 60 }, config: this.mapConfig,
+          layers: { base: this.shareOpts.base, relief: !!this.shareOpts.relief && this.offer.dem,
+                    contours: !!this.shareOpts.contours && this.offer.dem },
+        }),
+        prof.length > 1 ? loadEcharts() : null,
+      ]);
+      const profilePng = echarts && layout.profile ? profileImage(echarts, prof, layout.profile.w, layout.profile.h) : null;
+      const canvas = await compose(layout, mapCanvas, {
+        title: info.title || "Tour", kicker: info.kicker || "", when: info.when || "",
+        stats: info.stats || [], notes: info.notes || [], gear,
+        photos: photoIds.map((id) => `/api/immich/preview/${id}`),
+        profile: profilePng, grades: gradeShares(prof), surfaces: [], stops: [],
+        created: info.created || new Intl.DateTimeFormat("de-DE").format(new Date()),
+      });
+      return toBlob(canvas);
+    },
+
     drawGeometry() {
       const s = this.streams;
       if (s.kind === "poi") {

@@ -16,9 +16,11 @@ from app.config import get_settings, local_tz
 from app.db import get_db
 from app.ingest.fit import fit_summary
 from app.ingest.types import map_activity_type
+from app.integrations import garmin_gear
 from app.integrations import garmin_summary as gs
 from app.integrations.garmin_sync import garmin_dir
 from app.ui import format as fmt
+from app.ui.gear_view import gear_rows
 
 GARMIN_ACTIVITY_URL = "https://connect.garmin.com/modern/activity/{}"
 # heart rate zones 1-5: an ordinal scale, the same as ZONE_COLORS in pathifier_load.js
@@ -172,6 +174,10 @@ async def open_activity(user: User, activity_id: int) -> None:
             if row["avg_hr"]:
                 hr = f"{round(row['avg_hr'])} / {fmt.number(row['max_hr'], 'bpm')}"
                 _stat("Ø / max Puls", hr)
+        with get_db().connect() as conn:
+            gear = garmin_gear.for_activity(conn, user.id, activity_id)
+        if gear:
+            gear_rows(gear)
         if not garmin_metrics(row) and row["calories"] is None and row["avg_hr"] is None:
             ui.label(
                 "Garmin hat zu dieser Aktivität noch keine Werte geliefert (Puls, Kalorien, "

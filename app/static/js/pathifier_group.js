@@ -102,7 +102,9 @@ export default {
     ids() { this.draw(!this.fitted); },
     colors() { this.draw(false); },
     hiddenIds() { this.draw(false); },
-    focus() { this.draw(false); },
+    // picked in the chart or table: the map goes there unless the tour is already in view
+    // (lists from the statistics can span continents)
+    focus(id) { this.draw(false); this.reveal(id); },
     segment() { this.drawSegment(); },
     known() { this.drawKnown(); },
     picking(v) {
@@ -203,6 +205,17 @@ export default {
         this.coords.set(id, decodePolyline(it.geom));
       }
       return this.coords.get(id);
+    },
+
+    reveal(id) {
+      const coords = id == null ? null : this.line(id);
+      if (!this.map || !coords?.length) return;
+      const b = new maplibregl.LngLatBounds();
+      for (const c of coords) b.extend(c);
+      const view = this.map.getBounds();
+      if (view.contains(b.getSouthWest()) && view.contains(b.getNorthEast())) return;
+      const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      this.map.fitBounds(b, { padding: 50, maxZoom: 14, duration: reduce ? 0 : 900 });
     },
 
     draw(fit) {

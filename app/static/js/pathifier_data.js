@@ -2,7 +2,7 @@
 // requests), the filter predicate and formatting helpers. One source of truth for "which
 // items does this filter select", so map and statistics always agree.
 
-const CACHE_VERSION = 7; // 7: items carry "wx" (weather)
+const CACHE_VERSION = 8; // 7: items carry "wx" (weather), 8: "gear" (Garmin equipment)
 
 export const MONTHS = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
 
@@ -145,6 +145,7 @@ export class OverviewStore {
     this.cacheKey = cacheKey;
     this.items = new Map(); // id -> {id, kind, type, start, dist, dur, moving, asc, name, ...}
     this.types = [];
+    this.gear = [];
     this.symbols = {};
     this.rev = 0;
     this.scope = "";
@@ -177,6 +178,7 @@ export class OverviewStore {
     const { cached, data } = await (pending ?? this.fetch());
     if (cached) {
       this.types = cached.types;
+      this.gear = cached.gear || [];
       this.symbols = cached.symbols;
       for (const row of cached.items) this.items.set(row.id, row);
       this.rev = cached.rev;
@@ -186,7 +188,7 @@ export class OverviewStore {
     if (data) this.apply(data);
     if (data && this.cacheKey && (data.items.length || data.deleted.length || !cached || data.rev !== before)) {
       cachePut(this.cacheKey, {
-        v: CACHE_VERSION, rev: this.rev, scope: this.scope, types: this.types, symbols: this.symbols,
+        v: CACHE_VERSION, rev: this.rev, scope: this.scope, types: this.types, symbols: this.symbols, gear: this.gear,
         items: [...this.items.values()],
       });
     }
@@ -203,6 +205,7 @@ export class OverviewStore {
     }
     for (const id of data.deleted || []) this.items.delete(id);
     this.types = data.types;
+    this.gear = data.gear || []; // the viewer's Garmin equipment (item.gear = [uuid, ...])
     this.symbols = data.symbols || {};
     this.rev = data.rev;
     this.scope = data.scope;
@@ -276,6 +279,8 @@ export function matchesFilter(it, f, typeKey) {
   }
   // weather: tours without weather (planned, too old, not fetched yet) drop out once it filters
   if (f.wx && !(it.wx && f.wx.includes(it.wx[0]))) return false;
+  // equipment: tours without any (no Garmin, not the viewer's) drop out once it filters
+  if (f.gear && !(it.gear && it.gear.some((g) => f.gear.includes(g)))) return false;
   const temp = it.wx?.[1];
   if ((f.tempMin != null || f.tempMax != null) && temp == null) return false;
   if (f.tempMin != null && temp < f.tempMin) return false;
