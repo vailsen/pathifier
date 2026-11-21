@@ -52,6 +52,7 @@ class FakeBRouter:
         self.profiles = set(profiles or STOCK_PROFILES)
         self.uploaded: dict[str, str] = {}
         self.down = False
+        self.refuse_uploads = False
 
     @property
     def transport(self) -> httpx.MockTransport:
@@ -61,8 +62,13 @@ class FakeBRouter:
         if self.down:
             raise httpx.ConnectError("connection refused", request=request)
         if request.method == "POST" and request.url.path == "/brouter/profile":
+            if self.refuse_uploads:
+                return httpx.Response(500, text="profile upload failed")
             pid = f"custom_{len(self.uploaded) + 1}"
             self.uploaded[pid] = request.content.decode()
+            if "andd " in self.uploaded[pid]:  # like BRouter: an id *and* the parse error
+                error = "Profile error: ParseException at line 3: unknown expression: andd"
+                return httpx.Response(200, json={"profileid": pid, "error": error})
             self.profiles.add(pid)
             return httpx.Response(200, json={"profileid": pid})
         if request.url.path != "/brouter":

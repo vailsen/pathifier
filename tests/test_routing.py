@@ -129,6 +129,10 @@ async def test_upload_profile(client: BRouterClient, fake: FakeBRouter) -> None:
     assert pid == "custom_1" and "assign x" in fake.uploaded[pid]
     route = await client.route([A, B], pid)
     assert route.length_m > 0
+    # a profile that does not compile: BRouter answers with an id and an error - refused
+    with pytest.raises(RouteError) as e:
+        await client.upload_profile("---context:way\nassign costfactor = andd 1 2\n")
+    assert e.value.kind == "profile" and "andd" in str(e.value)
 
 
 async def test_health(client: BRouterClient, fake: FakeBRouter) -> None:
@@ -151,12 +155,17 @@ def test_profile_request_params() -> None:
     assert params["profile:consider_elevation"] == "0"
     name, params = profiles.request_params("bike", {"avoid_unsafe": "TRUE", "bogus": "1",
                                                     "consider_elevation": "maybe"})  # fmt: skip
-    assert name == "trekking"
+    assert name == "pathifier-trekking" and profiles.CUSTOM[name] == "trekking"
     assert params == {
         "profile:avoid_unsafe": "1",
         "profile:consider_elevation": "1",
+        "profile:smooth_descents": "0",
         "profile:stick_to_cycleroutes": "0",
     }
+    # the bundled profile: stock trekking + the switch, which sets the downhill cost factor
+    text = profiles.custom_text("pathifier-trekking")
+    assert "%smooth_descents%" in text and "assign downhillcostfactor" in text
+    assert "---context:way" in text and "---context:node" in text
     with pytest.raises(profiles.ProfileError):
         profiles.request_params("ski")
 
@@ -314,6 +323,8 @@ async def test_profile_params_are_accepted_by_brouter(client: BRouterClient) -> 
         for options in ({}, {p.var: p.choices[-1][0] for p in profiles.get(key).params}):
             name, params = profiles.request_params(key, options)
             assert all(v.replace(".", "").isdigit() for v in params.values()), params
+            if name in profiles.CUSTOM:  # our own: uploaded first (the service does that)
+                name = await client.upload_profile(profiles.custom_text(name))
             assert (await client.route([A, B], name, params=params)).length_m > 0
     with pytest.raises(RouteError) as e:
         await client.route([A, B], "trekking", params={"profile:avoid_unsafe": "true"})

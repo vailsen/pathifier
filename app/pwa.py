@@ -109,6 +109,20 @@ EARLY_HANDOFF_JS = """
       + "z-index:5;pointer-events:none}";
     document.head.appendChild(st);
     setTimeout(() => st.remove(), 8000); // never stays
+    // the header too (the page's own comes with Vue, a moment later): no white flash
+    if (h.header) {
+      const hd = document.createElement("div");
+      hd.id = "pf-early-header";
+      hd.style.cssText = "position:fixed;left:0;top:0;right:0;z-index:2100;pointer-events:none";
+      hd.innerHTML = h.header;
+      document.documentElement.appendChild(hd);
+      const until = Date.now() + 8000;
+      const check = () => {
+        if (document.body?.querySelector(".q-header") || Date.now() > until) hd.remove();
+        else requestAnimationFrame(check);
+      };
+      requestAnimationFrame(check);
+    }
   } catch (e) { /* only a nicer transition */ }
 })();
 """

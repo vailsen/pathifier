@@ -209,7 +209,7 @@ class BRouterClient:
         return parse_route(data, points)
 
     async def upload_profile(self, text: str) -> str:
-        """Upload a profile (only for a BRouter on another host); returns its profile id."""
+        """Upload a profile as a custom profile; returns its profile id."""
         async with self._sem:
             try:
                 resp = await self._http.post(
@@ -221,7 +221,8 @@ class BRouterClient:
             data = resp.json()
         except ValueError:
             data = {}
-        if resp.status_code != 200 or "profileid" not in data:
+        # a profile that does not compile still gets an id - with "error" next to it
+        if resp.status_code != 200 or "profileid" not in data or data.get("error"):
             raise RouteError("profile", f"Profil abgelehnt: {data.get('error') or resp.text[:200]}")
         return str(data["profileid"])
 

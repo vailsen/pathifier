@@ -2902,6 +2902,8 @@ export default {
             t: Date.now(), center: [ctr.lng, ctr.lat], zoom: map.getZoom(), bearing: map.getBearing(),
             pitch: map.getPitch(), img: c.toDataURL("image/jpeg", 0.72),
             rect: { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) },
+            // the header as it looks now: the next page paints a copy until its own is there
+            header: document.querySelector(".q-header")?.outerHTML?.slice(0, 20000) || null,
           }));
         } catch (e) { /* only a nicer transition */ }
       });

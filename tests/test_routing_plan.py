@@ -300,3 +300,29 @@ async def test_saved_route_stays_as_saved(fake: FakeBRouter, user: User) -> None
     assert all(leg["ok"] for leg in old) and len(old) == 3
     assert (await http.delete(f"/api/plans/{p['id']}")).status_code == 204
     assert not plans.legs_path(get_settings(), "admin", p["id"]).exists()
+
+
+async def test_own_profile_is_uploaded_and_falls_back(fake: FakeBRouter, user: User) -> None:
+    """The bike profile is our own (pathifier-trekking.brf): uploaded once as a custom profile,
+    again when BRouter has cleaned it up, and stock trekking answers if uploading fails."""
+    await ready(user)
+    http = user.http_client
+    service = get_routing_service()
+    service._leg_cache.clear()
+    body = {"profile": "bike", "options": {"smooth_descents": "1"}, "legs": [[A, B]]}
+    leg = (await http.post("/api/route/legs", json=body)).json()["legs"][0]
+    assert leg["ok"] and list(fake.uploaded) == ["custom_1"]
+    assert "smooth_descents" in fake.uploaded["custom_1"]
+    assert fake.requests[-1]["profile"] == "custom_1"
+    assert fake.requests[-1]["profile:smooth_descents"] == "1"
+    # cleaned up on the server: uploaded again, the leg still comes
+    fake.profiles.discard("custom_1")
+    service._leg_cache.clear()
+    leg = (await http.post("/api/route/legs", json=body)).json()["legs"][0]
+    assert leg["ok"] and fake.requests[-1]["profile"] == "custom_2"
+    # uploads refused: the stock profile it builds on
+    service._custom_ids.clear()
+    service._leg_cache.clear()
+    fake.refuse_uploads = True
+    leg = (await http.post("/api/route/legs", json=body)).json()["legs"][0]
+    assert leg["ok"] and fake.requests[-1]["profile"] == "trekking"

@@ -83,6 +83,10 @@ class RoutingService:
         self.queue: list[str] = []
         self._sync_lock = asyncio.Lock()
         self._stops_lock = asyncio.Lock()
+        self._custom_ids: dict[
+            tuple[str, str], str
+        ] = {}  # (server, bundled profile) -> its id there
+        self._upload_lock = asyncio.Lock()
         self._client: BRouterClient | None = None
         self._stale: list[BRouterClient] = []
         self._leg_cache: OrderedDict[tuple, dict] = OrderedDict()
@@ -221,7 +225,7 @@ class RoutingService:
                 self._leg_cache.move_to_end(key)
                 return hit
             try:
-                route = await self.client().route([a, b], name, params=params)
+                route = await self._route([a, b], name, params)
             except RouteError as e:
                 return {"ok": False, "error": e.kind, "message": str(e), "index": e.index}
             leg = codec.leg_from_route(route, FAR_LIMIT_M)
@@ -273,7 +277,42 @@ class RoutingService:
         """One BRouter request through all points (the generator's candidates)."""
         name, params = profiles.request_params(profile, options)
         params.update(kw.pop("params", {}) or {})
-        return await self.client().route(points, name, params=params, **kw)
+        return await self._route(points, name, params, **kw)
+
+    async def _route(self, points: list[Point], name: str, params: dict, **kw) -> brouter.Route:
+        """A BRouter request; profiles of our own (``profiles.CUSTOM``) go up as custom profiles
+        first (once - again when BRouter has cleaned them up), and if that is impossible the
+        stock profile they build on answers instead."""
+        if name not in profiles.CUSTOM:
+            return await self.client().route(points, name, params=params, **kw)
+        for attempt in range(2):
+            pid = await self._custom_id(name)
+            if pid is None:
+                break
+            try:
+                return await self.client().route(points, pid, params=params, **kw)
+            except RouteError as e:
+                if e.kind != "profile" or attempt:
+                    raise
+                self._custom_ids.pop((self.client().base_url, name), None)  # cleaned up: again
+        return await self.client().route(points, profiles.CUSTOM[name], params=params, **kw)
+
+    async def _custom_id(self, name: str) -> str | None:
+        key = (self.client().base_url, name)  # another BRouter: upload there too
+        if (pid := self._custom_ids.get(key)) is not None:
+            return pid
+        async with self._upload_lock:
+            if (pid := self._custom_ids.get(key)) is not None:
+                return pid
+            try:
+                pid = await self.client().upload_profile(profiles.custom_text(name))
+            except (RouteError, OSError) as e:
+                log.warning(
+                    "Profil %s nicht hochgeladen (%s), nehme %s", name, e, profiles.CUSTOM[name]
+                )
+                return None
+            self._custom_ids[key] = pid
+            return pid
 
     # ------------------------------------------------------------------ tiles
 
