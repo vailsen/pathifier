@@ -78,7 +78,7 @@ _CSS = f"""
   --pf-orange-text: #B4641A;
   color-scheme: light;
 }}
-body.body--dark {{
+body.body--dark, .pf-dark-scope {{
   --pf-accent: {DARK_ACCENT};
   --pf-accent-rgb: 125, 190, 151;
   --pf-on-accent: #0F2218;
