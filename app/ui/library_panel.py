@@ -199,13 +199,6 @@ class LibraryPanel:
         self.dialog_host = ui.element("div")
         with ui.column().classes("w-full gap-2 no-wrap") as host:
             with _section("folder", "Bibliothek") as root_row:
-                with (
-                    ui.button(on_click=self.toggle_section)
-                    .props("flat round dense size=sm")
-                    .classes("text-grey-8 pf-drawer-libvis")
-                    .mark("library-visibility") as self.section_toggle
-                ):
-                    self.section_tip = ui.tooltip("")
                 _icon_button(
                     "create_new_folder", "Neuer Ordner", self.new_folder_dialog, "new-folder"
                 )
@@ -273,22 +266,16 @@ class LibraryPanel:
             tree.on("node_drop", self.on_drop)
             tree.on("node_action", self.on_node_action)
         self._render_section_toggle()
+        self.map.sources_changed.append(self._render_section_toggle)
         self.service.changed.subscribe(self._on_changed)
         self.service.progress.subscribe(self._on_progress)
         self.map.on("save-filter", lambda e: self.save_smart_dialog(e.args.get("filter") or {}))
         self.reload()
 
-    def toggle_section(self) -> None:
-        """The whole library off/on on the map; each item keeps its own visibility."""
-        self.map.set_source_hidden("library", not self.map.source_hidden("library"))
-        self._render_section_toggle()
-
     def _render_section_toggle(self) -> None:
+        """The library switched off on the map (visibility card in the filter): the trees fade;
+        each item keeps its own visibility."""
         off = self.map.source_hidden("library")
-        self.section_toggle.props(f"icon={'visibility_off' if off else 'visibility'}")
-        self.section_tip.text = (
-            "Bibliothek wieder einblenden" if off else "Ganze Bibliothek ausblenden"
-        )
         for tree in (self.tree, self.shared_tree):
             tree.classes(**{"add" if off else "remove": "pf-section-off"})
 

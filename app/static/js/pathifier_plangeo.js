@@ -275,8 +275,8 @@ export function fmtKm(m) {
 
 export function fmtDuration(s) {
   if (!s && s !== 0) return "–";
-  const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60);
-  return h ? `${h}:${String(m === 60 ? 0 : m).padStart(2, "0")} h` : `${m} min`;
+  const t = Math.round(s / 60), h = Math.floor(t / 60), m = t % 60; // 3 h 59.8 min = 4 h 00
+  return h ? `${h}:${String(m).padStart(2, "0")} h` : `${m} min`;
 }
 
 // ---------------------------------------------------------------- suggestion sliders

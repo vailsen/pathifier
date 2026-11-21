@@ -94,6 +94,8 @@ assert.equal(fmtKm(12345), "12,3 km");
 assert.equal(fmtKm(2345), "2,35 km");
 assert.equal(fmtDuration(9000), "2:30 h");
 assert.equal(fmtDuration(600), "10 min");
+assert.equal(fmtDuration(4 * 3600 - 10), "4:00 h"); // 3 h 59.8 min rounds up, never "3:60"
+assert.equal(fmtDuration(3590), "1:00 h");
 assert.ok(Math.abs(haversine([0, 0], [0, 1]) - 111195) < 1);
 // personal: known metres and new tiles from the server legs
 const k1 = decodeLeg({ ok: true, ...encodeCoords([[0, 0], [0.001, 0]]), dist_m: 111, sections: [], known_m: 50, new_tiles: [1, 2] });

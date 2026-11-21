@@ -8,7 +8,7 @@ import { setupKnown } from "/static/js/pathifier_known.js";
 import { ensurePhotoImage, layoutPhotos } from "/static/js/pathifier_photos.js";
 import { onThemeChange, palette } from "/static/js/pathifier_theme.js";
 import {
-  SPEEDS, bearing, fmtClock, fmtPace, gradeAt, indexAt, metricGradient, profilePaths, scaleColor,
+  GRADES, SPEEDS, bearing, fmtClock, fmtPace, gradeAt, gradeClass, indexAt, metricGradient, profilePaths, scaleColor,
   simRows, stateAt, timeline, turnTowards, valueRange,
 } from "/static/js/pathifier_sim.js";
 import {
@@ -89,7 +89,7 @@ function fmtHours(h) {
 }
 
 function fmtDuration(s) {
-  const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60);
+  const t = Math.round(s / 60), h = Math.floor(t / 60), m = t % 60; // 3 h 59.8 min = 4 h 00
   return h ? `${h} h ${String(m).padStart(2, "0")} min` : `${m} min`;
 }
 
@@ -225,6 +225,8 @@ export default {
           </div>
         </q-card-section>
         <q-card-section>
+          <q-input dense outlined v-model="shareTitle" label="Titel im Bild" maxlength="80" class="q-mb-md pf-share-title"
+                   @update:model-value="shareOptsChanged" />
           <div class="pf-muted text-xs q-mb-xs">Karte</div>
           <q-option-group dense inline v-model="shareOpts.base" :options="shareBases" class="pf-share-base" />
           <template v-if="offer.dem">
@@ -278,7 +280,7 @@ export default {
       recRange: { min: 0, max: 1 },
       offer: { satellite: false, dem: false }, layers: { ...LAYERS_DEFAULT },
       shareOpen: false, shareOpts: loadShareOpts(), shareBusy: false, shareError: "", shareNote: "", shareImage: null,
-      shareCan: false, shareCopy: canCopy(), shareViewer: false, shareFull: false, shareToken: 0 };
+      shareCan: false, shareCopy: canCopy(), shareViewer: false, shareFull: false, shareToken: 0, shareTitle: "" };
   },
 
   computed: {
@@ -381,6 +383,7 @@ export default {
     openShare(info) {
       if (!this.streams?.lat?.length || !this.map) return;
       this.shareInfo = info || {};
+      this.shareTitle = this.shareInfo.title || "";
       if (this.shareOpts.base === "satellite" && !this.offer.satellite) this.shareOpts.base = "map";
       this.dropShareImage();
       this.shareError = "";
@@ -410,7 +413,7 @@ export default {
       try {
         const blob = await this.buildShareImage();
         if (token !== this.shareToken) return; // options changed meanwhile: a newer one comes
-        const name = fileName(this.shareInfo.title || "Tour");
+        const name = fileName(this.shareTitle || this.shareInfo.title || "Tour");
         this.dropShareImage();
         this.shareImage = Object.freeze({ blob, name, url: URL.createObjectURL(blob) });
         this.shareCan = canShareFile(blob, name);
@@ -425,7 +428,7 @@ export default {
     downloadImage() { if (this.shareImage) download(this.shareImage.blob, this.shareImage.name); },
     async sendImage() {
       try {
-        await shareFile(this.shareImage.blob, this.shareImage.name, this.shareInfo.title || "Tour");
+        await shareFile(this.shareImage.blob, this.shareImage.name, this.shareTitle || "Tour");
       } catch (e) {
         if (e?.name !== "AbortError") this.shareError = `Teilen nicht möglich: ${e.message || e}`;
       }
@@ -466,7 +469,7 @@ export default {
       ]);
       const profilePng = echarts && layout.profile ? profileImage(echarts, prof, layout.profile.w, layout.profile.h) : null;
       const canvas = await compose(layout, mapCanvas, {
-        title: info.title || "Tour", kicker: info.kicker || "", when: info.when || "",
+        title: this.shareTitle.trim() || info.title || "Tour", kicker: info.kicker || "", when: info.when || "",
         stats: info.stats || [], notes: info.notes || [], gear,
         photos: photoIds.map((id) => `/api/immich/preview/${id}`),
         profile: profilePng, grades: gradeShares(prof), surfaces: [], stops: [],
@@ -1320,12 +1323,37 @@ export default {
             dataBackground: { lineStyle: { color: th.muted }, areaStyle: { color: th.grid } } },
         ],
         series: [{
-          type: "line", data, showSymbol: false, sampling: "lttb", connectNulls: false,
+          type: "line", data, showSymbol: false, sampling: "lttb", connectNulls: false, z: 3,
           lineStyle: { color, width: 1.6 }, itemStyle: { color },
-          areaStyle: m.area ? { color: th.dark ? "rgba(166,158,144,.16)" : "rgba(110,104,94,.15)" } : undefined,
-        }],
+          areaStyle: m.area && !this.gradeClasses() ? { color: th.dark ? "rgba(166,158,144,.16)" : "rgba(110,104,94,.15)" } : undefined,
+        }, ...(m.key === "ele" ? this.gradeSeries(data, th) : [])],
       }, true);
       this.onZoom();
+    },
+
+    // the elevation's area coloured by the incline (as in the planner and the picture): one
+    // series per grade class, each only where the stretch has that grade
+    gradeClasses() {
+      const s = this.streams;
+      if (!s?.ele?.some((v) => v != null)) return null;
+      if (this.gradeCls?.streams === s) return this.gradeCls.cls;
+      const tl = (this.tl ??= timeline(s));
+      const cls = s.dist.map((d) => {
+        const g = d == null ? null : gradeAt(tl, d);
+        return g == null ? null : gradeClass(g);
+      });
+      this.gradeCls = Object.freeze({ streams: s, cls });
+      return cls;
+    },
+    gradeSeries(data, th) {
+      const cls = this.gradeClasses();
+      if (!cls) return [];
+      const used = new Set(cls.filter((c) => c != null));
+      return GRADES.map((gr, k) => ({
+        type: "line", silent: true, showSymbol: false, connectNulls: false, z: 2, tooltip: { show: false },
+        lineStyle: { width: 0 }, itemStyle: { color: gr.color }, areaStyle: { color: gr.color, opacity: th.dark ? 0.42 : 0.5 },
+        data: data.map(([x, y], i) => [x, cls[i] === k || (i > 0 && cls[i - 1] === k) ? y : null]),
+      })).filter((_, k) => used.has(k));
     },
 
     onZoom() {

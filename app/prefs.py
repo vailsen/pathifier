@@ -45,7 +45,7 @@ def set_tree_sort(conn: sqlite3.Connection, user_id: int, sort: TreeSort) -> Non
     set_pref(conn, user_id, "tree_sort", {"files": sort.files, "folders": sort.folders})
 
 
-SOURCES = ("library", "garmin")
+SOURCES = ("library", "garmin", "plans")  # plans: planned routes (any source)
 _VIEW_LIMIT = 4000  # bytes: display choices only, never data
 
 
@@ -63,7 +63,8 @@ def set_map_view(conn: sqlite3.Connection, user_id: int, view: object) -> None:
 
 
 def hidden_sources(conn: sqlite3.Connection, user_id: int) -> list[str]:
-    """Sections switched off as a whole ("library", "garmin"). The visibility of the items
+    """Sections switched off as a whole ("library", "garmin", "plans" = planned routes). The
+    visibility of the items
     inside stays as it is and comes back when the section is switched on again."""
     data = _load(conn, user_id).get("hidden_sources")
     return [s for s in SOURCES if isinstance(data, list) and s in data]
@@ -142,6 +143,20 @@ def set_hidden_widgets(conn: sqlite3.Connection, user_id: int, hidden: object) -
 
 
 STATS_TABS = ("tours", "health")
+
+
+SIDEBAR_TABS = ("library", "garmin")
+
+
+def sidebar_tab(conn: sqlite3.Connection, user_id: int) -> str:
+    """The map's sidebar tab (Bibliothek / Garmin) the user had open last."""
+    tab = _load(conn, user_id).get("sidebar_tab")
+    return tab if tab in SIDEBAR_TABS else SIDEBAR_TABS[0]
+
+
+def set_sidebar_tab(conn: sqlite3.Connection, user_id: int, tab: object) -> None:
+    if tab in SIDEBAR_TABS and tab != sidebar_tab(conn, user_id):
+        set_pref(conn, user_id, "sidebar_tab", tab)
 
 
 def stats_tab(conn: sqlite3.Connection, user_id: int) -> str:

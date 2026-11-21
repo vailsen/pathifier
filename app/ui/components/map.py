@@ -22,6 +22,7 @@ class OverviewMap(ui.element, component=JS_DIR / "pathifier_map.js"):
     ) -> None:  # fmt: skip
         super().__init__()
         self.user_id = user_id
+        self.sources_changed: list = []  # callbacks (the trees fade switched-off sections)
         if user_id is not None:
             # display settings and switched-off sections live on the server (all devices)
             with get_db().connect() as conn:
@@ -30,6 +31,7 @@ class OverviewMap(ui.element, component=JS_DIR / "pathifier_map.js"):
                 # layer "Einkehr": the user's preferred places stand out
                 self._props["stopWords"] = prefs.stop_words(conn, user_id)
             self.on("view-prefs", self._save_view)
+            self.on("sources", self._on_sources)
         self._props["geocoder"] = geocoder  # photon | nominatim | off
         self._props["mapConfig"] = map_config
         self._props["cacheKey"] = cache_key
@@ -44,6 +46,11 @@ class OverviewMap(ui.element, component=JS_DIR / "pathifier_map.js"):
         with get_db().transaction() as conn:
             prefs.set_map_view(conn, self.user_id, e.args)
 
+    def _on_sources(self, e) -> None:
+        source, hidden = e.args.get("source"), bool(e.args.get("hidden"))
+        if source in prefs.SOURCES:
+            self.set_source_hidden(source, hidden)
+
     def source_hidden(self, source: str) -> bool:
         return source in (self._props.get("hiddenSources") or [])
 
@@ -56,6 +63,8 @@ class OverviewMap(ui.element, component=JS_DIR / "pathifier_map.js"):
                 conn, self.user_id, source, hidden
             )
         self.update()
+        for callback in self.sources_changed:
+            callback()
 
     def fly_to(self, item_id: int) -> None:
         self.run_method("select", item_id)

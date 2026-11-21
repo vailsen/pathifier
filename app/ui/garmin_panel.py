@@ -135,13 +135,6 @@ class GarminPanel:
                 ui.icon("watch", size="xs").classes("pf-muted")
                 ui.label("Garmin").classes("pf-section-title ml-2")
                 ui.space()
-                with (
-                    ui.button(on_click=self.toggle_section)
-                    .props("flat round dense size=sm")
-                    .classes("text-grey-8 pf-drawer-garvis")
-                    .mark("garmin-visibility") as self.section_toggle
-                ):
-                    self.section_tip = ui.tooltip("")
                 self.sync_button = _button(
                     "sync", "Jetzt synchronisieren", self.sync, "garmin-sync"
                 )
@@ -204,6 +197,7 @@ class GarminPanel:
             self.empty = ui.label().classes("text-xs pf-muted")
 
         self._render_section_toggle()
+        self.map.sources_changed.append(self._render_section_toggle)
         self.garmin.changed.subscribe(self._on_status)
         self.library.changed.subscribe(self._on_library)
         self._render_status()
@@ -211,17 +205,9 @@ class GarminPanel:
 
     # ------------------------------------------------------------ state
 
-    def toggle_section(self) -> None:
-        """All Garmin activities off/on on the map; each keeps its own visibility."""
-        self.map.set_source_hidden("garmin", not self.map.source_hidden("garmin"))
-        self._render_section_toggle()
-
     def _render_section_toggle(self) -> None:
+        """Garmin switched off on the map (visibility card in the filter): the tree fades."""
         off = self.map.source_hidden("garmin")
-        self.section_toggle.props(f"icon={'visibility_off' if off else 'visibility'}")
-        self.section_tip.text = (
-            "Garmin wieder einblenden" if off else "Alle Garmin-Touren ausblenden"
-        )
         self.tree.classes(**{"add" if off else "remove": "pf-section-off"})
 
     def _render_status(self) -> None:

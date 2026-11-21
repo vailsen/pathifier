@@ -10,7 +10,7 @@ from nicegui import background_tasks, run, ui
 from app import prefs
 from app.api.items import item_file_path, load_item, thumbnail_path
 from app.auth.users import User
-from app.config import local_tz
+from app.config import get_settings, local_tz
 from app.db import get_db
 from app.ingest.types import ACTIVITY_TYPES
 from app.integrations import garmin_gear, weather
@@ -21,6 +21,7 @@ from app.library.duplicates import find_duplicates
 from app.library.organise import Forbidden
 from app.library.paths import PathError
 from app.library.service import get_library_service
+from app.routing import plans
 from app.routing.service import get_routing_service
 from app.ui import format as fmt
 from app.ui.activity_detail import GARMIN_ACTIVITY_URL, metrics_for_item
@@ -233,10 +234,12 @@ def _share_info(user: User, item, pace: bool) -> dict:
         own = item["owner_id"] == user.id
         gear = garmin_gear.for_item(conn, user.id, item["id"]) if own else []
     if wx and not planned and wx["temp_avg"] is not None:
+        # the icon shows the sky, the value the temperature; words and wind below
         wind = f"Wind bis {wx['wind_max']:.0f} km/h" if wx["wind_max"] is not None else ""
         temp = f"{wx['temp_avg']:.0f}".replace("-", "−")
-        label = weather.LABELS.get(wx["cat"], "")
-        cell = {"label": "Wetter", "value": f"{label} {temp} °C".strip(), "note": wind}
+        note = " · ".join(x for x in (weather.LABELS.get(wx["cat"], ""), wind) if x)
+        cell = {"label": "Wetter", "value": f"{temp} °C", "note": note,
+                "icon": weather.ICONS.get(wx["cat"]), "tone": wx["cat"]}  # fmt: skip
         stats.insert(min(len(stats), 6), cell)
         notes.append("Wetter: Open-Meteo")
     return {
@@ -297,19 +300,6 @@ async def open_detail(
                     if item["source"] == "garmin"
                     else "Titel lassen sich nur in GPX-Dateien mit Schreibrecht ändern"
                 )
-            if is_track:  # a picture of the tour to pass around (built in the browser)
-                share_view: list = []
-                ui.button(
-                    icon="ios_share",
-                    on_click=lambda: (
-                        share_view
-                        and share_view[0].run_method(
-                            "openShare", _share_info(user, item, pace_of(user, item))
-                        )
-                    ),
-                ).props("flat round").classes("text-grey-8 shrink-0").tooltip(
-                    "Als Bild teilen"
-                ).mark("detail-share")
             if back:  # on top of a group (segment, list): closing goes back to it
                 ui.button(back, icon="arrow_back", on_click=dialog.close).props(
                     "flat dense no-caps"
@@ -484,8 +474,6 @@ async def open_detail(
                 .on("photo", on_photo)
             )
             view._props["pace"] = pace
-            if is_track:
-                share_view.append(view)
             # cadence on foot as steps per minute (twice the recorded strides), else U/min
             view._props["steps"] = (item["type_key"] or "") in fmt.STEP_TYPES
             if is_track and not planned and item["owner_id"] == user.id:
@@ -549,18 +537,41 @@ async def open_detail(
                 render_stats(pace)
                 # Garmin's training values (training effect, load, zones): owner only
                 metrics_for_item(user, _garmin_activity_id(user, item))
-                ui.button(
-                    "Herunterladen", icon="download", on_click=lambda: download_dialog(item_id)
-                ).props("flat dense no-caps").classes("self-start -mt-2").tooltip(
-                    "Als GPX oder als Garmin-Strecke (FIT)"
-                ).mark("detail-course")
-                if get_routing_service().enabled():
+                plan_id = None
+                if item["source"] == "library" and item["owner_id"] == user.id:
+                    with get_db().transaction() as conn:
+                        plan_id = plans.plan_for_file(
+                            conn, get_settings(), user.id, user.username, item["rel_path"]
+                        )
+                # passing the tour on: file, picture (made in the browser), template for a plan
+                with ui.row().classes("gap-1 -mt-2 pf-detail-exports"):
                     ui.button(
-                        "Als Vorlage planen", icon="alt_route",
-                        on_click=lambda: ui.navigate.to(f"/plan?item={item_id}"),
-                    ).props("flat dense no-caps").classes("self-start -mt-2").tooltip(
-                        "Eine neue Route nach dieser Tour planen"
-                    ).mark("detail-plan")  # fmt: skip
+                        "Herunterladen", icon="download", on_click=lambda: download_dialog(item_id)
+                    ).props("flat dense no-caps").tooltip(
+                        "Als GPX oder als Garmin-Strecke (FIT)"
+                    ).mark("detail-course")
+                    ui.button(
+                        "Als Bild teilen", icon="image",
+                        on_click=lambda: view.run_method(
+                            "openShare", _share_info(user, item, pace_of(user, item))
+                        ),
+                    ).props("flat dense no-caps").tooltip(
+                        "Ein Bild mit Karte, Kennzahlen und Höhenprofil"
+                    ).mark("detail-share")  # fmt: skip
+                    if plan_id is not None:  # a saved route: back into the planner
+                        ui.button(
+                            "Im Planer bearbeiten", icon="edit_road",
+                            on_click=lambda: ui.navigate.to(f"/plan/{plan_id}"),
+                        ).props("flat dense no-caps").tooltip(
+                            "Die gespeicherte Route im Planer öffnen"
+                        ).mark("detail-edit-plan")  # fmt: skip
+                    elif get_routing_service().enabled():
+                        ui.button(
+                            "Als Vorlage planen", icon="alt_route",
+                            on_click=lambda: ui.navigate.to(f"/plan?item={item_id}"),
+                        ).props("flat dense no-caps").tooltip(
+                            "Eine neue Route nach dieser Tour planen"
+                        ).mark("detail-plan")  # fmt: skip
                 if writable:
                     options = {"": "aus der Datei", **{t.key: t.name for t in ACTIVITY_TYPES}}
                     current = item["type_key"] if item["type_override"] else ""

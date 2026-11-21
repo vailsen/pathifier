@@ -212,8 +212,6 @@ export default {
       if (!this.map || !coords?.length) return;
       const b = new maplibregl.LngLatBounds();
       for (const c of coords) b.extend(c);
-      const view = this.map.getBounds();
-      if (view.contains(b.getSouthWest()) && view.contains(b.getNorthEast())) return;
       const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       this.map.fitBounds(b, { padding: 50, maxZoom: 14, duration: reduce ? 0 : 900 });
     },

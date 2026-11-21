@@ -18,6 +18,8 @@ const CLOSED = "#B42318";
 export const SCALE = 2; // device pixels per layout pixel
 export const PROJECT_URL = "github.com/vailsen/pathifier";
 const FONT = "Inter, system-ui, sans-serif";
+// a figure's icon (weather): Material Icons ligature, coloured after what it shows
+const ICON_TONES = { clear: "#E0A100", cloudy: "#7C8796", fog: "#9AA3AD", rain: "#2F6FB5", snow: "#5AA9D6", storm: "#5B5F97" };
 
 // ------------------------------------------------------------------------------ geometry
 
@@ -317,6 +319,7 @@ const loadImage = (src) => new Promise((resolve, reject) => {
 export async function compose(layout, mapCanvas, data) {
   await Promise.all([
     document.fonts.load(`700 40px Inter`), document.fonts.load(`600 20px Inter`), document.fonts.load(`400 16px Inter`),
+    document.fonts.load(`28px "Material Icons"`),
   ]).catch(() => {});
   const [profile, icon, photos, gearIcons] = await Promise.all([
     data.profile ? loadImage(data.profile) : null,
@@ -393,12 +396,22 @@ export async function compose(layout, mapCanvas, data) {
       g.fillStyle = MUTED;
       g.font = `500 14px ${FONT}`;
       g.fillText(fit(g, s.label, cw - 24), cx, cy + 16);
+      // an icon in front of the value (weather)
+      let vx = cx;
+      const full = cols > 5 ? 25 : 28;
+      if (s.icon) {
+        g.font = `${full + 2}px "Material Icons"`;
+        g.fillStyle = ICON_TONES[s.tone] || MUTED;
+        g.fillText(s.icon, cx, cy + 35);
+        vx += full + 8;
+      }
       g.fillStyle = INK;
       // the value whole: a smaller font before it is cut
-      let size = cols > 5 ? 25 : 28;
+      const room = cw - 24 - (vx - cx);
+      let size = full;
       g.font = `600 ${size}px ${FONT}`;
-      while (size > 17 && g.measureText(s.value).width > cw - 24) g.font = `600 ${--size}px ${FONT}`;
-      g.fillText(fit(g, s.value, cw - 24), cx, cy + 36 + ((cols > 5 ? 25 : 28) - size) * 0.7);
+      while (size > 17 && g.measureText(s.value).width > room) g.font = `600 ${--size}px ${FONT}`;
+      g.fillText(fit(g, s.value, room), vx, cy + 36 + (full - size) * 0.7);
       if (s.note) {
         g.fillStyle = MUTED;
         g.font = `400 12px ${FONT}`;

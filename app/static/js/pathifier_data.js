@@ -70,7 +70,7 @@ export function monthLabel(idx) {
 
 export function formatDuration(s) {
   if (s == null) return "–";
-  const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60);
+  const t = Math.round(s / 60), h = Math.floor(t / 60), m = t % 60; // 3 h 59.8 min = 4 h 00
   return h ? `${h} h ${String(m).padStart(2, "0")} min` : `${m} min`;
 }
 

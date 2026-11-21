@@ -132,7 +132,7 @@ je Kachel), mit dem Hinweis „Segmente werden auf dem BRouter-Host verwaltet“
 
 ### 3.3 Feature-Gate
 `RoutingService.enabled()` = freigeschaltet **und** Adresse gesetzt. Davon hängen ab: Navigationseintrag
-„Planen“, Knopf auf der Übersichtskarte, Kontextmenü „Route von hier planen“, Reiter „Routen“, alle
+„Planen“, Knopf auf der Übersichtskarte, Kontextmenü „Route von hier planen“, Ordner „Geplante Routen“ in der Bibliothek (früher Reiter „Routen“), alle
 `/api/route/*`-Endpoints (sonst 404). Bereits gespeicherte Routen bleiben bei abgeschalteter Funktion
 **sichtbar und exportierbar**, nur nicht bearbeitbar.
 
@@ -593,7 +593,7 @@ abgeschlossen.
   Einfügen auf der Linie, Ziehen, Marker-Menü, Luftlinien-Leg, Undo/Redo, Rundtour-Schalter, Umkehren.
 - Alle acht Profile + Parameter-Schalter.
 - Höhenprofil mit Steigungsfarben + Belag-Band, Hover-Sync.
-- Speichern/Laden/Löschen (`plans`, GPX-Datei), Reiter „Routen“, Ebene „Geplante Routen“, Einstiege
+- Speichern/Laden/Löschen (`plans`, GPX-Datei), Ordner „Geplante Routen“ in der Bibliothek (früher Reiter „Routen“), Ebene „Geplante Routen“, Einstiege
   (Navigation, Kontextmenü, Detaildialog „Als Vorlage planen“).
 - Export GPX, FIT-Course, „Als GPX in die Bibliothek“.
 - Handy: Bottom-Sheet (`pathifier_sheet.js` herausgelöst), Touch-Toleranzen, Zurück-Taste.
@@ -642,7 +642,7 @@ abgeschlossen.
     Zusätzlich zeigt der Planer die *neuen* Kacheln der Route.
   - Rundtour-Vorschlag: Höhenmeter als Zahl (leer = egal) statt wenig/mittel/viel.
   - „Als Vorlage planen“ nimmt Start, Ziel und 6 Punkte entlang der Tour (Rundtour, wenn Start ≈ Ziel).
-  - Geplante Routen auf der Übersichtskarte erscheinen, solange der Reiter „Routen“ offen ist (kein
+  - Geplante Routen auf der Übersichtskarte erscheinen, solange der Ordner „Geplante Routen“ in der Bibliothek (früher Reiter „Routen“) offen ist (kein
     eigener Eintrag im Ebenenmenü).
 - **R2**: Das Known-Raster und die Kacheln entstehen aus der gespeicherten **Übersichtsgeometrie**
   (Douglas-Peucker 10 m) statt aus den Originaldateien: gleiche Zellen im Rahmen der GPS-Streuung, aber

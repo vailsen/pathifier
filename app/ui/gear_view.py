@@ -8,10 +8,13 @@ from app.ui import format as fmt
 
 def gear_rows(gear: list[dict]) -> None:
     for g in gear:
-        with ui.row().classes("items-center gap-2 no-wrap text-sm pf-gear-row").mark("detail-gear"):
+        row = ui.row().classes("items-center gap-2 no-wrap text-sm pf-gear-row").mark("detail-gear")
+        if g["retired"]:
+            row.classes("pf-gear-row--retired")
+        with row:
             ui.icon(f"img:/static/icons/gear-{g['icon']}.svg", size="22px").classes("pf-gear-icon")
             ui.label(g["name"]).classes("font-medium")
-            parts = [g["label"]] + ([g["model"]] if g["model"] and g["model"] != g["name"] else [])
+            parts = [g["label"]] + ([f"„{g['nickname']}“"] if g.get("nickname") else [])
             parts.append(f"insgesamt {fmt.number(g['km'], 'km')}")
             if g["retired"]:
                 parts.append("ausgemustert")

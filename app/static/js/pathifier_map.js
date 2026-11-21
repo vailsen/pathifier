@@ -23,6 +23,12 @@ import {
 } from "/static/js/pathifier_explore.js";
 
 const ACCENT = "#2F6B4F";
+// the visibility card at the top of the filter (prefs.hidden_sources)
+const SOURCE_BUTTONS = [
+  { key: "library", label: "Bibliothek", icon: "folder" },
+  { key: "garmin", label: "Garmin", icon: "watch" },
+  { key: "plans", label: "Routen", icon: "alt_route" },
+];
 const NUM_DE = new Intl.NumberFormat("de-DE");
 const PATTERNS = ["solid", "dash", "dot"];
 const SHEET_CLOSE_PX = 110; // filter sheet (phone) dragged lower than this: it snaps away
@@ -285,6 +291,16 @@ export default {
         <!-- planner: the own tours are orientation only, they can go away completely -->
         <q-toggle v-if="planMode" dense size="sm" label="Meine Touren auf der Karte zeigen" :model-value="toursOn"
                   @update:model-value="setToursOn" class="q-mb-sm pf-tours-on" />
+        <!-- what is on the map at all: library, Garmin, planned routes (per user, all devices) -->
+        <div v-if="!planMode" class="pf-sources" role="group" aria-label="Auf der Karte">
+          <button v-for="s in SOURCE_BUTTONS" :key="s.key" type="button" class="pf-source-btn"
+                  :class="['pf-source-btn--' + s.key, { 'pf-source-btn--off': hiddenSources.includes(s.key) }]"
+                  :aria-pressed="!hiddenSources.includes(s.key)" @click="toggleSource(s.key)">
+            <q-icon :name="hiddenSources.includes(s.key) ? 'visibility_off' : s.icon" size="20px" />
+            <span class="pf-source-label">{{ s.label }}</span>
+            <span class="pf-source-count">{{ hiddenSources.includes(s.key) ? 'aus' : sourceCounts[s.key] }}</span>
+          </button>
+        </div>
         <q-input v-model="text" dense outlined clearable placeholder="Titel suchen" debounce="120">
           <template v-slot:prepend><q-icon name="search" /></template>
         </q-input>
@@ -382,16 +398,45 @@ export default {
         </div>
 
         <!-- equipment from Garmin (bikes, shoes): only once tours have some -->
+        <!-- "Alle" (no filter) or "gefiltert": the pieces are picked in a dialog, grouped by kind -->
         <div v-if="presentGear.length" class="pf-filter-block pf-gear-filter">
-          <div class="pf-filter-label">Ausrüstung</div>
-          <div class="pf-chips">
-            <q-chip v-for="g in presentGear" :key="g.id" clickable dense size="md"
-                    class="pf-type-chip pf-gear-chip" :class="{ 'pf-type-chip--off': !activeGear.includes(g.id), 'pf-gear-chip--retired': g.retired }"
-                    :aria-pressed="activeGear.includes(g.id)" @click="toggleGear(g.id)">
-              <q-icon :name="'img:/static/icons/gear-' + g.icon + '.svg'" size="18px" class="q-mr-xs pf-gear-icon" />{{ g.name }}
-              <q-tooltip>{{ g.label }}{{ g.retired ? ' · ausgemustert' : '' }}</q-tooltip>
-            </q-chip>
+          <div class="row items-center no-wrap">
+            <div class="pf-filter-label col">Ausrüstung</div>
+            <q-btn-toggle :model-value="gearMode" @update:model-value="setGearMode" no-caps unelevated dense rounded size="sm"
+                          toggle-color="primary" color="white" text-color="grey-8" class="pf-gear-mode"
+                          :options="[{ label: 'Alle', value: 'all' }, { label: 'gefiltert', value: 'some' }]" />
           </div>
+          <div v-if="gearMode === 'some'" class="pf-chips q-mt-xs">
+            <q-chip v-for="g in pickedGear" :key="g.id" dense size="md" clickable class="pf-type-chip pf-gear-chip"
+                    :class="{ 'pf-gear-chip--retired': g.retired }" @click="gearDialog = true">
+              <q-icon :name="'img:/static/icons/gear-' + g.icon + '.svg'" size="18px" class="q-mr-xs pf-gear-icon" />{{ g.name }}
+            </q-chip>
+            <q-btn flat dense no-caps size="sm" icon="tune" label="Auswählen" class="pf-gear-pick" @click="gearDialog = true" />
+          </div>
+          <q-dialog v-model="gearDialog" class="pf-gear-dialog" @hide="gearDialogClosed">
+            <q-card class="pf-gear-card">
+              <q-card-section class="row items-center q-pb-sm">
+                <div class="text-h6 col">Ausrüstung</div>
+                <q-btn flat dense no-caps icon="remove_done" label="Keine" :disable="!activeGear.length"
+                       @click="activeGear = []" class="pf-gear-none" />
+              </q-card-section>
+              <q-card-section class="q-pt-none pf-gear-groups">
+                <template v-for="grp in gearGroups" :key="grp.kind">
+                  <div class="pf-gear-head">{{ grp.label }}</div>
+                  <q-item v-for="g in grp.items" :key="g.id" tag="label" dense v-ripple class="pf-gear-option"
+                          :class="{ 'pf-gear-option--retired': g.retired }">
+                    <q-item-section side><q-checkbox dense :model-value="activeGear.includes(g.id)" @update:model-value="toggleGear(g.id)" /></q-item-section>
+                    <q-item-section side><q-icon :name="'img:/static/icons/gear-' + g.icon + '.svg'" size="22px" class="pf-gear-icon" /></q-item-section>
+                    <q-item-section>
+                      <q-item-label>{{ g.name }}</q-item-label>
+                      <q-item-label caption>{{ [g.label, g.nickname, g.retired ? 'ausgemustert' : ''].filter(Boolean).join(' · ') }}</q-item-label>
+                    </q-item-section>
+                  </q-item>
+                </template>
+              </q-card-section>
+              <q-card-actions align="right"><q-btn unelevated no-caps color="primary" label="Fertig" v-close-popup class="pf-gear-done" /></q-card-actions>
+            </q-card>
+          </q-dialog>
         </div>
 
         <q-virtual-scroll class="pf-list" :items="listRows" :virtual-scroll-item-size="52" separator v-slot="{ item }">
@@ -483,6 +528,7 @@ export default {
 
   data() {
     return {
+      SOURCE_BUTTONS,
       loading: true,
       basemapMissing: false,
       hasDem: false,
@@ -526,8 +572,11 @@ export default {
       photoKind: "tours", // which photos the photo button shows: of the tours / all
       presentWx: [], // weather categories some tour has (WEATHER entries)
       activeWx: [],
-      presentGear: [], // the viewer's equipment some tour was done with ({id, name, icon, label})
+      sourceCounts: { library: 0, garmin: 0, plans: 0 }, // visible-able items per card button
+      presentGear: [], // the viewer's equipment some tour was done with ({id, name, kind, icon, label, nickname})
+      gearMode: "all", // all (no filter) | some (only tours with one of activeGear)
       activeGear: [],
+      gearDialog: false,
       tempLo: -10,
       tempHi: 35,
       tempRange: { min: -10, max: 35 },
@@ -554,6 +603,14 @@ export default {
   },
 
   computed: {
+    pickedGear() { return this.presentGear.filter((g) => this.activeGear.includes(g.id)); },
+    // the equipment dialog: bikes, shoes, other - active pieces first
+    gearGroups() {
+      const kinds = [["bike", "Räder"], ["shoes", "Schuhe"], ["other", "Sonstiges"]];
+      return kinds.map(([kind, label]) => ({
+        kind, label, items: this.presentGear.filter((g) => (g.kind || "other") === kind).sort((a, b) => a.retired - b.retired),
+      })).filter((grp) => grp.items.length);
+    },
     prefsKey() {
       return this.planMode ? `pf-map-${this.cacheKey}-plan` : `pf-map-${this.cacheKey}`;
     },
@@ -594,7 +651,7 @@ export default {
         this.ascRange.min > 0 || this.ascRange.max < this.ascMax ||
         this.spdRange.min > 0 || this.spdRange.max < this.spdMax ||
         this.activeWx.length !== this.presentWx.length ||
-        this.activeGear.length !== this.presentGear.length ||
+        this.gearMode === "some" ||
         this.tempRange.min > this.tempLo || this.tempRange.max < this.tempHi
       );
     },
@@ -613,6 +670,7 @@ export default {
     spdRange(r) { this.noteWant("spd", r); this.scheduleFilter(); },
     activeWx() { this.scheduleFilter(); },
     activeGear() { this.scheduleFilter(); },
+    gearMode() { this.scheduleFilter(); },
     tempRange() { this.scheduleFilter(); },
     hiddenSources() { if (this.store) this.rebuild(false); },
     // "Nur das zeigen" on or off: the sidebar shows its own "Alle zeigen" meanwhile
@@ -1257,8 +1315,18 @@ export default {
     // linked into the library belongs to both and stays while either section is on
     isOff(it) {
       if (it.hidden) return true;
+      if (it.kind === "track" && it.plan) return this.hiddenSources.includes("plans");
       if (it.linked) return this.hiddenSources.includes("garmin") && this.hiddenSources.includes("library");
       return this.hiddenSources.includes(it.src);
+    },
+    // which button of the visibility card an item belongs to: planned routes (from anywhere)
+    // are "Routen", the rest goes by where it comes from
+    sourceOf(it) {
+      if (it.kind === "track" && it.plan) return "plans";
+      return it.src === "garmin" && !it.linked ? "garmin" : "library";
+    },
+    toggleSource(src) {
+      this.$emit("sources", { source: src, hidden: !this.hiddenSources.includes(src) });
     },
 
     toggle(key) {
@@ -1918,8 +1986,8 @@ export default {
       }
       this.activeWx = f.wx ? this.presentWx.map((w) => w.key).filter((k) => f.wx.includes(k))
         : this.presentWx.map((w) => w.key);
-      this.activeGear = f.gear ? this.presentGear.map((g) => g.id).filter((k) => f.gear.includes(k))
-        : this.presentGear.map((g) => g.id);
+      this.gearMode = f.gear ? "some" : "all";
+      this.activeGear = f.gear ? this.presentGear.map((g) => g.id).filter((k) => f.gear.includes(k)) : [];
       this.tempRange = {
         min: Math.max(this.tempLo, f.tempMin ?? this.tempLo), max: Math.min(this.tempHi, f.tempMax ?? this.tempHi),
       };
@@ -1946,8 +2014,10 @@ export default {
       this.heatSamples.clear();
       this.exploreTiles.clear();
       let totalM = 0;
+      const perSource = { library: 0, garmin: 0, plans: 0 };
       for (const it of this.items.values()) {
         if (it.dup) continue; // Garmin activity with a library twin: the library copy is shown
+        if (!it.hidden) perSource[this.sourceOf(it)]++;
         if (this.isOff(it)) {
           hidden++;
           continue; // hidden stays in the tree (greyed), but not on the map or in the list
@@ -2048,10 +2118,9 @@ export default {
       this.fitView();
 
       // equipment: as the weather - new pieces start switched on
-      const oldGear = new Set(this.presentGear.map((g) => g.id));
       this.presentGear = (this.store.gear || []).filter((g) => presentGear.has(g.id));
-      this.activeGear = [...this.activeGear.filter((k) => presentGear.has(k)),
-                         ...this.presentGear.map((g) => g.id).filter((k) => !oldGear.has(k))];
+      this.sourceCounts = perSource;
+      this.activeGear = this.activeGear.filter((k) => presentGear.has(k));
       // weather: new categories start switched on; the temperature range follows the data
       const oldWx = new Set(this.presentWx.map((w) => w.key));
       this.presentWx = WEATHER.filter((w) => presentWx.has(w.key));
@@ -2158,7 +2227,7 @@ export default {
         spdMin: this.spdRange.min > 0 ? this.spdRange.min : null,
         spdMax: this.spdRange.max < this.spdMax ? this.spdRange.max : null,
         wx: this.activeWx.length === this.presentWx.length ? null : this.activeWx,
-        gear: this.activeGear.length === this.presentGear.length ? null : this.activeGear,
+        gear: this.gearMode === "some" ? this.activeGear : null,
         tempMin: this.tempRange.min > this.tempLo ? this.tempRange.min : null,
         tempMax: this.tempRange.max < this.tempHi ? this.tempRange.max : null,
         // recorded activities / planned routes: null = both
@@ -2299,7 +2368,8 @@ export default {
         this.setRange(k, { min: 0, max: this[`${k}Max`] });
       }
       this.activeWx = this.presentWx.map((w) => w.key);
-      this.activeGear = this.presentGear.map((g) => g.id);
+      this.gearMode = "all";
+      this.activeGear = [];
       this.tempRange = { min: this.tempLo, max: this.tempHi };
     },
 
@@ -2333,7 +2403,17 @@ export default {
       this.activeWx = pickChip(this.activeWx, this.presentWx.map((w) => w.key), key);
     },
     toggleGear(id) {
-      this.activeGear = pickChip(this.activeGear, this.presentGear.map((g) => g.id), id);
+      this.activeGear = this.activeGear.includes(id) ? this.activeGear.filter((k) => k !== id) : [...this.activeGear, id];
+    },
+    // "gefiltert" opens the list with nothing picked yet; "Alle" drops the filter
+    setGearMode(mode) {
+      this.gearMode = mode;
+      this.activeGear = [];
+      if (mode === "some") this.gearDialog = true;
+    },
+    // closed with nothing picked: back to all (an empty pick would hide every tour)
+    gearDialogClosed() {
+      if (this.gearMode === "some" && !this.activeGear.length) this.gearMode = "all";
     },
 
     // every type on, or (all on) every type off - recorded/planned stay as they are
@@ -2649,58 +2729,6 @@ export default {
 
     // "only show this": a tour, a group, a folder ... alone on the map; "Alle zeigen" (or Esc)
     // brings everything back and the view from before
-    // saved routes ("Meine Routen") as hollow lines; on while the sidebar's "Routen" tab is open
-    async showPlans(on) {
-      this.plansOn = on;
-      if (!this.map) return;
-      if (!this.map.getSource("plans")) {
-        this.map.addSource("plans", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
-        const width = ["interpolate", ["linear"], ["zoom"], 8, 3, 15, 7];
-        this.map.addLayer({ id: "track-plans-casing", type: "line", source: "plans",
-          layout: { "line-cap": "round", "line-join": "round", visibility: "none" },
-          paint: { "line-color": ["coalesce", ["get", "color"], "#2F6B4F"], "line-width": width } });
-        this.map.addLayer({ id: "track-plans", type: "line", source: "plans",
-          layout: { "line-cap": "round", "line-join": "round", visibility: "none" },
-          paint: { "line-color": "#ffffff", "line-width": ["interpolate", ["linear"], ["zoom"], 8, 1, 15, 3] } });
-        this.map.on("click", "track-plans-casing", (e) => {
-          const f = e.features?.[0];
-          if (!f) return;
-          this.popup?.remove();
-          const box = document.createElement("div");
-          const t = document.createElement("div");
-          t.className = "pf-popup-title";
-          t.textContent = f.properties.name;
-          const b = menuButton("edit", "Bearbeiten", "pf-plan-edit", () => { window.location.href = `/plan/${f.properties.id}`; });
-          box.append(t, b);
-          this.popup = new maplibregl.Popup({ maxWidth: "240px", offset: 6 }).setLngLat(e.lngLat).setDOMContent(box).addTo(this.map);
-        });
-      }
-      const vis = on ? "visible" : "none";
-      for (const id of ["track-plans-casing", "track-plans"]) this.map.setLayoutProperty(id, "visibility", vis);
-      if (!on) return;
-      try {
-        const res = await fetch("/api/plans/overview", { credentials: "same-origin" });
-        if (!res.ok) return;
-        const { plans } = await res.json();
-        const undelta = (v) => { let a = 0; return v.map((d) => (a += d)); };
-        this.planBounds = {};
-        const features = plans.map((p) => {
-          const lon = undelta(p.lon), lat = undelta(p.lat);
-          const coords = lon.map((x, i) => [x / 1e5, lat[i] / 1e5]);
-          this.planBounds[p.id] = coords.reduce((b, c) => [Math.min(b[0], c[0]), Math.min(b[1], c[1]), Math.max(b[2], c[0]), Math.max(b[3], c[1])],
-            [Infinity, Infinity, -Infinity, -Infinity]);
-          return { type: "Feature", properties: { id: p.id, name: p.name, color: p.color }, geometry: { type: "LineString", coordinates: coords } };
-        });
-        this.map.getSource("plans").setData({ type: "FeatureCollection", features });
-      } catch (e) { /* offline: no planned routes */ }
-    },
-
-    async focusPlan(id) {
-      if (!this.plansOn) await this.showPlans(true);
-      const b = this.planBounds?.[id];
-      if (b && isFinite(b[0])) this.map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 60, maxZoom: 15 });
-    },
-
     focusOn(ids, label, photos = null, fit = true) {
       const known = ids.filter((i) => this.items.has(i));
       if (!known.length && !photos?.length) return;
