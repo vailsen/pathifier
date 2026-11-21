@@ -10,6 +10,7 @@ from nicegui.testing import User
 
 from app.config import get_settings
 from app.db import get_db
+from app.library import repo
 from app.routing import brouter, codec, plans
 from app.routing.service import get_routing_service
 from tests.brouter_fake import FakeBRouter
@@ -170,14 +171,11 @@ async def test_plan_crud_gpx_course_library(fake: FakeBRouter, user: User) -> No
     fit = await http.get(f"/api/plans/{p['id']}/course")
     assert fit.status_code == 200 and fit.content[8:12] == b".FIT"
 
+    # the library copy ("Geplante Routen"), linked back to the plan; saving again overwrites it
     lib = get_settings().users_dir / "admin" / "library"
-    (lib / "Pläne").mkdir(parents=True, exist_ok=True)
-    r = await http.post(f"/api/plans/{p['id']}/library", json={"folder": "Pläne"})
-    assert r.status_code == 200 and (lib / r.json()["path"]).exists()
-    r2 = await http.post(f"/api/plans/{p['id']}/library", json={"folder": "Pläne"})
-    assert r2.json()["path"] != r.json()["path"]
-    assert (await http.post(f"/api/plans/{p['id']}/library",
-                            json={"folder": "../x"})).status_code in (400, 404)  # fmt: skip
+    copy = lib / plans.LIB_FOLDER / "Feierabendrunde.gpx"
+    assert copy.exists() and plans.linked_plan(copy) == p["id"]
+    assert not list((lib / plans.LIB_FOLDER).glob("*(2)*"))
 
     # switched off: still readable/exportable, not editable
     get_routing_service()._update(enabled=0)
@@ -185,6 +183,7 @@ async def test_plan_crud_gpx_course_library(fake: FakeBRouter, user: User) -> No
     assert (await http.put(f"/api/plans/{p['id']}", json=body)).status_code == 404
     assert (await http.delete(f"/api/plans/{p['id']}")).status_code == 204
     assert not path.exists()
+    assert not copy.exists()  # the route goes, its library copy with it
     assert (await http.get(f"/api/plans/{p['id']}")).status_code == 404
 
 
@@ -229,16 +228,76 @@ async def test_plan_page_gate_and_entry(fake: FakeBRouter, user: User) -> None:
     await user.should_see(marker="planner")
 
 
-async def test_routes_tab_lists_saved_plans(fake: FakeBRouter, user: User) -> None:
+async def test_saved_routes_live_in_the_library(fake: FakeBRouter, user: User, library) -> None:  # noqa: F811
+    from tests.test_api import scan
+
     await ready(user)
+    http = user.http_client
     body = {"name": "Hausrunde", "profile": "bike",
             "waypoints": [{"lon": A[0], "lat": A[1]}, {"lon": B[0], "lat": B[1]}]}  # fmt: skip
-    p = (await user.http_client.post("/api/plans", json=body)).json()
+    p = (await http.post("/api/plans", json=body)).json()
+    lib = get_settings().users_dir / "admin" / "library"
+    rel = f"{plans.LIB_FOLDER}/Hausrunde.gpx"
+    assert (lib / rel).exists()
+    await scan()
+    with get_db().connect() as conn:
+        row = conn.execute(
+            f"SELECT i.id, i.kind, {repo.RECORDED_SQL} AS recorded FROM items i "
+            "JOIN files f ON f.id = i.file_id WHERE f.rel_path = ?",
+            (rel,),
+        ).fetchall()
+    assert len(row) == 1, "one item: the track (waypoints would be POIs)"
+    row = row[0]
+    assert (row["kind"], row["recorded"]) == ("track", 0)  # a planned tour in the library
+    # moved and renamed by the user: still the plan's copy (the GPX carries the link)
+    (lib / "Touren").mkdir(exist_ok=True)
+    (lib / rel).rename(lib / "Touren" / "Meine Runde.gpx")
+    await scan()
+    admin = user_obj().id
+    with get_db().transaction() as conn:
+        assert plans.plan_for_file(conn, get_settings(), admin, "admin",
+                                   "Touren/Meine Runde.gpx") == p["id"]  # fmt: skip
+    body["name"] = "Hausrunde lang"
+    assert (await http.put(f"/api/plans/{p['id']}", json=body)).status_code == 200
+    assert not (lib / rel).exists()  # no second copy: the moved one was updated
+    assert b"Hausrunde lang" in (lib / "Touren" / "Meine Runde.gpx").read_bytes()
+    # the details offer the planner
+    await scan()
+    with get_db().connect() as conn:
+        item_id = conn.execute(
+            "SELECT i.id FROM items i JOIN files f ON f.id = i.file_id WHERE f.rel_path = ?",
+            ("Touren/Meine Runde.gpx",),
+        ).fetchone()[0]
+    from app.ui.detail import open_detail
+
     await user.open("/")
-    await user.should_see(marker="tab-plans")
-    user.find(marker="tab-plans").click()
-    await user.should_see("Hausrunde")
-    await user.should_see(marker=f"plan-{p['id']}")
+    with user.client:
+        await open_detail(user_obj(), item_id, on_saved=lambda: None)
+    await user.should_see(marker="detail-edit-plan")
+    # no "Routen" tab any more: the library is the place
+    await user.should_not_see(marker="tab-plans")
+
+
+def user_obj():
+    from app.auth import users
+
+    return users.list_users(get_db())[0]
+
+
+async def test_older_plans_get_their_library_copy(fake: FakeBRouter, user: User) -> None:
+    await ready(user)
+    body = {"name": "Alt", "profile": "hike",
+            "waypoints": [{"lon": A[0], "lat": A[1]}, {"lon": B[0], "lat": B[1]}]}  # fmt: skip
+    p = (await user.http_client.post("/api/plans", json=body)).json()
+    lib = get_settings().users_dir / "admin" / "library"
+    (lib / plans.LIB_FOLDER / "Alt.gpx").unlink()
+    with get_db().transaction() as conn:
+        conn.execute("UPDATE plans SET lib_path = NULL")
+        admin = user_obj().id
+        assert plans.export_missing(conn, get_settings(), admin, "admin")
+        assert not plans.export_missing(conn, get_settings(), admin, "admin")  # once
+    assert plans.linked_plan(lib / plans.LIB_FOLDER / "Alt.gpx") == p["id"]
+    assert b"<wpt" not in (lib / plans.LIB_FOLDER / "Alt.gpx").read_bytes()
 
 
 async def test_tour_as_template(fake: FakeBRouter, user: User, library) -> None:  # noqa: F811

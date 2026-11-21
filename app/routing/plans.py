@@ -1,12 +1,15 @@
 """Saved routes ("Meine Routen", docs/ROUTING.md §6.6, §8): waypoints, profile and parameters in
 ``plans`` (what the user maintains), the computed line as GPX under
-``/data/users/<u>/plans/<id>.gpx`` (app-written, like ``garmin/``). Routes are not library items:
-no statistics, tiles, groups or dedup. The server builds the geometry itself from the legs
+``/data/users/<u>/plans/<id>.gpx`` (app-written, like ``garmin/``) - and a copy of it in the
+library (folder ``LIB_FOLDER``), so saved routes show up there as planned tours. The copy's GPX
+metadata links back to the plan (``pathifier:plan/<id>``): it stays editable in the planner
+wherever the user moves or renames it. The server builds the geometry itself from the legs
 (no trust in client geometry)."""
 
 import json
 import math
 import os
+import re
 import sqlite3
 import time
 from dataclasses import dataclass
@@ -17,6 +20,8 @@ from xml.sax.saxutils import escape, quoteattr
 from shapely.geometry import LineString
 
 from app.config import Settings
+from app.library.ops import sanitize_name
+from app.library.paths import PathError, library_root, resolve_rel
 from app.routing import codec, profiles
 from app.routing.service import FAR_LIMIT_M, MAX_LEGS, RoutingService
 
@@ -24,6 +29,11 @@ NAME_MAX = 120
 NOTES_MAX = 4000
 OVERVIEW_TOLERANCE_DEG = 0.0001  # ~10 m, like the tour overview
 COLOR_RE_CHARS = set("#0123456789abcdefABCDEF")
+
+
+LIB_FOLDER = "Geplante Routen"
+_LINK_RE = re.compile(rb'href="pathifier:plan/(\d+)"')
+_WPT_RE = re.compile(rb"[ \t]*<wpt\b.*?</wpt>\n?", re.S)
 
 
 class PlanError(ValueError):
@@ -164,12 +174,21 @@ def restore_legs(settings: Settings, service: RoutingService, username: str, pla
         service.seed_leg_pairs(plan["profile"], plan.get("options"), keep)
 
 
-def to_gpx(name: str, profile: str, coords: list[tuple], wps: list[Waypoint]) -> bytes:
+def _link(plan_id: int | None) -> str:
+    if plan_id is None:
+        return ""
+    return f'<link href="pathifier:plan/{int(plan_id)}"><text>Route in Pathifier</text></link>'
+
+
+def to_gpx(name: str, profile: str, coords: list[tuple], wps: list[Waypoint],
+           plan_id: int | None = None, points: bool = True) -> bytes:  # fmt: skip
+    """The route as GPX; ``points=False`` without the waypoints (the library copy: they would
+    show up there as POIs)."""
     type_key = profiles.get(profile).type_key if profile in profiles.PROFILES else None
     out = ['<?xml version="1.0" encoding="UTF-8"?>\n'
            '<gpx version="1.1" creator="Pathifier" xmlns="http://www.topografix.com/GPX/1/1">\n'
-           f"  <metadata><name>{escape(name)}</name></metadata>\n"]  # fmt: skip
-    for i, w in enumerate(wps):
+           f"  <metadata><name>{escape(name)}</name>{_link(plan_id)}</metadata>\n"]  # fmt: skip
+    for i, w in enumerate(wps if points else []):
         label = w.name or ("Start" if i == 0 else "Ziel" if i == len(wps) - 1 else f"Punkt {i}")
         extra = "<sym>Restaurant</sym><type>Einkehr</type>" if w.stop else ""
         out.append(f"  <wpt lat={quoteattr(f'{w.lat:.6f}')} lon={quoteattr(f'{w.lon:.6f}')}>"
@@ -280,8 +299,11 @@ async def save_plan(
             if cur.rowcount == 0:
                 raise PlanError("Route nicht gefunden.")
         bump_rev(conn, owner_id)
-        _write_atomic(gpx_path(settings, username, plan_id), to_gpx(name, profile, coords, wps))
+        gpx = to_gpx(name, profile, coords, wps, plan_id)
+        _write_atomic(gpx_path(settings, username, plan_id), gpx)
         _write_atomic(legs_path(settings, username, plan_id), json.dumps(legs).encode())
+        library_copy(conn, settings, owner_id, username, plan_id, name,
+                     to_gpx(name, profile, coords, wps, plan_id, points=False))  # fmt: skip
         return get_plan(conn, owner_id, plan_id)
 
 
@@ -320,7 +342,114 @@ def delete_plan(
     bump_rev(conn, owner_id)
     gpx_path(settings, username, plan_id).unlink(missing_ok=True)
     legs_path(settings, username, plan_id).unlink(missing_ok=True)
+    if (copy := _find_copy(conn, settings, owner_id, username, plan_id)) is not None:
+        copy.unlink(missing_ok=True)  # the route goes, its library copy with it
     return True
+
+
+# ------------------------------------------------------------------ the library copy
+
+
+def linked_plan(path: Path) -> int | None:
+    """The plan a GPX file belongs to (its metadata link), from the file's head."""
+    try:
+        with path.open("rb") as f:
+            m = _LINK_RE.search(f.read(4096))
+    except OSError:
+        return None
+    return int(m.group(1)) if m else None
+
+
+def _find_copy(conn: sqlite3.Connection, settings: Settings, owner_id: int, username: str,
+               plan_id: int) -> Path | None:  # fmt: skip
+    """The plan's GPX in the library: where it was written, else wherever the user moved it
+    (the index knows the files; their heads carry the link)."""
+    root = library_root(settings, username)
+    row = conn.execute(
+        "SELECT lib_path FROM plans WHERE id = ? AND owner_id = ?", (plan_id, owner_id)
+    ).fetchone()
+    candidates = [row[0]] if row and row[0] else []
+    candidates += [
+        r[0]
+        for r in conn.execute(
+            "SELECT rel_path FROM files WHERE owner_id = ? AND source = 'library' "
+            "AND format = 'gpx' ORDER BY rel_path LIKE ? DESC",
+            (owner_id, f"{LIB_FOLDER}/%"),
+        )
+    ]
+    for rel in candidates:
+        try:
+            path = resolve_rel(root, rel)
+        except PathError:
+            continue
+        if path.is_file() and linked_plan(path) == plan_id:
+            if row is None or row[0] != rel:
+                conn.execute("UPDATE plans SET lib_path = ? WHERE id = ?", (rel, plan_id))
+            return path
+    return None
+
+
+def library_copy(conn: sqlite3.Connection, settings: Settings, owner_id: int, username: str,
+                 plan_id: int, name: str, gpx: bytes) -> str:  # fmt: skip
+    """Write the plan's GPX into the library: over its copy (wherever that is now), else a new
+    file in ``LIB_FOLDER``. -> library path. The caller lets the library scan."""
+    root = library_root(settings, username)
+    target = _find_copy(conn, settings, owner_id, username, plan_id)
+    if target is None:
+        folder = root / LIB_FOLDER
+        stem = sanitize_name(name).removesuffix(".gpx") or "Route"
+        target, n = folder / f"{stem}.gpx", 2
+        while target.exists():
+            target, n = folder / f"{stem} ({n}).gpx", n + 1
+    _write_atomic(target, gpx)
+    rel = target.relative_to(root).as_posix()
+    conn.execute("UPDATE plans SET lib_path = ? WHERE id = ?", (rel, plan_id))
+    return rel
+
+
+def plan_for_file(conn: sqlite3.Connection, settings: Settings, owner_id: int, username: str,
+                  rel_path: str) -> int | None:  # fmt: skip
+    """The owner's plan a library GPX belongs to (to edit it in the planner), or None."""
+    row = conn.execute(
+        "SELECT id FROM plans WHERE owner_id = ? AND lib_path = ?", (owner_id, rel_path)
+    ).fetchone()
+    if row:
+        return row[0]
+    try:
+        plan_id = linked_plan(resolve_rel(library_root(settings, username), rel_path))
+    except PathError:
+        return None
+    if plan_id is None:
+        return None
+    found = conn.execute(
+        "SELECT id FROM plans WHERE id = ? AND owner_id = ?", (plan_id, owner_id)
+    ).fetchone()
+    if found is None:
+        return None
+    conn.execute("UPDATE plans SET lib_path = ? WHERE id = ?", (rel_path, plan_id))
+    return plan_id
+
+
+def export_missing(conn: sqlite3.Connection, settings: Settings, owner_id: int,
+                   username: str) -> bool:  # fmt: skip
+    """Routes saved before they went into the library get their copy (once). True if any."""
+    done = False
+    for r in conn.execute(
+        "SELECT id, name FROM plans WHERE owner_id = ? AND lib_path IS NULL", (owner_id,)
+    ).fetchall():
+        path = gpx_path(settings, username, r["id"])
+        try:
+            gpx = path.read_bytes()
+        except OSError:
+            continue
+        if _LINK_RE.search(gpx[:4096]) is None:  # older files: the link goes in now
+            gpx = gpx.replace(b"</name></metadata>",
+                              f"</name>{_link(r['id'])}</metadata>".encode(), 1)  # fmt: skip
+            _write_atomic(path, gpx)
+        library_copy(conn, settings, owner_id, username, r["id"], r["name"],
+                     _WPT_RE.sub(b"", gpx))  # fmt: skip
+        done = True
+    return done
 
 
 def read_coords(path: Path) -> list[tuple[float, float, float | None]]:

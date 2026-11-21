@@ -2,11 +2,13 @@ from nicegui import ui
 from starlette.requests import Request
 from starlette.responses import RedirectResponse
 
+from app import prefs
 from app.auth import session
+from app.config import get_settings
 from app.db import get_db
 from app.integrations.immich_sync import get_immich_service, photos_of_day
+from app.library.service import get_library_service
 from app.routing import plans
-from app.routing.service import get_routing_service
 from app.ui.components.map import OverviewMap, user_geocoder, user_map_config
 from app.ui.detail import open_detail
 from app.ui.garmin_panel import GarminPanel
@@ -14,7 +16,6 @@ from app.ui.group import open_group
 from app.ui.layout import frame
 from app.ui.library_panel import LibraryPanel
 from app.ui.photos import open_viewer
-from app.ui.plans_panel import PlansPanel
 
 
 @ui.page("/", title="Pathifier")
@@ -45,8 +46,11 @@ def home_page(request: Request) -> RedirectResponse | None:
             await open_detail(user, item_id, on_saved=overview.refresh)
 
         assert drawer_slot is not None
-        with get_db().connect() as conn:
-            show_plans = get_routing_service().enabled() or bool(plans.list_plans(conn, user.id))
+        with get_db().transaction() as conn:
+            last_tab = prefs.sidebar_tab(conn, user.id)
+            # saved routes live in the library ("Geplante Routen"); older ones get their copy
+            if plans.export_missing(conn, get_settings(), user.id, user.username):
+                get_library_service().request_scan(user.id)
         with drawer_slot:
             # the two data sources side by side as tabs; smart folders and groups (both span
             # library and Garmin) below them
@@ -57,16 +61,11 @@ def home_page(request: Request) -> RedirectResponse | None:
             ):
                 lib_tab = ui.tab("library", "Bibliothek", icon="folder").mark("tab-library")
                 garmin_tab = ui.tab("garmin", "Garmin", icon="watch").mark("tab-garmin")
-                plans_tab = (
-                    ui.tab("plans", "Routen", icon="alt_route").mark("tab-plans")
-                    if show_plans
-                    else None
-                )
             # dragging a Garmin activity over the library tab opens it (to drop it on a folder)
             for tab in (lib_tab, garmin_tab):
                 tab.on("dragenter", js_handler="(e) => e.currentTarget.click()")
             with (
-                ui.tab_panels(tabs, value=lib_tab)
+                ui.tab_panels(tabs, value=last_tab)
                 .props("keep-alive")
                 .classes("w-full pf-source-panels")
             ):
@@ -74,12 +73,13 @@ def home_page(request: Request) -> RedirectResponse | None:
                     pass
                 with ui.tab_panel(garmin_tab).classes("p-0 pt-2") as garmin_host:
                     pass
-                if plans_tab is not None:
-                    with ui.tab_panel(plans_tab).classes("p-0"):
-                        PlansPanel(user, overview, lambda: ui.context.client.layout)
-                    tabs.on_value_change(
-                        lambda e: overview.run_method("showPlans", e.value == "plans")
-                    )
+
+            def remember_tab(e) -> None:  # the next visit opens the same tab
+                with get_db().transaction() as conn:
+                    prefs.set_sidebar_tab(conn, user.id, e.value)
+
+            tabs.set_value(last_tab)
+            tabs.on_value_change(remember_tab)
             below = ui.column().classes("w-full gap-0")
             with lib_host:
                 panel = LibraryPanel(user, overview, on_open=open_item, below=below)

@@ -1,6 +1,6 @@
 // Run by tests/test_stats.py: the filter predicate shared by map and dashboard.
 import assert from "node:assert/strict";
-import { matchesFilter, typeInfo, monthIndex, niceMax, niceTop, pickChip, tempoOf, tourShade, weatherText, weatherInfo } from "../../app/static/js/pathifier_data.js";
+import { formatDuration, matchesFilter, typeInfo, monthIndex, niceMax, niceTop, pickChip, tempoOf, tourShade, weatherText, weatherInfo } from "../../app/static/js/pathifier_data.js";
 
 const hike = { id: 1, kind: "track", type: "hiking", geom: "abc", name: "Rundweg & Gipfel",
                start: Date.UTC(2024, 5, 1) / 1000, dist: 12500, dur: 4 * 3600 };
@@ -98,3 +98,8 @@ console.log("ok");
   assert.deepEqual(pickChip(["b", "c"], all, "a"), ["b", "c", "a"]);
   assert.deepEqual(pickChip([], all, "a"), ["a"]); // "Keine" first, then a click
 }
+
+// durations: whole minutes first, so 3 h 59.8 min is 4 h 00 min (never "3 h 60 min")
+assert.equal(formatDuration(4 * 3600 - 10), "4 h 00 min");
+assert.equal(formatDuration(3590), "1 h 00 min");
+assert.equal(formatDuration(125), "2 min");

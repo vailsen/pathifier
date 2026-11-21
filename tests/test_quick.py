@@ -74,12 +74,16 @@ async def test_sections_and_view_prefs(user: User) -> None:
     overview = _map(user)
     assert overview._props["hiddenSources"] == []
 
-    user.find(marker="library-visibility").click()
+    # the visibility card in the map's filter (three buttons) emits "sources"
+    card = user.find(kind=OverviewMap)
+    card.trigger("sources", {"source": "library", "hidden": True})
     assert overview._props["hiddenSources"] == ["library"]
-    user.find(marker="garmin-visibility").click()
-    user.find(marker="library-visibility").click()
+    card.trigger("sources", {"source": "garmin", "hidden": True})
+    card.trigger("sources", {"source": "plans", "hidden": True})
+    card.trigger("sources", {"source": "library", "hidden": False})
+    card.trigger("sources", {"source": "bogus", "hidden": True})  # ignored
     with get_db().connect() as conn:
-        assert prefs.hidden_sources(conn, admin.id) == ["garmin"]
+        assert prefs.hidden_sources(conn, admin.id) == ["garmin", "plans"]
 
     # display settings from the browser are kept for the user (all devices)
     view = {"map": {"base": "satellite", "relief": True}, "chips": {"hiddenTypes": ["run"]}}
@@ -94,7 +98,7 @@ async def test_sections_and_view_prefs(user: User) -> None:
     await user.should_see("Bibliothek", retries=30)
     overview = _map(user)
     assert overview._props["viewPrefs"] == view
-    assert overview._props["hiddenSources"] == ["garmin"]
+    assert overview._props["hiddenSources"] == ["garmin", "plans"]
 
 
 def test_route_overlays_config() -> None:
@@ -176,3 +180,14 @@ def test_cadence_per_activity_type() -> None:
     assert fmt.cadence(85, "running")[1] == "170 Schritte/min"
     assert fmt.cadence(80, "cycling") == ("Ø Trittfrequenz", "80 U/min")
     assert fmt.cadence(None, "running")[1] == "–"
+
+
+async def test_sidebar_tab_is_remembered(user: User) -> None:
+    await login(user)
+    await user.should_see(marker="tab-garmin", retries=30)
+    admin = users.list_users(get_db())[0]
+    user.find(marker="tab-garmin").click()
+    with get_db().connect() as conn:
+        assert prefs.sidebar_tab(conn, admin.id) == "garmin"
+        prefs.set_sidebar_tab(conn, admin.id, "bogus")  # ignored
+        assert prefs.sidebar_tab(conn, admin.id) == "garmin"

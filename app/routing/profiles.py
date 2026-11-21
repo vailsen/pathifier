@@ -20,7 +20,8 @@ BRF_DIR = Path(__file__).parent / "brf"
 class Param:
     var: str  # the BRouter variable
     label: str  # UI text (German)
-    choices: tuple[tuple[str, str], ...]  # (number, label); the first is the default
+    choices: tuple[tuple[str, str], ...]  # (number, label) in the order shown
+    default: str | None = None  # the first choice unless given
 
 
 @dataclass(frozen=True)
@@ -149,11 +150,20 @@ PROFILES: dict[str, Profile] = {
             "cycling",
             "cycling",
             18.0,
+            custom="pathifier-gravel",
             params=(
-                Param("prefer_unpaved_paths", "Schotter", (("1", "bevorzugen"), ("0", "egal"))),
+                # "egal" left as everywhere, but gravel bikes want gravel by default
+                Param(
+                    "prefer_unpaved_paths",
+                    "Schotter",
+                    (("0", "egal"), ("1", "bevorzugen")),
+                    default="1",
+                ),
                 Param("prefer_cycle_routes", "Radrouten", (("0", "egal"), ("1", "bevorzugen"))),
                 Param("avoid_steep_inclines", "Steile Rampen", (("0", "egal"), ("1", "meiden"))),
                 Param("avoid_towns", "Orte", (("0", "egal"), ("1", "meiden"))),
+                # downhill on asphalt rather than on loose gravel (pathifier-gravel.brf)
+                Param("smooth_descents", "Abfahrten", (("0", "egal"), ("1", "auf Asphalt"))),
             ),
         ),
         Profile("mtb", "MTB", "pedal_bike", "mtb", "mtb", "mtb", 12.0),
@@ -173,7 +183,7 @@ def get(key: str) -> Profile:
 
 
 def defaults(profile: Profile) -> dict[str, str]:
-    return {p.var: p.choices[0][0] for p in profile.params}
+    return {p.var: p.default or p.choices[0][0] for p in profile.params}
 
 
 def clean_options(profile: Profile, options: dict | None) -> dict[str, str]:

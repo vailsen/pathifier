@@ -935,3 +935,12 @@ def test_parse_gear_defensively() -> None:
     assert gg.parse_activities([{"activityId": "12"}, {"activityId": None}, 5]) == [(12, None)]
     assert gg.bike_style(["road_biking", "road_biking", "gravel_cycling"]) == "road"
     assert gg.bike_style([]) == "bike"
+    # the real model is the name, the display name a nickname; Garmin's placeholders are dropped
+    g = gg.parse_gear([{"uuid": "g", "gearTypeName": "Bike", "displayName": "Gravel",
+                        "customMakeModel": "Canyon Grail 7 AW", "gearMakeName": "Unknown Bike",
+                        "gearModelName": "Unknown Bike"}])[0]  # fmt: skip
+    assert (g.name, g.nickname, g.make, g.model) == ("Canyon Grail 7 AW", "Gravel", None, None)
+    assert gg.bike_style(["cycling"] * 5, g.nickname, g.name) == "gravel"  # the name says so
+    g = gg.parse_gear([{"uuid": "s", "gearTypeName": "Shoes", "displayName": "Pegasus 40",
+                        "gearMakeName": "Nike", "gearModelName": "Pegasus 40"}])[0]  # fmt: skip
+    assert (g.name, g.nickname) == ("Nike Pegasus 40", None)  # nothing new in the nickname

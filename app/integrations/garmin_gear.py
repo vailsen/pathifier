@@ -29,6 +29,15 @@ class Gear:
     make: str | None = None
     model: str | None = None
     retired: bool = False
+    nickname: str | None = None  # Garmin's display name, when it differs from the model
+
+
+# Garmin's placeholders for "no make/model given" ("Unknown Bike", "Other Shoe", ...)
+_PLACEHOLDER = ("unknown", "other", "andere", "unbekannt", "sonstige")
+
+
+def _real(value: str | None) -> str | None:
+    return None if value is None or any(w in value.lower() for w in _PLACEHOLDER) else value
 
 
 def _text(value: Any) -> str | None:
@@ -45,14 +54,16 @@ def parse_gear(raw: Any) -> list[Gear]:
             continue
         type_name = (_text(g.get("gearTypeName")) or "").lower()
         kind = "shoes" if "shoe" in type_name else "bike" if "bike" in type_name else "other"
-        make, model = _text(g.get("gearMakeName")), _text(g.get("gearModelName"))
-        unknown = {"other", "unknown", "andere", "unbekannt"}
-        make = None if (make or "").lower() in unknown else make
-        model = None if (model or "").lower() in unknown else model
-        name = (_text(g.get("displayName")) or _text(g.get("customMakeModel"))
-                or " ".join(x for x in (make, model) if x) or KIND_LABELS[kind])  # fmt: skip
+        make, model = _real(_text(g.get("gearMakeName"))), _real(_text(g.get("gearModelName")))
+        # the real thing ("Canyon Grail 7 AW") is the name; the user's display name ("Gravel")
+        # is a nickname next to it
+        custom = _real(_text(g.get("customMakeModel")))
+        real = custom or " ".join(x for x in (make, model) if x) or None
+        nick = _text(g.get("displayName"))
+        name = real or nick or KIND_LABELS[kind]
+        nickname = nick if nick and nick.lower() not in name.lower() else None
         retired = (_text(g.get("gearStatusName")) or "").lower() == "retired"
-        out.append(Gear(uuid, name, kind, make, model, retired))
+        out.append(Gear(uuid, name, kind, make, model, retired, nickname))
     return out
 
 
@@ -71,8 +82,43 @@ def parse_activities(raw: Any) -> list[tuple[int, str | None]]:
     return out
 
 
-def bike_style(type_keys: list[str | None]) -> str:
-    """What a bike is, from what it was used for (most activities win)."""
+# what a bike's names say it is (a nickname "Gravel", a model "Grail", "Scalpel" ...)
+_NAME_STYLES = (
+    (
+        "gravel",
+        ("gravel", "grail", "grizl", "cyclocross", "crux", "topstone", "diverge", "checkpoint"),
+    ),
+    (
+        "mtb",
+        (
+            "mtb",
+            "mountain",
+            "trail",
+            "enduro",
+            "fully",
+            "hardtail",
+            "spectral",
+            "scalpel",
+            "stumpjumper",
+        ),
+    ),
+    ("road", ("road", "rennrad", "aero", "endurace", "ultimate", "tarmac", "roubaix")),
+)
+
+
+def name_style(*names: str | None) -> str | None:
+    text = " ".join(n for n in names if n).lower()
+    for style, words in _NAME_STYLES:
+        if any(w in text for w in words):
+            return style
+    return None
+
+
+def bike_style(type_keys: list[str | None], *names: str | None) -> str:
+    """What a bike is: from its names when they say it, else from what it was used for (most
+    activities win)."""
+    if style := name_style(*names):
+        return style
     styles = Counter()
     for key in type_keys:
         k = (key or "").lower()
@@ -109,11 +155,11 @@ def store_gear(conn: sqlite3.Connection, user_id: int, gear: list[Gear], now: fl
         )
     for g in gear:
         conn.execute(
-            "INSERT INTO garmin_gear (user_id, uuid, name, kind, make, model, retired) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (user_id, uuid) DO UPDATE SET "
+            "INSERT INTO garmin_gear (user_id, uuid, name, kind, make, model, retired, nickname) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (user_id, uuid) DO UPDATE SET "
             "name = excluded.name, kind = excluded.kind, make = excluded.make, "
-            "model = excluded.model, retired = excluded.retired",
-            (user_id, g.uuid, g.name, g.kind, g.make, g.model, int(g.retired)),
+            "model = excluded.model, retired = excluded.retired, nickname = excluded.nickname",
+            (user_id, g.uuid, g.name, g.kind, g.make, g.model, int(g.retired), g.nickname),
         )
     conn.execute("UPDATE garmin_state SET gear_at = ? WHERE user_id = ?", (now, user_id))
     return [g for g in gear if not g.retired or known.get(g.uuid) is None]
@@ -137,7 +183,11 @@ def store_activities(conn: sqlite3.Connection, user_id: int, gear: Gear,
         "INSERT OR IGNORE INTO garmin_activity_gear (user_id, activity_id, uuid) VALUES (?, ?, ?)",
         [(user_id, aid, gear.uuid) for aid in sorted(now_ids)],
     )
-    style = bike_style([t for _, t in activities]) if gear.kind == "bike" else None
+    style = (
+        bike_style([t for _, t in activities], gear.nickname, gear.name)
+        if gear.kind == "bike"
+        else None
+    )
     conn.execute(
         "UPDATE garmin_gear SET activities_at = ?, style = ? WHERE user_id = ? AND uuid = ?",
         (now, style, user_id, gear.uuid),
@@ -177,9 +227,9 @@ def for_item(conn: sqlite3.Connection, user_id: int, item_id: int) -> list[dict]
 
 def for_activity(conn: sqlite3.Connection, user_id: int, activity_id: int) -> list[dict]:
     """The equipment of one of the user's Garmin activities: [{uuid, name, kind, style, icon,
-    label, model, retired, km}] - km: all the user's activities with it."""
+    label, nickname, retired, km}] - km: all the user's activities with it."""
     rows = conn.execute(
-        "SELECT g.uuid, g.name, g.kind, g.style, g.make, g.model, g.retired "
+        "SELECT g.uuid, g.name, g.kind, g.style, g.nickname, g.retired "
         "FROM garmin_activity_gear ag JOIN garmin_gear g ON g.user_id = ag.user_id "
         "AND g.uuid = ag.uuid WHERE ag.user_id = ? AND ag.activity_id = ? ORDER BY g.kind, g.name",
         (user_id, activity_id),
@@ -195,24 +245,27 @@ def for_activity(conn: sqlite3.Connection, user_id: int, activity_id: int) -> li
         out.append({
             "uuid": r["uuid"], "name": r["name"], "kind": r["kind"], "style": r["style"],
             "icon": icon_key(r["kind"], r["style"]), "label": label(r["kind"], r["style"]),
-            "model": " ".join(x for x in (r["make"], r["model"]) if x) or None,
+            "nickname": r["nickname"],
             "retired": bool(r["retired"]), "km": round(km or 0),
         })  # fmt: skip
     return out
 
 
 def catalogue(conn: sqlite3.Connection, user_id: int) -> list[dict]:
-    """The user's equipment for the map's filter: [{id, name, icon, label, retired}]."""
+    """The user's equipment for the map's filter: [{id, name, kind, nickname, icon, label,
+    retired}]."""
     return [
         {
             "id": r["uuid"],
             "name": r["name"],
+            "kind": r["kind"],
+            "nickname": r["nickname"],
             "icon": icon_key(r["kind"], r["style"]),
             "label": label(r["kind"], r["style"]),
             "retired": bool(r["retired"]),
         }
         for r in conn.execute(
-            "SELECT uuid, name, kind, style, retired FROM garmin_gear WHERE user_id = ? "
+            "SELECT uuid, name, kind, style, nickname, retired FROM garmin_gear WHERE user_id = ? "
             "ORDER BY retired, kind, name",
             (user_id,),
         )

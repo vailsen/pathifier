@@ -166,6 +166,12 @@ def test_profile_request_params() -> None:
     text = profiles.custom_text("pathifier-trekking")
     assert "%smooth_descents%" in text and "assign downhillcostfactor" in text
     assert "---context:way" in text and "---context:node" in text
+    # gravel: its own bundled profile too; "Schotter" shows "egal" first but prefers gravel
+    name, params = profiles.request_params("gravel")
+    assert name == "pathifier-gravel" and profiles.CUSTOM[name] == "gravel"
+    assert params["profile:prefer_unpaved_paths"] == "1"
+    assert params["profile:smooth_descents"] == "0"
+    assert "assign downhillcostfactor" in profiles.custom_text("pathifier-gravel")
     with pytest.raises(profiles.ProfileError):
         profiles.request_params("ski")
 

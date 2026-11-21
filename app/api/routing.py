@@ -3,7 +3,6 @@ endpoints also need the feature unlocked (404 otherwise). Saved routes stay read
 exportable when the planner is switched off."""
 
 import json
-import shutil
 from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Request
@@ -19,7 +18,6 @@ from app.ingest.pipeline import parse_path
 from app.integrations import overpass
 from app.integrations.overpass import get_stops_client
 from app.library.ops import sanitize_name
-from app.library.paths import PathError, library_root, normalize_rel, resolve_rel
 from app.library.service import get_library_service
 from app.routing import codec, pace, plans, profiles
 from app.routing.generator import COMPASS, GeneratorError, GenRequest
@@ -284,6 +282,7 @@ def register(app: FastAPI) -> None:
             )  # fmt: skip
         except (plans.PlanError, ProfileError, RoutingConfigError) as e:
             raise HTTPException(status_code=422, detail=str(e)) from e
+        get_library_service().request_scan(user.id)  # its copy in the library
         return _json_response(request, saved)
 
     @app.patch("/api/plans/{plan_id}", include_in_schema=False)
@@ -302,6 +301,7 @@ def register(app: FastAPI) -> None:
             ok = plans.delete_plan(conn, get_settings(), user.id, user.username, plan_id)
         if not ok:
             raise HTTPException(status_code=404, detail="Route nicht gefunden")
+        get_library_service().request_scan(user.id)
         return Response(status_code=204)
 
     def _file(user, plan_id: int):
@@ -329,29 +329,3 @@ def register(app: FastAPI) -> None:
         data = to_course(track, p["name"], type_key)
         return Response(data, media_type="application/vnd.ant.fit",
                         headers=_attachment(sanitize_name(f"{p['name']}.fit")))  # fmt: skip
-
-    @app.post("/api/plans/{plan_id}/library", include_in_schema=False)
-    async def plan_to_library(request: Request, plan_id: int) -> Response:
-        """A copy of the route as a planned GPX in the user's own library folder."""
-        user = require_user()
-        p, path = _file(user, plan_id)
-        data = await _json(request)
-        settings = get_settings()
-        root = library_root(settings, user.username)
-        try:
-            folder = normalize_rel(str(data.get("folder") or ""))
-            target_dir = resolve_rel(root, folder) if folder else root
-        except PathError as e:
-            raise HTTPException(status_code=400, detail=str(e)) from e
-        if not target_dir.is_dir():
-            raise HTTPException(status_code=404, detail="Ordner nicht gefunden")
-        name = sanitize_name(f"{p['name']}.gpx")
-        target = target_dir / name
-        n = 2
-        while target.exists():
-            target = target_dir / sanitize_name(f"{p['name']} ({n}).gpx")
-            n += 1
-        shutil.copyfile(path, target)
-        get_library_service().request_scan(user.id)
-        rel = str(target.relative_to(root))
-        return _json_response(request, {"path": rel})

@@ -1,5 +1,6 @@
 """Central theme: light, warm neutral background, a single outdoor accent, Inter."""
 
+import copy
 import hashlib
 from pathlib import Path
 
@@ -178,6 +179,19 @@ def setup_theme() -> None:
     ui.input.default_props("outlined dense")
 
 
+EARLY_DARK_JS = """<script>(() => {
+  if (__AUTO__ && !matchMedia("(prefers-color-scheme: dark)").matches) return;
+  const set = () => {
+    if (!document.body) return false;
+    document.body.classList.add("body--dark");
+    return true;
+  };
+  if (set()) return;
+  const mo = new MutationObserver(() => { if (set()) mo.disconnect(); });
+  mo.observe(document.documentElement, { childList: true });
+})();</script>"""
+
+
 def theme_mode(theme: str) -> bool | None:
     """light / dark / auto (the device's setting) -> ``ui.dark_mode`` value."""
     return {"dark": True, "auto": None}.get(theme, False)
@@ -186,8 +200,19 @@ def theme_mode(theme: str) -> bool | None:
 def apply_colors(theme: str = "light") -> ui.dark_mode:
     """Per page: Quasar brand colors and the user's light/dark choice (the returned element
     switches it on the open page)."""
-    dark = ui.dark_mode(theme_mode(theme))
-    ui.context.client.pf_dark_mode = dark  # type: ignore[attr-defined]
+    mode = theme_mode(theme)
+    client = ui.context.client
+    # Quasar starts in the user's mode (else it starts light and the dark-mode element
+    # switches a moment later - a white flash on every page change); a copy of the page
+    # object: it is shared by all clients of the route
+    page = copy.copy(client.page)
+    page.dark = mode
+    client.page = page
+    # ... and dark even before Vue: the body gets Quasar's class as soon as it exists
+    if mode is not False:
+        ui.add_head_html(EARLY_DARK_JS.replace("__AUTO__", "true" if mode is None else "false"))
+    dark = ui.dark_mode(mode)
+    client.pf_dark_mode = dark  # type: ignore[attr-defined]
     ui.colors(
         dark=DARK_SURFACE,
         dark_page=DARK_BACKGROUND,

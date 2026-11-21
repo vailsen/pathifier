@@ -169,6 +169,8 @@ export default {
           </div>
         </q-card-section>
         <q-card-section>
+          <q-input dense outlined v-model="shareTitle" label="Titel im Bild" maxlength="80" class="q-mb-md pf-share-title"
+                   @update:model-value="shareOptsChanged" />
           <div class="pf-muted text-xs q-mb-xs">Karte</div>
           <q-option-group dense inline v-model="shareOpts.base" :options="shareBases" class="pf-share-base" />
           <template v-if="shareDem">
@@ -189,6 +191,45 @@ export default {
         </q-card-actions>
       </q-card>
     </q-dialog>
+    <!-- saved routes: open, new, delete -->
+    <q-dialog v-model="plansOpen" class="pf-plans-dialog">
+      <q-card class="pf-plans-card">
+        <q-card-section class="row items-center no-wrap q-pb-sm">
+          <div class="text-h6 col">Meine Routen</div>
+          <q-btn flat dense no-caps icon="add" label="Neue Route" color="primary" @click="newPlan" class="pf-plans-new" />
+        </q-card-section>
+        <q-card-section class="q-pt-none">
+          <div class="row no-wrap q-gutter-x-sm">
+            <q-input dense outlined clearable v-model="plansQuery" placeholder="Suchen" class="col pf-plans-search">
+              <template v-slot:prepend><q-icon name="search" /></template>
+            </q-input>
+            <q-select dense outlined v-model="plansSort" emit-value map-options style="width: 120px"
+                      :options="[{ label: 'Neueste', value: 'date' }, { label: 'Länge', value: 'length' }, { label: 'Name', value: 'name' }]" />
+          </div>
+        </q-card-section>
+        <q-card-section class="q-pt-none pf-plans-list">
+          <div v-if="plansBusy" class="row justify-center q-pa-md"><q-spinner color="primary" size="28px" /></div>
+          <div v-else-if="!shownPlans.length" class="pf-muted text-sm q-pa-sm">{{ plansQuery ? 'Keine Treffer.' : 'Noch keine gespeicherten Routen.' }}</div>
+          <q-list v-else dense separator>
+            <q-item v-for="p in shownPlans" :key="p.id" clickable @click="openPlan(p.id)" :active="p.id === planId"
+                    active-class="pf-plans-current" :class="'pf-plans-row pf-plans-row-' + p.id">
+              <q-item-section avatar><q-icon :name="profileIcon(p.profile)" color="primary" /></q-item-section>
+              <q-item-section>
+                <q-item-label>{{ p.name }}</q-item-label>
+                <q-item-label caption>{{ planLine(p) }}</q-item-label>
+              </q-item-section>
+              <q-item-section side>
+                <q-btn flat round dense size="sm" icon="delete_outline" @click.stop="deletePlan(p)" aria-label="Löschen" class="pf-plans-delete">
+                  <q-tooltip>Löschen (auch aus der Bibliothek)</q-tooltip>
+                </q-btn>
+              </q-item-section>
+            </q-item>
+          </q-list>
+        </q-card-section>
+        <q-card-actions align="right"><q-btn flat no-caps label="Schließen" v-close-popup /></q-card-actions>
+      </q-card>
+    </q-dialog>
+
     <!-- the picture full size: tap to zoom (scrolls), × or a tap outside closes -->
     <q-dialog v-model="shareViewer" maximized class="pf-share-viewer">
       <div class="pf-share-viewer-box" :class="{ 'pf-share-viewer-box--full': shareFull }" @click.self="shareViewer = false">
@@ -329,6 +370,11 @@ export default {
           <b class="pf-planner-summary">{{ summary }}</b>
           <q-space />
           <q-spinner v-if="busy" size="18px" color="primary" />
+          <!-- saved routes right here (they also live in the library, folder "Geplante Routen") -->
+          <q-btn flat round dense color="primary" icon="folder_open"
+                 @click.stop="openPlans" class="pf-plan-open" aria-label="Meine Routen">
+            <q-tooltip>Gespeicherte Routen öffnen</q-tooltip>
+          </q-btn>
           <q-btn v-if="!narrow" flat round dense icon="close" @click.stop="close" aria-label="Planer schließen" class="pf-plan-close pf-nav-leave" />
         </div>
       </div>
@@ -545,10 +591,6 @@ export default {
                     <q-item-section avatar><q-icon name="description" /></q-item-section>
                     <q-item-section>GPX</q-item-section>
                   </q-item>
-                  <q-item clickable v-close-popup @click="toLibrary">
-                    <q-item-section avatar><q-icon name="library_add" /></q-item-section>
-                    <q-item-section>Als GPX in die Bibliothek</q-item-section>
-                  </q-item>
                 </q-list>
               </q-btn-dropdown>
               <q-btn flat no-caps icon="ios_share" label="Teilen" :disable="!stats || !hasProfile && !routeCoords.length" @click="openShare" class="pf-plan-share" />
@@ -601,7 +643,8 @@ export default {
     return {
       profiles: [], profile: null, options: {}, wps: [], loop: false, legs: [], name: "",
       shareOpen: false, shareOpts: loadShareOpts(), shareBusy: false, shareError: "", shareImage: null, shareCan: false, shareCopy: canCopy(), shareBases: [],
-      shareDem: false, shareViewer: false, shareFull: false, shareToken: 0,
+      shareDem: false, shareViewer: false, shareFull: false, shareToken: 0, shareTitle: "",
+      plansOpen: false, plansList: [], plansBusy: false, plansQuery: "", plansSort: "date",
       planId: this.planId0, dirty: false, busy: false, saving: false, canUndo: false, canRedo: false,
       // workflow: "setup" = start/destination + suggestions (tab "Vorschlag"), "route" = the route
       // to refine by hand; a new plan starts with setting up, a saved one / a tour with the route
@@ -624,6 +667,13 @@ export default {
   },
 
   computed: {
+    shownPlans() {
+      const q = (this.plansQuery || "").trim().toLowerCase();
+      const rows = this.plansList.filter((p) => !q || p.name.toLowerCase().includes(q));
+      if (this.plansSort === "length") rows.sort((a, b) => (b.length_m || 0) - (a.length_m || 0));
+      else if (this.plansSort === "name") rows.sort((a, b) => a.name.localeCompare(b.name, "de"));
+      return rows; // the server lists the newest first
+    },
     ascentPerKm() {
       return this.gen.ascent > 0 && this.gen.km > 0 ? Math.round(this.gen.ascent / this.gen.km) : null;
     },
@@ -1851,6 +1901,7 @@ export default {
       this.shareBases = [{ label: "Karte", value: "map" }, ...(offer.satellite ? [{ label: "Satellit", value: "satellite" }] : [])];
       if (this.shareOpts.base === "satellite" && !offer.satellite) this.shareOpts.base = "map";
       this.shareDem = !!offer.dem;
+      this.shareTitle = this.name || "Route";
       this.dropShareImage();
       this.shareError = "";
       this.shareOpen = true;
@@ -1879,7 +1930,7 @@ export default {
       try {
         const blob = await this.buildImage();
         if (token !== this.shareToken) return; // options changed meanwhile: a newer one comes
-        const name = fileName(this.name || "Route");
+        const name = fileName(this.shareTitle || this.name || "Route");
         this.dropShareImage();
         this.shareImage = Object.freeze({ blob, name, url: URL.createObjectURL(blob) });
         this.shareCan = canShareFile(blob, name);
@@ -1946,7 +1997,7 @@ export default {
       const notes = [`Dauer geschätzt (Ø ${this.speedLabel}, Steigung und Wegbelag eingerechnet)`];
       if (stops.some((s) => s.hours)) notes.push("Öffnungszeiten laut OpenStreetMap – vorher prüfen");
       const canvas = await compose(layout, mapCanvas, {
-        title: this.name || "Route",
+        title: this.shareTitle.trim() || this.name || "Route",
         kicker: [this.currentProfile?.label, this.loop ? "Rundtour" : "Strecke"].filter(Boolean).join(" · "),
         when: t0 ? `${date} · Start ${this.tripTime} Uhr` : "",
         stats: [
@@ -2338,15 +2389,48 @@ export default {
       }
     },
 
-    async toLibrary() {
-      const folder = window.prompt("In welchen Bibliotheksordner? (leer = oberste Ebene)", "");
-      if (folder === null) return;
+    // ---------------------------------------------------------------- saved routes
+    async openPlans() {
+      this.plansOpen = true;
+      this.plansBusy = true;
       try {
-        const r = await api("POST", `/api/plans/${this.planId}/library`, { folder });
-        this.say(`Kopie angelegt: ${r.path}`, "good");
+        this.plansList = (await api("GET", "/api/plans")).plans || [];
       } catch (e) {
-        this.say(`Nicht möglich: ${e.message}`, "bad");
+        this.say(`Routen nicht ladbar: ${e.message}`, "bad");
+      } finally {
+        this.plansBusy = false;
       }
+    },
+    leaveOk() {
+      return !this.dirty || !this.wps.length || window.confirm("Ungespeicherte Änderungen verwerfen?");
+    },
+    openPlan(id) {
+      if (id === this.planId && !this.dirty) { this.plansOpen = false; return; }
+      if (!this.leaveOk()) return;
+      window.location.href = `/plan/${id}`;
+    },
+    newPlan() {
+      if (!this.leaveOk()) return;
+      window.location.href = "/plan";
+    },
+    async deletePlan(p) {
+      if (!window.confirm(`„${p.name}“ löschen? Die Route verschwindet auch aus der Bibliothek.`)) return;
+      try {
+        await api("DELETE", `/api/plans/${p.id}`);
+        this.plansList = this.plansList.filter((x) => x.id !== p.id);
+        if (p.id === this.planId) { this.planId = null; this.dirty = true; history.replaceState(history.state, "", "/plan"); }
+        this.say("Gelöscht.", "good");
+      } catch (e) {
+        this.say(`Löschen fehlgeschlagen: ${e.message}`, "bad");
+      }
+    },
+    profileIcon(key) { return this.profiles.find((x) => x.key === key)?.icon || "route"; },
+    planLine(p) {
+      const parts = [this.profiles.find((x) => x.key === p.profile)?.label];
+      if (p.length_m) parts.push(`${NUM.format(p.length_m / 1000)} km`);
+      if (p.ascent_m != null) parts.push(`↑ ${Math.round(p.ascent_m)} m`);
+      if (p.updated_at) parts.push(new Intl.DateTimeFormat("de-DE", { day: "numeric", month: "short", year: "numeric" }).format(p.updated_at * 1000));
+      return parts.filter(Boolean).join(" · ");
     },
 
     // ---------------------------------------------------------------- elevation profile
