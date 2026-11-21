@@ -6,6 +6,7 @@
 // estimates and OSM opening hours are marked as such.
 import * as maplibregl from "/static/vendor/maplibre/maplibre-gl.mjs";
 import { applyLayers } from "/static/js/pathifier_style.js";
+import { GRADES, gradeClass, gradeProfile } from "/static/js/pathifier_sim.js";
 
 const ACCENT = "#2F6B4F";
 const STOP = "#B45309";
@@ -50,38 +51,68 @@ export function paddedBounds(coords, frac = 0.35) {
 // ------------------------------------------------------------------------------- layout
 
 const STAT_H = 92, PROFILE_H = 190, BAND_H = 230, SURF_H = 44, GRADE_H = 30, ROW_H = 50, STOPS_HEAD = 40, NOTE_H = 42, FOOT_H = 64;
+const GEAR_H = 40, PHOTO_H = 160;
 
-// Where everything goes, in layout pixels: {W, H, pad, map, stats, profile, grades, surfaces,
-// stops, foot} (boxes {x, y, w[, h, cols]}); stops: how many rows.
+// Where everything goes, in layout pixels: {W, H, pad, map, stats, gear, photos, profile,
+// grades, surfaces, stops, foot} (boxes {x, y, w[, h, cols]}; a box is null when that part is
+// not there). opts: {stops: rows, gear: bool, photos: count, surfaces: bool, profile: bool (default
+// true), stats: count (default 6; landscape 3 per row, portrait one row up to 6, else 4 per row)}.
 // Portrait: map on top, everything else below it. Landscape: map left, a column on the right
-// (figures, surfaces, places to stop, credit) and the profile as a band across the bottom.
-export function layoutFor(kind, stops) {
-  const stopsH = stops ? STOPS_HEAD + stops * ROW_H + 12 : 0;
+// (figures, equipment, photos, surfaces, places to stop, credit) and the profile as a band
+// across the bottom.
+export function layoutFor(kind, opts = {}) {
+  if (typeof opts === "number") opts = { stops: opts, surfaces: true }; // (older callers)
+  const stopsH = opts.stops ? STOPS_HEAD + opts.stops * ROW_H + 12 : 0;
+  const gearH = opts.gear ? GEAR_H : 0;
+  const surfH = opts.surfaces ? SURF_H + 10 : 0;
+  const hasProfile = opts.profile !== false;
+  const nStats = opts.stats ?? 6;
   if (kind === "landscape") {
     const W = 1600, mapW = 1060, pad = 32;
     const cx = mapW + pad, cw = W - mapW - 2 * pad;
-    const colNeed = pad + STAT_H * 2 + 18 + SURF_H + 10 + stopsH + NOTE_H + FOOT_H + 8;
+    const photoH = opts.photos ? Math.round((cw - 2 * 10) / 3 * 0.75) + 14 : 0;
+    const statRows = Math.max(1, Math.ceil(Math.min(nStats, 9) / 3));
+    const colNeed = pad + STAT_H * statRows + 18 + gearH + photoH + surfH + stopsH + NOTE_H + FOOT_H + 8;
     const mapH = Math.max(700, colNeed);
-    const stats = { x: cx, y: pad, w: cw, cols: 3 };
-    const surfaces = { x: cx, y: pad + STAT_H * 2 + 18, w: cw };
-    const profile = { x: pad - 8, y: mapH + 18, w: W - 2 * pad + 16, h: BAND_H };
-    const grades = { x: pad, y: profile.y + BAND_H + 4, w: W - 2 * pad };
+    let y = pad;
+    const stats = { x: cx, y, w: cw, cols: 3, max: 9 };
+    y += STAT_H * statRows + 18;
+    const gear = opts.gear ? { x: cx, y, w: cw } : null;
+    y += gearH;
+    const photos = opts.photos ? { x: cx, y, w: cw, h: photoH - 14, n: Math.min(3, opts.photos) } : null;
+    y += photoH;
+    const surfaces = opts.surfaces ? { x: cx, y, w: cw } : null;
+    y += surfH;
+    const profile = hasProfile ? { x: pad - 8, y: mapH + 18, w: W - 2 * pad + 16, h: BAND_H } : null;
+    const grades = hasProfile ? { x: pad, y: profile.y + BAND_H + 4, w: W - 2 * pad } : null;
     return {
-      kind, W, H: grades.y + GRADE_H + 14, pad, map: { x: 0, y: 0, w: mapW, h: mapH }, stats, surfaces, profile, grades,
-      stops: { x: cx, y: surfaces.y + SURF_H + 10, w: cw }, foot: { x: cx, y: mapH - FOOT_H, w: cw },
+      kind, W, H: hasProfile ? grades.y + GRADE_H + 14 : mapH, pad, map: { x: 0, y: 0, w: mapW, h: mapH }, stats, gear, photos, surfaces,
+      profile, grades, stops: { x: cx, y, w: cw }, foot: { x: cx, y: mapH - FOOT_H, w: cw },
     };
   }
-  const W = 1080, pad = 40;
-  const below = 26 + STAT_H + 22 + PROFILE_H + GRADE_H + 10 + SURF_H + 10 + stopsH + NOTE_H + FOOT_H + 8;
+  const W = 1080, pad = 40, cw = W - 2 * pad;
+  const photoH = opts.photos ? PHOTO_H + 14 : 0;
+  const profH = hasProfile ? PROFILE_H + GRADE_H + 10 : 0;
+  const statCols = nStats <= 6 ? Math.max(1, nStats) : 4;
+  const statRows = nStats <= 6 ? 1 : 2;
+  const below = 26 + STAT_H * statRows + 22 + gearH + profH + photoH + surfH + stopsH + NOTE_H + FOOT_H + 8;
   const mapH = Math.max(560, 1350 - below);
-  const stats = { x: pad, y: mapH + 26, w: W - 2 * pad, cols: 6 };
-  const profile = { x: pad - 8, y: stats.y + STAT_H + 22, w: W - 2 * pad + 16, h: PROFILE_H };
-  const grades = { x: pad, y: profile.y + PROFILE_H + 4, w: W - 2 * pad };
-  const surfaces = { x: pad, y: grades.y + GRADE_H + 6, w: W - 2 * pad };
+  let y = mapH + 26;
+  const stats = { x: pad, y, w: cw, cols: statCols, max: statCols * statRows };
+  y += STAT_H * statRows + 22;
+  const gear = opts.gear ? { x: pad, y: y - 8, w: cw } : null;
+  y += gearH;
+  const profile = hasProfile ? { x: pad - 8, y, w: cw + 16, h: PROFILE_H } : null;
+  const grades = hasProfile ? { x: pad, y: y + PROFILE_H + 4, w: cw } : null;
+  y += profH;
+  const photos = opts.photos ? { x: pad, y, w: cw, h: PHOTO_H, n: Math.min(5, opts.photos) } : null;
+  y += photoH;
+  const surfaces = opts.surfaces ? { x: pad, y, w: cw } : null;
+  y += surfH;
   const H = mapH + below;
   return {
-    kind, W, H, pad, map: { x: 0, y: 0, w: W, h: mapH }, stats, profile, grades, surfaces,
-    stops: { x: pad, y: surfaces.y + SURF_H + 10, w: W - 2 * pad }, foot: { x: pad, y: H - FOOT_H, w: W - 2 * pad },
+    kind, W, H, pad, map: { x: 0, y: 0, w: W, h: mapH }, stats, gear, photos, profile, grades, surfaces,
+    stops: { x: pad, y, w: cw }, foot: { x: pad, y: H - FOOT_H, w: cw },
   };
 }
 
@@ -287,9 +318,11 @@ export async function compose(layout, mapCanvas, data) {
   await Promise.all([
     document.fonts.load(`700 40px Inter`), document.fonts.load(`600 20px Inter`), document.fonts.load(`400 16px Inter`),
   ]).catch(() => {});
-  const [profile, icon] = await Promise.all([
+  const [profile, icon, photos, gearIcons] = await Promise.all([
     data.profile ? loadImage(data.profile) : null,
     loadImage("/static/pwa/icon-192.png").catch(() => null),
+    Promise.all((layout.photos ? (data.photos || []).slice(0, layout.photos.n) : []).map((u) => loadImage(u).catch(() => null))),
+    Promise.all((data.gear || []).map((g) => loadImage(`/static/icons/gear-${g.icon}.svg`).catch(() => null))),
   ]);
   const k = SCALE;
   const out = document.createElement("canvas");
@@ -339,12 +372,13 @@ export async function compose(layout, mapCanvas, data) {
   // figures: a soft band, one cell each
   {
     const { x: px, y, w: pw, cols } = layout.stats;
-    const rows = Math.ceil(data.stats.length / cols);
+    const stats = data.stats.slice(0, layout.stats.max ?? data.stats.length);
+    const rows = Math.ceil(stats.length / cols);
     const cw = pw / cols;
     g.fillStyle = SOFT;
     roundRect(g, px, y, pw, STAT_H * rows, 16);
     g.fill();
-    data.stats.forEach((s, i) => {
+    stats.forEach((s, i) => {
       const cx = px + (i % cols) * cw + 18, cy = y + Math.floor(i / cols) * STAT_H;
       if (i % cols) {
         g.strokeStyle = LINE;
@@ -360,8 +394,11 @@ export async function compose(layout, mapCanvas, data) {
       g.font = `500 14px ${FONT}`;
       g.fillText(fit(g, s.label, cw - 24), cx, cy + 16);
       g.fillStyle = INK;
-      g.font = `600 ${cols > 5 ? 25 : 28}px ${FONT}`;
-      g.fillText(fit(g, s.value, cw - 24), cx, cy + 36);
+      // the value whole: a smaller font before it is cut
+      let size = cols > 5 ? 25 : 28;
+      g.font = `600 ${size}px ${FONT}`;
+      while (size > 17 && g.measureText(s.value).width > cw - 24) g.font = `600 ${--size}px ${FONT}`;
+      g.fillText(fit(g, s.value, cw - 24), cx, cy + 36 + ((cols > 5 ? 25 : 28) - size) * 0.7);
       if (s.note) {
         g.fillStyle = MUTED;
         g.font = `400 12px ${FONT}`;
@@ -370,12 +407,52 @@ export async function compose(layout, mapCanvas, data) {
     });
   }
 
-  if (profile) {
+  // equipment (Garmin): icon, name, what it is
+  if (layout.gear && data.gear?.length) {
+    let x = layout.gear.x;
+    const y = layout.gear.y + GEAR_H / 2;
+    g.textBaseline = "middle";
+    g.textAlign = "left";
+    const right = layout.gear.x + layout.gear.w;
+    data.gear.forEach((piece, i) => {
+      g.font = `600 16px ${FONT}`;
+      const need = 32 + g.measureText(piece.name).width;
+      if (x + need > right) return; // no room for more
+      if (gearIcons[i]) g.drawImage(gearIcons[i], x, y - 13, 26, 26);
+      x += 32;
+      g.fillStyle = INK;
+      g.font = `600 16px ${FONT}`;
+      g.fillText(piece.name, x, y);
+      x += g.measureText(piece.name).width + 8;
+      g.fillStyle = MUTED;
+      g.font = `400 13px ${FONT}`;
+      if (x + g.measureText(piece.label).width <= right) g.fillText(piece.label, x, y + 1);
+      x += g.measureText(piece.label).width + 26;
+    });
+  }
+  // photos of the tour: a row of rounded pictures, cut to fill
+  if (layout.photos && photos.some(Boolean)) {
+    const shown = photos.filter(Boolean);
+    const { x: px0, y: py, w: pw0, h: ph } = layout.photos;
+    const gap = 10, w = (pw0 - gap * (shown.length - 1)) / shown.length;
+    shown.forEach((img, i) => {
+      const x = px0 + i * (w + gap);
+      const scale = Math.max(w / img.width, ph / img.height);
+      const sw = w / scale, sh = ph / scale;
+      g.save();
+      roundRect(g, x, py, w, ph, 12);
+      g.clip();
+      g.drawImage(img, (img.width - sw) / 2, (img.height - sh) / 2, sw, sh, x, py, w, ph);
+      g.restore();
+    });
+  }
+
+  if (profile && layout.profile) {
     const b = layout.profile;
     g.drawImage(profile, b.x, b.y, b.w, b.h);
   }
   // the profile's colours: grade classes with their share of the route
-  if (data.grades?.length) {
+  if (layout.grades && data.grades?.length) {
     const { x: gx, y, w } = layout.grades;
     let x = gx;
     g.font = `400 13px ${FONT}`;
@@ -396,7 +473,7 @@ export async function compose(layout, mapCanvas, data) {
       x += lw;
     }
   }
-  if (data.surfaces.length) {
+  if (layout.surfaces && data.surfaces?.length) {
     const { x: sx, y, w: sw } = layout.surfaces;
     let x = sx;
     g.save();
@@ -426,7 +503,7 @@ export async function compose(layout, mapCanvas, data) {
     }
   }
 
-  if (data.stops.length) {
+  if (data.stops?.length) {
     const { x: px, w: pw } = layout.stops;
     let y = layout.stops.y;
     g.textAlign = "left";
@@ -512,6 +589,70 @@ export async function compose(layout, mapCanvas, data) {
   g.textAlign = "right";
   g.fillText(data.created, px + pw, fy);
   return out;
+}
+
+// ------------------------------------------------------------------- recorded tours
+
+// A map's style for the picture: everything of the page's own (tour line, photos, cursor,
+// simulation, segment hints) taken out - the picture draws the route itself. No 3D.
+export function baseStyle(map, own = /^(track|photos|cursor|ends|segment|known|sim|seg-|pf-)/) {
+  const style = map.getStyle();
+  delete style.terrain;
+  delete style.sky;
+  style.projection = { type: "mercator" };
+  style.layers = style.layers.filter((l) => !own.test(l.id));
+  return style;
+}
+
+// the tour's elevation profile (streams {dist, ele, lat, lon}) as samples with grade
+export function profileOf(streams) {
+  if (!streams?.ele?.some((v) => v != null)) return [];
+  return gradeProfile(streams, { maxSamples: 500 });
+}
+
+// how much of the route climbs/descends how steeply (most common first)
+export function gradeShares(prof) {
+  if (prof.length < 2) return [];
+  const m = new Array(GRADES.length).fill(0);
+  for (let i = 1; i < prof.length; i++) m[gradeClass(prof[i].grade)] += prof[i].d - prof[i - 1].d;
+  const total = prof[prof.length - 1].d - prof[0].d || 1;
+  return GRADES.map((gr, k) => ({ label: gr.label, color: gr.color, pct: Math.round((m[k] / total) * 100) }))
+    .filter((x) => x.pct > 0).sort((a, b) => b.pct - a.pct);
+}
+
+// The profile for the picture: area per grade class (the planner's look), white, as a data URL.
+// echarts: the loaded ECharts (window.echarts); w x h layout px.
+export function profileImage(echarts, prof, w, h) {
+  const box = document.createElement("div");
+  box.style.cssText = `position:fixed;left:-${w + 4000}px;top:0;width:${w}px;height:${h}px;`;
+  document.body.appendChild(box);
+  const chart = echarts.init(box, null, { renderer: "canvas", devicePixelRatio: SCALE, width: w, height: h });
+  try {
+    const cls = prof.map((p) => gradeClass(p.grade));
+    const used = new Set(cls);
+    const eles = prof.map((p) => p.ele);
+    const lo = Math.min(...eles), hi = Math.max(...eles), pad = Math.max(5, (hi - lo) * 0.1);
+    const km = prof[prof.length - 1].d / 1000;
+    const nf = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 1 });
+    chart.setOption({
+      animation: false, backgroundColor: "#ffffff", textStyle: { fontFamily: "Inter, sans-serif" },
+      grid: { left: 58, right: 18, top: 12, bottom: 30 },
+      xAxis: { type: "value", min: 0, max: km, splitLine: { show: false },
+               axisLabel: { color: MUTED, fontSize: 13, formatter: (v) => `${nf.format(v)} km` } },
+      yAxis: { type: "value", min: Math.floor(lo - pad), max: Math.ceil(hi + pad),
+               axisLabel: { color: MUTED, fontSize: 13, formatter: (v) => `${Math.round(v)} m` },
+               splitLine: { lineStyle: { color: "#EEE9E0" } } },
+      series: GRADES.map((gr, k) => ({
+        type: "line", showSymbol: false, connectNulls: false, z: 2,
+        lineStyle: { width: 2, color: gr.color }, itemStyle: { color: gr.color }, areaStyle: { color: gr.color, opacity: 0.55 },
+        data: prof.map((p, i) => [p.d / 1000, cls[i] === k || (i > 0 && cls[i - 1] === k) ? p.ele : null]),
+      })).filter((_, k) => used.has(k)),
+    }, true);
+    return chart.getDataURL({ type: "png", pixelRatio: SCALE, backgroundColor: "#ffffff" });
+  } finally {
+    chart.dispose();
+    box.remove();
+  }
 }
 
 export const toBlob = (canvas) => new Promise((resolve, reject) => {

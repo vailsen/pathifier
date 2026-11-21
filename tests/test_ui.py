@@ -149,3 +149,11 @@ async def test_admin_reset_link(user: User) -> None:
     assert users.authenticate(get_db(), "bob", "fresh-password-1") is not None
     await user.open("/reset?token=" + link.rsplit("=", 1)[1])
     await user.should_see(marker="reset-invalid")
+
+
+def test_duration_never_shows_sixty_minutes() -> None:
+    from app.ui import format as fmt
+
+    assert fmt.duration(3 * 3600 + 59 * 60 + 50) == "4 h 00 min"
+    assert fmt.duration(59 * 60 + 40) == "1 h 00 min"
+    assert fmt.duration(125) == "2 min"

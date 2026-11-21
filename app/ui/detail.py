@@ -2,6 +2,7 @@
 
 import time
 from collections.abc import Awaitable, Callable
+from datetime import datetime
 from pathlib import PurePosixPath
 
 from nicegui import background_tasks, run, ui
@@ -9,9 +10,10 @@ from nicegui import background_tasks, run, ui
 from app import prefs
 from app.api.items import item_file_path, load_item, thumbnail_path
 from app.auth.users import User
+from app.config import local_tz
 from app.db import get_db
 from app.ingest.types import ACTIVITY_TYPES
-from app.integrations import weather
+from app.integrations import garmin_gear, weather
 from app.integrations.immich_sync import get_immich_service, photos_for_item
 from app.library import groups, ops, organise
 from app.library.access import can_write
@@ -24,6 +26,7 @@ from app.ui import format as fmt
 from app.ui.activity_detail import GARMIN_ACTIVITY_URL, metrics_for_item
 from app.ui.components.map import DetailView, user_map_config
 from app.ui.export_dialog import download_dialog
+from app.ui.gear_view import gear_rows
 from app.ui.group import open_group, open_segment
 from app.ui.photos import photo_strip
 
@@ -178,6 +181,75 @@ def _twin(user: User, item) -> tuple[int, str] | None:
     return (row[0], f"In der Bibliothek: {row[1]}") if row else None
 
 
+def pace_of(user: User, item) -> bool:
+    with get_db().connect() as conn:
+        return (item["type_key"] or "other") in prefs.pace_types(conn, user.id)
+
+
+def _share_info(user: User, item, pace: bool) -> dict:
+    """What the tour's picture says (pathifier_share.js draws it): title, date, the figures,
+    weather and equipment - the tour's own values only."""
+    planned = item["is_recorded"] == 0
+    start = None if planned else item["start_time"]
+    when = ""
+    if start:
+        dt = datetime.fromtimestamp(start, local_tz())
+        days = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
+        months = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August",
+                  "September", "Oktober", "November", "Dezember"]  # fmt: skip
+        when = f"{days[dt.weekday()]}, {dt.day}. {months[dt.month - 1]} {dt.year} · {dt:%H:%M} Uhr"
+    stats = [{"label": "Länge", "value": fmt.km(item["distance_m"])}]
+    if item["duration_s"] and not planned:
+        moving = item["moving_s"]
+        note = ""
+        if moving and moving < item["duration_s"] - 60:
+            note = f"bewegt {fmt.duration(moving)}"
+        stats.append({"label": "Dauer", "value": fmt.duration(item["duration_s"]), "note": note})
+    if item["ascent_m"] is not None:
+        stats.append({"label": "Aufstieg", "value": f"↑ {fmt.meters(item['ascent_m'])}"})
+    if item["descent_m"] is not None:
+        stats.append({"label": "Abstieg", "value": f"↓ {fmt.meters(item['descent_m'])}"})
+    secs = item["moving_s"] or item["duration_s"]
+    if item["distance_m"] and secs and not planned:
+        kmh = item["distance_m"] / secs * 3.6
+        stats.append({"label": "Ø Tempo", "value": fmt.tempo(kmh, pace)})
+    if item["hr_avg"]:
+        hr_max = f"max {fmt.number(item['hr_max'], 'bpm')}" if item["hr_max"] else ""
+        stats.append(
+            {"label": "Ø Puls", "value": fmt.number(item["hr_avg"], "bpm"), "note": hr_max}
+        )
+    if item["ele_max"] is not None:
+        low = f"tiefster {fmt.meters(item['ele_min'])}" if item["ele_min"] is not None else ""
+        stats.append({"label": "Höchster Punkt", "value": fmt.meters(item["ele_max"]), "note": low})
+    if item["power_avg"] and not planned:
+        stats.append({"label": "Ø Leistung", "value": fmt.number(item["power_avg"], "W")})
+    if item["calories"] and not planned:
+        stats.append({"label": "Energie", "value": fmt.number(item["calories"], "kcal")})
+    notes = []
+    with get_db().connect() as conn:
+        wx = conn.execute(
+            "SELECT * FROM item_weather WHERE item_id = ? AND cat IS NOT NULL", (item["id"],)
+        ).fetchone()
+        own = item["owner_id"] == user.id
+        gear = garmin_gear.for_item(conn, user.id, item["id"]) if own else []
+    if wx and not planned and wx["temp_avg"] is not None:
+        wind = f"Wind bis {wx['wind_max']:.0f} km/h" if wx["wind_max"] is not None else ""
+        temp = f"{wx['temp_avg']:.0f}".replace("-", "−")
+        label = weather.LABELS.get(wx["cat"], "")
+        cell = {"label": "Wetter", "value": f"{label} {temp} °C".strip(), "note": wind}
+        stats.insert(min(len(stats), 6), cell)
+        notes.append("Wetter: Open-Meteo")
+    return {
+        "title": item["name"] or "Tour",
+        "kicker": " · ".join(x for x in (item["type_name"], "Geplant" if planned else "") if x),
+        "when": when,
+        "stats": stats[:9],
+        "notes": notes,
+        "gear": [{"name": g["name"], "label": g["label"], "icon": g["icon"]} for g in gear],
+        "created": datetime.now(local_tz()).strftime("%d.%m.%Y"),
+    }
+
+
 async def open_detail(
     user: User,
     item_id: int,
@@ -225,6 +297,19 @@ async def open_detail(
                     if item["source"] == "garmin"
                     else "Titel lassen sich nur in GPX-Dateien mit Schreibrecht ändern"
                 )
+            if is_track:  # a picture of the tour to pass around (built in the browser)
+                share_view: list = []
+                ui.button(
+                    icon="ios_share",
+                    on_click=lambda: (
+                        share_view
+                        and share_view[0].run_method(
+                            "openShare", _share_info(user, item, pace_of(user, item))
+                        )
+                    ),
+                ).props("flat round").classes("text-grey-8 shrink-0").tooltip(
+                    "Als Bild teilen"
+                ).mark("detail-share")
             if back:  # on top of a group (segment, list): closing goes back to it
                 ui.button(back, icon="arrow_back", on_click=dialog.close).props(
                     "flat dense no-caps"
@@ -283,6 +368,12 @@ async def open_detail(
                             "Stündliche Modellwerte während der Tour, Mitte der Strecke "
                             "(~10-km-Raster)"
                         )
+            if is_track and item["owner_id"] == user.id:  # equipment (Garmin, private)
+                with db.connect() as conn:
+                    gear = garmin_gear.for_item(conn, user.id, item_id)
+                if gear:
+                    with ui.column().classes("gap-1 -mt-2"):
+                        gear_rows(gear)
             if item["owner_id"] == user.id and item["source"] == "library":
                 with db.connect() as conn:
                     copies = find_duplicates(conn, user.id).get(item_id, [])
@@ -393,6 +484,8 @@ async def open_detail(
                 .on("photo", on_photo)
             )
             view._props["pace"] = pace
+            if is_track:
+                share_view.append(view)
             # cadence on foot as steps per minute (twice the recorded strides), else U/min
             view._props["steps"] = (item["type_key"] or "") in fmt.STEP_TYPES
             if is_track and not planned and item["owner_id"] == user.id:

@@ -21,8 +21,7 @@ def meters(value: float | None) -> str:
 def duration(seconds: float | None) -> str:
     if seconds is None:
         return "–"
-    h, rest = divmod(round(seconds), 3600)
-    m = round(rest / 60)
+    h, m = divmod(round(seconds / 60), 60)  # 3 h 59.8 min is 4 h 00 min, never "3 h 60 min"
     return f"{h} h {m:02d} min" if h else f"{m} min"
 
 

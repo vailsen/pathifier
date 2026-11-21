@@ -1934,7 +1934,7 @@ export default {
                      after: t != null ? fmtDuration(t) : "–",
                      clock: clock ? `${String(clock.getHours()).padStart(2, "0")}:${String(clock.getMinutes()).padStart(2, "0")} Uhr` : "" });
       });
-      const layout = layoutFor(orientation(coords), stops.length);
+      const layout = layoutFor(orientation(coords), { stops: stops.length, surfaces: this.stats.surfaces.length > 0 });
       const top = layout.kind === "landscape" ? 210 : 230; // the title sits on the map
       const style = this.$refs.base.shareStyle({ ...this.shareOpts, bounds: paddedBounds(coords) });
       const [mapCanvas, profile] = await Promise.all([

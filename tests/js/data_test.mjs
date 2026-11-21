@@ -76,6 +76,12 @@ assert.ok(matchesFilter(rainy, { ...all, tempMin: 10, tempMax: 20 }, "hiking"));
 assert.ok(!matchesFilter(rainy, { ...all, tempMin: 15 }, "hiking"));
 assert.ok(!matchesFilter(hike, { ...all, tempMax: 30 }, "hiking"));
 assert.ok(matchesFilter(poi, { ...all, wx: ["rain"] }, "other")); // POIs have no weather filter
+// equipment: any of the chosen pieces; tours without equipment drop out once it filters
+const ridden = { ...hike, gear: ["bike-a", "shoe-b"] };
+assert.ok(matchesFilter(ridden, { ...all, gear: ["bike-a"] }, "hiking"));
+assert.ok(!matchesFilter(ridden, { ...all, gear: ["bike-c"] }, "hiking"));
+assert.ok(!matchesFilter(hike, { ...all, gear: ["bike-a"] }, "hiking"));
+assert.ok(matchesFilter(hike, { ...all, gear: null }, "hiking"));
 assert.equal(weatherText(rainy.wx), "12 °C · Regen 6 mm");
 assert.equal(weatherText(["clear", -3.6, -5, -1, 0, 0, 5, 9]), "-4 °C · Sonnig");
 assert.equal(weatherText(null), "");
