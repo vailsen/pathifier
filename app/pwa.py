@@ -59,7 +59,14 @@ BACK_JS = """
   };
   const closeOne = () => {
     const dialogs = document.querySelectorAll(".q-dialog .q-dialog__backdrop");
-    if (dialogs.length) { dialogs[dialogs.length - 1].click(); return true; }
+    if (dialogs.length) {
+      // Quasar >= 2.35 closes on mousedown on the backdrop, older ones on click
+      const b = dialogs[dialogs.length - 1];
+      for (const t of ["mousedown", "mouseup", "click"]) {
+        b.dispatchEvent(new MouseEvent(t, { bubbles: true }));
+      }
+      return true;
+    }
     const close = document.querySelector(".q-drawer--mobile .pf-drawer-close");
     const drawer = close?.closest(".q-drawer");
     if (drawer && drawer.getBoundingClientRect().right > 1) { close.click(); return true; }
