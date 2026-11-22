@@ -49,6 +49,17 @@ self.addEventListener("fetch", (event) => {
 # for a second press ("Zum Beenden erneut zurück", 2 s) instead of closing right away. Done
 # with one extra history entry (the guard), pushed again after each handled press. Touch
 # devices only (desktop browsers have their own back button habits).
+# Events from slot templates (tree headers, table cells): NiceGUI 4 renders each template as
+# its own component, so `$parent.$emit` no longer reaches the element. `pfEmit` emits on the
+# NiceGUI element that holds the slot (nearest DOM ancestor with an `ng-<id>`). Templates see no
+# window globals: call it as `e.view.pfEmit(e, name, args)`.
+EMIT_JS = """
+window.pfEmit = (e, name, args) => {
+  const host = e.target.closest('[id^="ng-"]');
+  if (host) getElement(parseHtmlId(host.id))?.$emit(name, args);
+};
+"""
+
 BACK_JS = """
 (() => {
   if (!window.matchMedia("(pointer: coarse)").matches || !history.pushState) return;
@@ -150,6 +161,7 @@ HEAD = (
     '<link rel="manifest" href="/manifest.json" crossorigin="use-credentials">'
     "<script>if ('serviceWorker' in navigator) window.addEventListener('load', () =>"
     " navigator.serviceWorker.register('/sw.js').catch(() => {}));</script>"
+    f"<script>{EMIT_JS}</script>"
     f"<script>{BACK_JS}</script>"
     f"<script>{EARLY_HANDOFF_JS}</script>"
     # pinching buttons/panels must not zoom the page (the maps zoom on their own); NiceGUI

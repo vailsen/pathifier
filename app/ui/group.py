@@ -94,16 +94,16 @@ _NAME_CELL = """
 _OPEN_CELL = """
 <q-td :props="props" auto-width>
   <q-btn flat round dense size="sm" icon="open_in_full"
-         @click.stop="() => $parent.$emit('open', props.row.id)">
+         @click.stop="(e) => e.view.pfEmit(e, 'open', props.row.id)">
     <q-tooltip>Details</q-tooltip></q-btn>
 </q-td>"""
 _ACTIONS_CELL = """
 <q-td :props="props" auto-width>
   <q-btn flat round dense size="sm" :icon="props.row.hidden ? 'visibility_off' : 'visibility'"
-         @click.stop="() => $parent.$emit('toggle', props.row.id)">
+         @click.stop="(e) => e.view.pfEmit(e, 'toggle', props.row.id)">
     <q-tooltip>{{ props.row.hidden ? 'Einblenden' : 'Ausblenden' }}</q-tooltip></q-btn>
   <q-btn flat round dense size="sm" icon="open_in_full"
-         @click.stop="() => $parent.$emit('open', props.row.id)">
+         @click.stop="(e) => e.view.pfEmit(e, 'open', props.row.id)">
     <q-tooltip>Details</q-tooltip></q-btn>
 </q-td>"""
 

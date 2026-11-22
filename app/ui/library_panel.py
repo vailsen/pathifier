@@ -46,7 +46,8 @@ DRAG_TYPE = "text/x-pathifier"
 # icon + label, greyed with an eye-off marker when hidden. Files and folders can be dragged
 # onto folders: drop moves, Ctrl/Alt + drop copies (into another user's library: always a copy)
 _NODE_HEADER = """
-<div class="row items-center no-wrap pf-node" :class="{ 'pf-node-hidden': props.node.hidden }"
+<div class="row items-center no-wrap pf-node"
+     :class="['pf-src-' + (props.node.src || 'lib'), { 'pf-node-hidden': props.node.hidden }]"
      :draggable="!!props.node.drag"
      @dragstart="(e) => { e.dataTransfer.setData('DRAG_TYPE', props.node.id);
                           e.dataTransfer.effectAllowed = 'copyMove';
@@ -60,9 +61,9 @@ _NODE_HEADER = """
      @drop="(e) => { if (!props.node.drop) return; e.preventDefault();
                      e.currentTarget.classList.remove('pf-drop-over');
                      e.currentTarget.ownerDocument.body.classList.remove('pf-dragging');
-                     $parent.$emit('node_drop', { source: e.dataTransfer.getData('DRAG_TYPE'),
-                                                  target: props.node.id,
-                                                  copy: e.ctrlKey || e.altKey }); }">
+                     e.view.pfEmit(e, 'node_drop', { source: e.dataTransfer.getData('DRAG_TYPE'),
+                                                     target: props.node.id,
+                                                     copy: e.ctrlKey || e.altKey }); }">
   <q-icon :name="props.node.icon" :style="{ color: props.node.iconColor }" size="18px"
           class="q-mr-xs" />
   <span class="ellipsis"
@@ -89,7 +90,7 @@ _NODE_HEADER = """
            :aria-label="a === 'h' ? (props.node.hidden ? 'Einblenden' : 'Ausblenden')
                         : ({ s: 'Stil', r: 'Umbenennen', c: 'Duplizieren', d: 'Löschen',
                              u: 'Verknüpfung entfernen', f: 'Freigabe ändern' })[a]"
-           @click.stop="$parent.$emit('node_action', { id: props.node.id, action: a })">
+           @click.stop="(e) => e.view.pfEmit(e, 'node_action', { id: props.node.id, action: a })">
       <q-tooltip>{{ a === 'h' ? (props.node.hidden ? 'Einblenden' : 'Ausblenden')
                     : ({ s: 'Stil', r: 'Umbenennen', c: 'Duplizieren', d: 'Löschen',
                          u: 'Verknüpfung entfernen', f: 'Freigabe ändern' })[a] }}
@@ -275,9 +276,11 @@ class LibraryPanel:
     def _render_section_toggle(self) -> None:
         """The library switched off on the map (visibility card in the filter): the trees fade;
         each item keeps its own visibility."""
-        off = self.map.source_hidden("library")
+        # library and planned routes separately: a node greys when all it holds is off (src)
+        lib_off, plans_off = self.map.source_hidden("library"), self.map.source_hidden("plans")
         for tree in (self.tree, self.shared_tree):
-            tree.classes(**{"add" if off else "remove": "pf-section-off"})
+            tree.classes(**{"add" if lib_off else "remove": "pf-lib-off"})
+            tree.classes(**{"add" if plans_off else "remove": "pf-plans-off"})
 
     def _make_tree(self, mark: str) -> ui.tree:
         tree = ui.tree([], node_key="id", label_key="label", on_select=self.on_select)
