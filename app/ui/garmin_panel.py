@@ -56,7 +56,7 @@ _HEADER = """
   <!-- a year, month, type ...: only its activities on the map (always there, also on touch) -->
   <q-btn v-if="props.node.children" flat round dense size="xs" icon="filter_center_focus"
          class="pf-node-focus" aria-label="Nur das auf der Karte zeigen"
-         @click.stop="$parent.$emit('node_focus', { id: props.node.id })" @mousedown.stop>
+         @click.stop="(e) => e.view.pfEmit(e, 'node_focus', { id: props.node.id })" @mousedown.stop>
     <q-tooltip>Nur das auf der Karte zeigen</q-tooltip>
   </q-btn>
 </div>

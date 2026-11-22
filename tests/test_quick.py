@@ -191,3 +191,15 @@ async def test_sidebar_tab_is_remembered(user: User) -> None:
         assert prefs.sidebar_tab(conn, admin.id) == "garmin"
         prefs.set_sidebar_tab(conn, admin.id, "bogus")  # ignored
         assert prefs.sidebar_tab(conn, admin.id) == "garmin"
+
+
+def test_tree_marks_what_the_visibility_card_switches() -> None:
+    from app.library.tree import _mark_sources
+
+    plan, lib = {"id": "i:1", "plan": True}, {"id": "i:2", "plan": False}
+    routes = {"id": "d:routes", "folder": True, "children": [plan]}
+    mixed = {"id": "d:mixed", "folder": True, "children": [{**plan, "id": "i:3"}, lib]}
+    empty = {"id": "d:empty", "folder": True, "children": []}
+    _mark_sources([routes, mixed, empty])
+    assert (plan["src"], lib["src"]) == ("plan", "lib")
+    assert (routes["src"], mixed["src"], empty["src"]) == ("plan", "mix", "lib")

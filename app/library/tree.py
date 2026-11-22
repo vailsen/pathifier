@@ -457,7 +457,25 @@ def build_tree(conn: sqlite3.Connection, viewer_id: int, sort: TreeSort | None =
         b.data.shared.append(root)
     _sort(b.data.nodes, sort, b.metrics)
     _sort(b.data.shared, sort, b.metrics)
+    _mark_sources(b.data.nodes)
+    _mark_sources(b.data.shared)
     return b.data
+
+
+def _mark_sources(nodes: list[dict]) -> set[str]:
+    """What each node holds for the map's visibility card: planned routes ("plan"), the rest of
+    the library ("lib") or both ("mix") - the tree greys a node only when all of it is off.
+    Empty folders count as library."""
+    found: set[str] = set()
+    for n in nodes:
+        if n.get("children"):
+            kinds = _mark_sources(n["children"])
+        else:
+            kinds = {"plan" if n.get("plan") else "lib"}
+        kinds = kinds or {"lib"}
+        n["src"] = "mix" if len(kinds) > 1 else next(iter(kinds))
+        found |= kinds
+    return found
 
 
 def _ancestors(rel: str) -> list[str]:
