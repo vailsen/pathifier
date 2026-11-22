@@ -88,7 +88,7 @@ def open_viewer(photos: list[Photo], index: int, immich_url: str | None) -> None
                     t.classes(remove="pf-viewer-thumb--on")
             if thumbs:  # the current thumbnail in the middle of the strip
                 ui.run_javascript(
-                    f"document.getElementById('c{thumbs[i].id}')?.scrollIntoView("
+                    f"getHtmlElement({thumbs[i].id})?.scrollIntoView("
                     "{inline: 'center', block: 'nearest', behavior: 'smooth'})"
                 )
 
@@ -135,7 +135,7 @@ def photo_strip(photos: list[Photo], immich_url: str | None) -> Callable[[int], 
     host = ui.element("div").classes("hidden")  # the viewer (teleported) outlives rebuilds
     with ui.element("div").classes("pf-photo-strip-wrap"):
         row = ui.row().classes("pf-photo-strip no-wrap gap-2").mark("detail-photos")
-        strip = f"document.getElementById('c{row.id}')"
+        strip = f"getHtmlElement({row.id})"
         # a mouse wheel scrolls the strip sideways (only Shift+wheel would otherwise)
         row.on("wheel", js_handler=_WHEEL)
         for side, icon in (("left", "chevron_left"), ("right", "chevron_right")):

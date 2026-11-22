@@ -19,11 +19,12 @@ import zlib
 from itertools import pairwise
 from pathlib import Path
 
+import numpy as np
+import shapely
 from pmtiles.tile import Compression, TileType, zxy_to_tileid
 from pmtiles.writer import Writer
 from shapely import affinity, clip_by_rect
 from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box
-from shapely.ops import transform
 
 EXTENT = 4096
 DEM_SIZE = 256
@@ -191,11 +192,11 @@ def synthetic_world(bbox: tuple[float, float, float, float], seed: int = 7) -> d
 def _to_tile(geom, z: int, x: int, y: int):
     """lon/lat geometry -> tile pixel coordinates (0..EXTENT), clipped with a small buffer."""
 
-    def project(lons, lats):
-        pts = [lonlat_to_tile(lo, la, z) for lo, la in zip(lons, lats, strict=True)]
-        return [(px - x) * EXTENT for px, _ in pts], [(py - y) * EXTENT for _, py in pts]
+    def project(coords: np.ndarray) -> np.ndarray:  # (n, 2) lon/lat -> tile pixels
+        out = np.array([lonlat_to_tile(lo, la, z) for lo, la in coords], dtype=float).reshape(-1, 2)
+        return np.column_stack(((out[:, 0] - x) * EXTENT, (out[:, 1] - y) * EXTENT))
 
-    return clip_by_rect(transform(project, geom), -64, -64, EXTENT + 64, EXTENT + 64)
+    return clip_by_rect(shapely.transform(geom, project), -64, -64, EXTENT + 64, EXTENT + 64)
 
 
 def basemap_tile(world: dict[str, list], z: int, x: int, y: int) -> bytes:

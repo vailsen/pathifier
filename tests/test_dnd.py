@@ -96,5 +96,6 @@ async def _root_drop(user: User, row: ui.row, source: str) -> None:
                 handler = listener.handler
     from nicegui import events
 
-    await handler(events.GenericEventArguments(sender=row, client=user.client,
-                                               args={"source": source, "copy": False}))  # fmt: skip
+    with row:  # as NiceGUI does for a real event: inside the element's slot
+        await handler(events.GenericEventArguments(sender=row, client=user.client,
+                                                   args={"source": source, "copy": False}))  # fmt: skip

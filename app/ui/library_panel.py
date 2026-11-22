@@ -440,7 +440,7 @@ class LibraryPanel:
         self._render_actions()
         # a long tree: scroll the selected node into view
         ui.run_javascript(
-            f"setTimeout(() => document.querySelector('#c{tree.id} .q-tree__node--selected')"
+            f"setTimeout(() => getHtmlElement({tree.id})?.querySelector('.q-tree__node--selected')"
             "?.scrollIntoView({block: 'nearest', behavior: 'smooth'}), 200)"
         )
         return True
