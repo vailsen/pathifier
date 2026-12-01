@@ -85,12 +85,19 @@ def stats_page(request: Request) -> RedirectResponse | None:
 def _tours(user: User, folders: list[dict]) -> None:
     with get_db().connect() as conn:
         garmin = garmin_summary.has_activities(conn, user.id)
+        default_loop = prefs.default_loop(conn, user.id)
     # same cache key as the map: both read the same IndexedDB copy of the overview
     view = StatsView(
         cache_key=f"u{user.id}", smart_folders=folders,
-        activities_url="/api/garmin/activities" if garmin else None,
+        activities_url="/api/garmin/activities" if garmin else None, default_loop=default_loop,
     ).classes("w-full")  # fmt: skip
     view.mark("stats")
+
+    def save_default_loop(e) -> None:  # the star in the fitness card's menu
+        with get_db().transaction() as conn:
+            prefs.set_default_loop(conn, user.id, (e.args or {}).get("id"))
+
+    view.on("default-loop", save_default_loop)
     # a Garmin activity without a track: its own view (no map)
     view.on("activity", lambda e: open_activity(user, int(e.args["aid"])))
 

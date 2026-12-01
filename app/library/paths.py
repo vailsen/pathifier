@@ -16,6 +16,11 @@ _FORBIDDEN_CHARS = re.compile(r'[\x00-\x1f/\\:*?"<>|]')
 MAX_NAME_BYTES = 200
 
 
+# the library folder of saved routes (app/routing/plans.py writes their copies there): the
+# tree shows it with its own icon, on top
+PLANS_FOLDER = "Geplante Routen"
+
+
 class PathError(ValueError):
     """Invalid or unsafe path/name; message is shown in the UI."""
 

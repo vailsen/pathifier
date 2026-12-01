@@ -6,6 +6,7 @@ import pytest
 from nicegui import ElementFilter
 from nicegui.testing import User
 
+from app import prefs
 from app.auth import users
 from app.db import Database, get_db
 from app.ingest.types import ACTIVITY_TYPES
@@ -90,6 +91,14 @@ async def test_stats_page(user: User, library: Path) -> None:  # noqa: F811
     assert view.props["smartFolders"] == [
         {"id": 1, "name": "Alpentouren", "filter": {"types": ["hiking"]}}
     ]
+    # the fitness card's default home loop: a star in its menu, kept per user
+    assert view.props["defaultLoop"] is None
+    user.find(kind=StatsView).trigger("default-loop", {"id": 7})
+    with get_db().connect() as conn:
+        assert prefs.default_loop(conn, admin.id) == 7
+    user.find(kind=StatsView).trigger("default-loop", {"id": None})  # star off again
+    with get_db().connect() as conn:
+        assert prefs.default_loop(conn, admin.id) is None
 
     # a record or calendar day opens the tour's details
     with get_db().connect() as conn:

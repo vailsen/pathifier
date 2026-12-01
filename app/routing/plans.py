@@ -21,7 +21,7 @@ from shapely.geometry import LineString
 
 from app.config import Settings
 from app.library.ops import sanitize_name
-from app.library.paths import PathError, library_root, resolve_rel
+from app.library.paths import PLANS_FOLDER, PathError, library_root, resolve_rel
 from app.routing import codec, profiles
 from app.routing.service import FAR_LIMIT_M, MAX_LEGS, RoutingService
 
@@ -31,7 +31,7 @@ OVERVIEW_TOLERANCE_DEG = 0.0001  # ~10 m, like the tour overview
 COLOR_RE_CHARS = set("#0123456789abcdefABCDEF")
 
 
-LIB_FOLDER = "Geplante Routen"
+LIB_FOLDER = PLANS_FOLDER
 _LINK_RE = re.compile(rb'href="pathifier:plan/(\d+)"')
 _WPT_RE = re.compile(rb"[ \t]*<wpt\b.*?</wpt>\n?", re.S)
 
@@ -392,19 +392,43 @@ def _find_copy(conn: sqlite3.Connection, settings: Settings, owner_id: int, user
 def library_copy(conn: sqlite3.Connection, settings: Settings, owner_id: int, username: str,
                  plan_id: int, name: str, gpx: bytes) -> str:  # fmt: skip
     """Write the plan's GPX into the library: over its copy (wherever that is now), else a new
-    file in ``LIB_FOLDER``. -> library path. The caller lets the library scan."""
-    root = library_root(settings, username)
+    file in ``LIB_FOLDER``. While the copy is still in ``LIB_FOLDER`` its file name follows the
+    plan's name (a route saved as "Route" and renamed right after is not "Route" in the tree);
+    one the user moved elsewhere keeps its name. -> library path. The caller lets the library
+    scan."""
+    root = library_root(settings, username).resolve()  # as _find_copy's paths (resolve_rel)
+    folder = root / LIB_FOLDER
+    stem = sanitize_name(name).removesuffix(".gpx") or "Route"
+
+    def free_name(keep: Path | None = None) -> Path:
+        path, n = folder / f"{stem}.gpx", 2
+        while path.exists() and path != keep:
+            path, n = folder / f"{stem} ({n}).gpx", n + 1
+        return path
+
     target = _find_copy(conn, settings, owner_id, username, plan_id)
     if target is None:
-        folder = root / LIB_FOLDER
-        stem = sanitize_name(name).removesuffix(".gpx") or "Route"
-        target, n = folder / f"{stem}.gpx", 2
-        while target.exists():
-            target, n = folder / f"{stem} ({n}).gpx", n + 1
+        target = free_name()
+    elif target.parent == folder and not _named_after(target.stem, stem):
+        new = free_name(keep=target)
+        old_rel = target.relative_to(root).as_posix()
+        target.rename(new)
+        target = new
+        # the index row follows (like a rename in the tree): the item keeps its id, notes, styles
+        conn.execute(
+            "UPDATE files SET rel_path = ? WHERE owner_id = ? AND source = 'library' "
+            "AND rel_path = ?",
+            (target.relative_to(root).as_posix(), owner_id, old_rel),
+        )
     _write_atomic(target, gpx)
     rel = target.relative_to(root).as_posix()
     conn.execute("UPDATE plans SET lib_path = ? WHERE id = ?", (rel, plan_id))
     return rel
+
+
+def _named_after(file_stem: str, stem: str) -> bool:
+    """ "Hausrunde" and "Hausrunde (2)" are named after "Hausrunde"."""
+    return file_stem == stem or re.fullmatch(re.escape(stem) + r" \(\d+\)", file_stem) is not None
 
 
 def plan_for_file(conn: sqlite3.Connection, settings: Settings, owner_id: int, username: str,

@@ -903,3 +903,6 @@ body.body--dark .pf-gear-icon img, body.body--dark .pf-gear-icon { filter: inver
 .pf-plans-card { width: min(520px, 96vw); }
 .pf-plans-list { max-height: 60vh; overflow-y: auto; }
 .pf-plans-current { background: var(--pf-accent-soft); }
+
+/* library tree: the saved routes' folder stands out (accent, bold) */
+.pf-node-special { color: var(--pf-accent); font-weight: 600; }
