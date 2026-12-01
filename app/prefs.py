@@ -265,3 +265,14 @@ def set_stop_words(conn: sqlite3.Connection, user_id: int, words: object) -> lis
     out = out[:30]
     set_pref(conn, user_id, "stop_words", out)
     return out
+
+
+def default_loop(conn: sqlite3.Connection, user_id: int) -> int | None:
+    """The home loop (group) the statistics' fitness card opens with."""
+    value = _load(conn, user_id).get("default_loop")
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def set_default_loop(conn: sqlite3.Connection, user_id: int, group_id: object) -> None:
+    ok = isinstance(group_id, int) and not isinstance(group_id, bool) and group_id > 0
+    set_pref(conn, user_id, "default_loop", group_id if ok else None)

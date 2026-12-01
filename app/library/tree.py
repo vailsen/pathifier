@@ -27,7 +27,7 @@ from app.library.access import (
     under,
 )
 from app.library.duplicates import Duplicate, find_duplicates
-from app.library.paths import parent_of
+from app.library.paths import PLANS_FOLDER, parent_of
 from app.library.styles import Resolver, load_links, load_styles, load_visibility
 
 FOLDER_COLOR = "#D59B2A"
@@ -112,7 +112,8 @@ def _sort(nodes: list[dict], sort: TreeSort, metrics: dict[str, _Metrics]) -> No
             value = -m.distance if m.distance else None
         elif how == "ascent":
             value = -m.ascent if m.ascent else None
-        return (0 if _is_folder(n) else 1, value is None, value or 0, n["label"].casefold())
+        rank = 0 if n.get("special") else 1 if _is_folder(n) else 2  # saved routes on top
+        return (rank, value is None, value or 0, n["label"].casefold())
 
     nodes.sort(key=key)
     for n in nodes:
@@ -211,12 +212,18 @@ class _Builder:
                 icon = glyph(own_style.icon) if own_style and own_style.icon else "folder"
                 color = (own_style.color if own_style and own_style.color and own_style.icon
                          else FOLDER_COLOR)  # fmt: skip
+                # the saved routes' folder (planner): its own icon in the accent colour, on top
+                special = own and rel == PLANS_FOLDER and not (own_style and own_style.icon)
+                if special:
+                    icon, color = "alt_route", "var(--pf-accent)"
                 node = {
                     "id": f"{id_prefix}d:{owner_id}:{rel}", "label": PurePosixPath(rel).name,
                     "icon": icon, "iconColor": color, "children": [], "folder": True,
                     "hidden": self.resolver.folder_hidden(owner_id, rel),
                     "shared": own and rel in self.shared_folders, "drag": True, "drop": True,
                 }  # fmt: skip
+                if special:
+                    node["special"] = True
                 folder_nodes[rel] = node
                 self.metrics[node["id"]] = _Metrics(date=folders.get(rel))
                 self.data.targets[node["id"]] = NodeTarget(

@@ -278,10 +278,20 @@ export default {
           <q-space />
           <q-btn-dropdown v-if="loops.length > 1" flat dense no-caps :label="loop ? loop.name : ''" class="pf-loop-pick">
             <q-list dense>
-              <q-item v-for="g in loops" :key="g.id" clickable v-close-popup @click="loopId = g.id">
+              <q-item v-for="g in loops" :key="g.id" clickable v-close-popup @click="loopId = g.id"
+                      :active="loop && g.id === loop.id" :class="'pf-loop-item pf-loop-item-' + g.id">
                 <q-item-section avatar><q-icon name="repeat" size="18px" /></q-item-section>
                 <q-item-section>{{ g.name }}</q-item-section>
                 <q-item-section side>{{ g.points.length }}×</q-item-section>
+                <!-- the default: the card opens with it (per user, all devices) -->
+                <q-item-section side>
+                  <q-btn flat round dense size="sm" :icon="g.id === defaultLoopId ? 'star' : 'star_border'"
+                         :color="g.id === defaultLoopId ? 'amber-8' : 'grey-6'" class="pf-loop-default"
+                         :aria-label="g.id === defaultLoopId ? 'Standard' : 'Als Standard'"
+                         @click.stop="setDefaultLoop(g.id)">
+                    <q-tooltip>{{ g.id === defaultLoopId ? 'Standard – öffnet immer mit dieser Runde' : 'Als Standard' }}</q-tooltip>
+                  </q-btn>
+                </q-item-section>
               </q-item>
             </q-list>
           </q-btn-dropdown>
@@ -419,9 +429,10 @@ export default {
     loopsUrl: { type: String, default: null }, // fitness on the home loops (own groups)
     cacheKey: String,
     smartFolders: { type: Array, default: () => [] },
+    defaultLoop: { type: Number, default: null }, // the home loop the card opens with
   },
 
-  emits: ["open", "bar", "activity"],
+  emits: ["open", "bar", "activity", "default-loop"],
 
   data() {
     let grain = "auto";
@@ -458,6 +469,7 @@ export default {
       loadViews: LOAD_VIEWS,
       loopGroups: [], // [{id, name, type, points: [[start, m per beat, item id]]}]
       loopId: null,
+      defaultLoopId: this.defaultLoop,
       weekdays: WEEKDAYS,
       metrics: METRICS.map((m) => ({ label: m.label, value: m.value })),
     };
@@ -825,7 +837,8 @@ export default {
         .filter((g) => g.points.length);
     },
     loop() {
-      return this.loops.find((g) => g.id === this.loopId) || this.loops[0] || null;
+      return this.loops.find((g) => g.id === this.loopId) || this.loops.find((g) => g.id === this.defaultLoopId)
+        || this.loops[0] || null;
     },
     loopStats() {
       const pts = this.loop?.points || [];
@@ -1059,6 +1072,12 @@ export default {
   },
 
   methods: {
+    // a star in the loop menu: this one by default from now on (again: no default)
+    setDefaultLoop(id) {
+      this.defaultLoopId = this.defaultLoopId === id ? null : id;
+      this.loopId = id;
+      this.$emit("default-loop", { id: this.defaultLoopId });
+    },
     redraw() {
       this.$nextTick(() => {
         this.renderChart();

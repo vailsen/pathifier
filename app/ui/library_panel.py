@@ -68,7 +68,7 @@ _NODE_HEADER = """
           class="q-mr-xs" />
   <span class="ellipsis"
         :class="{ 'pf-node-plan': props.node.plan, 'pf-node-dupe': props.node.dupe,
-                  'pf-node-folder': props.node.folder }"
+                  'pf-node-folder': props.node.folder, 'pf-node-special': props.node.special }"
   >{{ props.node.display || props.node.label }}</span>
   <q-icon v-if="props.node.dupe" name="warning" size="15px" class="q-ml-xs pf-dupe-icon">
     <q-tooltip>{{ props.node.dupe }}</q-tooltip>

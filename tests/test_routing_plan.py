@@ -284,6 +284,42 @@ def user_obj():
     return users.list_users(get_db())[0]
 
 
+async def test_renamed_route_renames_its_library_copy(
+    fake: FakeBRouter,
+    user: User,
+    library,  # noqa: F811
+) -> None:
+    """Saved as "Route", renamed right after: the file in "Geplante Routen" follows (same item,
+    same id); the folder stands out in the tree."""
+    from app.library.tree import build_tree
+    from tests.test_api import scan
+
+    await ready(user)
+    http = user.http_client
+    body = {"name": "", "profile": "hike",
+            "waypoints": [{"lon": A[0], "lat": A[1]}, {"lon": B[0], "lat": B[1]}]}  # fmt: skip
+    p = (await http.post("/api/plans", json=body)).json()
+    lib = get_settings().users_dir / "admin" / "library" / plans.LIB_FOLDER
+    assert p["name"] == "Route" and (lib / "Route.gpx").exists()
+    await scan()
+    by_path = (
+        "SELECT i.id, i.name FROM items i JOIN files f ON f.id = i.file_id WHERE f.rel_path = ?"
+    )
+    with get_db().connect() as conn:
+        item = conn.execute(by_path, (f"{plans.LIB_FOLDER}/Route.gpx",)).fetchone()
+    body["name"] = "Feierabendrunde"
+    assert (await http.put(f"/api/plans/{p['id']}", json=body)).status_code == 200
+    assert not (lib / "Route.gpx").exists() and (lib / "Feierabendrunde.gpx").exists()
+    await scan()
+    with get_db().connect() as conn:
+        again = conn.execute(by_path, (f"{plans.LIB_FOLDER}/Feierabendrunde.gpx",)).fetchone()
+        tree = build_tree(conn, user_obj().id)
+    assert (again["id"], again["name"]) == (item["id"], "Feierabendrunde")  # the same item
+    folder = tree.nodes[0]  # the special folder on top, with its own icon
+    assert folder["label"] == plans.LIB_FOLDER and folder["special"]
+    assert folder["icon"] == "alt_route"
+
+
 async def test_older_plans_get_their_library_copy(fake: FakeBRouter, user: User) -> None:
     await ready(user)
     body = {"name": "Alt", "profile": "hike",
