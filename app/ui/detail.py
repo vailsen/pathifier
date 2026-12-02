@@ -476,6 +476,8 @@ async def open_detail(
             view._props["pace"] = pace
             # cadence on foot as steps per minute (twice the recorded strides), else U/min
             view._props["steps"] = (item["type_key"] or "") in fmt.STEP_TYPES
+            # day and night during the tour (recorded only: a plan's times are made up)
+            view._props["daylight"] = is_track and not planned
             if is_track and not planned and item["owner_id"] == user.id:
                 # saved segments (private) this tour rides A -> B: lightly on the map
 

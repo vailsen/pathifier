@@ -948,13 +948,8 @@ body.body--dark .pf-gear-icon img, body.body--dark .pf-gear-icon { filter: inver
   position: absolute; bottom: 11px; left: 0; transform: translateX(-50%);
   font-size: 11px; font-weight: 500; color: var(--pf-muted); font-variant-numeric: tabular-nums;
 }
-/* the sun: night - dawn - day - dusk - night; the twilights lean to the dark side (night
-   reads as long as it is) */
-.pf-sun-day {
-  position: relative; flex: 1;
-  background: linear-gradient(90deg, var(--pf-sun-night) 0%, var(--pf-sun-night) 21%, var(--pf-sun-twilight) 29%,
-    var(--pf-sun-day) 33.5%, var(--pf-sun-day) 66.5%, var(--pf-sun-twilight) 71%, var(--pf-sun-night) 79%, var(--pf-sun-night) 100%);
-}
+/* the sun: night - dawn - day - dusk - night (gradient from SUN_GRADIENT, set inline) */
+.pf-sun-day { position: relative; flex: 1; }
 .pf-sun-mark { position: absolute; top: 50%; transform: translate(-50%, -50%); pointer-events: none; }
 .pf-sun-mark--night { color: var(--pf-sun-on-night); }
 .pf-sun-mark--twilight, .pf-sun-mark--day { color: var(--pf-sun-on-day); }
@@ -963,3 +958,26 @@ body.body--dark .pf-gear-icon img, body.body--dark .pf-gear-icon { filter: inver
 .pf-sun-preset { color: var(--pf-accent); }
 .pf-gear-mode { border: 1px solid var(--pf-border); }
 .pf-gear-mode .q-btn { min-width: 112px; padding: 4px 16px; }
+
+/* detail view: day and night during the tour (the filter's strip, zoomed in) */
+.pf-sky { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
+.pf-sky-head { display: flex; align-items: center; gap: 6px; font-size: .8rem; }
+.pf-sky-title { font-weight: 600; color: var(--pf-text); }
+.pf-sky-summary { margin-left: auto; text-align: right; }
+.pf-sky-frame { position: relative; padding: 18px 0 18px; }
+.pf-sky-strip { position: relative; height: 26px; border-radius: 6px; overflow: hidden; }
+.pf-sky-mark { position: absolute; top: 0; bottom: 18px; width: 2px; margin-left: -1px; background: var(--pf-strong); }
+.pf-sky-mark-label, .pf-sky-event-label {
+  position: absolute; left: 50%; transform: translateX(-50%); white-space: nowrap;
+  font-size: 11px; font-variant-numeric: tabular-nums; line-height: 1;
+}
+.pf-sky-mark-label { top: 2px; font-weight: 600; color: var(--pf-text); }
+.pf-sky-mark--after .pf-sky-mark-label { left: 6px; transform: none; }
+.pf-sky-mark--before .pf-sky-mark-label { left: auto; right: 6px; transform: none; }
+.pf-sky-trim { position: absolute; top: 0; bottom: 0; pointer-events: none;
+               border-top: 7px solid var(--pf-surface); border-bottom: 7px solid var(--pf-surface); }
+.pf-sky-event { position: absolute; top: 18px; height: 26px; width: 0; border-left: 1px dashed var(--pf-strong); opacity: .55; }
+.pf-sky-event--dawn, .pf-sky-event--dusk { border-left-color: var(--pf-muted); }
+.pf-sky-event-label { top: 30px; display: inline-flex; align-items: center; gap: 2px; color: var(--pf-muted); }
+.pf-sky-at--left .pf-sky-event-label { left: 0; transform: none; }
+.pf-sky-at--right .pf-sky-event-label { left: auto; right: 0; transform: none; }

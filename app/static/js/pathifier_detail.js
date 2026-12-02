@@ -6,7 +6,8 @@ import {
 } from "/static/js/pathifier_style.js";
 import { setupKnown } from "/static/js/pathifier_known.js";
 import { ensurePhotoImage, layoutPhotos } from "/static/js/pathifier_photos.js";
-import { onThemeChange, palette } from "/static/js/pathifier_theme.js";
+import { onThemeChange, palette, sunCss } from "/static/js/pathifier_theme.js";
+import { sunLabel, sunPhase, sunStrip } from "/static/js/pathifier_data.js";
 import {
   GRADES, SPEEDS, bearing, fmtClock, fmtPace, gradeAt, gradeClass, indexAt, metricGradient, profilePaths, scaleColor,
   simRows, stateAt, timeline, turnTowards, valueRange,
@@ -211,6 +212,30 @@ export default {
       </div>
       <div ref="chart" class="pf-detail-chart"></div>
     </div>
+    <!-- day and night during the tour: the sky from a little before the start to a little after
+         the end (the filter's strip, zoomed in), start / end lines, sunrise and sunset -->
+    <div v-if="sky" class="pf-sky" data-pf="sky">
+      <div class="pf-sky-head">
+        <q-icon name="wb_twilight" size="18px" class="pf-muted" />
+        <span class="pf-sky-title">Tag &amp; Nacht</span>
+        <span class="pf-muted pf-sky-summary">{{ sky.summary }}</span>
+      </div>
+      <div class="pf-sky-frame">
+        <div class="pf-sky-strip" :style="{ background: sky.css }">
+          <!-- before the start / after the end: a thinner band, in its true colours -->
+          <div class="pf-sky-trim" :style="{ left: 0, width: sky.startX + '%' }"></div>
+          <div class="pf-sky-trim" :style="{ left: sky.endX + '%', right: 0 }"></div>
+        </div>
+        <div v-for="e in sky.events" :key="e.t" class="pf-sky-event" :class="['pf-sky-event--' + e.key, 'pf-sky-at--' + e.align]"
+             :style="{ left: e.x + '%' }">
+          <span v-if="e.shown" class="pf-sky-event-label"><q-icon :name="e.icon" size="14px" />{{ e.text }}</span>
+          <q-tooltip>{{ e.label }} {{ e.text }}</q-tooltip>
+        </div>
+        <div v-for="m in sky.marks" :key="m.key" class="pf-sky-mark" :class="'pf-sky-mark--' + m.side" :style="{ left: m.x + '%' }">
+          <span class="pf-sky-mark-label">{{ m.label }} {{ m.text }}</span>
+        </div>
+      </div>
+    </div>
     <div v-if="error" class="text-negative">{{ error }}</div>
     <!-- the tour as one picture (header "Teilen"): preview right away, follows every option -->
     <q-dialog v-model="shareOpen" class="pf-share-dialog" @hide="closeShare">
@@ -269,6 +294,7 @@ export default {
     title: { type: String, default: "" }, // name and date, shown in the simulation video
     // saved segments this tour rides A -> B: [{id, name, label, start (unix at A), elapsed_s}]
     known: { type: Array, default: () => [] },
+    daylight: { type: Boolean, default: false }, // a recorded tour: show day and night during it
   },
 
   emits: ["thumbnail", "photo", "segment"],
@@ -280,7 +306,8 @@ export default {
       recRange: { min: 0, max: 1 },
       offer: { satellite: false, dem: false }, layers: { ...LAYERS_DEFAULT },
       shareOpen: false, shareOpts: loadShareOpts(), shareBusy: false, shareError: "", shareNote: "", shareImage: null,
-      shareCan: false, shareCopy: canCopy(), shareViewer: false, shareFull: false, shareToken: 0, shareTitle: "" };
+      shareCan: false, shareCopy: canCopy(), shareViewer: false, shareFull: false, shareToken: 0, shareTitle: "",
+      sky: null };
   },
 
   computed: {
@@ -314,6 +341,7 @@ export default {
         }),
     ]);
     this.streams = streams;
+    if (streams && this.daylight) this.sky = this.skyInfo(streams);
     this.map = new maplibregl.Map({
       container: this.$refs.map,
       style,
@@ -1237,6 +1265,40 @@ export default {
     },
 
     // a metric as shown: cadence on foot in steps per minute (x2), on a bike in U/min
+    // the sky during the tour (see sunStrip): from a little before the start to a little after
+    // the end, at the start point -> {css, startX, endX, marks, events, summary} or null
+    skyInfo(s) {
+      if (s.kind !== "track" || s.start == null) return null;
+      let last = 0;
+      for (const t of s.time) if (t != null && t > last) last = t;
+      const k = s.lat.findIndex((v, i) => v != null && s.lon[i] != null);
+      if (k < 0) return null;
+      const lat = s.lat[k], lon = s.lon[k], start = s.start, end = s.start + last;
+      const pad = Math.max(20 * 60, (end - start) * 0.15);
+      const t0 = start - pad, t1 = end + pad, x = (t) => ((t - t0) / (t1 - t0)) * 100;
+      const align = (v) => (v < 12 ? "left" : v > 88 ? "right" : "mid");
+      const clock = (t) => CLOCK.format(new Date(t * 1000));
+      const { stops, events } = sunStrip(t0, t1, lat, lon);
+      const ICONS = { dawn: "wb_twilight", sunrise: "wb_sunny", sunset: "wb_twilight", dusk: "dark_mode" };
+      let lastShown = -Infinity;
+      const evs = events.map((e) => {
+        const v = e.x * 100;
+        const main = e.key === "sunrise" || e.key === "sunset";
+        const shown = main || v - lastShown > 18; // dawn / dusk only where there is room
+        if (shown) lastShown = v;
+        return { ...e, x: v, align: align(v), text: clock(e.t), icon: ICONS[e.key], shown };
+      });
+      const a = sunLabel(sunPhase(start, lat, lon)), b = sunLabel(sunPhase(end, lat, lon));
+      const inside = x(end) - x(start) > 34;
+      return {
+        css: sunCss(stops), startX: x(start), endX: x(end), events: evs,
+        // labels inside the tour's span; a short tour has no room there: outside
+        marks: [{ key: "start", label: "Start", text: clock(start), x: x(start), side: inside ? "after" : "before" },
+                { key: "end", label: "Ende", text: clock(end), x: x(end), side: inside ? "before" : "after" }],
+        summary: a === b ? `ganz: ${a}` : `${a} bis ${b}`,
+      };
+    },
+
     metricOf(key) {
       const m = METRICS.find((mm) => mm.key === key);
       if (key !== "cadence") return { ...m, scale: 1 };
