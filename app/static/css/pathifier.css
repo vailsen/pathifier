@@ -956,6 +956,11 @@ body.body--dark .pf-gear-icon img, body.body--dark .pf-gear-icon { filter: inver
 .pf-sun-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 0 2px; padding: 2px 0 0 2px; font-size: 12px; }
 .pf-sun-drag { margin-left: auto; padding-right: 8px; white-space: nowrap; }
 .pf-sun-preset { color: var(--pf-accent); }
+/* how a tour sits in the time windows: one row, three equal parts */
+.pf-time-mode { margin: 2px 0 4px; }
+.pf-time-mode-btns { display: flex; width: 100%; border: 1px solid var(--pf-border); border-radius: 8px; overflow: hidden; }
+.pf-time-mode-btns .q-btn { flex: 1 1 0; min-height: 30px; font-size: 12.5px; }
+.pf-time-hint { margin: 0 0 8px; }
 .pf-gear-mode { border: 1px solid var(--pf-border); }
 .pf-gear-mode .q-btn { min-width: 112px; padding: 4px 16px; }
 

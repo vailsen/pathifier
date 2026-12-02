@@ -356,23 +356,36 @@ export function timeSpans(it) {
   return s;
 }
 
-// [start, length] covers a window on a circular axis of `period`: started at or before the
-// window's start (on some day) and still under way at its end
-function covers(start, length, from, to, period) {
-  if (to - from >= period) return true;
-  let d = (((from - start) % period) + period) % period; // from the tour's start to the window's
-  if (d > period - 1e-6 * period) d = 0; // the same moment, give or take rounding
-  return d + (to - from) <= length + 1e-6 * period;
+// How a tour [start, start + length] has to sit in a window [from, to] on a circular axis of
+// `period` (on some day):
+//   touch  - under way at some time in the window (the default: a wider window finds more)
+//   inside - started and finished within the window
+//   cover  - started at or before the window's start, still under way at its end
+// A window of width 0 is one moment: "touch" and "cover" both mean under way then.
+export const TIME_MODES = ["touch", "inside", "cover"];
+
+function inWindow(start, length, from, to, period, mode) {
+  const w = to - from, eps = 1e-6 * period;
+  if (w >= period) return true;
+  const wrap = (v) => {
+    const x = ((v % period) + period) % period;
+    return x > period - eps ? 0 : x; // the same moment, give or take rounding
+  };
+  const d = wrap(from - start); // from the tour's start to the window's
+  const e = wrap(start - from); // from the window's start to the tour's
+  if (mode === "cover") return d + w <= length + eps;
+  if (mode === "inside") return e + length <= w + eps;
+  return d <= length + eps || e <= w + eps;
 }
 
 // a window on the circular sun axis: from in [0, 1), to in [from, from + 1]
-export function coversSunWindow(sun, from, to) {
-  return covers(sun[0], sun[1], from, to, 1);
+export function sunWindowMatch(sun, from, to, mode = "touch") {
+  return inWindow(sun[0], sun[1], from, to, 1, mode);
 }
 
 // the same on the clock (minutes): to may pass midnight (1440)
-export function coversClockWindow(clock, from, to) {
-  return covers(clock[0], clock[1] - clock[0], from, to, 1440);
+export function clockWindowMatch(clock, from, to, mode = "touch") {
+  return inWindow(clock[0], clock[1] - clock[0], from, to, 1440, mode);
 }
 
 // the colour at a point of the sun axis: between two SUN_GRADIENT tones -> {a, b, f (0..1 of b)}
@@ -467,7 +480,8 @@ export function clockText(m) {
 //  wx: [weather categories] | null, tempMin, tempMax (°C, mean during the tour) | null,
 //  gear: [uuid] | null, clockFrom, clockTo (minutes, from in [0, 1440), to in [from, from + 1440];
 //  one of them null = 0 / 1440) | null, sunFrom, sunTo (window on the sun axis, from in [0, 1),
-//  to in [from, from + 1]) | null - for both: tours under way over the whole window}
+//  to in [from, from + 1]) | null, timeMode: how a tour sits in those windows (TIME_MODES,
+//  default "touch")}
 export function matchesFilter(it, f, typeKey) {
   const name = (it.name || "").toLowerCase();
   if (f.text && !name.includes(f.text.toLowerCase())) return false;
@@ -499,15 +513,15 @@ export function matchesFilter(it, f, typeKey) {
   if ((f.tempMin != null || f.tempMax != null) && temp == null) return false;
   if (f.tempMin != null && temp < f.tempMin) return false;
   if (f.tempMax != null && temp > f.tempMax) return false;
-  // time of day / day and night: the tour covers the whole window; without times (planned,
+  // time of day / day and night, as f.timeMode says (see inWindow); without times (planned,
   // undated) or - for the sun - without a place, a tour drops out once they filter
   if (f.clockFrom != null || f.clockTo != null) {
     const c = timeSpans(it).clock;
-    if (!c || !coversClockWindow(c, f.clockFrom ?? 0, f.clockTo ?? 1440)) return false;
+    if (!c || !clockWindowMatch(c, f.clockFrom ?? 0, f.clockTo ?? 1440, f.timeMode)) return false;
   }
   if (f.sunFrom != null) {
     const sun = timeSpans(it).sun;
-    if (!sun || !coversSunWindow(sun, f.sunFrom, f.sunTo)) return false;
+    if (!sun || !sunWindowMatch(sun, f.sunFrom, f.sunTo, f.timeMode)) return false;
   }
   return true;
 }
