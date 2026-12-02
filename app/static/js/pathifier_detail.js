@@ -220,7 +220,9 @@ export default {
         <span class="pf-sky-title">Tag &amp; Nacht</span>
         <span class="pf-muted pf-sky-summary">{{ sky.summary }}</span>
       </div>
-      <div class="pf-sky-frame">
+      <!-- pointer on the strip = a moment of the tour: cursor on the map and in the chart
+           (and the other way round, see setCursor) -->
+      <div ref="skyFrame" class="pf-sky-frame" @pointerdown="skyDown" @pointermove="skyMove" @pointerleave="skyLeave">
         <div class="pf-sky-strip" :style="{ background: sky.css }">
           <q-icon v-for="m in sky.symbols" :key="m.x" :name="m.icon" size="16px" class="pf-sun-mark"
                   :class="'pf-sun-mark--' + m.tone" :style="{ left: (m.x * 100) + '%' }" />
@@ -235,6 +237,9 @@ export default {
         </div>
         <div v-for="m in sky.marks" :key="m.key" class="pf-sky-mark" :class="'pf-sky-mark--' + m.side" :style="{ left: m.x + '%' }">
           <span class="pf-sky-mark-label">{{ m.label }} {{ m.text }}</span>
+        </div>
+        <div v-if="skyCursor" class="pf-sky-cursor" :class="'pf-sky-at--' + skyCursor.align" :style="{ left: skyCursor.x + '%' }">
+          <span class="pf-sky-cursor-label">{{ skyCursor.text }}</span>
         </div>
       </div>
     </div>
@@ -310,7 +315,7 @@ export default {
       offer: { satellite: false, dem: false }, layers: { ...LAYERS_DEFAULT },
       shareOpen: false, shareOpts: loadShareOpts(), shareBusy: false, shareError: "", shareNote: "", shareImage: null,
       shareCan: false, shareCopy: canCopy(), shareViewer: false, shareFull: false, shareToken: 0, shareTitle: "",
-      sky: null };
+      sky: null, skyCursor: null };
   },
 
   computed: {
@@ -563,7 +568,7 @@ export default {
           return;
         }
         this.setCursor(idx);
-        this.chart.dispatchAction({ type: "showTip", seriesIndex: 0, dataIndex: idx });
+        this.showTipAt(idx);
       });
     },
 
@@ -794,7 +799,7 @@ export default {
       }
       if (this.chart && (jump || ts - this.simTipAt > 250)) {  // the chart follows along
         this.simTipAt = ts;
-        this.chart.dispatchAction({ type: "showTip", seriesIndex: 0, dataIndex: st.i });
+        this.showTipAt(st.i);
       }
     },
 
@@ -1260,12 +1265,69 @@ export default {
       return best;
     },
 
-    setCursor(idx) {
+    setCursor(idx, fromSky = false) {
       if (this.sim) idx = null; // the simulation's own dot shows the position
+      if (!fromSky) this.skyCursor = idx == null ? null : this.skyMoment(idx);
       const src = this.map.getSource("cursor");
       if (!src) return;
       src.setData(idx == null ? { type: "FeatureCollection", features: [] }
         : { type: "Feature", geometry: { type: "Point", coordinates: this.coords[idx] }, properties: {} });
+    },
+
+    // the chart's tooltip at point idx - by position: the line is LTTB-sampled, a dataIndex of a
+    // point the sampling dropped shows nothing
+    showTipAt(idx) {
+      const x = this.x?.[idx];
+      if (!this.chart || x == null) return;
+      const px = this.chart.convertToPixel({ xAxisIndex: 0 }, x);
+      if (!Number.isFinite(px)) return;
+      this.chart.dispatchAction({ type: "showTip", x: px, y: this.chart.getHeight() / 2 });
+    },
+
+    // the moment of point idx on the day/night strip, or null (no times)
+    skyMoment(idx) {
+      if (!this.sky || !this.tl?.timed) return null;
+      return this.skyLabel(this.sky.start + this.tl.tReal[idx]);
+    },
+
+    skyLabel(t) {
+      const sky = this.sky, x = ((t - sky.t0) / (sky.t1 - sky.t0)) * 100;
+      const text = `${CLOCK.format(new Date(t * 1000))} · ${sunLabel(sunPhase(t, sky.lat, sky.lon))}`;
+      return { x, text, align: x < 12 ? "left" : x > 88 ? "right" : "mid" };
+    },
+
+    // pointer on the strip -> that moment; on the tour: the point at that time on the map and
+    // in the chart (exactly like hovering the chart); before the start / after the end only the
+    // strip's own cursor
+    skyAt(e) {
+      const sky = this.sky, r = this.$refs.skyFrame?.getBoundingClientRect();
+      if (!sky || !r?.width || this.sim) return;
+      const f = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+      const t = sky.t0 + f * (sky.t1 - sky.t0);
+      this.skyCursor = this.skyLabel(t);
+      const idx = this.tl?.timed && t >= sky.start && t <= sky.end
+        ? Math.min(this.tl.n - 1, lowerBound(this.tl.tReal, t - sky.start)) : null;
+      this.setCursor(idx, true);
+      if (!this.chart) return;
+      if (idx == null) this.chart.dispatchAction({ type: "hideTip" });
+      else this.showTipAt(idx);
+    },
+
+    skyDown(e) {
+      // touch: keep following the finger while it slides along the strip
+      if (e.pointerType !== "mouse") e.currentTarget.setPointerCapture?.(e.pointerId);
+      this.skyAt(e);
+    },
+
+    skyMove(e) {
+      if (e.pointerType === "mouse" || e.currentTarget.hasPointerCapture?.(e.pointerId)) this.skyAt(e);
+    },
+
+    skyLeave(e) {
+      if (e.pointerType !== "mouse") return; // a tap stays, like the chart's tooltip
+      this.skyCursor = null;
+      this.setCursor(null);
+      this.chart?.dispatchAction({ type: "hideTip" });
     },
 
     // a metric as shown: cadence on foot in steps per minute (x2), on a bike in U/min
@@ -1299,7 +1361,7 @@ export default {
         // symbols only on the tour's own part (the margins are thin)
         symbols: skySymbols(runs.map((r) => ({ ...r, from: Math.max(r.from, x(start) / 100), to: Math.min(r.to, x(end) / 100) }))
           .filter((r) => r.to > r.from)),
-        start, end, lat, lon,
+        start, end, lat, lon, t0, t1,
         // labels inside the tour's span; a short tour has no room there: outside
         marks: [{ key: "start", label: "Start", text: clock(start), x: x(start), side: inside ? "after" : "before" },
                 { key: "end", label: "Ende", text: clock(end), x: x(end), side: inside ? "before" : "after" }],

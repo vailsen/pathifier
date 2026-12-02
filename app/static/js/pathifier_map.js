@@ -15,6 +15,7 @@ import { ensurePhotoImage } from "/static/js/pathifier_photos.js";
 import { StopsLayer, isPreferred } from "/static/js/pathifier_stops.js";
 import { flowGradient } from "/static/js/pathifier_sim.js";
 import { sunCss } from "/static/js/pathifier_theme.js";
+import { locateHint } from "/static/js/pathifier_locate.js";
 import {
   DEFAULT_DIAMETER, SLIDER_MAX, circlePolygon, circleStats, diameterToSlider, distanceM, formatDiameter,
   localProjection, sliderToDiameter, toursInCircle, zoomForCircle,
@@ -1047,12 +1048,7 @@ export default {
       const box = geo._container;
       let blocked = false, code = null;
       const explain = () => {
-        const os = "Am PC muss außerdem die Ortung des Systems an sein (Windows: Einstellungen → Datenschutz → Position, macOS: Datenschutz → Ortungsdienste).";
-        const text = !window.isSecureContext ? "Der Standort braucht eine HTTPS-Verbindung."
-          : code === 2 ? `Standort nicht ermittelbar. ${os}`
-          : code === 3 ? "Der Standort kam nicht rechtzeitig – bitte noch einmal versuchen."
-          : `Standortzugriff ist für diese Seite blockiert: im Browser beim Schloss neben der Adresse „Standort“ erlauben. ${os}`;
-        this.$q.notify({ message: text, type: "warning", timeout: 9000, multiLine: true, position: "top" });
+        this.$q.notify({ message: locateHint(code), type: "warning", timeout: 9000, multiLine: true, position: "top" });
       };
       geo.on("error", (e) => { // once per attempt (MapLibre stops watching on an error)
         code = e?.code ?? null;

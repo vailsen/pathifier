@@ -7,6 +7,7 @@ import OverviewMap from "/static/js/pathifier_map.js";
 import { addDem, darkBasemap } from "/static/js/pathifier_style.js";
 import { DETOUR, SPREAD, breaksAlong, minLength, resample, searchShapes, stopsAlong, stringRegion } from "/static/js/pathifier_hills.js";
 import { loadHeightGrid } from "/static/js/pathifier_demtiles.js";
+import { locate, locateHint } from "/static/js/pathifier_locate.js";
 import { STOP_COLOR, STOP_KINDS, googleUrl, isPreferred, showPopup } from "/static/js/pathifier_stops.js";
 import { hoursText, openAt, openWithin } from "/static/js/pathifier_hours.js";
 import { GRADES, gradeClass, gradeProfile, nearestSample } from "/static/js/pathifier_sim.js";
@@ -391,11 +392,15 @@ export default {
             <div class="pf-planner-end pf-plan-setup-start-row">
               <span class="pf-planner-wp-dot pf-dot-start"><q-icon name="flag" size="12px" /></span>
               <span class="col">{{ gen.start ? 'Start' : coarse ? 'Start: Kartenmitte – oder lange auf die Karte drücken' : 'Start: Kartenmitte – oder auf die Karte klicken' }}</span>
+              <q-btn flat round dense size="xs" icon="my_location" :loading="locating === 'start'" @click="useMyPosition('start', 'setup')"
+                     class="pf-plan-setup-start-gps" :aria-label="'Start: mein Standort'"><q-tooltip>Start: mein Standort</q-tooltip></q-btn>
               <q-btn v-if="gen.start" flat round dense size="xs" icon="close" @click="setSetup('start', null)" aria-label="Start entfernen" />
             </div>
             <div class="pf-planner-end pf-plan-setup-end-row">
               <span class="pf-planner-wp-dot" :class="gen.end ? 'pf-dot-end' : 'pf-dot-none'"><q-icon :name="gen.end ? 'sports_score' : 'loop'" size="12px" /></span>
               <span class="col">{{ gen.end ? 'Ziel · ' + fmtKm(setupDistance) + ' Luftlinie' : (coarse ? 'Kein Ziel: Rundtour (lange drücken: „Ziel hier“)' : 'Kein Ziel: Rundtour (Klick auf die Karte: „Ziel hier“)') }}</span>
+              <q-btn flat round dense size="xs" icon="my_location" :loading="locating === 'end'" @click="useMyPosition('end', 'setup')"
+                     class="pf-plan-setup-end-gps" :aria-label="'Ziel: mein Standort'"><q-tooltip>Ziel: mein Standort</q-tooltip></q-btn>
               <q-btn v-if="gen.end" flat round dense size="xs" icon="close" @click="setSetup('end', null)" aria-label="Ziel entfernen" />
             </div>
           </div>
@@ -493,6 +498,8 @@ export default {
               (Start, Ziel, am Ende hinzufügen). Antippen der Linie fügt einen Zwischenpunkt ein, Punkte lassen sich ziehen.</template>
             <template v-else>Ein Vorschlag landet hier – oder selbst planen: auf die Karte klicken, erster Punkt = Start, zweiter = Ziel. Klick auf die Linie fügt einen Zwischenpunkt ein,
             Punkte lassen sich ziehen. Rechtsklick öffnet das Menü.</template>
+            <div><q-btn flat dense no-caps size="sm" icon="my_location" label="Start: mein Standort" :loading="locating === 'start'"
+                        @click="useMyPosition('start', 'route')" class="pf-plan-route-start-gps q-mt-xs" /></div>
           </div>
           <div v-else class="pf-planner-wps">
             <div v-for="(w, i) in wps" :key="i" class="pf-planner-wp" :class="{ 'pf-planner-wp--bad': badPoints.has(i) }"
@@ -501,6 +508,10 @@ export default {
               <q-icon v-if="w.stop" name="restaurant" size="14px" class="pf-planner-stop-icon" />
               <span class="pf-planner-wp-name" @click="flyTo(i)">{{ wpLabel(i) }}</span>
               <q-icon v-if="w.straight && (i < wps.length - 1 || loop)" name="straight" size="xs" class="pf-muted"><q-tooltip>Luftlinie zum nächsten Punkt</q-tooltip></q-icon>
+              <q-btn v-if="i === 0 || (i === wps.length - 1 && !loop)" flat dense round size="xs" icon="my_location"
+                     :loading="locating === (i === 0 ? 'start' : 'end')" @click="useMyPosition(i === 0 ? 'start' : 'end', 'route')"
+                     :class="i === 0 ? 'pf-plan-route-start-gps' : 'pf-plan-route-end-gps'" :aria-label="(i === 0 ? 'Start' : 'Ziel') + ': mein Standort'">
+                <q-tooltip>{{ i === 0 ? 'Start' : 'Ziel' }}: mein Standort</q-tooltip></q-btn>
               <q-btn flat dense round size="xs" icon="arrow_upward" :disable="i === 0" @click="moveUp(i)" aria-label="Nach oben" />
               <q-btn flat dense round size="xs" icon="close" @click="removeAt(i)" aria-label="Entfernen" />
             </div>
@@ -641,7 +652,7 @@ export default {
 
   data() {
     return {
-      profiles: [], profile: null, options: {}, wps: [], loop: false, legs: [], name: "",
+      profiles: [], profile: null, options: {}, wps: [], loop: false, legs: [], name: "", locating: null,
       shareOpen: false, shareOpts: loadShareOpts(), shareBusy: false, shareError: "", shareImage: null, shareCan: false, shareCopy: canCopy(), shareBases: [],
       shareDem: false, shareViewer: false, shareFull: false, shareToken: 0, shareTitle: "",
       plansOpen: false, plansList: [], plansBusy: false, plansQuery: "", plansSort: "date",
@@ -1803,16 +1814,40 @@ export default {
     startHere() {
       const ll = this.menu.lngLat;
       this.menu = null;
+      this.startAt(ll);
+    },
+    startAt(ll) {
       const w = { lon: ll[0], lat: ll[1] };
       this.change(this.wps.length ? [w, ...this.wps.slice(this.wps.length === 1 ? 0 : 1)] : [w]);
     },
     endHere() {
       const ll = this.menu.lngLat;
       this.menu = null;
+      this.endAt(ll);
+    },
+    endAt(ll) {
       const w = { lon: ll[0], lat: ll[1] };
       if (!this.wps.length) { this.wps = [w]; this.endFirst = true; this.hint = "Start antippen – das Ziel ist gesetzt"; return; }
       if (this.loop) this.loop = false;
       this.change(this.wps.length === 1 ? [...this.wps, w] : [...this.wps.slice(0, -1), w]);
+    },
+    // GPS button at start / destination: the device's position (once), in the setup (Vorschlag)
+    // or on the route; the map only pans / zooms out to show it
+    async useMyPosition(which, stage) {
+      if (this.locating) return;
+      this.locating = which;
+      try {
+        const { ll } = await locate();
+        if (stage === "setup") this.setSetup(which, ll);
+        else if (which === "start") this.startAt(ll);
+        else this.endAt(ll);
+        this.showArea([ll[0], ll[1], ll[0], ll[1]]);
+        this.say(which === "start" ? "Start: dein Standort" : "Ziel: dein Standort", "good", 2500);
+      } catch (e) {
+        this.$q.notify({ message: locateHint(e?.code ?? null), type: "warning", timeout: 9000, multiLine: true, position: "top" });
+      } finally {
+        this.locating = null;
+      }
     },
     viaHere() {
       const ll = this.menu.lngLat;
