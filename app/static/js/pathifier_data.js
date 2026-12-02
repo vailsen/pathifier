@@ -252,7 +252,9 @@ export function weatherText(wx) {
 //
 // "Uhrzeit": clock time in the browser's zone (as the map and lists show it), in minutes
 // since midnight - [start, end], end = start + duration (past 1440 when the tour runs over
-// midnight). The clock window is circular like the sun's: 22:00-02:00 takes a late run.
+// midnight). The clock window is circular like the sun's (22:00-02:00).
+// Both filters take the tours that cover their whole window: begun at or before its start
+// and ended at or after its end (a window of no width: the tours under way at that moment).
 // "Tag & Nacht": where the sun is, as a position on a fixed axis of one solar day: solar
 // midnight 0 -> start of civil dawn (sun at -6°) -> sunrise -> solar noon 0.5 -> sunset ->
 // end of civil dusk -> solar midnight 1. Between these moments the position runs linearly
@@ -262,6 +264,10 @@ export function weatherText(wx) {
 // phases: their moments move to noon (sun always below) or to midnight (always above).
 // (night gets the most room: drawn shorter it looked shorter than the day)
 export const SUN_AXIS = [0, 0.22, 0.32, 0.5, 0.68, 0.78, 1];
+// colours along the axis (the strip of the filter and of the detail view): the twilights lean
+// to the dark side, so the night reads as long as it is
+export const SUN_GRADIENT = [[0, "night"], [0.21, "night"], [0.29, "twilight"], [0.335, "day"], [0.665, "day"],
+                             [0.71, "twilight"], [0.79, "night"], [1, "night"]];
 // the strip the filter draws, in axis order (labels for the slider ends)
 export const SUN_PHASES = [
   { key: "night", label: "Nacht", icon: "dark_mode", from: 0, to: 0.22 },
@@ -350,16 +356,72 @@ export function timeSpans(it) {
   return s;
 }
 
-// a window on the circular sun axis: from in [0, 1), to in (from, from + 1]
-export function inSunWindow(sun, from, to) {
-  if (to - from >= 1) return true;
-  return ((((sun[0] - from) % 1) + 1) % 1) + sun[1] <= to - from + 1e-9;
+// [start, length] covers a window on a circular axis of `period`: started at or before the
+// window's start (on some day) and still under way at its end
+function covers(start, length, from, to, period) {
+  if (to - from >= period) return true;
+  let d = (((from - start) % period) + period) % period; // from the tour's start to the window's
+  if (d > period - 1e-6 * period) d = 0; // the same moment, give or take rounding
+  return d + (to - from) <= length + 1e-6 * period;
 }
 
-// the same on the clock (minutes): [start, end] inside from..to, to may pass midnight (1440)
-export function inClockWindow(clock, from, to) {
-  if (to - from >= 1440) return true;
-  return ((((clock[0] - from) % 1440) + 1440) % 1440) + (clock[1] - clock[0]) <= to - from + 1e-6;
+// a window on the circular sun axis: from in [0, 1), to in [from, from + 1]
+export function coversSunWindow(sun, from, to) {
+  return covers(sun[0], sun[1], from, to, 1);
+}
+
+// the same on the clock (minutes): to may pass midnight (1440)
+export function coversClockWindow(clock, from, to) {
+  return covers(clock[0], clock[1] - clock[0], from, to, 1440);
+}
+
+// the colour at a point of the sun axis: between two SUN_GRADIENT tones -> {a, b, f (0..1 of b)}
+export function sunTone(p) {
+  const x = ((p % 1) + 1) % 1;
+  for (let i = 0; i < SUN_GRADIENT.length - 1; i++) {
+    const [s0, a] = SUN_GRADIENT[i], [s1, b] = SUN_GRADIENT[i + 1];
+    if (x <= s1) return { a, b, f: s1 > s0 ? (x - s0) / (s1 - s0) : 0 };
+  }
+  return { a: "night", b: "night", f: 0 };
+}
+
+// The sky over a stretch of time at one place, for a strip from t0 to t1 (unix s):
+// {stops: [{x (0..1 of the strip), a, b, f}] - colour stops to draw as a gradient,
+//  events: [{t, x, key: dawn | sunrise | sunset | dusk, label}] - what happens in between}
+export function sunStrip(t0, t1, lat, lon) {
+  const span = Math.max(1, t1 - t0);
+  const p0 = sunPhase(t0, lat, lon), p1 = sunPhase(t1, lat, lon);
+  const timeOf = (target) => { // the phase only grows: bisect
+    let lo = t0, hi = t1;
+    for (let k = 0; k < 40; k++) {
+      const mid = (lo + hi) / 2;
+      if (sunPhase(mid, lat, lon) < target) lo = mid; else hi = mid;
+    }
+    return (lo + hi) / 2;
+  };
+  const stops = [{ x: 0, ...sunTone(p0) }];
+  for (let day = Math.floor(p0); day <= Math.floor(p1); day++) {
+    for (const [at, tone] of SUN_GRADIENT) {
+      const target = day + at;
+      if (target <= p0 || target >= p1) continue;
+      stops.push({ x: (timeOf(target) - t0) / span, a: tone, b: tone, f: 0 });
+    }
+  }
+  stops.push({ x: 1, ...sunTone(p1) });
+  const events = [];
+  const MOMENTS = [["dawn", -1, "civil", "Morgengrauen"], ["sunrise", -1, "rise", "Sonnenaufgang"],
+                   ["sunset", 1, "rise", "Sonnenuntergang"], ["dusk", 1, "civil", "Dunkelheit"]];
+  const first = Math.floor((t0 + lon * 240) / DAY_S) - 1, last = Math.floor((t1 + lon * 240) / DAY_S) + 1;
+  for (let day = first; day <= last; day++) {
+    const d = sunDay(day, lat, lon);
+    for (const [key, sign, angle, label] of MOMENTS) {
+      if (d[angle] <= 0 || d[angle] >= DAY_S / 2) continue; // polar day / night: no such moment
+      const t = d.noon + sign * d[angle];
+      if (t >= t0 && t <= t1) events.push({ t, x: (t - t0) / span, key, label });
+    }
+  }
+  events.sort((a, b) => a.t - b.t);
+  return { stops, events };
 }
 
 // "Sonnenuntergang", "Vormittag" - a point on the sun axis (any number, taken mod 1)
@@ -382,9 +444,9 @@ export function clockText(m) {
 //  pois: bool,
 //  rec: "recorded" | "planned" | "none" | null (both),
 //  wx: [weather categories] | null, tempMin, tempMax (°C, mean during the tour) | null,
-//  gear: [uuid] | null, clockFrom, clockTo (minutes, from in [0, 1440), to in (from, from + 1440];
-//  the whole tour inside; one of them null = 0 / 1440) | null,
-//  sunFrom, sunTo (window on the sun axis, from in [0, 1), to in (from, from + 1]) | null}
+//  gear: [uuid] | null, clockFrom, clockTo (minutes, from in [0, 1440), to in [from, from + 1440];
+//  one of them null = 0 / 1440) | null, sunFrom, sunTo (window on the sun axis, from in [0, 1),
+//  to in [from, from + 1]) | null - for both: tours under way over the whole window}
 export function matchesFilter(it, f, typeKey) {
   const name = (it.name || "").toLowerCase();
   if (f.text && !name.includes(f.text.toLowerCase())) return false;
@@ -416,15 +478,15 @@ export function matchesFilter(it, f, typeKey) {
   if ((f.tempMin != null || f.tempMax != null) && temp == null) return false;
   if (f.tempMin != null && temp < f.tempMin) return false;
   if (f.tempMax != null && temp > f.tempMax) return false;
-  // time of day / day and night: the whole tour inside the window; without times (planned,
+  // time of day / day and night: the tour covers the whole window; without times (planned,
   // undated) or - for the sun - without a place, a tour drops out once they filter
   if (f.clockFrom != null || f.clockTo != null) {
     const c = timeSpans(it).clock;
-    if (!c || !inClockWindow(c, f.clockFrom ?? 0, f.clockTo ?? 1440)) return false;
+    if (!c || !coversClockWindow(c, f.clockFrom ?? 0, f.clockTo ?? 1440)) return false;
   }
   if (f.sunFrom != null) {
     const sun = timeSpans(it).sun;
-    if (!sun || !inSunWindow(sun, f.sunFrom, f.sunTo)) return false;
+    if (!sun || !coversSunWindow(sun, f.sunFrom, f.sunTo)) return false;
   }
   return true;
 }

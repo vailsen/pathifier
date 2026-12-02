@@ -41,3 +41,11 @@ export function onThemeChange(cb) {
   obs.observe(document.body, { attributes: true, attributeFilter: ["class"] });
   return () => obs.disconnect();
 }
+
+// A CSS gradient from sun stops ({x 0..1, a, b, f}, see SUN_GRADIENT / sunStrip in
+// pathifier_data.js). The colours are the --pf-sun-* tokens: light and dark follow by themselves.
+export function sunCss(stops) {
+  const col = (s) => (s.a === s.b || s.f <= 0 ? `var(--pf-sun-${s.a})` : s.f >= 1 ? `var(--pf-sun-${s.b})`
+    : `color-mix(in srgb, var(--pf-sun-${s.b}) ${(s.f * 100).toFixed(1)}%, var(--pf-sun-${s.a}))`);
+  return `linear-gradient(90deg, ${stops.map((s) => `${col(s)} ${(s.x * 100).toFixed(2)}%`).join(", ")})`;
+}

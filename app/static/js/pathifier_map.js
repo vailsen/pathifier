@@ -9,11 +9,12 @@ import {
 import {
   OverviewStore, decodePolyline, formatDate, formatDuration, matchesFilter, monthIndex, monthLabel, niceTop,
   pickChip, tempoOf, tourShade,
-  saveLastFilter, typeInfo, WEATHER, weatherText, timeSpans, sunLabel, clockText,
+  saveLastFilter, typeInfo, WEATHER, weatherText, timeSpans, sunLabel, clockText, SUN_GRADIENT,
 } from "/static/js/pathifier_data.js";
 import { ensurePhotoImage } from "/static/js/pathifier_photos.js";
 import { StopsLayer, isPreferred } from "/static/js/pathifier_stops.js";
 import { flowGradient } from "/static/js/pathifier_sim.js";
+import { sunCss } from "/static/js/pathifier_theme.js";
 import {
   DEFAULT_DIAMETER, SLIDER_MAX, circlePolygon, circleStats, diameterToSlider, distanceM, formatDiameter,
   localProjection, sliderToDiameter, toursInCircle, zoomForCircle,
@@ -30,11 +31,13 @@ const SUN_MARKS = [
   { at: 0.5, icon: "light_mode", tone: "day" }, { at: 0.72, icon: "wb_twilight", tone: "twilight" },
   { at: 0.89, icon: "dark_mode", tone: "night" },
 ];
+// moments: the tours under way then (a window covers the whole tour's time, see coversSunWindow)
 const SUN_PRESETS = [
-  { label: "Tag", icon: "light_mode", from: 0.32, to: 0.68 }, // sunrise to sunset
-  { label: "Nacht", icon: "dark_mode", from: 0.78, to: 1.22 }, // end of dusk to start of dawn
-  { label: "Dämmerung + Nacht", icon: "wb_twilight", from: 0.68, to: 1.32 }, // sunset to sunrise
+  { label: "Sonnenaufgang", icon: "wb_twilight", from: 0.32, to: 0.32 },
+  { label: "Sonnenuntergang", icon: "wb_twilight", from: 0.68, to: 0.68 },
+  { label: "Ganze Nacht", icon: "dark_mode", from: 0.78, to: 1.22 }, // end of dusk to start of dawn
 ];
+const SUN_CSS = sunCss(SUN_GRADIENT.map(([at, tone]) => ({ x: at, a: tone, b: tone, f: 0 })));
 const FILTER_GROUPS = ["size", "effort", "time", "weather", "gear"];
 
 const SOURCE_BUTTONS = [
@@ -441,7 +444,7 @@ export default {
                      :aria-valuenow="Math.round(sunOffset * 100)" aria-valuemin="0" aria-valuemax="99"
                      @pointerdown="stripPan($event, 'sun')" @keydown.left.prevent="panSun(-0.02)" @keydown.right.prevent="panSun(0.02)">
                   <div class="pf-strip-track" :style="{ transform: 'translateX(' + (-sunOffset * 50) + '%)' }">
-                    <div v-for="copy in 2" :key="copy" class="pf-sun-day">
+                    <div v-for="copy in 2" :key="copy" class="pf-sun-day" :style="{ background: SUN_CSS }">
                       <q-icon v-for="m in SUN_MARKS" :key="m.at" :name="m.icon" size="16px" class="pf-sun-mark"
                               :class="'pf-sun-mark--' + m.tone" :style="{ left: (m.at * 100) + '%' }" />
                     </div>
@@ -455,7 +458,8 @@ export default {
                   <span class="pf-muted pf-sun-drag">⇆ ziehen</span>
                 </div>
               </div>
-              <div class="pf-filter-hint">Die ganze Tour muss im gewählten Fenster liegen.</div>
+              <div class="pf-filter-hint">Touren, die das ganze Fenster abdecken: vorher losgegangen, danach angekommen.
+                Beide Griffe auf einer Stelle = unterwegs in diesem Moment.</div>
             </template>
 
             <!-- weather during the tour (Open-Meteo): only once tours have it -->
@@ -609,6 +613,7 @@ export default {
       SOURCE_BUTTONS,
       SUN_MARKS,
       SUN_PRESETS,
+      SUN_CSS,
       loading: true,
       basemapMissing: false,
       hasDem: false,
@@ -704,7 +709,8 @@ export default {
     },
     clockLabel() {
       const w = this.clockWindow;
-      return w ? `${clockText(w.from)}–${clockText(w.to)} Uhr` : "ganzer Tag";
+      if (!w) return "ganzer Tag";
+      return w.to === w.from ? `um ${clockText(w.from)} Uhr` : `${clockText(w.from)}–${clockText(w.to)} Uhr`;
     },
     // the sun window: from in [0, 1), to in (from, from + 1] - null while it is the whole day
     sunWindow() {
@@ -715,7 +721,8 @@ export default {
     },
     sunText() {
       const w = this.sunWindow;
-      return w ? `${sunLabel(w.from)} – ${sunLabel(w.to)}` : "ganzer Tag";
+      if (!w) return "ganzer Tag";
+      return w.to === w.from ? sunLabel(w.from) : `${sunLabel(w.from)} – ${sunLabel(w.to)}`;
     },
     // the groups of the filter card: what each is set to, in one line
     filterGroups() {
@@ -2423,14 +2430,16 @@ export default {
       if (f.tempMin != null) track.push([">=", ["get", "temp"], f.tempMin]);
       if (f.tempMax != null) track.push(["<=", ["get", "temp"], f.tempMax]);
       // time of day / sun: the whole tour inside, as timeSpans + matchesFilter (-1 = no time)
-      if (f.clockFrom != null || f.clockTo != null) { // circular, like inClockWindow
+      if (f.clockFrom != null || f.clockTo != null) { // the tour covers the window, as coversClockWindow
         const from = f.clockFrom ?? 0, to = f.clockTo ?? 1440;
-        track.push([">=", ["get", "clk0"], 0], ["<=", ["+", ["%", ["+", ["-", ["get", "clk0"], from], 1440], 1440],
-          ["-", ["get", "clk1"], ["get", "clk0"]]], to - from + 1e-6]);
+        track.push([">=", ["get", "clk0"], 0], ["<=", ["+", ["%", ["+", ["-", from, ["get", "clk0"]], 1440], 1440], to - from],
+          ["+", ["-", ["get", "clk1"], ["get", "clk0"]], 0.00144]]);
       }
       if (f.sunFrom != null) {
+        // the tour covers the window (as coversSunWindow): from its start to the window's start,
+        // plus the window, fits into its length
         track.push([">=", ["get", "sun0"], 0], ["<=",
-          ["+", ["%", ["+", ["-", ["get", "sun0"], f.sunFrom], 1], 1], ["get", "sunl"]], f.sunTo - f.sunFrom + 1e-9]);
+          ["+", ["%", ["+", ["-", f.sunFrom, ["get", "sun0"]], 1], 1], f.sunTo - f.sunFrom], ["+", ["get", "sunl"], 1e-6]]);
       }
       if (f.rec != null) track.push(["==", ["get", "plan"], f.rec === "planned" ? true : f.rec === "recorded" ? false : null]);
       let poi = ["all", ["==", ["get", "kind"], "poi"], this.showPois];
@@ -2580,7 +2589,7 @@ export default {
 
     // a sun window, centred on the strip: from in [0, 1), to <= from + 1
     setSun(from, to) {
-      const w = Math.min(1, Math.max(0.01, to - from));
+      const w = Math.min(1, Math.max(0, to - from)); // 0: one moment (e.g. sunset)
       this.sunOffset = Math.round((((from + w / 2 - 0.5) % 1) + 1) % 1 * 100) / 100;
       this.sunRange = { min: Math.round(50 - w * 50), max: Math.round(50 + w * 50) };
     },
