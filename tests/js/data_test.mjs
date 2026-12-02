@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 process.env.TZ = "Europe/Berlin"; // clock filter: the browser's zone (before any Date use)
 import { formatDuration, matchesFilter, typeInfo, monthIndex, niceMax, niceTop, pickChip, tempoOf, tourShade, weatherText, weatherInfo,
-         sunDay, sunPhase, polylineStart, timeSpans, coversSunWindow, coversClockWindow, sunStrip, sunTone, sunLabel, clockText, SUN_AXIS } from "../../app/static/js/pathifier_data.js";
+         sunDay, sunPhase, polylineStart, timeSpans, coversSunWindow, coversClockWindow, sunStrip, sunTone, skySymbols, sunLabel, clockText, SUN_AXIS } from "../../app/static/js/pathifier_data.js";
 
 const hike = { id: 1, kind: "track", type: "hiking", geom: "abc", name: "Rundweg & Gipfel",
                start: Date.UTC(2024, 5, 1) / 1000, dist: 12500, dur: 4 * 3600 };
@@ -206,6 +206,15 @@ assert.equal(formatDuration(125), "2 min");
   assert.equal(strip.stops[0].a, "day"); // an hour before sunset: day
   assert.equal(strip.stops.at(-1).a, "night");
   assert.deepEqual(strip.events.map((e) => e.key), ["sunset", "dusk"]);
+  // stretches of one sky: day, twilight, night - end to end
+  assert.deepEqual(strip.runs.map((r) => r.tone), ["day", "twilight", "night"]);
+  assert.equal(strip.runs[0].from, 0);
+  assert.equal(strip.runs.at(-1).to, 1);
+  const noon = sunStrip(utc("2024-06-21T10:00Z"), utc("2024-06-21T12:00Z"), 48.14, 11.58);
+  assert.deepEqual(noon.runs.map((r) => r.tone), ["day"]); // all day: one run (gets a sun)
+  assert.deepEqual(skySymbols(noon.runs).map((m) => m.icon), ["light_mode", "light_mode", "light_mode"]);
+  assert.deepEqual(skySymbols([{ from: 0, to: 0.5, tone: "day" }, { from: 0.5, to: 0.53, tone: "twilight" },
+                               { from: 0.53, to: 1, tone: "night" }]).map((m) => m.tone), ["day", "night"]);
   assert.ok(Math.abs(strip.events[0].t - sunset) < 120 && Math.abs(strip.events[0].x - 1 / 3) < 0.02);
   assert.deepEqual(sunStrip(utc("2024-12-21T22:00Z"), utc("2024-12-21T23:00Z"), 48.14, 11.58).events, []);
   // midnight sun: no sunset to show

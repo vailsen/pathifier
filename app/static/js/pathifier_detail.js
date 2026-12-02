@@ -7,7 +7,7 @@ import {
 import { setupKnown } from "/static/js/pathifier_known.js";
 import { ensurePhotoImage, layoutPhotos } from "/static/js/pathifier_photos.js";
 import { onThemeChange, palette, sunCss } from "/static/js/pathifier_theme.js";
-import { sunLabel, sunPhase, sunStrip } from "/static/js/pathifier_data.js";
+import { skySymbols, sunLabel, sunPhase, sunStrip } from "/static/js/pathifier_data.js";
 import {
   GRADES, SPEEDS, bearing, fmtClock, fmtPace, gradeAt, gradeClass, indexAt, metricGradient, profilePaths, scaleColor,
   simRows, stateAt, timeline, turnTowards, valueRange,
@@ -48,7 +48,7 @@ const DARK_METRIC = { speed: "#6F9BF2", hr: "#F07A7A", cadence: "#3DBFAE", power
 const THUMB_W = 480, THUMB_H = 320;
 // the share picture's choices, per device
 function loadShareOpts() {
-  const d = { base: "map", relief: true, contours: false, photos: true };
+  const d = { base: "map", relief: true, contours: false, photos: true, sky: true };
   try { return { ...d, ...JSON.parse(localStorage.getItem("pf-share-tour") || "{}") }; } catch { return d; }
 }
 // photos for the picture: spread over the tour (the order is the tour's)
@@ -222,7 +222,9 @@ export default {
       </div>
       <div class="pf-sky-frame">
         <div class="pf-sky-strip" :style="{ background: sky.css }">
-          <!-- before the start / after the end: a thinner band, in its true colours -->
+          <q-icon v-for="m in sky.symbols" :key="m.x" :name="m.icon" size="16px" class="pf-sun-mark"
+                  :class="'pf-sun-mark--' + m.tone" :style="{ left: (m.x * 100) + '%' }" />
+          <!-- before the start / after the end: a thinner, paler band -->
           <div class="pf-sky-trim" :style="{ left: 0, width: sky.startX + '%' }"></div>
           <div class="pf-sky-trim" :style="{ left: sky.endX + '%', right: 0 }"></div>
         </div>
@@ -259,9 +261,10 @@ export default {
             <q-checkbox dense v-model="shareOpts.relief" label="Relief" class="pf-share-relief" />
             <q-checkbox dense v-model="shareOpts.contours" label="Höhenlinien" class="q-ml-md pf-share-contours" />
           </template>
-          <template v-if="photos.length">
+          <template v-if="photos.length || sky">
             <div class="pf-muted text-xs q-mt-md q-mb-xs">Dazu</div>
-            <q-checkbox dense v-model="shareOpts.photos" label="Fotos der Tour" class="pf-share-photos" />
+            <q-checkbox v-if="photos.length" dense v-model="shareOpts.photos" label="Fotos der Tour" class="pf-share-photos q-mr-md" />
+            <q-checkbox v-if="sky" dense v-model="shareOpts.sky" label="Tag & Nacht" class="pf-share-sky" />
           </template>
           <div v-if="shareError" class="text-negative text-sm q-mt-sm">{{ shareError }}</div>
           <div v-if="shareNote" class="text-positive text-sm q-mt-sm">{{ shareNote }}</div>
@@ -485,6 +488,7 @@ export default {
       const gear = info.gear || [];
       const layout = layoutFor(orientation(coords), {
         gear: gear.length > 0, photos: photoIds.length, surfaces: false, profile: prof.length > 1, stats: (info.stats || []).length,
+        sky: !!(this.sky && this.shareOpts.sky),
       });
       const top = layout.kind === "landscape" ? 210 : 230; // the title sits on the map
       const [mapCanvas, echarts] = await Promise.all([
@@ -500,7 +504,7 @@ export default {
         title: this.shareTitle.trim() || info.title || "Tour", kicker: info.kicker || "", when: info.when || "",
         stats: info.stats || [], notes: info.notes || [], gear,
         photos: photoIds.map((id) => `/api/immich/preview/${id}`),
-        profile: profilePng, grades: gradeShares(prof), surfaces: [], stops: [],
+        profile: profilePng, grades: gradeShares(prof), surfaces: [], stops: [], sky: this.sky,
         created: info.created || new Intl.DateTimeFormat("de-DE").format(new Date()),
       });
       return toBlob(canvas);
@@ -1278,7 +1282,7 @@ export default {
       const t0 = start - pad, t1 = end + pad, x = (t) => ((t - t0) / (t1 - t0)) * 100;
       const align = (v) => (v < 12 ? "left" : v > 88 ? "right" : "mid");
       const clock = (t) => CLOCK.format(new Date(t * 1000));
-      const { stops, events } = sunStrip(t0, t1, lat, lon);
+      const { stops, events, runs } = sunStrip(t0, t1, lat, lon);
       const ICONS = { dawn: "wb_twilight", sunrise: "wb_sunny", sunset: "wb_twilight", dusk: "dark_mode" };
       let lastShown = -Infinity;
       const evs = events.map((e) => {
@@ -1291,7 +1295,11 @@ export default {
       const a = sunLabel(sunPhase(start, lat, lon)), b = sunLabel(sunPhase(end, lat, lon));
       const inside = x(end) - x(start) > 34;
       return {
-        css: sunCss(stops), startX: x(start), endX: x(end), events: evs,
+        css: sunCss(stops), startX: x(start), endX: x(end), events: evs, stops, runs,
+        // symbols only on the tour's own part (the margins are thin)
+        symbols: skySymbols(runs.map((r) => ({ ...r, from: Math.max(r.from, x(start) / 100), to: Math.min(r.to, x(end) / 100) }))
+          .filter((r) => r.to > r.from)),
+        start, end, lat, lon,
         // labels inside the tour's span; a short tour has no room there: outside
         marks: [{ key: "start", label: "Start", text: clock(start), x: x(start), side: inside ? "after" : "before" },
                 { key: "end", label: "Ende", text: clock(end), x: x(end), side: inside ? "before" : "after" }],

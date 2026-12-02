@@ -39,6 +39,9 @@ def fit_activity_type(sport: Any, sub_sport: Any) -> str:
     return "other"
 
 
+START_SLACK_S = 600  # the session may start this long before its first record (no GPS yet)
+
+
 def _num(value: Any) -> float:
     return float(value) if isinstance(value, int | float) else NAN
 
@@ -53,6 +56,7 @@ def parse_fit(source: Path | bytes) -> list[ParsedItem]:
     session: dict[str, Any] = {}
     file_type: object = None
     course_name: str | None = None
+    first_ts = last_ts = NAN  # every record's time, with or without a position
     try:
         reader = fitdecode.FitReader(
             source if isinstance(source, Path) else io.BytesIO(source),
@@ -65,6 +69,10 @@ def parse_fit(source: Path | bytes) -> list[ParsedItem]:
                     continue
                 if frame.name == "record":
                     values = {f.name: f.value for f in frame.fields}
+                    ts = _ts(values.get("timestamp"))
+                    if not math.isnan(ts):
+                        first_ts = ts if math.isnan(first_ts) else min(first_ts, ts)
+                        last_ts = ts if math.isnan(last_ts) else max(last_ts, ts)
                     lat, lon = values.get("position_lat"), values.get("position_long")
                     if not isinstance(lat, int) or not isinstance(lon, int):
                         continue  # indoor records or GPS dropouts
@@ -119,6 +127,15 @@ def parse_fit(source: Path | bytes) -> list[ParsedItem]:
     }
     track.overrides = {k: float(v) for k, v in overrides.items() if isinstance(v, int | float)}
     start = _ts(session.get("start_time"))
+    # The session's start must fit the recorded times (GPS time of every record). Some devices
+    # write another moment there (an eTrex 35 via Garmin Connect: 23:50 for a walk recorded
+    # 18:00-19:07); then the records win, else list, filters and detail chart disagree.
+    if (
+        not math.isnan(start)
+        and not math.isnan(first_ts)
+        and not (first_ts - START_SLACK_S <= start <= last_ts)
+    ):
+        start = first_ts
     if not math.isnan(start):
         track.overrides["start_time"] = start
     return [track]

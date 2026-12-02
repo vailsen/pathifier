@@ -17,11 +17,12 @@ T0 = 1_720_000_000.0
 
 
 def fit_file(tmp_path: Path, records: list[FitRecord], **summary: float) -> Path:
+    start = summary.pop("start_ts", T0)
     s = FitSummary(
         sport=summary.pop("sport", SPORT_CYCLING),
         sub_sport=summary.pop("sub_sport", SUB_MOUNTAIN),
-        start_ts=T0,
-        end_ts=T0 + 600,
+        start_ts=start,
+        end_ts=start + 600,
         timer_s=500,
         distance_m=2000,
         ascent_m=123,
@@ -53,6 +54,17 @@ def test_fit_track_with_session_totals(tmp_path: Path) -> None:
     assert record.start_time == T0 and record.end_time == T0 + 600
     assert record.type_key == "mtb"
     assert analyze_file(str(path)).format == "fit"
+
+
+def test_session_start_must_fit_the_records(tmp_path: Path) -> None:
+    # an eTrex 35 via Garmin Connect: the session says 23:50, the points were recorded hours
+    # earlier - the recorded (GPS) time wins, so list, filters and the detail chart agree
+    path = fit_file(tmp_path, [rec(i) for i in range(5)], start_ts=T0 + 5 * 3600 + 50 * 60)
+    record = analyze_file(str(path)).items[0]
+    assert record.start_time == T0
+    # a session started a few minutes before the first fix keeps its own start
+    path = fit_file(tmp_path, [rec(i) for i in range(5)], start_ts=T0 - 240)
+    assert analyze_file(str(path)).items[0].start_time == T0 - 240
 
 
 def test_broken_fit(tmp_path: Path) -> None:

@@ -53,11 +53,14 @@ export function paddedBounds(coords, frac = 0.35) {
 // ------------------------------------------------------------------------------- layout
 
 const STAT_H = 92, PROFILE_H = 190, BAND_H = 230, SURF_H = 44, GRADE_H = 30, ROW_H = 50, STOPS_HEAD = 40, NOTE_H = 42, FOOT_H = 64;
-const GEAR_H = 40, PHOTO_H = 160;
+const GEAR_H = 40, PHOTO_H = 160, SKY_H = 84;
+// day and night (the detail view's strip, light tokens of app/ui/theme.py --pf-sun-*)
+const SKY = { night: [38, 52, 79], twilight: [239, 163, 94], day: [247, 227, 160] };
+const SKY_INK = { night: "#E8ECF3", twilight: "#5B4417", day: "#5B4417" };
 
 // Where everything goes, in layout pixels: {W, H, pad, map, stats, gear, photos, profile,
 // grades, surfaces, stops, foot} (boxes {x, y, w[, h, cols]}; a box is null when that part is
-// not there). opts: {stops: rows, gear: bool, photos: count, surfaces: bool, profile: bool (default
+// not there). opts: {stops: rows, gear: bool, photos: count, surfaces: bool, sky: bool, profile: bool (default
 // true), stats: count (default 6; landscape 3 per row, portrait one row up to 6, else 4 per row)}.
 // Portrait: map on top, everything else below it. Landscape: map left, a column on the right
 // (figures, equipment, photos, surfaces, places to stop, credit) and the profile as a band
@@ -69,6 +72,7 @@ export function layoutFor(kind, opts = {}) {
   const surfH = opts.surfaces ? SURF_H + 10 : 0;
   const hasProfile = opts.profile !== false;
   const nStats = opts.stats ?? 6;
+  const skyH = opts.sky ? SKY_H : 0;
   if (kind === "landscape") {
     const W = 1600, mapW = 1060, pad = 32;
     const cx = mapW + pad, cw = W - mapW - 2 * pad;
@@ -87,9 +91,13 @@ export function layoutFor(kind, opts = {}) {
     y += surfH;
     const profile = hasProfile ? { x: pad - 8, y: mapH + 18, w: W - 2 * pad + 16, h: BAND_H } : null;
     const grades = hasProfile ? { x: pad, y: profile.y + BAND_H + 4, w: W - 2 * pad } : null;
+    // day and night: a band across the bottom, under the profile
+    const below = hasProfile ? grades.y + GRADE_H + 6 : mapH + 18;
+    const sky = opts.sky ? { x: pad, y: below, w: W - 2 * pad, h: SKY_H } : null;
     return {
-      kind, W, H: hasProfile ? grades.y + GRADE_H + 14 : mapH, pad, map: { x: 0, y: 0, w: mapW, h: mapH }, stats, gear, photos, surfaces,
-      profile, grades, stops: { x: cx, y, w: cw }, foot: { x: cx, y: mapH - FOOT_H, w: cw },
+      kind, W, H: opts.sky ? below + SKY_H + 8 : hasProfile ? grades.y + GRADE_H + 14 : mapH, pad,
+      map: { x: 0, y: 0, w: mapW, h: mapH }, stats, gear, photos, surfaces,
+      profile, grades, sky, stops: { x: cx, y, w: cw }, foot: { x: cx, y: mapH - FOOT_H, w: cw },
     };
   }
   const W = 1080, pad = 40, cw = W - 2 * pad;
@@ -97,7 +105,7 @@ export function layoutFor(kind, opts = {}) {
   const profH = hasProfile ? PROFILE_H + GRADE_H + 10 : 0;
   const statCols = nStats <= 6 ? Math.max(1, nStats) : 4;
   const statRows = nStats <= 6 ? 1 : 2;
-  const below = 26 + STAT_H * statRows + 22 + gearH + profH + photoH + surfH + stopsH + NOTE_H + FOOT_H + 8;
+  const below = 26 + STAT_H * statRows + 22 + gearH + profH + skyH + photoH + surfH + stopsH + NOTE_H + FOOT_H + 8;
   const mapH = Math.max(560, 1350 - below);
   let y = mapH + 26;
   const stats = { x: pad, y, w: cw, cols: statCols, max: statCols * statRows };
@@ -107,15 +115,89 @@ export function layoutFor(kind, opts = {}) {
   const profile = hasProfile ? { x: pad - 8, y, w: cw + 16, h: PROFILE_H } : null;
   const grades = hasProfile ? { x: pad, y: y + PROFILE_H + 4, w: cw } : null;
   y += profH;
+  const sky = opts.sky ? { x: pad, y, w: cw, h: SKY_H } : null;
+  y += skyH;
   const photos = opts.photos ? { x: pad, y, w: cw, h: PHOTO_H, n: Math.min(5, opts.photos) } : null;
   y += photoH;
   const surfaces = opts.surfaces ? { x: pad, y, w: cw } : null;
   y += surfH;
   const H = mapH + below;
   return {
-    kind, W, H, pad, map: { x: 0, y: 0, w: W, h: mapH }, stats, gear, photos, profile, grades, surfaces,
+    kind, W, H, pad, map: { x: 0, y: 0, w: W, h: mapH }, stats, gear, photos, profile, grades, sky, surfaces,
     stops: { x: pad, y, w: cw }, foot: { x: pad, y: H - FOOT_H, w: cw },
   };
+}
+
+// Day and night during the tour: the detail view's strip (skyInfo: stops, symbols, events,
+// startX / endX in %, start / end times) - the tour's part full height, before and after thin
+// and pale, start and end lines with their times above, sunrise / sunset below.
+function drawSky(g, box, sky) {
+  const top = box.y + 24, h = 30, { x, w } = box;
+  const at = (pct) => x + (w * pct) / 100;
+  const rgb = (s) => {
+    const a = SKY[s.a], b = SKY[s.b], f = s.a === s.b ? 0 : s.f;
+    return `rgb(${a.map((v, i) => Math.round(v + (b[i] - v) * f)).join(",")})`;
+  };
+  const grad = g.createLinearGradient(x, 0, x + w, 0);
+  for (const s of sky.stops) grad.addColorStop(Math.min(1, Math.max(0, s.x)), rgb(s));
+  g.save();
+  roundRect(g, x, top, w, h, 8);
+  g.clip();
+  g.fillStyle = grad;
+  g.fillRect(x, top, w, h);
+  // before the start / after the end: thinner and paler
+  g.fillStyle = "#ffffff";
+  for (const [a, b] of [[x, at(sky.startX)], [at(sky.endX), x + w]]) {
+    g.fillRect(a, top, b - a, 8);
+    g.fillRect(a, top + h - 8, b - a, 8);
+    g.globalAlpha = 0.4;
+    g.fillRect(a, top + 8, b - a, h - 16);
+    g.globalAlpha = 1;
+  }
+  g.restore();
+  g.textBaseline = "middle";
+  g.textAlign = "center";
+  g.font = `22px "Material Icons"`;
+  for (const m of sky.symbols || []) {
+    g.fillStyle = SKY_INK[m.tone];
+    g.fillText(m.icon, x + w * m.x, top + h / 2 + 1);
+  }
+  // sunrise, sunset, twilight: dashed lines, times below
+  for (const e of sky.events || []) {
+    const ex = at(e.x);
+    g.save();
+    g.strokeStyle = "rgba(38,36,31,0.55)";
+    g.setLineDash([4, 3]);
+    g.lineWidth = 1.5;
+    g.beginPath();
+    g.moveTo(ex, top);
+    g.lineTo(ex, top + h);
+    g.stroke();
+    g.restore();
+    if (!e.shown) continue;
+    g.fillStyle = MUTED;
+    const label = e.text;
+    g.font = `400 14px ${FONT}`;
+    const tw = g.measureText(label).width + 20;
+    const lx = Math.min(x + w - tw, Math.max(x, ex - tw / 2));
+    g.textAlign = "left";
+    g.font = `16px "Material Icons"`;
+    g.fillText(e.icon, lx, top + h + 14);
+    g.font = `400 14px ${FONT}`;
+    g.fillText(label, lx + 20, top + h + 14);
+    g.textAlign = "center";
+  }
+  // start / end: solid lines from above the strip, their times next to them
+  g.font = `600 15px ${FONT}`;
+  for (const m of sky.marks || []) {
+    const mx = at(m.x);
+    g.fillStyle = INK;
+    g.fillRect(mx - 1.25, box.y + 2, 2.5, top + h - box.y - 2);
+    const text = `${m.label} ${m.text}`;
+    g.textAlign = m.side === "after" ? "left" : "right";
+    g.fillText(text, mx + (m.side === "after" ? 7 : -7), box.y + 11);
+  }
+  g.textAlign = "left";
 }
 
 // -------------------------------------------------------------------------------- the map
@@ -486,6 +568,7 @@ export async function compose(layout, mapCanvas, data) {
       x += lw;
     }
   }
+  if (layout.sky && data.sky) drawSky(g, layout.sky, data.sky);
   if (layout.surfaces && data.surfaces?.length) {
     const { x: sx, y, w: sw } = layout.surfaces;
     let x = sx;

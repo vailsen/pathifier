@@ -975,7 +975,8 @@ body.body--dark .pf-gear-icon img, body.body--dark .pf-gear-icon { filter: inver
 .pf-sky-mark--after .pf-sky-mark-label { left: 6px; transform: none; }
 .pf-sky-mark--before .pf-sky-mark-label { left: auto; right: 6px; transform: none; }
 .pf-sky-trim { position: absolute; top: 0; bottom: 0; pointer-events: none;
-               border-top: 7px solid var(--pf-surface); border-bottom: 7px solid var(--pf-surface); }
+               border-top: 7px solid var(--pf-surface); border-bottom: 7px solid var(--pf-surface);
+               background: color-mix(in srgb, var(--pf-surface) 40%, transparent); }
 .pf-sky-event { position: absolute; top: 18px; height: 26px; width: 0; border-left: 1px dashed var(--pf-strong); opacity: .55; }
 .pf-sky-event--dawn, .pf-sky-event--dusk { border-left-color: var(--pf-muted); }
 .pf-sky-event-label { top: 30px; display: inline-flex; align-items: center; gap: 2px; color: var(--pf-muted); }
