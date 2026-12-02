@@ -1283,7 +1283,8 @@ export default {
         this.period = "custom";
       } else this.setPeriod("all");
       const extra = {};
-      for (const k of ["distMin", "distMax", "durMin", "durMax", "ascMin", "ascMax", "spdMin", "spdMax", "wx", "tempMin", "tempMax"]) if (f[k] != null) extra[k] = f[k];
+      for (const k of ["distMin", "distMax", "durMin", "durMax", "ascMin", "ascMax", "spdMin", "spdMax", "wx", "tempMin", "tempMax",
+                       "gear", "clockFrom", "clockTo", "sunFrom", "sunTo"]) if (f[k] != null) extra[k] = f[k];
       this.extra = Object.keys(extra).length ? extra : null;
       this.extraLabel = this.extra ? name : "";
     },

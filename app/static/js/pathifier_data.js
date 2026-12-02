@@ -248,12 +248,134 @@ export function weatherText(wx) {
   return parts.join(" · ");
 }
 
+// ------------------------------------------------------------ time of day, day and night
+//
+// "Uhrzeit": clock time in the browser's zone (as the map and lists show it), in minutes
+// since midnight - [start, end], end = start + duration (past 1440 when the tour runs over
+// midnight, so it fits no window but the whole day).
+// "Tag & Nacht": where the sun is, as a position on a fixed axis of one solar day: solar
+// midnight 0 -> start of civil dawn (sun at -6°) -> sunrise -> solar noon 0.5 -> sunset ->
+// end of civil dusk -> solar midnight 1. Between these moments the position runs linearly
+// in time, so the axis means the same everywhere: 21:00 in June at 48° N is dusk, in
+// December deep night, and 05:00 is light in June but dark in Bergen in winter. Days the
+// sun never rises (or never sets / never gets 6° below the horizon) collapse the missing
+// phases: their moments move to noon (sun always below) or to midnight (always above).
+export const SUN_AXIS = [0, 0.18, 0.3, 0.5, 0.7, 0.82, 1];
+// the strip the filter draws, in axis order (labels for the slider ends)
+export const SUN_PHASES = [
+  { key: "night", label: "Nacht", icon: "dark_mode", from: 0, to: 0.18 },
+  { key: "dawn", label: "Morgendämmerung", icon: "wb_twilight", from: 0.18, to: 0.3 },
+  { key: "am", label: "Vormittag", icon: "light_mode", from: 0.3, to: 0.5 },
+  { key: "pm", label: "Nachmittag", icon: "light_mode", from: 0.5, to: 0.7 },
+  { key: "dusk", label: "Abenddämmerung", icon: "wb_twilight", from: 0.7, to: 0.82 },
+  { key: "night", label: "Nacht", icon: "dark_mode", from: 0.82, to: 1 },
+];
+const SUN_MOMENTS = { 0: "Mitternacht", 0.18: "Morgengrauen", 0.3: "Sonnenaufgang", 0.5: "Mittag",
+                      0.7: "Sonnenuntergang", 0.82: "Dunkelheit" };
+const RAD = Math.PI / 180;
+const DAY_S = 86400;
+
+// one solar day: day = whole days since 1970 of the local mean solar date ->
+// {noon (unix s), rise, civil (hour angles in s: sunrise / civil dawn this long before noon)}
+export function sunDay(day, lat, lon) {
+  const year = new Date(day * DAY_S * 1000).getUTCFullYear();
+  const doy = day - Date.UTC(year, 0, 1) / 1000 / DAY_S;
+  const g = (2 * Math.PI / 365) * doy; // fractional year (NOAA), accurate to a minute or two
+  const eot = 229.18 * (0.000075 + 0.001868 * Math.cos(g) - 0.032077 * Math.sin(g)
+    - 0.014615 * Math.cos(2 * g) - 0.040849 * Math.sin(2 * g)); // minutes
+  const decl = 0.006918 - 0.399912 * Math.cos(g) + 0.070257 * Math.sin(g) - 0.006758 * Math.cos(2 * g)
+    + 0.000907 * Math.sin(2 * g) - 0.002697 * Math.cos(3 * g) + 0.00148 * Math.sin(3 * g);
+  const phi = lat * RAD;
+  const angle = (h0) => {
+    const c = (Math.sin(h0 * RAD) - Math.sin(phi) * Math.sin(decl)) / (Math.cos(phi) * Math.cos(decl));
+    // never that low: no such moment (0 = at noon); never that high: all day (12 h = midnight)
+    return Number.isNaN(c) ? 0 : (Math.acos(Math.min(1, Math.max(-1, c))) / (2 * Math.PI)) * DAY_S;
+  };
+  return { noon: day * DAY_S + (720 - 4 * lon - eot) * 60, rise: angle(-0.833), civil: angle(-6) };
+}
+
+// position on the sun axis at unix time t, unwrapped: whole solar days + [0, 1)
+export function sunPhase(t, lat, lon) {
+  let day = Math.floor((t + lon * 240) / DAY_S);
+  let d = sunDay(day, lat, lon);
+  if (t < d.noon - DAY_S / 2) d = sunDay(--day, lat, lon);
+  else if (t >= d.noon + DAY_S / 2) d = sunDay(++day, lat, lon);
+  const x = t - d.noon, half = DAY_S / 2;
+  const xs = [-half, -d.civil, -d.rise, 0, d.rise, d.civil, half];
+  for (let i = 0; i < 6; i++) {
+    if (x < xs[i + 1]) return day + SUN_AXIS[i] + ((SUN_AXIS[i + 1] - SUN_AXIS[i]) * (x - xs[i])) / (xs[i + 1] - xs[i]);
+  }
+  return day + 1;
+}
+
+// the first point of an encoded polyline (no need to decode a whole track for it)
+export function polylineStart(str, precision = 5) {
+  if (!str) return null;
+  const factor = 10 ** precision, out = [];
+  let index = 0;
+  for (let k = 0; k < 2; k++) {
+    let shift = 0, result = 0, byte;
+    do {
+      if (index >= str.length) return null;
+      byte = str.charCodeAt(index++) - 63;
+      result |= (byte & 0x1f) << shift;
+      shift += 5;
+    } while (byte >= 0x20);
+    out.push((result & 1 ? ~(result >> 1) : result >> 1) / factor);
+  }
+  return [out[1], out[0]]; // [lon, lat]
+}
+
+const spans = new WeakMap(); // item -> {clock, sun}: computed once per item object
+
+// -> {clock: [start, end] minutes | null, sun: [position 0..1, length on the axis] | null}
+// Tours without a time (planned, undated) have neither, tours without a place no sun.
+export function timeSpans(it) {
+  let s = spans.get(it);
+  if (s) return s;
+  s = { clock: null, sun: null };
+  if (it.start != null && !it.plan) {
+    const dur = it.dur > 0 ? it.dur : 0;
+    const d = new Date(it.start * 1000);
+    const m = d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60;
+    s.clock = [m, m + dur / 60];
+    const at = it.lon != null && it.lat != null ? [it.lon, it.lat] : polylineStart(it.geom);
+    if (at) {
+      const a = sunPhase(it.start, at[1], at[0]), b = sunPhase(it.start + dur, at[1], at[0]);
+      s.sun = [a - Math.floor(a), Math.max(0, b - a)];
+    }
+  }
+  spans.set(it, s);
+  return s;
+}
+
+// a window on the circular sun axis: from in [0, 1), to in (from, from + 1]
+export function inSunWindow(sun, from, to) {
+  if (to - from >= 1) return true;
+  return ((((sun[0] - from) % 1) + 1) % 1) + sun[1] <= to - from + 1e-9;
+}
+
+// "Sonnenuntergang", "Vormittag" - a point on the sun axis (any number, taken mod 1)
+export function sunLabel(p) {
+  const x = Math.round((((p % 1) + 1) % 1) * 100) / 100;
+  if (SUN_MOMENTS[x] != null) return SUN_MOMENTS[x];
+  return SUN_PHASES.find((ph) => x >= ph.from && x < ph.to)?.label ?? "Mitternacht";
+}
+
+// minutes -> "06:30" (1440 -> "24:00")
+export function clockText(m) {
+  const h = Math.floor(m / 60), mm = Math.round(m % 60);
+  return `${String(h).padStart(2, "0")}:${String(mm).padStart(2, "0")}`;
+}
+
 // The filter as the map serializes it (also stored in smart folders):
 // {text, types: [keys] | null, from, to (epoch s, month bounds) | null,
 //  distMin, distMax (km), durMin, durMax (h), ascMin, ascMax (m), spdMin, spdMax (km/h) | null,
 //  pois: bool,
 //  rec: "recorded" | "planned" | "none" | null (both),
-//  wx: [weather categories] | null, tempMin, tempMax (°C, mean during the tour) | null}
+//  wx: [weather categories] | null, tempMin, tempMax (°C, mean during the tour) | null,
+//  gear: [uuid] | null, clockFrom, clockTo (minutes 0..1440, the whole tour inside) | null,
+//  sunFrom, sunTo (window on the sun axis, from in [0, 1), to in (from, from + 1]) | null}
 export function matchesFilter(it, f, typeKey) {
   const name = (it.name || "").toLowerCase();
   if (f.text && !name.includes(f.text.toLowerCase())) return false;
@@ -285,6 +407,16 @@ export function matchesFilter(it, f, typeKey) {
   if ((f.tempMin != null || f.tempMax != null) && temp == null) return false;
   if (f.tempMin != null && temp < f.tempMin) return false;
   if (f.tempMax != null && temp > f.tempMax) return false;
+  // time of day / day and night: the whole tour inside the window; without times (planned,
+  // undated) or - for the sun - without a place, a tour drops out once they filter
+  if (f.clockFrom != null || f.clockTo != null) {
+    const c = timeSpans(it).clock;
+    if (!c || (f.clockFrom != null && c[0] < f.clockFrom) || (f.clockTo != null && c[1] > f.clockTo)) return false;
+  }
+  if (f.sunFrom != null) {
+    const sun = timeSpans(it).sun;
+    if (!sun || !inSunWindow(sun, f.sunFrom, f.sunTo)) return false;
+  }
   return true;
 }
 
