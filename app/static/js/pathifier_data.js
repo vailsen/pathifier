@@ -387,7 +387,8 @@ export function sunTone(p) {
 
 // The sky over a stretch of time at one place, for a strip from t0 to t1 (unix s):
 // {stops: [{x (0..1 of the strip), a, b, f}] - colour stops to draw as a gradient,
-//  events: [{t, x, key: dawn | sunrise | sunset | dusk, label}] - what happens in between}
+//  events: [{t, x, key: dawn | sunrise | sunset | dusk, label}] - what happens in between,
+//  runs: [{from, to (0..1), tone: night | twilight | day}] - stretches of one sky, for symbols}
 export function sunStrip(t0, t1, lat, lon) {
   const span = Math.max(1, t1 - t0);
   const p0 = sunPhase(t0, lat, lon), p1 = sunPhase(t1, lat, lon);
@@ -421,7 +422,27 @@ export function sunStrip(t0, t1, lat, lon) {
     }
   }
   events.sort((a, b) => a.t - b.t);
-  return { stops, events };
+  const runs = [], N = 120;
+  for (let i = 0; i < N; i++) {
+    const tone = sunTone(sunPhase(t0 + ((i + 0.5) / N) * span, lat, lon));
+    const key = tone.f < 0.5 ? tone.a : tone.b;
+    if (runs.length && runs.at(-1).tone === key) runs.at(-1).to = (i + 1) / N;
+    else runs.push({ from: i / N, to: (i + 1) / N, tone: key });
+  }
+  return { stops, events, runs };
+}
+
+// symbols on a sky strip: one per stretch of one sky (another every ~30 %), none on slivers
+export const SKY_ICONS = { night: "dark_mode", twilight: "wb_twilight", day: "light_mode" };
+export function skySymbols(runs, minWidth = 0.07) {
+  const out = [];
+  for (const r of runs) {
+    const w = r.to - r.from;
+    if (w < minWidth) continue;
+    const n = Math.max(1, Math.floor(w / 0.3));
+    for (let k = 0; k < n; k++) out.push({ x: r.from + (w * (k + 0.5)) / n, tone: r.tone, icon: SKY_ICONS[r.tone] });
+  }
+  return out;
 }
 
 // "Sonnenuntergang", "Vormittag" - a point on the sun axis (any number, taken mod 1)
