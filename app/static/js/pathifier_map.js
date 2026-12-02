@@ -75,6 +75,14 @@ const WIDE = window.matchMedia("(min-width: 800px)"); // same breakpoint as the 
 const PHOTO_DATE = new Intl.DateTimeFormat("de-DE", { day: "2-digit", month: "long", year: "numeric",
                                                       hour: "2-digit", minute: "2-digit" });
 const MIN_VIEW_MONTHS = 6; // the zoomed time slider never shows less than half a year
+// The time-of-day strips zoom in only for short windows (under ZOOM_BELOW of what they show):
+// then the window takes FIT_SHARE of the strip, down to MIN_CLOCK_SPAN minutes / MIN_SUN_SPAN of
+// the solar day (few landmarks there). Dragged out beyond ZOOM_ABOVE they widen again.
+const ZOOM_BELOW = 0.25;
+const ZOOM_ABOVE = 0.9;
+const FIT_SHARE = 0.5;
+const MIN_CLOCK_SPAN = 120;
+const MIN_SUN_SPAN = 0.5;
 const DASHES = { dash: [2.2, 1.6], dot: [0.1, 1.9] };
 // POI markers: a Material Icons glyph on a white disc, drawn once per icon name
 // drawn synchronously: MapLibre needs the image in the same tick as "styleimagemissing",
@@ -450,29 +458,42 @@ export default {
               </div>
               <div class="pf-filter-hint pf-time-hint">{{ TIME_MODE_HINTS[timeMode] }}</div>
               <div class="pf-filter-block pf-clock-filter">
-                <div class="pf-filter-label">Uhrzeit <span>{{ clockLabel }}</span></div>
-                <q-range v-model="clockRange" :min="0" :max="1440" :step="15" dense color="primary" class="pf-range pf-clock-range"
+                <div class="pf-filter-label"><span class="pf-filter-title">Uhrzeit
+                  <q-btn v-if="clockSpan < 1440" flat round dense size="xs" icon="zoom_out_map" class="pf-clock-zoomout"
+                         @click="zoomOutClock" aria-label="Ganzen Tag zeigen"><q-tooltip>Ganzen Tag zeigen</q-tooltip></q-btn></span>
+                  <span>{{ clockLabel }}</span></div>
+                <!-- a short window zooms in on release (fitClock, like the date slider); dragging a
+                     handle into the margin and letting go widens it again. Keyed by the span:
+                     Quasar keeps the handles' old ratio when only max changes -->
+                <q-range :key="'clock' + clockSpan" v-model="clockRange" :min="0" :max="clockSpan" :step="clockStep" dense
+                         color="primary" class="pf-range pf-clock-range" @change="fitClock"
                          :left-label-value="clockText((clockOffset + clockRange.min) % 1440)"
                          :right-label-value="clockText(clockOffset + clockRange.max)" label />
                 <!-- a 24 h dial as a strip: drag it sideways for windows over midnight (22-02 h) -->
                 <div class="pf-strip pf-clock-strip" tabindex="0" role="slider" aria-label="Uhrzeit verschieben"
-                     :aria-valuenow="clockOffset" aria-valuemin="0" aria-valuemax="1425"
-                     @pointerdown="stripPan($event, 'clock')" @keydown.left.prevent="panClock(-60)" @keydown.right.prevent="panClock(60)">
-                  <span v-for="t in clockTicks" :key="t.h" class="pf-clock-tick" :class="{ 'pf-clock-tick--major': t.major }"
-                        :style="{ left: t.at + '%' }"><b v-if="t.label">{{ t.h }}</b></span>
-                  <div class="pf-strip-shade" :style="{ left: 0, width: (clockRange.min / 14.4) + '%' }"></div>
-                  <div class="pf-strip-shade" :style="{ left: (clockRange.max / 14.4) + '%', right: 0 }"></div>
+                     :aria-valuenow="clockOffset" aria-valuemin="0" aria-valuemax="1435"
+                     @pointerdown="stripPan($event, 'clock')" @keydown.left.prevent="panClock(-1)" @keydown.right.prevent="panClock(1)">
+                  <span v-for="t in clockTicks" :key="t.m" class="pf-clock-tick" :class="{ 'pf-clock-tick--major': t.major }"
+                        :style="{ left: t.at + '%' }"><b v-if="t.label">{{ t.label }}</b></span>
+                  <div class="pf-strip-shade" :style="{ left: 0, width: (clockRange.min / clockSpan * 100) + '%' }"></div>
+                  <div class="pf-strip-shade" :style="{ left: (clockRange.max / clockSpan * 100) + '%', right: 0 }"></div>
                 </div>
               </div>
               <!-- day and night: where the sun was (place and date of each tour). The strip is
                    one solar day; drag it sideways to pick a window over midnight -->
               <div class="pf-filter-block pf-sun-filter">
-                <div class="pf-filter-label">Tag &amp; Nacht <span>{{ sunText }}</span></div>
-                <q-range v-model="sunRange" :min="0" :max="100" :step="1" dense color="primary" class="pf-range pf-sun-range" />
+                <div class="pf-filter-label"><span class="pf-filter-title">Tag &amp; Nacht
+                  <q-btn v-if="sunSpan < 1" flat round dense size="xs" icon="zoom_out_map" class="pf-sun-zoomout"
+                         @click="zoomOutSun" aria-label="Ganzen Tag zeigen"><q-tooltip>Ganzen Tag zeigen</q-tooltip></q-btn></span>
+                  <span>{{ sunText }}</span></div>
+                <!-- zooms like the clock, but never below half a day (the strip has few landmarks) -->
+                <q-range :key="'sun' + sunSpan" v-model="sunRange" :min="0" :max="100" :step="1" dense color="primary"
+                         class="pf-range pf-sun-range" @change="fitSun" />
                 <div class="pf-strip pf-sun-strip" tabindex="0" role="slider" aria-label="Tagesverlauf verschieben"
                      :aria-valuenow="Math.round(sunOffset * 100)" aria-valuemin="0" aria-valuemax="99"
-                     @pointerdown="stripPan($event, 'sun')" @keydown.left.prevent="panSun(-0.02)" @keydown.right.prevent="panSun(0.02)">
-                  <div class="pf-strip-track" :style="{ transform: 'translateX(' + (-sunOffset * 50) + '%)' }">
+                     @pointerdown="stripPan($event, 'sun')" @keydown.left.prevent="panSun(-0.02 * sunSpan)" @keydown.right.prevent="panSun(0.02 * sunSpan)">
+                  <!-- two solar days side by side, each 1 / sunSpan of the strip wide -->
+                  <div class="pf-strip-track" :style="{ width: (200 / sunSpan) + '%', transform: 'translateX(' + (-sunOffset * 50) + '%)' }">
                     <div v-for="copy in 2" :key="copy" class="pf-sun-day" :style="{ background: SUN_CSS }">
                       <q-icon v-for="m in SUN_MARKS" :key="m.at" :name="m.icon" size="16px" class="pf-sun-mark"
                               :class="'pf-sun-mark--' + m.tone" :style="{ left: (m.at * 100) + '%' }" />
@@ -700,6 +721,8 @@ export default {
       sunOffset: 0, // ... which starts this far into the solar day (0 = solar midnight)
       openGroups: [], // filter groups shown open (per user, with the chips)
       timeMode: "touch", // how a tour sits in the time windows (per user, with the chips)
+      clockSpan: 1440, // minutes the clock strip shows (zoom); clockRange is relative to clockOffset
+      sunSpan: 1, // part of the solar day the sun strip shows; sunRange in % of it
       selectedId: null,
       focus: null, // "only show this": {ids, label} - all filters step aside until "Alle zeigen"
       circle: null, // "Umkreis": {diameter, slider} - only tours through the circle (filters still apply)
@@ -730,12 +753,20 @@ export default {
       const from = (this.clockOffset + r.min) % 1440;
       return { from, to: from + r.max - r.min };
     },
-    // hour ticks of the clock strip where they are now (numbers every 3 h, none cut at the edges)
+    // finer steps while zoomed in
+    clockStep() { return this.clockSpan <= 360 ? 5 : 15; },
+    // ticks of the clock strip where they are now: hours (every 3rd numbered) on the whole day,
+    // half hours / quarters with every hour numbered when zoomed in; none cut at the edges
     clockTicks() {
-      return Array.from({ length: 24 }, (_, h) => {
-        const at = ((((h * 60 - this.clockOffset) % 1440) + 1440) % 1440) / 14.4;
-        return { h, at, major: h % 3 === 0, label: h % 3 === 0 && at > 3 && at < 97 };
-      });
+      const span = this.clockSpan, off = this.clockOffset;
+      const unit = span > 720 ? 60 : span > 300 ? 30 : 15, every = span > 720 ? 180 : 60;
+      const ticks = [];
+      for (let m = Math.ceil(off / unit) * unit; m <= off + span; m += unit) {
+        const at = ((m - off) / span) * 100, mm = ((m % 1440) + 1440) % 1440;
+        const major = mm % every === 0;
+        ticks.push({ m, at, major, label: major && at > 3 && at < 97 ? String(Math.floor(mm / 60)) : "" });
+      }
+      return ticks;
     },
     clockLabel() {
       const w = this.clockWindow;
@@ -744,10 +775,11 @@ export default {
     },
     // the sun window: from in [0, 1), to in (from, from + 1] - null while it is the whole day
     sunWindow() {
-      const r = this.sunRange;
-      if (r.max - r.min >= 100) return null;
-      const from = Math.round(((this.sunOffset + r.min / 100) % 1) * 100) / 100;
-      return { from, to: Math.round((from + (r.max - r.min) / 100) * 100) / 100 };
+      const r = this.sunRange, span = this.sunSpan;
+      if (span >= 1 && r.max - r.min >= 100) return null;
+      const q = (v) => Math.round(v * 1000) / 1000;
+      const from = q((this.sunOffset + (r.min / 100) * span) % 1);
+      return { from, to: q(from + ((r.max - r.min) / 100) * span) };
     },
     sunText() {
       const w = this.sunWindow;
@@ -2172,9 +2204,9 @@ export default {
         min: Math.max(this.tempLo, f.tempMin ?? this.tempLo), max: Math.min(this.tempHi, f.tempMax ?? this.tempHi),
       };
       if (f.clockFrom != null || f.clockTo != null) this.setClock(f.clockFrom ?? 0, f.clockTo ?? 1440);
-      else this.clockRange = { min: 0, max: 1440 };
+      else { this.clockSpan = 1440; this.clockRange = { min: 0, max: 1440 }; }
       if (f.sunFrom != null && f.sunTo != null) this.setSun(f.sunFrom, f.sunTo);
-      else this.sunRange = { min: 0, max: 100 };
+      else { this.sunSpan = 1; this.sunRange = { min: 0, max: 100 }; }
       // groups with a filter set: open, so it is visible what the smart folder does
       this.$nextTick(() => {
         const on = this.filterGroups.filter((g) => g.active).map((g) => g.key);
@@ -2574,7 +2606,9 @@ export default {
       this.gearMode = "all";
       this.activeGear = [];
       this.tempRange = { min: this.tempLo, max: this.tempHi };
+      this.clockSpan = 1440;
       this.clockRange = { min: 0, max: 1440 };
+      this.sunSpan = 1;
       this.sunRange = { min: 0, max: 100 };
     },
 
@@ -2586,7 +2620,9 @@ export default {
           this.setRange(k, { min: 0, max: this[`${k}Max`] });
         }
       } else if (key === "time") {
+        this.clockSpan = 1440;
         this.clockRange = { min: 0, max: 1440 };
+        this.sunSpan = 1;
         this.sunRange = { min: 0, max: 100 };
       } else if (key === "weather") {
         this.activeWx = this.presentWx.map((w) => w.key);
@@ -2614,6 +2650,7 @@ export default {
 
     // a sun window, centred on the strip: from in [0, 1), to <= from + 1
     setSun(from, to) {
+      this.sunSpan = 1; // presets / smart folders: the whole day, not zoomed
       const w = Math.min(1, Math.max(0, to - from)); // 0: one moment (e.g. sunset)
       this.sunOffset = Math.round((((from + w / 2 - 0.5) % 1) + 1) % 1 * 100) / 100;
       this.sunRange = { min: Math.round(50 - w * 50), max: Math.round(50 + w * 50) };
@@ -2621,6 +2658,7 @@ export default {
 
     // a clock window (minutes, to may pass midnight): on the strip as it is if it fits, else centred
     setClock(from, to) {
+      this.clockSpan = 1440;
       const w = Math.min(1440, Math.max(15, to - from));
       if (to <= 1440) {
         this.clockOffset = 0;
@@ -2633,26 +2671,85 @@ export default {
     },
 
     setClockOffset(m) {
-      this.clockOffset = (((Math.round(m / 15) * 15) % 1440) + 1440) % 1440;
+      const step = this.clockStep;
+      this.clockOffset = (((Math.round(m / step) * step) % 1440) + 1440) % 1440;
     },
 
-    panClock(delta) {
-      this.setClockOffset(this.clockOffset + delta);
+    // arrow keys: an hour on the whole day, less when zoomed in
+    panClock(dir) {
+      this.setClockOffset(this.clockOffset + dir * Math.max(this.clockStep, Math.round(this.clockSpan / 24 / 5) * 5));
     },
 
     panSun(delta) {
-      this.sunOffset = Math.round(((((this.sunOffset + delta) % 1) + 1) % 1) * 100) / 100 % 1;
+      this.sunOffset = Math.round(((((this.sunOffset + delta) % 1) + 1) % 1) * 1000) / 1000 % 1;
+    },
+
+    // On release: a short window zooms the clock strip in, one dragged near the edges widens it
+    // (see ZOOM_BELOW). The window itself stays where it is; only the strip around it changes.
+    fitClock() {
+      const r = this.clockRange, sel = r.max - r.min, from = this.clockOffset + r.min, cur = this.clockSpan;
+      if (sel >= cur * ZOOM_BELOW && (sel <= cur * ZOOM_ABOVE || cur >= 1440)) return;
+      const span = Math.min(1440, Math.max(MIN_CLOCK_SPAN, Math.ceil(sel / FIT_SHARE / 30) * 30));
+      if (span !== cur) this.placeClock(from, sel, span);
+    },
+
+    zoomOutClock() {
+      const r = this.clockRange;
+      this.placeClock(this.clockOffset + r.min, r.max - r.min, 1440);
+    },
+
+    // show span minutes of the clock with the window [from, from + sel] in the middle
+    placeClock(from, sel, span) {
+      this.clockSpan = span;
+      const step = this.clockStep;
+      const snap = (v) => Math.round(v / step) * step;
+      const start = snap(from), len = Math.max(0, snap(sel));
+      // the whole day again: 0-24 h unless the window passes midnight (then as it was turned)
+      const base = ((start % 1440) + 1440) % 1440;
+      const off = span < 1440 ? snap(start - (span - len) / 2)
+        : base + len <= 1440 ? start - base : this.clockOffset;
+      const min = Math.max(0, start - off);
+      this.setClockOffset(off);
+      this.clockRange = { min, max: Math.min(span, min + len) };
+    },
+
+    // the same for the sun strip, never closer than MIN_SUN_SPAN
+    fitSun() {
+      const r = this.sunRange, cur = this.sunSpan;
+      const sel = ((r.max - r.min) / 100) * cur, from = this.sunOffset + (r.min / 100) * cur;
+      if (sel >= cur * ZOOM_BELOW && (sel <= cur * ZOOM_ABOVE || cur >= 1)) return;
+      const span = Math.min(1, Math.max(MIN_SUN_SPAN, Math.ceil((sel / FIT_SHARE) * 20) / 20));
+      if (span !== cur) this.placeSun(from, sel, span);
+    },
+
+    zoomOutSun() {
+      const r = this.sunRange;
+      this.placeSun(this.sunOffset + (r.min / 100) * this.sunSpan, ((r.max - r.min) / 100) * this.sunSpan, 1);
+    },
+
+    placeSun(from, sel, span) {
+      const base = from - Math.floor(from + 1e-9);
+      const off = span < 1 ? from - (span - sel) / 2 : base + sel <= 1 + 1e-9 ? 0 : this.sunOffset;
+      this.sunSpan = span;
+      this.panSun(off - this.sunOffset);
+      // in % of the new span, measured from the (rounded) offset
+      let d = from - this.sunOffset;
+      d = d - Math.floor(d + 1e-9); // the window's start on the strip (wraps)
+      const min = Math.max(0, Math.round((d / span) * 100));
+      this.sunRange = { min, max: Math.min(100, min + Math.round((sel / span) * 100)) };
     },
 
     // drag a strip (clock or sun) sideways: the handles stay, the day moves underneath (wraps)
     stripPan(e, kind) {
       if (e.button > 0) return;
       const el = e.currentTarget, x0 = e.clientX, width = el.clientWidth || 1;
+      // offsets in days; one strip width = the span shown
       const o0 = kind === "sun" ? this.sunOffset : this.clockOffset / 1440;
+      const span = kind === "sun" ? this.sunSpan : this.clockSpan / 1440;
       el.setPointerCapture?.(e.pointerId);
       el.classList.add("pf-strip--drag");
       const move = (ev) => {
-        const o = o0 - (ev.clientX - x0) / width;
+        const o = o0 - ((ev.clientX - x0) / width) * span;
         if (kind === "sun") this.panSun(o - this.sunOffset);
         else this.setClockOffset(o * 1440);
       };
