@@ -9,7 +9,7 @@ import {
 import {
   OverviewStore, decodePolyline, formatDate, formatDuration, matchesFilter, monthIndex, monthLabel, niceTop,
   pickChip, tempoOf, tourShade,
-  saveLastFilter, typeInfo, WEATHER, weatherText, timeSpans, sunLabel, clockText, SUN_GRADIENT,
+  saveLastFilter, typeInfo, WEATHER, weatherText, timeSpans, sunLabel, clockText, SUN_GRADIENT, TIME_MODES,
 } from "/static/js/pathifier_data.js";
 import { ensurePhotoImage } from "/static/js/pathifier_photos.js";
 import { StopsLayer, isPreferred } from "/static/js/pathifier_stops.js";
@@ -32,12 +32,34 @@ const SUN_MARKS = [
   { at: 0.5, icon: "light_mode", tone: "day" }, { at: 0.72, icon: "wb_twilight", tone: "twilight" },
   { at: 0.89, icon: "dark_mode", tone: "night" },
 ];
-// moments: the tours under way then (a window covers the whole tour's time, see coversSunWindow)
+// sunrise / sunset are moments: the tours under way then (in every time mode but "inside")
 const SUN_PRESETS = [
   { label: "Sonnenaufgang", icon: "wb_twilight", from: 0.32, to: 0.32 },
   { label: "Sonnenuntergang", icon: "wb_twilight", from: 0.68, to: 0.68 },
-  { label: "Ganze Nacht", icon: "dark_mode", from: 0.78, to: 1.22 }, // end of dusk to start of dawn
+  { label: "Tagsüber", icon: "wb_sunny", from: 0.32, to: 0.68 },
+  { label: "Nachts", icon: "dark_mode", from: 0.78, to: 1.22 }, // end of dusk to start of dawn
 ];
+// how a tour has to sit in the time windows (pathifier_data.inWindow)
+const TIME_MODE_OPTS = [
+  { value: "touch", label: "unterwegs" },
+  { value: "inside", label: "ganz darin" },
+  { value: "cover", label: "durchgehend" },
+];
+const TIME_MODE_HINTS = {
+  touch: "Irgendwann im Fenster unterwegs – beide Griffe auf einer Stelle: genau in diesem Moment.",
+  inside: "Im Fenster losgegangen und angekommen.",
+  cover: "Das ganze Fenster über unterwegs: vorher los, danach angekommen.",
+};
+// the MapLibre twin of pathifier_data.inWindow: s0 / len are expressions, the window numbers
+function windowExpr(s0, len, from, to, period, mode) {
+  const w = to - from, eps = 1e-6 * period;
+  const d = ["%", ["+", ["-", from, s0], period], period]; // tour start -> window start
+  const e = ["%", ["+", ["-", s0, from], period], period]; // window start -> tour start
+  const wrap = (x) => ["case", [">", x, period - eps], 0, x];
+  if (mode === "cover") return ["<=", ["+", wrap(d), w], ["+", len, eps]];
+  if (mode === "inside") return ["<=", ["+", wrap(e), len], w + eps];
+  return ["any", ["<=", wrap(d), ["+", len, eps]], ["<=", wrap(e), w + eps]];
+}
 const SUN_CSS = sunCss(SUN_GRADIENT.map(([at, tone]) => ({ x: at, a: tone, b: tone, f: 0 })));
 const FILTER_GROUPS = ["size", "effort", "time", "weather", "gear"];
 
@@ -421,6 +443,12 @@ export default {
 
             <!-- time of day: the whole tour inside the window (start to end) -->
             <template v-else-if="g.key === 'time'">
+              <!-- how a tour has to sit in the windows (both filters): pathifier_data.inWindow -->
+              <div class="pf-time-mode">
+                <q-btn-toggle v-model="timeMode" dense no-caps unelevated toggle-color="primary" class="pf-time-mode-btns"
+                              :options="TIME_MODE_OPTS" />
+              </div>
+              <div class="pf-filter-hint pf-time-hint">{{ TIME_MODE_HINTS[timeMode] }}</div>
               <div class="pf-filter-block pf-clock-filter">
                 <div class="pf-filter-label">Uhrzeit <span>{{ clockLabel }}</span></div>
                 <q-range v-model="clockRange" :min="0" :max="1440" :step="15" dense color="primary" class="pf-range pf-clock-range"
@@ -459,8 +487,6 @@ export default {
                   <span class="pf-muted pf-sun-drag">⇆ ziehen</span>
                 </div>
               </div>
-              <div class="pf-filter-hint">Touren, die das ganze Fenster abdecken: vorher losgegangen, danach angekommen.
-                Beide Griffe auf einer Stelle = unterwegs in diesem Moment.</div>
             </template>
 
             <!-- weather during the tour (Open-Meteo): only once tours have it -->
@@ -614,6 +640,8 @@ export default {
       SOURCE_BUTTONS,
       SUN_MARKS,
       SUN_PRESETS,
+      TIME_MODE_OPTS,
+      TIME_MODE_HINTS,
       SUN_CSS,
       loading: true,
       basemapMissing: false,
@@ -671,6 +699,7 @@ export default {
       sunRange: { min: 0, max: 100 }, // % of the strip as it is shown ...
       sunOffset: 0, // ... which starts this far into the solar day (0 = solar midnight)
       openGroups: [], // filter groups shown open (per user, with the chips)
+      timeMode: "touch", // how a tour sits in the time windows (per user, with the chips)
       selectedId: null,
       focus: null, // "only show this": {ids, label} - all filters step aside until "Alle zeigen"
       circle: null, // "Umkreis": {diameter, slider} - only tours through the circle (filters still apply)
@@ -733,7 +762,8 @@ export default {
       const size = join(span(this.distRange, this.distMax, "km"), span(this.durRange, this.durMax, "h"));
       const effort = join(span(this.ascRange, this.ascMax, "hm"), span(this.spdRange, this.spdMax, "km/h"));
       const clock = this.clockWindow ? this.clockLabel : "";
-      const time = join(clock, this.sunWindow ? this.sunText : "");
+      let time = join(clock, this.sunWindow ? this.sunText : "");
+      if (time && this.timeMode !== "touch") time += ` · ${TIME_MODE_OPTS.find((o) => o.value === this.timeMode).label}`;
       const wxOn = this.activeWx.length !== this.presentWx.length;
       const wxNames = this.presentWx.filter((w) => this.activeWx.includes(w.key)).map((w) => w.label);
       const tempOn = this.tempRange.min > this.tempLo || this.tempRange.max < this.tempHi;
@@ -822,6 +852,7 @@ export default {
     gearMode() { this.scheduleFilter(); },
     tempRange() { this.scheduleFilter(); },
     clockWindow() { this.scheduleFilter(); },
+    timeMode() { this.scheduleFilter(); this.persistView(); },
     sunWindow() { this.scheduleFilter(); },
     hiddenSources() { if (this.store) this.rebuild(false); },
     // "Nur das zeigen" on or off: the sidebar shows its own "Alle zeigen" meanwhile
@@ -982,6 +1013,7 @@ export default {
       this.showPlanned = chips.plan !== false;
       if (chips.photoKind === "all" || chips.photoKind === "tours") this.photoKind = chips.photoKind;
       if (Array.isArray(chips.groups)) this.openGroups = chips.groups.filter((k) => FILTER_GROUPS.includes(k));
+      if (TIME_MODES.includes(chips.timeMode)) this.timeMode = chips.timeMode;
       if (this.photosUrl && chips.photos) this.showPhotos = true;
       else if (this.photosUrl && chips.allPhotos) this.showAllPhotos = true;
     } else {
@@ -1451,7 +1483,7 @@ export default {
           chips: {
             hiddenTypes: this.presentTypes.map((t) => t.key).filter((k) => !active.has(k)),
             pois: this.showPois, rec: this.showRecorded, plan: this.showPlanned, photos: this.showPhotos,
-            allPhotos: this.showAllPhotos, photoKind: this.photoKind, groups: this.openGroups,
+            allPhotos: this.showAllPhotos, photoKind: this.photoKind, groups: this.openGroups, timeMode: this.timeMode,
           },
         });
       }, 1000);
@@ -2392,6 +2424,7 @@ export default {
         clockTo: this.clockWindow?.to ?? null,
         sunFrom: this.sunWindow?.from ?? null,
         sunTo: this.sunWindow?.to ?? null,
+        timeMode: this.clockWindow || this.sunWindow ? this.timeMode : null,
         // recorded activities / planned routes: null = both
         rec: this.showRecorded && this.showPlanned ? null
           : this.showRecorded ? "recorded" : this.showPlanned ? "planned" : "none",
@@ -2425,17 +2458,13 @@ export default {
       if (f.tempMin != null || f.tempMax != null) track.push([">", ["get", "temp"], -900]);
       if (f.tempMin != null) track.push([">=", ["get", "temp"], f.tempMin]);
       if (f.tempMax != null) track.push(["<=", ["get", "temp"], f.tempMax]);
-      // time of day / sun: the whole tour inside, as timeSpans + matchesFilter (-1 = no time)
-      if (f.clockFrom != null || f.clockTo != null) { // the tour covers the window, as coversClockWindow
-        const from = f.clockFrom ?? 0, to = f.clockTo ?? 1440;
-        track.push([">=", ["get", "clk0"], 0], ["<=", ["+", ["%", ["+", ["-", from, ["get", "clk0"]], 1440], 1440], to - from],
-          ["+", ["-", ["get", "clk1"], ["get", "clk0"]], 0.00144]]);
+      // time of day / sun: as timeSpans + matchesFilter (-1 = no time / no place)
+      if (f.clockFrom != null || f.clockTo != null) {
+        track.push([">=", ["get", "clk0"], 0], windowExpr(["get", "clk0"], ["-", ["get", "clk1"], ["get", "clk0"]],
+          f.clockFrom ?? 0, f.clockTo ?? 1440, 1440, f.timeMode));
       }
       if (f.sunFrom != null) {
-        // the tour covers the window (as coversSunWindow): from its start to the window's start,
-        // plus the window, fits into its length
-        track.push([">=", ["get", "sun0"], 0], ["<=",
-          ["+", ["%", ["+", ["-", f.sunFrom, ["get", "sun0"]], 1], 1], f.sunTo - f.sunFrom], ["+", ["get", "sunl"], 1e-6]]);
+        track.push([">=", ["get", "sun0"], 0], windowExpr(["get", "sun0"], ["get", "sunl"], f.sunFrom, f.sunTo, 1, f.timeMode));
       }
       if (f.rec != null) track.push(["==", ["get", "plan"], f.rec === "planned" ? true : f.rec === "recorded" ? false : null]);
       let poi = ["all", ["==", ["get", "kind"], "poi"], this.showPois];

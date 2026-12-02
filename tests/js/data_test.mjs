@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 process.env.TZ = "Europe/Berlin"; // clock filter: the browser's zone (before any Date use)
 import { formatDuration, matchesFilter, typeInfo, monthIndex, niceMax, niceTop, pickChip, tempoOf, tourShade, weatherText, weatherInfo,
-         sunDay, sunPhase, polylineStart, timeSpans, coversSunWindow, coversClockWindow, sunStrip, sunTone, skySymbols, sunLabel, clockText, SUN_AXIS } from "../../app/static/js/pathifier_data.js";
+         sunDay, sunPhase, polylineStart, timeSpans, sunWindowMatch, clockWindowMatch, TIME_MODES, sunStrip, sunTone, skySymbols, sunLabel, clockText, SUN_AXIS } from "../../app/static/js/pathifier_data.js";
 
 const hike = { id: 1, kind: "track", type: "hiking", geom: "abc", name: "Rundweg & Gipfel",
                start: Date.UTC(2024, 5, 1) / 1000, dist: 12500, dur: 4 * 3600 };
@@ -151,8 +151,8 @@ assert.equal(formatDuration(125), "2 min");
   const dec = { ...munich, start: utc("2024-12-21T20:30Z") };
   assert.deepEqual(timeSpans(june).clock, [21 * 60 + 30, 22 * 60 + 15]);
   assert.equal(timeSpans(june), timeSpans(june)); // cached per item object
-  const f = (extra) => ({ ...all, ...extra });
-  // the tour covers the window: started at or before its start, still under way at its end
+  const f = (extra) => ({ ...all, timeMode: "cover", ...extra });
+  // "cover": started at or before the window's start, still under way at its end
   assert.ok(matchesFilter(june, f({ clockFrom: 21 * 60 + 30, clockTo: 22 * 60 + 15 }), "running")); // exactly
   assert.ok(matchesFilter(june, f({ clockFrom: 21 * 60 + 45, clockTo: 22 * 60 }), "running")); // inside
   assert.ok(matchesFilter(june, f({ clockFrom: 22 * 60, clockTo: 22 * 60 }), "running")); // under way at 22:00
@@ -180,22 +180,58 @@ assert.equal(formatDuration(125), "2 min");
   assert.ok(matchesFilter(late, f({ clockFrom: 23 * 60 + 45, clockTo: 26 * 60 }), "running"));
   assert.ok(matchesFilter(late, f({ clockFrom: 60, clockTo: 120 }), "running")); // 01:00-02:00, after midnight
   assert.ok(!matchesFilter(late, f({ clockFrom: 23 * 60, clockTo: 25 * 60 }), "running"));
-  assert.ok(coversClockWindow([30, 90], 40, 80));
-  assert.ok(!coversClockWindow([30, 90], 20, 80));
-  assert.ok(coversClockWindow([1400, 1500], 1420, 1480)); // over midnight
-  assert.ok(coversClockWindow([1400, 1500], 10, 50)); // the part after midnight
-  assert.ok(coversClockWindow([600, 700], 0, 1440)); // the whole day: the filter is off
+  assert.ok(clockWindowMatch([30, 90], 40, 80, "cover"));
+  assert.ok(!clockWindowMatch([30, 90], 20, 80, "cover"));
+  assert.ok(clockWindowMatch([1400, 1500], 1420, 1480, "cover")); // over midnight
+  assert.ok(clockWindowMatch([1400, 1500], 10, 50, "cover")); // the part after midnight
+  assert.ok(clockWindowMatch([600, 700], 0, 1440, "cover")); // the whole day: the filter is off
   assert.equal(clockText(1500), "01:00");
   // the start point of the track is the place (no lon/lat on tracks)
   const tracked = { kind: "track", geom, start: utc("2024-06-21T12:00Z"), dur: 600 };
   assert.ok(timeSpans(tracked).sun);
 
   // the circular sun axis
-  assert.ok(coversSunWindow([0.75, 0.5], 0.8, 1.2));
-  assert.ok(!coversSunWindow([0.85, 0.5], 0.8, 1.2));
-  assert.ok(coversSunWindow([0.9, 0.2], 0.05, 0.1)); // after midnight
-  assert.ok(coversSunWindow([0.5, 0], 0.5, 0.5)); // a moment: the tour's own
-  assert.ok(coversSunWindow([0.5, 3], 0.1, 0.9)); // a tour over days covers anything
+  assert.ok(sunWindowMatch([0.75, 0.5], 0.8, 1.2, "cover"));
+  assert.ok(!sunWindowMatch([0.85, 0.5], 0.8, 1.2, "cover"));
+  assert.ok(sunWindowMatch([0.9, 0.2], 0.05, 0.1, "cover")); // after midnight
+  assert.ok(sunWindowMatch([0.5, 0], 0.5, 0.5, "cover")); // a moment: the tour's own
+  assert.ok(sunWindowMatch([0.5, 3], 0.1, 0.9, "cover")); // a tour over days covers anything
+
+  // the three ways a tour sits in a window; the default is "touch" (a wider window finds more)
+  assert.deepEqual(TIME_MODES, ["touch", "inside", "cover"]);
+  const run = [8 * 60 + 30, 9 * 60 + 15]; // 08:30-09:15
+  const nine = [9 * 60, 10 * 60]; // window 09:00-10:00
+  assert.ok(clockWindowMatch(run, ...nine)); // under way at 9:00 - touches
+  assert.ok(!clockWindowMatch(run, ...nine, "inside")); // started before 9
+  assert.ok(!clockWindowMatch(run, ...nine, "cover")); // over before 10
+  const short = [9 * 60 + 10, 9 * 60 + 50];
+  assert.ok(clockWindowMatch(short, ...nine) && clockWindowMatch(short, ...nine, "inside"));
+  assert.ok(!clockWindowMatch(short, ...nine, "cover"));
+  const long = [8 * 60, 11 * 60];
+  assert.ok(clockWindowMatch(long, ...nine) && clockWindowMatch(long, ...nine, "cover"));
+  assert.ok(!clockWindowMatch(long, ...nine, "inside"));
+  assert.ok(!clockWindowMatch([10 * 60 + 1, 11 * 60], ...nine)); // after the window
+  assert.ok(!clockWindowMatch([7 * 60, 8 * 60 + 59], ...nine)); // before it
+  assert.ok(clockWindowMatch([10 * 60, 11 * 60], ...nine)); // starts as it ends: touches
+  // over midnight, both ways
+  assert.ok(clockWindowMatch([1400, 1460], 10, 120)); // 23:20-00:20 touches 00:10-02:00
+  assert.ok(clockWindowMatch([30, 60], 1380, 1500, "inside")); // 00:30-01:00 inside 23:00-01:00
+  assert.ok(!clockWindowMatch([30, 90], 1380, 1500, "inside")); // ends 01:30
+  // a moment: under way then for "touch" and "cover", nothing fits "inside" a moment
+  assert.ok(clockWindowMatch(run, 540, 540) && clockWindowMatch(run, 540, 540, "cover"));
+  assert.ok(!clockWindowMatch(run, 540, 540, "inside"));
+  // the sun: by day = sunrise to sunset; a run around sunset touches it, but neither lies
+  // inside nor covers it; a short one at noon lies inside
+  assert.ok(sunWindowMatch([0.66, 0.05], 0.32, 0.68));
+  assert.ok(!sunWindowMatch([0.66, 0.05], 0.32, 0.68, "inside"));
+  assert.ok(!sunWindowMatch([0.66, 0.05], 0.32, 0.68, "cover"));
+  assert.ok(sunWindowMatch([0.45, 0.1], 0.32, 0.68, "inside"));
+  assert.ok(!sunWindowMatch([0.1, 0.1], 0.32, 0.68)); // all before dawn
+  // matchesFilter passes the mode on (none = touch)
+  const touchF = (extra) => ({ ...all, ...extra });
+  assert.ok(matchesFilter(june, touchF({ clockFrom: 21 * 60, clockTo: 22 * 60 }), "running")); // 21:30-22:15
+  assert.ok(!matchesFilter(june, touchF({ clockFrom: 21 * 60, clockTo: 22 * 60, timeMode: "inside" }), "running"));
+  assert.ok(matchesFilter(dec, touchF({ sunFrom: 0.78, sunTo: 1.22 }), "running")); // at night
 
   // the strip of the detail view: colours and moments between two times
   const sunset = utc("2024-06-21T19:17Z");
