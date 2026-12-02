@@ -964,7 +964,7 @@ body.body--dark .pf-gear-icon img, body.body--dark .pf-gear-icon { filter: inver
 .pf-sky-head { display: flex; align-items: center; gap: 6px; font-size: .8rem; }
 .pf-sky-title { font-weight: 600; color: var(--pf-text); }
 .pf-sky-summary { margin-left: auto; text-align: right; }
-.pf-sky-frame { position: relative; padding: 18px 0 18px; }
+.pf-sky-frame { position: relative; padding: 18px 0 18px; touch-action: pan-y; cursor: crosshair; }
 .pf-sky-strip { position: relative; height: 26px; border-radius: 6px; overflow: hidden; }
 .pf-sky-mark { position: absolute; top: 0; bottom: 18px; width: 2px; margin-left: -1px; background: var(--pf-strong); }
 .pf-sky-mark-label, .pf-sky-event-label {
@@ -982,3 +982,13 @@ body.body--dark .pf-gear-icon img, body.body--dark .pf-gear-icon { filter: inver
 .pf-sky-event-label { top: 30px; display: inline-flex; align-items: center; gap: 2px; color: var(--pf-muted); }
 .pf-sky-at--left .pf-sky-event-label { left: 0; transform: none; }
 .pf-sky-at--right .pf-sky-event-label { left: auto; right: 0; transform: none; }
+/* the moment under the pointer (or of the chart / map cursor) */
+.pf-sky-cursor { position: absolute; top: 14px; height: 34px; width: 2px; margin-left: -1px; pointer-events: none;
+                 background: var(--pf-text); box-shadow: 0 0 0 1px var(--pf-surface); }
+.pf-sky-cursor-label {
+  position: absolute; top: -15px; left: 50%; transform: translateX(-50%); white-space: nowrap;
+  padding: 1px 6px; border-radius: 8px; font-size: 11px; line-height: 14px; font-variant-numeric: tabular-nums;
+  background: var(--pf-text); color: var(--pf-surface);
+}
+.pf-sky-cursor.pf-sky-at--left .pf-sky-cursor-label { left: -2px; transform: none; }
+.pf-sky-cursor.pf-sky-at--right .pf-sky-cursor-label { left: auto; right: -2px; transform: none; }
