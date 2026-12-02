@@ -26,14 +26,14 @@ const ACCENT = "#2F6B4F";
 // the visibility card at the top of the filter (prefs.hidden_sources)
 // the day-and-night strip (one solar day, see SUN_AXIS in pathifier_data.js) and its presets
 const SUN_MARKS = [
-  { at: 0.09, icon: "dark_mode", tone: "night" }, { at: 0.24, icon: "wb_twilight", tone: "twilight" },
-  { at: 0.5, icon: "light_mode", tone: "day" }, { at: 0.76, icon: "wb_twilight", tone: "twilight" },
-  { at: 0.91, icon: "dark_mode", tone: "night" },
+  { at: 0.11, icon: "dark_mode", tone: "night" }, { at: 0.28, icon: "wb_twilight", tone: "twilight" },
+  { at: 0.5, icon: "light_mode", tone: "day" }, { at: 0.72, icon: "wb_twilight", tone: "twilight" },
+  { at: 0.89, icon: "dark_mode", tone: "night" },
 ];
 const SUN_PRESETS = [
-  { label: "Tag", icon: "light_mode", from: 0.3, to: 0.7 }, // sunrise to sunset
-  { label: "Nacht", icon: "dark_mode", from: 0.82, to: 1.18 }, // end of dusk to start of dawn
-  { label: "Dämmerung + Nacht", icon: "wb_twilight", from: 0.7, to: 1.3 }, // sunset to sunrise
+  { label: "Tag", icon: "light_mode", from: 0.32, to: 0.68 }, // sunrise to sunset
+  { label: "Nacht", icon: "dark_mode", from: 0.78, to: 1.22 }, // end of dusk to start of dawn
+  { label: "Dämmerung + Nacht", icon: "wb_twilight", from: 0.68, to: 1.32 }, // sunset to sunrise
 ];
 const FILTER_GROUPS = ["size", "effort", "time", "weather", "gear"];
 
@@ -420,25 +420,34 @@ export default {
               <div class="pf-filter-block pf-clock-filter">
                 <div class="pf-filter-label">Uhrzeit <span>{{ clockLabel }}</span></div>
                 <q-range v-model="clockRange" :min="0" :max="1440" :step="15" dense color="primary" class="pf-range pf-clock-range"
-                         :left-label-value="clockText(clockRange.min)" :right-label-value="clockText(clockRange.max)" label />
-                <div class="pf-clock-ticks" aria-hidden="true"><span v-for="h in [0, 6, 12, 18, 24]" :key="h">{{ h }}</span></div>
+                         :left-label-value="clockText((clockOffset + clockRange.min) % 1440)"
+                         :right-label-value="clockText(clockOffset + clockRange.max)" label />
+                <!-- a 24 h dial as a strip: drag it sideways for windows over midnight (22-02 h) -->
+                <div class="pf-strip pf-clock-strip" tabindex="0" role="slider" aria-label="Uhrzeit verschieben"
+                     :aria-valuenow="clockOffset" aria-valuemin="0" aria-valuemax="1425"
+                     @pointerdown="stripPan($event, 'clock')" @keydown.left.prevent="panClock(-60)" @keydown.right.prevent="panClock(60)">
+                  <span v-for="t in clockTicks" :key="t.h" class="pf-clock-tick" :class="{ 'pf-clock-tick--major': t.major }"
+                        :style="{ left: t.at + '%' }"><b v-if="t.label">{{ t.h }}</b></span>
+                  <div class="pf-strip-shade" :style="{ left: 0, width: (clockRange.min / 14.4) + '%' }"></div>
+                  <div class="pf-strip-shade" :style="{ left: (clockRange.max / 14.4) + '%', right: 0 }"></div>
+                </div>
               </div>
               <!-- day and night: where the sun was (place and date of each tour). The strip is
                    one solar day; drag it sideways to pick a window over midnight -->
               <div class="pf-filter-block pf-sun-filter">
                 <div class="pf-filter-label">Tag &amp; Nacht <span>{{ sunText }}</span></div>
                 <q-range v-model="sunRange" :min="0" :max="100" :step="1" dense color="primary" class="pf-range pf-sun-range" />
-                <div class="pf-sun-strip" tabindex="0" role="slider" aria-label="Tagesverlauf verschieben"
+                <div class="pf-strip pf-sun-strip" tabindex="0" role="slider" aria-label="Tagesverlauf verschieben"
                      :aria-valuenow="Math.round(sunOffset * 100)" aria-valuemin="0" aria-valuemax="99"
-                     @pointerdown="sunPanStart" @keydown.left.prevent="panSun(-0.02)" @keydown.right.prevent="panSun(0.02)">
-                  <div class="pf-sun-track" :style="{ transform: 'translateX(' + (-sunOffset * 50) + '%)' }">
+                     @pointerdown="stripPan($event, 'sun')" @keydown.left.prevent="panSun(-0.02)" @keydown.right.prevent="panSun(0.02)">
+                  <div class="pf-strip-track" :style="{ transform: 'translateX(' + (-sunOffset * 50) + '%)' }">
                     <div v-for="copy in 2" :key="copy" class="pf-sun-day">
                       <q-icon v-for="m in SUN_MARKS" :key="m.at" :name="m.icon" size="16px" class="pf-sun-mark"
                               :class="'pf-sun-mark--' + m.tone" :style="{ left: (m.at * 100) + '%' }" />
                     </div>
                   </div>
-                  <div class="pf-sun-shade" :style="{ left: 0, width: sunRange.min + '%' }"></div>
-                  <div class="pf-sun-shade" :style="{ left: sunRange.max + '%', right: 0 }"></div>
+                  <div class="pf-strip-shade" :style="{ left: 0, width: sunRange.min + '%' }"></div>
+                  <div class="pf-strip-shade" :style="{ left: sunRange.max + '%', right: 0 }"></div>
                 </div>
                 <div class="pf-sun-foot">
                   <q-btn v-for="p in SUN_PRESETS" :key="p.label" flat dense no-caps size="sm" :icon="p.icon" :label="p.label"
@@ -651,7 +660,8 @@ export default {
       tempLo: -10,
       tempHi: 35,
       tempRange: { min: -10, max: 35 },
-      clockRange: { min: 0, max: 1440 }, // minutes: the whole tour inside
+      clockRange: { min: 0, max: 1440 }, // minutes of the strip as it is shown ...
+      clockOffset: 0, // ... which starts at this time (minutes, steps of 15)
       sunRange: { min: 0, max: 100 }, // % of the strip as it is shown ...
       sunOffset: 0, // ... which starts this far into the solar day (0 = solar midnight)
       openGroups: [], // filter groups shown open (per user, with the chips)
@@ -678,9 +688,23 @@ export default {
   },
 
   computed: {
-    clockLabel() {
+    // the clock window: from in [0, 1440), to in (from, from + 1440] - null while it is the whole day
+    clockWindow() {
       const r = this.clockRange;
-      return r.min <= 0 && r.max >= 1440 ? "ganzer Tag" : `${clockText(r.min)}–${clockText(r.max)} Uhr`;
+      if (r.max - r.min >= 1440) return null;
+      const from = (this.clockOffset + r.min) % 1440;
+      return { from, to: from + r.max - r.min };
+    },
+    // hour ticks of the clock strip where they are now (numbers every 3 h, none cut at the edges)
+    clockTicks() {
+      return Array.from({ length: 24 }, (_, h) => {
+        const at = ((((h * 60 - this.clockOffset) % 1440) + 1440) % 1440) / 14.4;
+        return { h, at, major: h % 3 === 0, label: h % 3 === 0 && at > 3 && at < 97 };
+      });
+    },
+    clockLabel() {
+      const w = this.clockWindow;
+      return w ? `${clockText(w.from)}–${clockText(w.to)} Uhr` : "ganzer Tag";
     },
     // the sun window: from in [0, 1), to in (from, from + 1] - null while it is the whole day
     sunWindow() {
@@ -700,7 +724,7 @@ export default {
       const join = (...parts) => parts.filter(Boolean).join(" · ");
       const size = join(span(this.distRange, this.distMax, "km"), span(this.durRange, this.durMax, "h"));
       const effort = join(span(this.ascRange, this.ascMax, "hm"), span(this.spdRange, this.spdMax, "km/h"));
-      const clock = this.clockRange.min > 0 || this.clockRange.max < 1440 ? this.clockLabel : "";
+      const clock = this.clockWindow ? this.clockLabel : "";
       const time = join(clock, this.sunWindow ? this.sunText : "");
       const wxOn = this.activeWx.length !== this.presentWx.length;
       const wxNames = this.presentWx.filter((w) => this.activeWx.includes(w.key)).map((w) => w.label);
@@ -714,7 +738,7 @@ export default {
         { key: "size", label: "Länge & Dauer", icon: "straighten", summary: size },
         { key: "effort", label: "Aufstieg & Tempo", icon: "trending_up", summary: effort },
         { key: "time", label: "Tageszeit", icon: "schedule", summary: time },
-        this.presentWx.length && { key: "weather", label: "Wetter", icon: "partly_cloudy_day", summary: weather },
+        this.presentWx.length && { key: "weather", label: "Wetter", icon: "wb_cloudy", summary: weather },
         this.presentGear.length && { key: "gear", label: "Ausrüstung", icon: "backpack", summary: gear },
       ].filter(Boolean);
       return groups.map((g) => ({ ...g, active: !!g.summary, summary: g.summary || "alle" }));
@@ -769,7 +793,7 @@ export default {
         this.activeWx.length !== this.presentWx.length ||
         this.gearMode === "some" ||
         this.tempRange.min > this.tempLo || this.tempRange.max < this.tempHi ||
-        this.clockRange.min > 0 || this.clockRange.max < 1440 || !!this.sunWindow
+        !!this.clockWindow || !!this.sunWindow
       );
     },
   },
@@ -789,7 +813,7 @@ export default {
     activeGear() { this.scheduleFilter(); },
     gearMode() { this.scheduleFilter(); },
     tempRange() { this.scheduleFilter(); },
-    clockRange() { this.scheduleFilter(); },
+    clockWindow() { this.scheduleFilter(); },
     sunWindow() { this.scheduleFilter(); },
     hiddenSources() { if (this.store) this.rebuild(false); },
     // "Nur das zeigen" on or off: the sidebar shows its own "Alle zeigen" meanwhile
@@ -1065,7 +1089,7 @@ export default {
         if (WIDE.matches || e.touches.length !== 1) return (start = null);
         const t = e.touches[0];
         const head = !!e.target.closest(".pf-panel-grip, .pf-panel-head");
-        const blocked = !head && (scrolled(e.target) || e.target.closest(".q-slider, .pf-sun-strip"));
+        const blocked = !head && (scrolled(e.target) || e.target.closest(".q-slider, .pf-strip"));
         start = { x: t.clientX, y: t.clientY, h: panel.offsetHeight, drag: blocked ? false : null, head };
       }, { passive: true });
       panel.addEventListener("touchmove", (e) => {
@@ -2112,7 +2136,8 @@ export default {
       this.tempRange = {
         min: Math.max(this.tempLo, f.tempMin ?? this.tempLo), max: Math.min(this.tempHi, f.tempMax ?? this.tempHi),
       };
-      this.clockRange = { min: f.clockFrom ?? 0, max: f.clockTo ?? 1440 };
+      if (f.clockFrom != null || f.clockTo != null) this.setClock(f.clockFrom ?? 0, f.clockTo ?? 1440);
+      else this.clockRange = { min: 0, max: 1440 };
       if (f.sunFrom != null && f.sunTo != null) this.setSun(f.sunFrom, f.sunTo);
       else this.sunRange = { min: 0, max: 100 };
       // groups with a filter set: open, so it is visible what the smart folder does
@@ -2360,8 +2385,8 @@ export default {
         gear: this.gearMode === "some" ? this.activeGear : null,
         tempMin: this.tempRange.min > this.tempLo ? this.tempRange.min : null,
         tempMax: this.tempRange.max < this.tempHi ? this.tempRange.max : null,
-        clockFrom: this.clockRange.min > 0 ? this.clockRange.min : null,
-        clockTo: this.clockRange.max < 1440 ? this.clockRange.max : null,
+        clockFrom: this.clockWindow?.from ?? null,
+        clockTo: this.clockWindow?.to ?? null,
         sunFrom: this.sunWindow?.from ?? null,
         sunTo: this.sunWindow?.to ?? null,
         // recorded activities / planned routes: null = both
@@ -2398,9 +2423,11 @@ export default {
       if (f.tempMin != null) track.push([">=", ["get", "temp"], f.tempMin]);
       if (f.tempMax != null) track.push(["<=", ["get", "temp"], f.tempMax]);
       // time of day / sun: the whole tour inside, as timeSpans + matchesFilter (-1 = no time)
-      if (f.clockFrom != null || f.clockTo != null) track.push([">=", ["get", "clk0"], 0]);
-      if (f.clockFrom != null) track.push([">=", ["get", "clk0"], f.clockFrom]);
-      if (f.clockTo != null) track.push(["<=", ["get", "clk1"], f.clockTo]);
+      if (f.clockFrom != null || f.clockTo != null) { // circular, like inClockWindow
+        const from = f.clockFrom ?? 0, to = f.clockTo ?? 1440;
+        track.push([">=", ["get", "clk0"], 0], ["<=", ["+", ["%", ["+", ["-", ["get", "clk0"], from], 1440], 1440],
+          ["-", ["get", "clk1"], ["get", "clk0"]]], to - from + 1e-6]);
+      }
       if (f.sunFrom != null) {
         track.push([">=", ["get", "sun0"], 0], ["<=",
           ["+", ["%", ["+", ["-", ["get", "sun0"], f.sunFrom], 1], 1], ["get", "sunl"]], f.sunTo - f.sunFrom + 1e-9]);
@@ -2558,19 +2585,45 @@ export default {
       this.sunRange = { min: Math.round(50 - w * 50), max: Math.round(50 + w * 50) };
     },
 
+    // a clock window (minutes, to may pass midnight): on the strip as it is if it fits, else centred
+    setClock(from, to) {
+      const w = Math.min(1440, Math.max(15, to - from));
+      if (to <= 1440) {
+        this.clockOffset = 0;
+        this.clockRange = { min: from, max: from + w };
+        return;
+      }
+      const min = 720 - Math.round(w / 30) * 15;
+      this.setClockOffset(from - min);
+      this.clockRange = { min, max: Math.min(1440, min + w) };
+    },
+
+    setClockOffset(m) {
+      this.clockOffset = (((Math.round(m / 15) * 15) % 1440) + 1440) % 1440;
+    },
+
+    panClock(delta) {
+      this.setClockOffset(this.clockOffset + delta);
+    },
+
     panSun(delta) {
       this.sunOffset = Math.round(((((this.sunOffset + delta) % 1) + 1) % 1) * 100) / 100 % 1;
     },
 
-    // drag the strip sideways: the handles stay, the day moves underneath (wraps around)
-    sunPanStart(e) {
+    // drag a strip (clock or sun) sideways: the handles stay, the day moves underneath (wraps)
+    stripPan(e, kind) {
       if (e.button > 0) return;
-      const el = e.currentTarget, x0 = e.clientX, o0 = this.sunOffset, width = el.clientWidth || 1;
+      const el = e.currentTarget, x0 = e.clientX, width = el.clientWidth || 1;
+      const o0 = kind === "sun" ? this.sunOffset : this.clockOffset / 1440;
       el.setPointerCapture?.(e.pointerId);
-      el.classList.add("pf-sun-strip--drag");
-      const move = (ev) => this.panSun(o0 - (ev.clientX - x0) / width - this.sunOffset);
+      el.classList.add("pf-strip--drag");
+      const move = (ev) => {
+        const o = o0 - (ev.clientX - x0) / width;
+        if (kind === "sun") this.panSun(o - this.sunOffset);
+        else this.setClockOffset(o * 1440);
+      };
       const up = () => {
-        el.classList.remove("pf-sun-strip--drag");
+        el.classList.remove("pf-strip--drag");
         el.removeEventListener("pointermove", move);
         el.removeEventListener("pointerup", up);
         el.removeEventListener("pointercancel", up);

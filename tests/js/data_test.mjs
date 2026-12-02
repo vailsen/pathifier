@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 process.env.TZ = "Europe/Berlin"; // clock filter: the browser's zone (before any Date use)
 import { formatDuration, matchesFilter, typeInfo, monthIndex, niceMax, niceTop, pickChip, tempoOf, tourShade, weatherText, weatherInfo,
-         sunDay, sunPhase, polylineStart, timeSpans, inSunWindow, sunLabel, clockText, SUN_AXIS } from "../../app/static/js/pathifier_data.js";
+         sunDay, sunPhase, polylineStart, timeSpans, inSunWindow, inClockWindow, sunLabel, clockText, SUN_AXIS } from "../../app/static/js/pathifier_data.js";
 
 const hike = { id: 1, kind: "track", type: "hiking", geom: "abc", name: "Rundweg & Gipfel",
                start: Date.UTC(2024, 5, 1) / 1000, dist: 12500, dur: 4 * 3600 };
@@ -129,8 +129,8 @@ assert.equal(formatDuration(125), "2 min");
   assert.ok(frac(ph) > SUN_AXIS[2] && frac(ph) < SUN_AXIS[4]);
   // the same clock time is dusk in summer, night in winter
   const at = (s) => frac(sunPhase(utc(s), 48.14, 11.58));
-  assert.ok(at("2024-06-21T19:30Z") > 0.7 && at("2024-06-21T19:30Z") < 0.82); // 21:30 CEST: dusk
-  assert.ok(at("2024-12-21T19:30Z") > 0.82); // 20:30 CET: night
+  assert.ok(at("2024-06-21T19:30Z") > 0.68 && at("2024-06-21T19:30Z") < 0.78); // 21:30 CEST: dusk
+  assert.ok(at("2024-12-21T19:30Z") > 0.78); // 20:30 CET: night
   assert.ok(Math.abs(at("2024-06-21T11:15Z") - 0.5) < 0.005); // solar noon
   // monotonic and continuous over days (unwrapped: whole days + position)
   let prev = -Infinity;
@@ -156,12 +156,12 @@ assert.equal(formatDuration(125), "2 min");
   assert.ok(!matchesFilter(june, f({ clockFrom: 21 * 60 + 45 }), "running")); // starts before
   assert.ok(!matchesFilter(june, f({ clockTo: 22 * 60 }), "running")); // ends after
   // "night only" (end of dusk to start of dawn): December yes, June not (still dusk)
-  const night = f({ sunFrom: 0.82, sunTo: 1.18 });
+  const night = f({ sunFrom: 0.78, sunTo: 1.22 });
   assert.ok(matchesFilter(dec, night, "running"));
   assert.ok(!matchesFilter(june, night, "running"));
   // "sunset to sunrise" (over midnight on the circular axis) takes both
-  assert.ok(matchesFilter(june, f({ sunFrom: 0.7, sunTo: 1.3 }), "running"));
-  assert.ok(!matchesFilter(june, f({ sunFrom: 0.3, sunTo: 0.7 }), "running")); // daylight only
+  assert.ok(matchesFilter(june, f({ sunFrom: 0.68, sunTo: 1.32 }), "running"));
+  assert.ok(!matchesFilter(june, f({ sunFrom: 0.32, sunTo: 0.68 }), "running")); // daylight only
   // no time (planned) or no place: out once the filter is on, in while it is off
   const planned = { ...munich, start: null, plan: true };
   assert.ok(!matchesFilter(planned, f({ clockFrom: 0, clockTo: 600 }), "running"));
@@ -173,6 +173,14 @@ assert.equal(formatDuration(125), "2 min");
   const late = { ...munich, start: utc("2024-06-21T21:30Z"), dur: 3 * 3600 };
   assert.ok(timeSpans(late).clock[1] > 1440);
   assert.ok(!matchesFilter(late, f({ clockFrom: 0, clockTo: 1439 }), "running"));
+  // ... but a window over midnight does (23:30-02:30 local inside 22:00-03:00)
+  assert.ok(matchesFilter(late, f({ clockFrom: 22 * 60, clockTo: 27 * 60 }), "running"));
+  assert.ok(!matchesFilter(late, f({ clockFrom: 22 * 60, clockTo: 26 * 60 }), "running"));
+  // an early tour after midnight in a window that started the evening before
+  assert.ok(inClockWindow([30, 90], 22 * 60, 26 * 60));
+  assert.ok(!inClockWindow([30, 300], 22 * 60, 26 * 60));
+  assert.ok(inClockWindow([600, 4000], 0, 1440)); // the whole day takes everything
+  assert.equal(clockText(1500), "01:00");
   // the start point of the track is the place (no lon/lat on tracks)
   const tracked = { kind: "track", geom, start: utc("2024-06-21T12:00Z"), dur: 600 };
   assert.ok(timeSpans(tracked).sun);
@@ -184,8 +192,8 @@ assert.equal(formatDuration(125), "2 min");
   assert.ok(inSunWindow([0.5, 3], 0, 1)); // the whole axis takes everything
   assert.ok(!inSunWindow([0.5, 0.1], 0.8, 1.2));
 
-  assert.equal(sunLabel(0.3), "Sonnenaufgang");
-  assert.equal(sunLabel(1.7), "Sonnenuntergang");
+  assert.equal(sunLabel(0.32), "Sonnenaufgang");
+  assert.equal(sunLabel(1.68), "Sonnenuntergang");
   assert.equal(sunLabel(0.4), "Vormittag");
   assert.equal(sunLabel(0.9), "Nacht");
   assert.equal(clockText(390), "06:30");
