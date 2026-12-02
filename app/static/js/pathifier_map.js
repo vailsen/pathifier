@@ -9,7 +9,7 @@ import {
 import {
   OverviewStore, decodePolyline, formatDate, formatDuration, matchesFilter, monthIndex, monthLabel, niceTop,
   pickChip, tempoOf, tourShade,
-  saveLastFilter, typeInfo, WEATHER, weatherText,
+  saveLastFilter, typeInfo, WEATHER, weatherText, timeSpans, sunLabel, clockText,
 } from "/static/js/pathifier_data.js";
 import { ensurePhotoImage } from "/static/js/pathifier_photos.js";
 import { StopsLayer, isPreferred } from "/static/js/pathifier_stops.js";
@@ -24,6 +24,19 @@ import {
 
 const ACCENT = "#2F6B4F";
 // the visibility card at the top of the filter (prefs.hidden_sources)
+// the day-and-night strip (one solar day, see SUN_AXIS in pathifier_data.js) and its presets
+const SUN_MARKS = [
+  { at: 0.09, icon: "dark_mode", tone: "night" }, { at: 0.24, icon: "wb_twilight", tone: "twilight" },
+  { at: 0.5, icon: "light_mode", tone: "day" }, { at: 0.76, icon: "wb_twilight", tone: "twilight" },
+  { at: 0.91, icon: "dark_mode", tone: "night" },
+];
+const SUN_PRESETS = [
+  { label: "Tag", icon: "light_mode", from: 0.3, to: 0.7 }, // sunrise to sunset
+  { label: "Nacht", icon: "dark_mode", from: 0.82, to: 1.18 }, // end of dusk to start of dawn
+  { label: "Dämmerung + Nacht", icon: "wb_twilight", from: 0.7, to: 1.3 }, // sunset to sunrise
+];
+const FILTER_GROUPS = ["size", "effort", "time", "weather", "gear"];
+
 const SOURCE_BUTTONS = [
   { key: "library", label: "Bibliothek", icon: "folder" },
   { key: "garmin", label: "Garmin", icon: "watch" },
@@ -365,79 +378,135 @@ export default {
           </div>
         </div>
 
-        <div class="pf-filter-block">
-          <div class="pf-filter-label">Länge <span>{{ distRange.min }}–{{ distRange.max }} km</span></div>
-          <q-range v-model="distRange" :min="0" :max="distMax" :step="distStep" dense color="primary" class="pf-range" />
-        </div>
-        <div class="pf-filter-block">
-          <div class="pf-filter-label">Dauer <span>{{ durRange.min }}–{{ durRange.max }} h</span></div>
-          <q-range v-model="durRange" :min="0" :max="durMax" :step="0.5" dense color="primary" class="pf-range" />
-        </div>
-
-        <div class="pf-filter-block">
-          <div class="pf-filter-label">Aufstieg <span>{{ ascRange.min }}–{{ ascRange.max }} hm</span></div>
-          <q-range v-model="ascRange" :min="0" :max="ascMax" :step="ascStep" dense color="primary" class="pf-range" />
-        </div>
-        <div class="pf-filter-block">
-          <div class="pf-filter-label">Tempo <span>{{ spdRange.min }}–{{ spdRange.max }} km/h (Ø in Bewegung)</span></div>
-          <q-range v-model="spdRange" :min="0" :max="spdMax" :step="1" dense color="primary" class="pf-range pf-speed-range" />
-        </div>
-
-        <!-- weather during the tour (Open-Meteo): only once tours have it -->
-        <div v-if="presentWx.length" class="pf-filter-block pf-weather-filter">
-          <div class="pf-filter-label">Wetter</div>
-          <div class="pf-chips">
-            <q-chip v-for="w in presentWx" :key="w.key" clickable dense size="md"
-                    class="pf-type-chip" :class="{ 'pf-type-chip--off': !activeWx.includes(w.key) }"
-                    :aria-pressed="activeWx.includes(w.key)" @click="toggleWx(w.key)">
-              <q-icon :name="w.icon" size="16px" class="q-mr-xs" />{{ w.label }}
-            </q-chip>
+        <!-- the other filters in groups: a row each (icon, name, what it is set to), opened on
+             demand - so equipment or the time of day are as easy to find as length -->
+        <div class="pf-fgroups">
+        <div v-for="g in filterGroups" :key="g.key" class="pf-fgroup" :data-group="g.key"
+             :class="{ 'pf-fgroup--open': openGroups.includes(g.key), 'pf-fgroup--active': g.active }">
+          <div class="pf-fgroup-head" role="button" tabindex="0" :aria-expanded="openGroups.includes(g.key)"
+               @click="toggleGroup(g.key)" @keydown.enter.prevent="toggleGroup(g.key)" @keydown.space.prevent="toggleGroup(g.key)">
+            <q-icon :name="g.icon" size="20px" class="pf-fgroup-icon" />
+            <span class="pf-fgroup-title">{{ g.label }}</span>
+            <span class="pf-fgroup-summary">{{ g.summary }}</span>
+            <q-btn v-if="g.active" flat round dense size="xs" icon="close" class="pf-fgroup-reset"
+                   @click.stop="resetGroup(g.key)" :aria-label="g.label + ' zurücksetzen'"><q-tooltip>Zurücksetzen</q-tooltip></q-btn>
+            <q-icon name="expand_more" size="20px" class="pf-fgroup-chevron" />
           </div>
-          <div class="pf-filter-label q-mt-xs">Temperatur <span>{{ tempRange.min }} bis {{ tempRange.max }} °C (Ø während der Tour)</span></div>
-          <q-range v-model="tempRange" :min="tempLo" :max="tempHi" :step="1" dense color="primary" class="pf-range" />
-        </div>
+          <div v-show="openGroups.includes(g.key)" class="pf-fgroup-body">
+            <template v-if="g.key === 'size'">
+              <div class="pf-filter-block">
+                <div class="pf-filter-label">Länge <span>{{ distRange.min }}–{{ distRange.max }} km</span></div>
+                <q-range v-model="distRange" :min="0" :max="distMax" :step="distStep" dense color="primary" class="pf-range" />
+              </div>
+              <div class="pf-filter-block">
+                <div class="pf-filter-label">Dauer <span>{{ durRange.min }}–{{ durRange.max }} h</span></div>
+                <q-range v-model="durRange" :min="0" :max="durMax" :step="0.5" dense color="primary" class="pf-range" />
+              </div>
+            </template>
 
-        <!-- equipment from Garmin (bikes, shoes): only once tours have some -->
-        <!-- "Alle" (no filter) or "gefiltert": the pieces are picked in a dialog, grouped by kind -->
-        <div v-if="presentGear.length" class="pf-filter-block pf-gear-filter">
-          <div class="row items-center no-wrap">
-            <div class="pf-filter-label col">Ausrüstung</div>
-            <q-btn-toggle :model-value="gearMode" @update:model-value="setGearMode" no-caps unelevated dense rounded size="sm"
-                          toggle-color="primary" color="white" text-color="grey-8" class="pf-gear-mode"
-                          :options="[{ label: 'Alle', value: 'all' }, { label: 'gefiltert', value: 'some' }]" />
+            <template v-else-if="g.key === 'effort'">
+              <div class="pf-filter-block">
+                <div class="pf-filter-label">Aufstieg <span>{{ ascRange.min }}–{{ ascRange.max }} hm</span></div>
+                <q-range v-model="ascRange" :min="0" :max="ascMax" :step="ascStep" dense color="primary" class="pf-range" />
+              </div>
+              <div class="pf-filter-block">
+                <div class="pf-filter-label">Tempo <span>{{ spdRange.min }}–{{ spdRange.max }} km/h (Ø in Bewegung)</span></div>
+                <q-range v-model="spdRange" :min="0" :max="spdMax" :step="1" dense color="primary" class="pf-range pf-speed-range" />
+              </div>
+            </template>
+
+            <!-- time of day: the whole tour inside the window (start to end) -->
+            <template v-else-if="g.key === 'time'">
+              <div class="pf-filter-block pf-clock-filter">
+                <div class="pf-filter-label">Uhrzeit <span>{{ clockLabel }}</span></div>
+                <q-range v-model="clockRange" :min="0" :max="1440" :step="15" dense color="primary" class="pf-range pf-clock-range"
+                         :left-label-value="clockText(clockRange.min)" :right-label-value="clockText(clockRange.max)" label />
+                <div class="pf-clock-ticks" aria-hidden="true"><span v-for="h in [0, 6, 12, 18, 24]" :key="h">{{ h }}</span></div>
+              </div>
+              <!-- day and night: where the sun was (place and date of each tour). The strip is
+                   one solar day; drag it sideways to pick a window over midnight -->
+              <div class="pf-filter-block pf-sun-filter">
+                <div class="pf-filter-label">Tag &amp; Nacht <span>{{ sunText }}</span></div>
+                <q-range v-model="sunRange" :min="0" :max="100" :step="1" dense color="primary" class="pf-range pf-sun-range" />
+                <div class="pf-sun-strip" tabindex="0" role="slider" aria-label="Tagesverlauf verschieben"
+                     :aria-valuenow="Math.round(sunOffset * 100)" aria-valuemin="0" aria-valuemax="99"
+                     @pointerdown="sunPanStart" @keydown.left.prevent="panSun(-0.02)" @keydown.right.prevent="panSun(0.02)">
+                  <div class="pf-sun-track" :style="{ transform: 'translateX(' + (-sunOffset * 50) + '%)' }">
+                    <div v-for="copy in 2" :key="copy" class="pf-sun-day">
+                      <q-icon v-for="m in SUN_MARKS" :key="m.at" :name="m.icon" size="16px" class="pf-sun-mark"
+                              :class="'pf-sun-mark--' + m.tone" :style="{ left: (m.at * 100) + '%' }" />
+                    </div>
+                  </div>
+                  <div class="pf-sun-shade" :style="{ left: 0, width: sunRange.min + '%' }"></div>
+                  <div class="pf-sun-shade" :style="{ left: sunRange.max + '%', right: 0 }"></div>
+                </div>
+                <div class="pf-sun-foot">
+                  <q-btn v-for="p in SUN_PRESETS" :key="p.label" flat dense no-caps size="sm" :icon="p.icon" :label="p.label"
+                         class="pf-sun-preset" @click="setSun(p.from, p.to)" />
+                  <span class="pf-muted pf-sun-drag">⇆ ziehen</span>
+                </div>
+              </div>
+              <div class="pf-filter-hint">Die ganze Tour muss im gewählten Fenster liegen.</div>
+            </template>
+
+            <!-- weather during the tour (Open-Meteo): only once tours have it -->
+            <template v-else-if="g.key === 'weather'">
+              <div class="pf-filter-block pf-weather-filter">
+                <div class="pf-chips">
+                  <q-chip v-for="w in presentWx" :key="w.key" clickable dense size="md"
+                          class="pf-type-chip" :class="{ 'pf-type-chip--off': !activeWx.includes(w.key) }"
+                          :aria-pressed="activeWx.includes(w.key)" @click="toggleWx(w.key)">
+                    <q-icon :name="w.icon" size="16px" class="q-mr-xs" />{{ w.label }}
+                  </q-chip>
+                </div>
+                <div class="pf-filter-label q-mt-xs">Temperatur <span>{{ tempRange.min }} bis {{ tempRange.max }} °C (Ø während der Tour)</span></div>
+                <q-range v-model="tempRange" :min="tempLo" :max="tempHi" :step="1" dense color="primary" class="pf-range" />
+              </div>
+            </template>
+
+            <!-- equipment from Garmin (bikes, shoes): "Alle" (no filter) or "gefiltert" - the
+                 pieces are picked in a dialog, grouped by kind -->
+            <template v-else-if="g.key === 'gear'">
+              <div class="pf-filter-block pf-gear-filter">
+                <q-btn-toggle :model-value="gearMode" @update:model-value="setGearMode" no-caps unelevated dense rounded size="sm"
+                              toggle-color="primary" color="white" text-color="grey-8" class="pf-gear-mode self-start"
+                              :options="[{ label: 'Alle', value: 'all' }, { label: 'gefiltert', value: 'some' }]" />
+                <div v-if="gearMode === 'some'" class="pf-chips q-mt-xs">
+                  <q-chip v-for="piece in pickedGear" :key="piece.id" dense size="md" clickable class="pf-type-chip pf-gear-chip"
+                          :class="{ 'pf-gear-chip--retired': piece.retired }" @click="gearDialog = true">
+                    <q-icon :name="'img:/static/icons/gear-' + piece.icon + '.svg'" size="18px" class="q-mr-xs pf-gear-icon" />{{ piece.name }}
+                  </q-chip>
+                  <q-btn flat dense no-caps size="sm" icon="tune" label="Auswählen" class="pf-gear-pick" @click="gearDialog = true" />
+                </div>
+              </div>
+            </template>
           </div>
-          <div v-if="gearMode === 'some'" class="pf-chips q-mt-xs">
-            <q-chip v-for="g in pickedGear" :key="g.id" dense size="md" clickable class="pf-type-chip pf-gear-chip"
-                    :class="{ 'pf-gear-chip--retired': g.retired }" @click="gearDialog = true">
-              <q-icon :name="'img:/static/icons/gear-' + g.icon + '.svg'" size="18px" class="q-mr-xs pf-gear-icon" />{{ g.name }}
-            </q-chip>
-            <q-btn flat dense no-caps size="sm" icon="tune" label="Auswählen" class="pf-gear-pick" @click="gearDialog = true" />
-          </div>
-          <q-dialog v-model="gearDialog" class="pf-gear-dialog" @hide="gearDialogClosed">
-            <q-card class="pf-gear-card">
-              <q-card-section class="row items-center q-pb-sm">
-                <div class="text-h6 col">Ausrüstung</div>
-                <q-btn flat dense no-caps icon="remove_done" label="Keine" :disable="!activeGear.length"
-                       @click="activeGear = []" class="pf-gear-none" />
-              </q-card-section>
-              <q-card-section class="q-pt-none pf-gear-groups">
-                <template v-for="grp in gearGroups" :key="grp.kind">
-                  <div class="pf-gear-head">{{ grp.label }}</div>
-                  <q-item v-for="g in grp.items" :key="g.id" tag="label" dense v-ripple class="pf-gear-option"
-                          :class="{ 'pf-gear-option--retired': g.retired }">
-                    <q-item-section side><q-checkbox dense :model-value="activeGear.includes(g.id)" @update:model-value="toggleGear(g.id)" /></q-item-section>
-                    <q-item-section side><q-icon :name="'img:/static/icons/gear-' + g.icon + '.svg'" size="22px" class="pf-gear-icon" /></q-item-section>
-                    <q-item-section>
-                      <q-item-label>{{ g.name }}</q-item-label>
-                      <q-item-label caption>{{ [g.label, g.nickname, g.retired ? 'ausgemustert' : ''].filter(Boolean).join(' · ') }}</q-item-label>
-                    </q-item-section>
-                  </q-item>
-                </template>
-              </q-card-section>
-              <q-card-actions align="right"><q-btn unelevated no-caps color="primary" label="Fertig" v-close-popup class="pf-gear-done" /></q-card-actions>
-            </q-card>
-          </q-dialog>
         </div>
+        </div>
+        <q-dialog v-model="gearDialog" class="pf-gear-dialog" @hide="gearDialogClosed">
+          <q-card class="pf-gear-card">
+            <q-card-section class="row items-center q-pb-sm">
+              <div class="text-h6 col">Ausrüstung</div>
+              <q-btn flat dense no-caps icon="remove_done" label="Keine" :disable="!activeGear.length"
+                     @click="activeGear = []" class="pf-gear-none" />
+            </q-card-section>
+            <q-card-section class="q-pt-none pf-gear-groups">
+              <template v-for="grp in gearGroups" :key="grp.kind">
+                <div class="pf-gear-head">{{ grp.label }}</div>
+                <q-item v-for="g in grp.items" :key="g.id" tag="label" dense v-ripple class="pf-gear-option"
+                        :class="{ 'pf-gear-option--retired': g.retired }">
+                  <q-item-section side><q-checkbox dense :model-value="activeGear.includes(g.id)" @update:model-value="toggleGear(g.id)" /></q-item-section>
+                  <q-item-section side><q-icon :name="'img:/static/icons/gear-' + g.icon + '.svg'" size="22px" class="pf-gear-icon" /></q-item-section>
+                  <q-item-section>
+                    <q-item-label>{{ g.name }}</q-item-label>
+                    <q-item-label caption>{{ [g.label, g.nickname, g.retired ? 'ausgemustert' : ''].filter(Boolean).join(' · ') }}</q-item-label>
+                  </q-item-section>
+                </q-item>
+              </template>
+            </q-card-section>
+            <q-card-actions align="right"><q-btn unelevated no-caps color="primary" label="Fertig" v-close-popup class="pf-gear-done" /></q-card-actions>
+          </q-card>
+        </q-dialog>
 
         <q-virtual-scroll class="pf-list" :items="listRows" :virtual-scroll-item-size="52" separator v-slot="{ item }">
           <div v-if="item.header" :key="item.key" class="pf-list-head">
@@ -529,6 +598,8 @@ export default {
   data() {
     return {
       SOURCE_BUTTONS,
+      SUN_MARKS,
+      SUN_PRESETS,
       loading: true,
       basemapMissing: false,
       hasDem: false,
@@ -580,6 +651,10 @@ export default {
       tempLo: -10,
       tempHi: 35,
       tempRange: { min: -10, max: 35 },
+      clockRange: { min: 0, max: 1440 }, // minutes: the whole tour inside
+      sunRange: { min: 0, max: 100 }, // % of the strip as it is shown ...
+      sunOffset: 0, // ... which starts this far into the solar day (0 = solar midnight)
+      openGroups: [], // filter groups shown open (per user, with the chips)
       selectedId: null,
       focus: null, // "only show this": {ids, label} - all filters step aside until "Alle zeigen"
       circle: null, // "Umkreis": {diameter, slider} - only tours through the circle (filters still apply)
@@ -603,6 +678,47 @@ export default {
   },
 
   computed: {
+    clockLabel() {
+      const r = this.clockRange;
+      return r.min <= 0 && r.max >= 1440 ? "ganzer Tag" : `${clockText(r.min)}–${clockText(r.max)} Uhr`;
+    },
+    // the sun window: from in [0, 1), to in (from, from + 1] - null while it is the whole day
+    sunWindow() {
+      const r = this.sunRange;
+      if (r.max - r.min >= 100) return null;
+      const from = Math.round(((this.sunOffset + r.min / 100) % 1) * 100) / 100;
+      return { from, to: Math.round((from + (r.max - r.min) / 100) * 100) / 100 };
+    },
+    sunText() {
+      const w = this.sunWindow;
+      return w ? `${sunLabel(w.from)} – ${sunLabel(w.to)}` : "ganzer Tag";
+    },
+    // the groups of the filter card: what each is set to, in one line
+    filterGroups() {
+      const span = (r, max, unit) => (r.min > 0 && r.max < max ? `${r.min}–${r.max} ${unit}`
+        : r.min > 0 ? `ab ${r.min} ${unit}` : r.max < max ? `bis ${r.max} ${unit}` : "");
+      const join = (...parts) => parts.filter(Boolean).join(" · ");
+      const size = join(span(this.distRange, this.distMax, "km"), span(this.durRange, this.durMax, "h"));
+      const effort = join(span(this.ascRange, this.ascMax, "hm"), span(this.spdRange, this.spdMax, "km/h"));
+      const clock = this.clockRange.min > 0 || this.clockRange.max < 1440 ? this.clockLabel : "";
+      const time = join(clock, this.sunWindow ? this.sunText : "");
+      const wxOn = this.activeWx.length !== this.presentWx.length;
+      const wxNames = this.presentWx.filter((w) => this.activeWx.includes(w.key)).map((w) => w.label);
+      const tempOn = this.tempRange.min > this.tempLo || this.tempRange.max < this.tempHi;
+      const weather = join(wxOn ? (wxNames.length > 2 ? `${wxNames.length} Arten` : wxNames.join(", ")) : "",
+                           tempOn ? `${this.tempRange.min} bis ${this.tempRange.max} °C` : "");
+      const picked = this.pickedGear;
+      const gear = this.gearMode !== "some" ? "" : !picked.length ? "nichts gewählt"
+        : picked.length === 1 ? picked[0].name : `${picked.length} Teile`;
+      const groups = [
+        { key: "size", label: "Länge & Dauer", icon: "straighten", summary: size },
+        { key: "effort", label: "Aufstieg & Tempo", icon: "trending_up", summary: effort },
+        { key: "time", label: "Tageszeit", icon: "schedule", summary: time },
+        this.presentWx.length && { key: "weather", label: "Wetter", icon: "partly_cloudy_day", summary: weather },
+        this.presentGear.length && { key: "gear", label: "Ausrüstung", icon: "backpack", summary: gear },
+      ].filter(Boolean);
+      return groups.map((g) => ({ ...g, active: !!g.summary, summary: g.summary || "alle" }));
+    },
     pickedGear() { return this.presentGear.filter((g) => this.activeGear.includes(g.id)); },
     // the equipment dialog: bikes, shoes, other - active pieces first
     gearGroups() {
@@ -652,7 +768,8 @@ export default {
         this.spdRange.min > 0 || this.spdRange.max < this.spdMax ||
         this.activeWx.length !== this.presentWx.length ||
         this.gearMode === "some" ||
-        this.tempRange.min > this.tempLo || this.tempRange.max < this.tempHi
+        this.tempRange.min > this.tempLo || this.tempRange.max < this.tempHi ||
+        this.clockRange.min > 0 || this.clockRange.max < 1440 || !!this.sunWindow
       );
     },
   },
@@ -672,6 +789,8 @@ export default {
     activeGear() { this.scheduleFilter(); },
     gearMode() { this.scheduleFilter(); },
     tempRange() { this.scheduleFilter(); },
+    clockRange() { this.scheduleFilter(); },
+    sunWindow() { this.scheduleFilter(); },
     hiddenSources() { if (this.store) this.rebuild(false); },
     // "Nur das zeigen" on or off: the sidebar shows its own "Alle zeigen" meanwhile
     focus(v, old) {
@@ -830,6 +949,7 @@ export default {
       this.showRecorded = chips.rec !== false;
       this.showPlanned = chips.plan !== false;
       if (chips.photoKind === "all" || chips.photoKind === "tours") this.photoKind = chips.photoKind;
+      if (Array.isArray(chips.groups)) this.openGroups = chips.groups.filter((k) => FILTER_GROUPS.includes(k));
       if (this.photosUrl && chips.photos) this.showPhotos = true;
       else if (this.photosUrl && chips.allPhotos) this.showAllPhotos = true;
     } else {
@@ -945,7 +1065,7 @@ export default {
         if (WIDE.matches || e.touches.length !== 1) return (start = null);
         const t = e.touches[0];
         const head = !!e.target.closest(".pf-panel-grip, .pf-panel-head");
-        const blocked = !head && (scrolled(e.target) || e.target.closest(".q-slider"));
+        const blocked = !head && (scrolled(e.target) || e.target.closest(".q-slider, .pf-sun-strip"));
         start = { x: t.clientX, y: t.clientY, h: panel.offsetHeight, drag: blocked ? false : null, head };
       }, { passive: true });
       panel.addEventListener("touchmove", (e) => {
@@ -1304,7 +1424,7 @@ export default {
           chips: {
             hiddenTypes: this.presentTypes.map((t) => t.key).filter((k) => !active.has(k)),
             pois: this.showPois, rec: this.showRecorded, plan: this.showPlanned, photos: this.showPhotos,
-            allPhotos: this.showAllPhotos, photoKind: this.photoKind,
+            allPhotos: this.showAllPhotos, photoKind: this.photoKind, groups: this.openGroups,
           },
         });
       }, 1000);
@@ -1954,6 +2074,7 @@ export default {
         distMin: f.distMin, distMax: f.distMax, durMin: f.durMin, durMax: f.durMax,
         ascMin: f.ascMin, ascMax: f.ascMax, spdMin: f.spdMin, spdMax: f.spdMax, pois: this.showPois,
         rec: f.rec, wx: f.wx, tempMin: f.tempMin, tempMax: f.tempMax, gear: f.gear,
+        clockFrom: f.clockFrom, clockTo: f.clockTo, sunFrom: f.sunFrom, sunTo: f.sunTo,
       };
     },
 
@@ -1991,6 +2112,14 @@ export default {
       this.tempRange = {
         min: Math.max(this.tempLo, f.tempMin ?? this.tempLo), max: Math.min(this.tempHi, f.tempMax ?? this.tempHi),
       };
+      this.clockRange = { min: f.clockFrom ?? 0, max: f.clockTo ?? 1440 };
+      if (f.sunFrom != null && f.sunTo != null) this.setSun(f.sunFrom, f.sunTo);
+      else this.sunRange = { min: 0, max: 100 };
+      // groups with a filter set: open, so it is visible what the smart folder does
+      this.$nextTick(() => {
+        const on = this.filterGroups.filter((g) => g.active).map((g) => g.key);
+        this.openGroups = [...new Set([...this.openGroups, ...on])];
+      });
       this.panelOpen = true;
       this.scheduleFilter();
     },
@@ -2062,6 +2191,7 @@ export default {
             spd: tempoOf(it) ?? -1,
             wx: it.wx?.[0] ?? "", temp: it.wx?.[1] ?? -999,
             gear: it.gear ? `|${it.gear.join("|")}|` : "", // a string: arrays do not survive tiling
+            ...this.timeProps(it),
           },
         });
         if (it.start != null) {
@@ -2230,6 +2360,10 @@ export default {
         gear: this.gearMode === "some" ? this.activeGear : null,
         tempMin: this.tempRange.min > this.tempLo ? this.tempRange.min : null,
         tempMax: this.tempRange.max < this.tempHi ? this.tempRange.max : null,
+        clockFrom: this.clockRange.min > 0 ? this.clockRange.min : null,
+        clockTo: this.clockRange.max < 1440 ? this.clockRange.max : null,
+        sunFrom: this.sunWindow?.from ?? null,
+        sunTo: this.sunWindow?.to ?? null,
         // recorded activities / planned routes: null = both
         rec: this.showRecorded && this.showPlanned ? null
           : this.showRecorded ? "recorded" : this.showPlanned ? "planned" : "none",
@@ -2263,6 +2397,14 @@ export default {
       if (f.tempMin != null || f.tempMax != null) track.push([">", ["get", "temp"], -900]);
       if (f.tempMin != null) track.push([">=", ["get", "temp"], f.tempMin]);
       if (f.tempMax != null) track.push(["<=", ["get", "temp"], f.tempMax]);
+      // time of day / sun: the whole tour inside, as timeSpans + matchesFilter (-1 = no time)
+      if (f.clockFrom != null || f.clockTo != null) track.push([">=", ["get", "clk0"], 0]);
+      if (f.clockFrom != null) track.push([">=", ["get", "clk0"], f.clockFrom]);
+      if (f.clockTo != null) track.push(["<=", ["get", "clk1"], f.clockTo]);
+      if (f.sunFrom != null) {
+        track.push([">=", ["get", "sun0"], 0], ["<=",
+          ["+", ["%", ["+", ["-", ["get", "sun0"], f.sunFrom], 1], 1], ["get", "sunl"]], f.sunTo - f.sunFrom + 1e-9]);
+      }
       if (f.rec != null) track.push(["==", ["get", "plan"], f.rec === "planned" ? true : f.rec === "recorded" ? false : null]);
       let poi = ["all", ["==", ["get", "kind"], "poi"], this.showPois];
       if (f.text) poi.push(["in", f.text, ["get", "search"]]);
@@ -2371,6 +2513,71 @@ export default {
       this.gearMode = "all";
       this.activeGear = [];
       this.tempRange = { min: this.tempLo, max: this.tempHi };
+      this.clockRange = { min: 0, max: 1440 };
+      this.sunRange = { min: 0, max: 100 };
+    },
+
+    // one group of the filter card back to "alle"
+    resetGroup(key) {
+      if (key === "size" || key === "effort") {
+        for (const k of key === "size" ? ["dist", "dur"] : ["asc", "spd"]) {
+          this.want[k] = null;
+          this.setRange(k, { min: 0, max: this[`${k}Max`] });
+        }
+      } else if (key === "time") {
+        this.clockRange = { min: 0, max: 1440 };
+        this.sunRange = { min: 0, max: 100 };
+      } else if (key === "weather") {
+        this.activeWx = this.presentWx.map((w) => w.key);
+        this.tempRange = { min: this.tempLo, max: this.tempHi };
+      } else if (key === "gear") {
+        this.gearMode = "all";
+        this.activeGear = [];
+      }
+    },
+
+    toggleGroup(key) {
+      this.openGroups = this.openGroups.includes(key) ? this.openGroups.filter((k) => k !== key) : [...this.openGroups, key];
+      this.persistView();
+    },
+
+    // feature properties of the clock and sun filters (-1: no time / no place)
+    timeProps(it) {
+      const { clock, sun } = timeSpans(it);
+      return { clk0: clock ? clock[0] : -1, clk1: clock ? clock[1] : -1, sun0: sun ? sun[0] : -1, sunl: sun ? sun[1] : -1 };
+    },
+
+    clockText(m) {
+      return clockText(m);
+    },
+
+    // a sun window, centred on the strip: from in [0, 1), to <= from + 1
+    setSun(from, to) {
+      const w = Math.min(1, Math.max(0.01, to - from));
+      this.sunOffset = Math.round((((from + w / 2 - 0.5) % 1) + 1) % 1 * 100) / 100;
+      this.sunRange = { min: Math.round(50 - w * 50), max: Math.round(50 + w * 50) };
+    },
+
+    panSun(delta) {
+      this.sunOffset = Math.round(((((this.sunOffset + delta) % 1) + 1) % 1) * 100) / 100 % 1;
+    },
+
+    // drag the strip sideways: the handles stay, the day moves underneath (wraps around)
+    sunPanStart(e) {
+      if (e.button > 0) return;
+      const el = e.currentTarget, x0 = e.clientX, o0 = this.sunOffset, width = el.clientWidth || 1;
+      el.setPointerCapture?.(e.pointerId);
+      el.classList.add("pf-sun-strip--drag");
+      const move = (ev) => this.panSun(o0 - (ev.clientX - x0) / width - this.sunOffset);
+      const up = () => {
+        el.classList.remove("pf-sun-strip--drag");
+        el.removeEventListener("pointermove", move);
+        el.removeEventListener("pointerup", up);
+        el.removeEventListener("pointercancel", up);
+      };
+      el.addEventListener("pointermove", move);
+      el.addEventListener("pointerup", up);
+      el.addEventListener("pointercancel", up);
     },
 
     // Zoom the time axis so the selection takes ~3/4 of the slider (1/8 grey margin each side).

@@ -26,8 +26,8 @@
   min-height: 0; flex: 1; overflow: hidden;
 }
 .pf-filter-block { display: flex; flex-direction: column; gap: 2px; }
-.pf-filter-label { display: flex; justify-content: space-between; font-size: .8rem; font-weight: 600; color: var(--pf-text); }
-.pf-filter-label span { font-weight: 400; color: var(--pf-muted); }
+.pf-filter-label { display: flex; justify-content: space-between; gap: 8px; font-size: .8rem; font-weight: 600; color: var(--pf-text); white-space: nowrap; }
+.pf-filter-label span { font-weight: 400; color: var(--pf-muted); text-align: right; white-space: normal; min-width: 0; }
 .pf-range { padding: 0 8px; }
 .pf-chips { display: flex; flex-wrap: wrap; gap: 0; margin-left: -4px; }
 .pf-histogram { width: 100%; height: 34px; display: block; margin-top: 4px; }
@@ -906,3 +906,52 @@ body.body--dark .pf-gear-icon img, body.body--dark .pf-gear-icon { filter: inver
 
 /* library tree: the saved routes' folder stands out (accent, bold) */
 .pf-node-special { color: var(--pf-accent); font-weight: 600; }
+
+/* filter groups of the map's filter card: one row each (icon, name, setting), opened on demand */
+.pf-fgroups { border: 1px solid var(--pf-border); border-radius: 12px; overflow: hidden; flex-shrink: 0; }
+.pf-fgroup + .pf-fgroup { border-top: 1px solid var(--pf-border); }
+.pf-fgroup-head {
+  display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 4px 8px 4px 12px;
+  cursor: pointer; user-select: none; -webkit-tap-highlight-color: transparent;
+}
+.pf-fgroup-head:hover { background: var(--pf-soft); }
+.pf-fgroup-head:focus-visible { outline: 2px solid var(--pf-accent); outline-offset: -2px; }
+.pf-fgroup-icon { color: var(--pf-muted); flex-shrink: 0; }
+.pf-fgroup-title { font-size: .875rem; font-weight: 600; color: var(--pf-text); white-space: nowrap; }
+.pf-fgroup-summary {
+  flex: 1; min-width: 0; text-align: right; font-size: .8rem; color: var(--pf-muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.pf-fgroup--active .pf-fgroup-icon, .pf-fgroup--active .pf-fgroup-summary { color: var(--pf-accent); }
+.pf-fgroup--active .pf-fgroup-summary { font-weight: 600; }
+.pf-fgroup--active { box-shadow: inset 3px 0 0 var(--pf-accent); }
+.pf-fgroup-reset { color: var(--pf-muted); margin: 0 -4px; }
+.pf-fgroup-chevron { color: var(--pf-muted); transition: transform .15s; flex-shrink: 0; }
+.pf-fgroup--open .pf-fgroup-chevron { transform: rotate(180deg); }
+.pf-fgroup-body { display: flex; flex-direction: column; gap: 12px; padding: 2px 12px 12px; }
+.pf-filter-hint { font-size: 12px; color: var(--pf-muted); margin-top: -4px; }
+
+/* time of day: clock ticks under the slider */
+.pf-clock-ticks { display: flex; justify-content: space-between; padding: 0 8px; margin-top: -6px;
+                  font-size: 11px; color: var(--pf-muted); font-variant-numeric: tabular-nums; }
+
+/* day and night: a solar day as a strip (night - dawn - day - dusk - night), dragged sideways */
+.pf-sun-strip {
+  position: relative; height: 30px; margin: -2px 8px 0; border-radius: 8px; overflow: hidden;
+  cursor: grab; touch-action: none; user-select: none;
+}
+.pf-sun-strip:focus-visible { outline: 2px solid var(--pf-accent); outline-offset: 2px; }
+.pf-sun-strip--drag { cursor: grabbing; }
+.pf-sun-track { position: absolute; inset: 0 auto 0 0; width: 200%; display: flex; }
+.pf-sun-day {
+  position: relative; flex: 1;
+  background: linear-gradient(90deg, var(--pf-sun-night) 0%, var(--pf-sun-night) 13%, var(--pf-sun-twilight) 24%,
+    var(--pf-sun-day) 34%, var(--pf-sun-day) 66%, var(--pf-sun-twilight) 76%, var(--pf-sun-night) 87%, var(--pf-sun-night) 100%);
+}
+.pf-sun-mark { position: absolute; top: 50%; transform: translate(-50%, -50%); pointer-events: none; }
+.pf-sun-mark--night { color: var(--pf-sun-on-night); }
+.pf-sun-mark--twilight, .pf-sun-mark--day { color: var(--pf-sun-on-day); }
+.pf-sun-shade { position: absolute; top: 0; bottom: 0; background: var(--pf-sun-shade); pointer-events: none; }
+.pf-sun-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 0 2px; padding: 2px 0 0 2px; font-size: 12px; }
+.pf-sun-drag { margin-left: auto; padding-right: 8px; white-space: nowrap; }
+.pf-sun-preset { color: var(--pf-accent); }

@@ -76,6 +76,12 @@ _CSS = f"""
   --pf-star: #D08C00;
   --pf-bad: #B3261E;
   --pf-orange-text: #B4641A;
+  --pf-sun-night: #26344F;
+  --pf-sun-twilight: #EFA35E;
+  --pf-sun-day: #F7E3A0;
+  --pf-sun-shade: rgba(250, 248, 243, .78);
+  --pf-sun-on-night: #E8ECF3;
+  --pf-sun-on-day: #5B4417;
   color-scheme: light;
 }}
 body.body--dark, .pf-dark-scope {{
@@ -103,6 +109,12 @@ body.body--dark, .pf-dark-scope {{
   --pf-star: #F0B44A;
   --pf-bad: #F2877E;
   --pf-orange-text: #EBA061;
+  --pf-sun-night: #1B2438;
+  --pf-sun-twilight: #B8743C;
+  --pf-sun-day: #C9B46E;
+  --pf-sun-shade: rgba(22, 21, 18, .72);
+  --pf-sun-on-night: #C9D1DE;
+  --pf-sun-on-day: #2A2010;
   /* Quasar's brand colours are set inline on <body> (ui.colors): the lighter green wins */
   --q-primary: {DARK_ACCENT} !important;
   --q-accent: {DARK_ACCENT} !important;
