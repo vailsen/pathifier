@@ -10,6 +10,8 @@ from ipaddress import IPv4Network, IPv6Network, ip_network
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from app.i18n import CHOICES, tr
+
 MIN_SECRET_KEY_LENGTH = 32
 DEFAULT_MAP_STYLE = "https://tiles.openfreemap.org/styles/liberty"
 DEFAULT_MAP_STYLE_DARK = "https://tiles.openfreemap.org/styles/dark"  # dark mode, same provider
@@ -90,6 +92,7 @@ class Settings:
     oidc_name: str = "Authelia"
     # place search (see app/integrations/geocode.py)
     geocoder: str = "photon"
+    language: str = "auto"  # auto (the browser's) | de | en, for users who have not chosen
     photon_url: str = "https://photon.komoot.io"
     nominatim_url: str = "https://nominatim.openstreetmap.org"
     geocoder_contact: str | None = None
@@ -162,9 +165,9 @@ def _int(env: Mapping[str, str], key: str, default: int, minimum: int = 0) -> in
     try:
         value = int(raw)
     except ValueError as e:
-        raise ConfigError(f"{key} ist keine Zahl: {raw!r}") from e
+        raise ConfigError(tr("{0} ist keine Zahl: {1!r}", key, raw)) from e
     if value < minimum:
-        raise ConfigError(f"{key} muss mindestens {minimum} sein.")
+        raise ConfigError(tr("{0} muss mindestens {1} sein.", key, minimum))
     return value
 
 
@@ -176,13 +179,13 @@ def _bool(env: Mapping[str, str], key: str, default: bool) -> bool:
         return True
     if raw in ("0", "false", "no", "off"):
         return False
-    raise ConfigError(f"{key} muss true oder false sein: {raw!r}")
+    raise ConfigError(tr("{0} muss true oder false sein: {1!r}", key, raw))
 
 
 def _choice(env: Mapping[str, str], key: str, choices: tuple[str, ...]) -> str:
     raw = env.get(key, "").strip().lower() or choices[0]
     if raw not in choices:
-        raise ConfigError(f"{key} muss einer von {', '.join(choices)} sein: {raw!r}")
+        raise ConfigError(tr("{0} muss einer von {1} sein: {2!r}", key, ", ".join(choices), raw))
     return raw
 
 
@@ -193,14 +196,16 @@ def _networks(env: Mapping[str, str], key: str) -> tuple[IPv4Network | IPv6Netwo
             try:
                 out.append(ip_network(part.strip(), strict=False))
             except ValueError as e:
-                raise ConfigError(f"{key}: {part.strip()!r} ist keine IP-Adresse/-Netz.") from e
+                raise ConfigError(
+                    tr("{0}: {1!r} ist keine IP-Adresse/-Netz.", key, part.strip())
+                ) from e
     return tuple(out)
 
 
 def _url(env: Mapping[str, str], key: str) -> str | None:
     raw = (env.get(key) or "").strip().rstrip("/")
     if raw and not raw.startswith(("http://", "https://")):
-        raise ConfigError(f"{key} muss mit http:// oder https:// beginnen: {raw!r}")
+        raise ConfigError(tr("{0} muss mit http:// oder https:// beginnen: {1!r}", key, raw))
     return raw or None
 
 
@@ -225,17 +230,19 @@ def _auth_settings(env: Mapping[str, str]) -> dict:
     }
     if mode == "header" and not out["trusted_proxies"]:
         raise ConfigError(
-            "PATHIFIER_AUTH_MODE=header braucht PATHIFIER_TRUSTED_PROXIES (Adresse des Reverse "
-            "Proxys): sonst könnte jeder den Benutzer-Header selbst setzen."
+            tr(
+                "PATHIFIER_AUTH_MODE=header braucht PATHIFIER_TRUSTED_PROXIES (Adresse des Reverse "
+                "Proxys): sonst könnte jeder den Benutzer-Header selbst setzen."
+            )
         )
     if mode == "oidc":
         missing = [k for k in ("PATHIFIER_OIDC_ISSUER", "PATHIFIER_OIDC_CLIENT_ID",
                                "PATHIFIER_OIDC_CLIENT_SECRET", "PATHIFIER_PUBLIC_URL")
                    if not (env.get(k) or "").strip()]  # fmt: skip
         if missing:
-            raise ConfigError(f"PATHIFIER_AUTH_MODE=oidc braucht {', '.join(missing)}.")
+            raise ConfigError(tr("PATHIFIER_AUTH_MODE=oidc braucht {0}.", ", ".join(missing)))
         if "openid" not in out["oidc_scopes"].split():
-            raise ConfigError("PATHIFIER_OIDC_SCOPES muss „openid“ enthalten.")
+            raise ConfigError(tr("PATHIFIER_OIDC_SCOPES muss „openid“ enthalten."))
     return out
 
 
@@ -243,8 +250,11 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
     secret_key = env.get("PATHIFIER_SECRET_KEY", "")
     if len(secret_key) < MIN_SECRET_KEY_LENGTH:
         raise ConfigError(
-            f"PATHIFIER_SECRET_KEY muss gesetzt und mindestens {MIN_SECRET_KEY_LENGTH} Zeichen "
-            'lang sein, z. B.: python -c "import secrets; print(secrets.token_urlsafe(48))"'
+            tr(
+                "PATHIFIER_SECRET_KEY muss gesetzt und mindestens {0} Zeichen lang sein, z. B.: "
+                'python -c "import secrets; print(secrets.token_urlsafe(48))"',
+                MIN_SECRET_KEY_LENGTH,
+            )
         )
     return Settings(
         data_dir=Path(env.get("PATHIFIER_DATA_DIR", "./data")).resolve(),
@@ -299,6 +309,7 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         + "/",
         routing_check_interval_s=_int(env, "PATHIFIER_ROUTING_CHECK_INTERVAL", 7 * 24 * 3600),
         geocoder=_choice(env, "PATHIFIER_GEOCODER", GEOCODERS),
+        language=_choice(env, "PATHIFIER_LANGUAGE", CHOICES),
         photon_url=_url(env, "PATHIFIER_PHOTON_URL") or "https://photon.komoot.io",
         nominatim_url=_url(env, "PATHIFIER_NOMINATIM_URL") or "https://nominatim.openstreetmap.org",
         geocoder_contact=(env.get("PATHIFIER_GEOCODER_CONTACT") or "").strip() or None,
@@ -329,7 +340,7 @@ def _timezone(env: Mapping[str, str]) -> str:
     try:
         ZoneInfo(name)
     except (ZoneInfoNotFoundError, ValueError) as e:
-        raise ConfigError(f"Unbekannte Zeitzone {name!r} (z. B. Europe/Berlin).") from e
+        raise ConfigError(tr("Unbekannte Zeitzone {0!r} (z. B. Europe/Berlin).", name)) from e
     return name
 
 

@@ -8,6 +8,7 @@ from starlette.responses import RedirectResponse
 from app import prefs
 from app.auth import session
 from app.db import get_db
+from app.i18n import tr
 from app.ui.components.map import VrView, user_map_config
 from app.ui.theme import apply_colors
 from app.ui.vr import parse_ids, vr_items
@@ -24,14 +25,16 @@ def vr_page(request: Request, ids: str = "", sim: int = 0) -> RedirectResponse |
     items = vr_items(user.id, parse_ids(ids))
     if not items:
         with ui.column().classes("w-full items-center q-pa-xl gap-3"):
-            ui.label("Keine Tour mit Strecke ausgewählt.").classes("text-lg")
+            ui.label(tr("Keine Tour mit Strecke ausgewählt.")).classes("text-lg")
             ui.label(
-                "In der Karte den Ausschnitt wählen und dort „3D/VR“ antippen, "
-                "oder in den Details einer Tour."
+                tr(
+                    "In der Karte den Ausschnitt wählen und dort „3D/VR“ antippen, "
+                    "oder in den Details einer Tour."
+                )
             ).classes("pf-muted text-center")
-            ui.link("Zur Karte", "/")
+            ui.link(tr("Zur Karte"), "/")
         return None
-    heading = items[0]["name"] if len(items) == 1 else f"{len(items)} Touren"
+    heading = items[0]["name"] if len(items) == 1 else tr("{0} Touren", len(items))
     view = VrView(
         items=items, map_config=user_map_config(user.id), heading=heading,
         sim_id=items[0]["id"] if sim else None,

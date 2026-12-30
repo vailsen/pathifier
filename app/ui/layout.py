@@ -13,6 +13,7 @@ from app.auth import session
 from app.auth.users import User
 from app.config import get_settings
 from app.db import get_db
+from app.i18n import tr
 from app.routing.service import get_routing_service
 from app.ui.menus import icon_item
 from app.ui.theme import apply_colors
@@ -33,19 +34,19 @@ def _user_menu(user: User) -> None:
         with ui.menu().props("anchor='bottom right' self='top right'"):
             ui.item(user.username).props("dense").classes("text-weight-medium pf-muted")
             ui.separator()
-            icon_item("Konto", "manage_accounts", lambda: ui.navigate.to("/account"))
+            icon_item(tr("Konto"), "manage_accounts", lambda: ui.navigate.to("/account"))
             if user.is_admin:
-                icon_item("Benutzerverwaltung", "group", lambda: ui.navigate.to("/admin/users"))
+                icon_item(tr("Benutzerverwaltung"), "group", lambda: ui.navigate.to("/admin/users"))
                 icon_item("System", "monitor_heart", lambda: ui.navigate.to("/admin/system")).mark(
                     "nav-system"
                 )
                 icon_item(
-                    "Routenplaner", "alt_route", lambda: ui.navigate.to("/admin/routing")
+                    tr("Routenplaner"), "alt_route", lambda: ui.navigate.to("/admin/routing")
                 ).mark("nav-routing")
             # forward-auth without a logout URL: the next request would log in again anyway
             if session.login_via() != "header" or get_settings().auth_logout_url:
                 ui.separator()
-                icon_item("Abmelden", "logout", _logout).mark("logout")
+                icon_item(tr("Abmelden"), "logout", _logout).mark("logout")
 
 
 # Dragging the drawer's right edge: the width follows the pointer in the browser (NiceGUI's
@@ -113,11 +114,11 @@ def _nav_drawer(user: User) -> tuple[ui.left_drawer, ui.column]:
         # phones/tablets (overlay drawer): a clear way out; the map strip on the right closes too
         ui.button(icon="close", on_click=drawer.hide).props("flat round dense").classes(
             "pf-drawer-close lt-md text-grey-8"
-        ).tooltip("Menü schließen").mark("drawer-close")
+        ).tooltip(tr("Menü schließen")).mark("drawer-close")
         slot = ui.column().classes("w-full gap-2")
         _, low, high = prefs.DRAWER_WIDTH
         ui.element("div").classes("pf-drawer-handle").props(
-            f'data-drawer="{drawer.id}" data-limits="[{low},{high}]" title="Breite ziehen"'
+            f'data-drawer="{drawer.id}" data-limits="[{low},{high}]" title="{tr("Breite ziehen")}"'
         ).mark("drawer-handle")
     ui.add_body_html(_RESIZE_JS)
 
@@ -146,17 +147,19 @@ def frame(user: User, *, title: str | None = None, nav: bool = False) -> Iterato
         apply_colors(prefs.theme(conn, user.id))
     lifecycle.track(user.id)
     drawer, slot = _nav_drawer(user) if nav else (None, None)
-    with ui.header().classes("pf-header items-center gap-1 px-2 py-1"):
+    with ui.header().classes("pf-header items-center no-wrap gap-1 px-2 py-1"):
         if drawer is not None:
             ui.button(icon="menu", on_click=drawer.toggle).props("flat round").classes(
                 "text-grey-8"
             ).tooltip("Navigation")
-        with ui.link(target="/").classes("no-underline flex items-center gap-2 px-2"):
+        with ui.link(target="/").classes(
+            "no-underline flex no-wrap flex-none items-center gap-2 px-2"
+        ):
             ui.icon("route", size="sm", color="primary")
             ui.label("Pathifier").classes("text-lg font-semibold").style("color: var(--pf-text)")
         if title:
-            ui.label("·").classes("pf-muted")
-            ui.label(title).classes("text-base pf-muted truncate")
+            ui.label("·").classes("pf-muted gt-xs")  # no room on a phone
+            ui.label(title).classes("text-base pf-muted truncate min-w-0 gt-xs")
         ui.space()
         with ui.row().classes("items-center gap-0 no-wrap"):
             # Statistik -> Karte -> Planen; the page shown is marked (the map is the start page)
@@ -167,10 +170,12 @@ def frame(user: User, *, title: str | None = None, nav: bool = False) -> Iterato
                     "flat round"
                 ).classes("pf-nav-active" if active else "text-grey-8").tooltip(tip).mark(mark)
 
-            nav_button("insights", "/stats", "Statistik", "nav-stats", path.startswith("/stats"))
-            nav_button("map", "/", "Karte", "nav-map", path == "/")
+            nav_button(
+                "insights", "/stats", tr("Statistik"), "nav-stats", path.startswith("/stats")
+            )
+            nav_button("map", "/", tr("Karte"), "nav-map", path == "/")
             if get_routing_service().enabled():
                 on_plan = path.startswith("/plan")
-                nav_button("alt_route", "/plan", "Route planen", "nav-plan", on_plan)
+                nav_button("alt_route", "/plan", tr("Route planen"), "nav-plan", on_plan)
         _user_menu(user)
     yield slot

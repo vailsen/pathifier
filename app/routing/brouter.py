@@ -25,6 +25,8 @@ from dataclasses import dataclass, field
 
 import httpx
 
+from app.i18n import dec, tr
+
 TIMEOUT = httpx.Timeout(60.0, connect=5.0)
 _transport: httpx.AsyncBaseTransport | None = None  # tests plug in tests/brouter_fake.py
 
@@ -104,10 +106,10 @@ def parse_route(data: dict, points: list[tuple[float, float]]) -> Route:
         props = feature["properties"]
         raw = feature["geometry"]["coordinates"]
     except (KeyError, IndexError, TypeError) as e:
-        raise RouteError("unavailable", f"Unerwartete Antwort von BRouter ({e})") from e
+        raise RouteError("unavailable", tr("Unerwartete Antwort von BRouter ({0})", e)) from e
     coords = [(float(c[0]), float(c[1]), float(c[2]) if len(c) > 2 else None) for c in raw]
     if not coords:
-        raise RouteError("no_route", "BRouter lieferte eine leere Route.")
+        raise RouteError("no_route", tr("BRouter lieferte eine leere Route."))
     sections: list[Section] = []
     messages = props.get("messages") or []
     if messages:
@@ -144,15 +146,15 @@ def _error(status: int, body: str, points: list[tuple[float, float]]) -> RouteEr
     if m := _DATAFILE_RE.search(text):
         missing = m.group(1)
         index = next((i for i, p in enumerate(points) if tile_name(*p) == missing), None)
-        return RouteError("unmapped", f"Außerhalb der geladenen Regionen ({missing})", index)
+        return RouteError("unmapped", tr("Außerhalb der geladenen Regionen ({0})", missing), index)
     low = text.lower()
     if "not mapped" in low:
         index = 0 if low.startswith("from") else len(points) - 1 if low.startswith("to") else None
-        return RouteError("unmapped", "Kein Weg in der Nähe", index)
+        return RouteError("unmapped", tr("Kein Weg in der Nähe"), index)
     if status >= 500 and not text:
-        return RouteError("profile", "BRouter kennt das Profil nicht.")
+        return RouteError("profile", tr("BRouter kennt das Profil nicht."))
     if any(k in low for k in ("no track found", "island", "not reachable", "no route")):
-        return RouteError("no_route", "Kein Weg zwischen den Punkten gefunden.")
+        return RouteError("no_route", tr("Kein Weg zwischen den Punkten gefunden."))
     return RouteError("unavailable", f"BRouter: {text[:200] or f'HTTP {status}'}")
 
 
@@ -199,13 +201,13 @@ class BRouterClient:
             try:
                 resp = await self._http.get(f"{self.base_url}/brouter", params=query)
             except httpx.HTTPError as e:
-                raise RouteError("unavailable", f"BRouter nicht erreichbar ({e})") from e
+                raise RouteError("unavailable", tr("BRouter nicht erreichbar ({0})", e)) from e
         if resp.status_code != 200:
             raise _error(resp.status_code, resp.text, points)
         try:
             data = resp.json()
         except ValueError as e:
-            raise RouteError("unavailable", "BRouter lieferte kein GeoJSON.") from e
+            raise RouteError("unavailable", tr("BRouter lieferte kein GeoJSON.")) from e
         return parse_route(data, points)
 
     async def upload_profile(self, text: str) -> str:
@@ -216,14 +218,20 @@ class BRouterClient:
                     f"{self.base_url}/brouter/profile", content=text.encode()
                 )
             except httpx.HTTPError as e:
-                raise RouteError("unavailable", f"BRouter nicht erreichbar ({e})") from e
+                raise RouteError("unavailable", tr("BRouter nicht erreichbar ({0})", e)) from e
         try:
             data = resp.json()
         except ValueError:
             data = {}
         # a profile that does not compile still gets an id - with "error" next to it
         if resp.status_code != 200 or "profileid" not in data or data.get("error"):
-            raise RouteError("profile", f"Profil abgelehnt: {data.get('error') or resp.text[:200]}")
+            raise RouteError(
+                "profile",
+                tr(
+                    "Profil abgelehnt: {0}",
+                    data.get("error") or resp.text[:200],
+                ),
+            )
         return str(data["profileid"])
 
 
@@ -250,10 +258,10 @@ async def check(client: BRouterClient, tile: str | None, profile: str = "trekkin
         ms = (time.perf_counter() - t0) * 1000
         if e.kind in ("unmapped", "no_route"):
             # the server answers, it just has no (usable) data there
-            return Health(True, f"Erreichbar, aber: {e}", ms, None, now)
+            return Health(True, tr("Erreichbar, aber: {0}", e), ms, None, now)
         return Health(False, str(e), None, None, now)
     ms = (time.perf_counter() - t0) * 1000
-    return Health(True, f"Testroute {route.length_m / 1000:.1f} km".replace(".", ","), ms,
+    return Health(True, dec(tr("Testroute {0:.1f} km", route.length_m / 1000)), ms,
                   route.version, now)  # fmt: skip
 
 

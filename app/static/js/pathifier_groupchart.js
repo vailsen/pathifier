@@ -2,6 +2,7 @@
 // chosen metric (time, tempo, heart rate, power) on the y axis. Python passes the few numbers
 // per tour; switching the metric and hovering happen here. Clicking a point selects the tour.
 import { onThemeChange, palette } from "/static/js/pathifier_theme.js";
+import { DEC, LOCALE, tr, tpl, SHORT_MONTH } from "/static/js/pathifier_i18n.js";
 
 let echartsPromise = null;
 function loadEcharts() {
@@ -16,9 +17,9 @@ function loadEcharts() {
   return echartsPromise;
 }
 
-const DATE = new Intl.DateTimeFormat("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" });
-const MONTH_YEAR = new Intl.DateTimeFormat("de-DE", { month: "short", year: "numeric" });
-const DAY_MONTH = new Intl.DateTimeFormat("de-DE", { day: "numeric", month: "short", year: "2-digit" });
+const DATE = new Intl.DateTimeFormat(LOCALE, { day: "2-digit", month: SHORT_MONTH, year: "numeric" });
+const MONTH_YEAR = new Intl.DateTimeFormat(LOCALE, { month: "short", year: "numeric" });
+const DAY_MONTH = new Intl.DateTimeFormat(LOCALE, { day: "numeric", month: "short", year: "2-digit" });
 
 function clock(s) {
   if (s == null) return "–";
@@ -29,24 +30,24 @@ function clock(s) {
 
 const FORMAT = {
   time: clock,
-  speed: (v) => (v == null ? "–" : `${v.toFixed(1).replace(".", ",")} km/h`),
+  speed: (v) => (v == null ? "–" : `${v.toFixed(1).replace(".", DEC)} km/h`),
   pace: (v) => (v == null ? "–" : `${clock(v)} /km`), // seconds per km
   hr: (v) => (v == null ? "–" : `${Math.round(v)} bpm`),
   power: (v) => (v == null ? "–" : `${Math.round(v)} W`),
 };
 
 export default {
-  template: `
+  template: tpl(`
   <div class="pf-group-chart">
     <q-btn-toggle v-model="metric" :options="options" no-caps unelevated dense rounded size="sm"
                   toggle-color="primary" color="white" text-color="grey-8" class="pf-metric-toggle" />
     <div ref="chart" class="pf-group-chart-canvas"></div>
-  </div>`,
+  </div>`),
 
   props: {
     // [{id, start, name, color, time, speed, hr, power}] - one entry per tour
     points: { type: Array, default: () => [] },
-    timeLabel: { type: String, default: "Zeit" },
+    timeLabel: { type: String, default: tr("Zeit") },
     focus: { type: Number, default: null },
     pace: { type: Boolean, default: false }, // tempo as min/km (runners) instead of km/h
     compare: { type: Boolean, default: true }, // same route: mark the best value
@@ -63,9 +64,9 @@ export default {
       const has = (k) => this.points.some((p) => p[k] != null);
       return [
         { label: this.timeLabel, value: "time" },
-        { label: "Tempo", value: "speed" },
-        ...(has("hr") ? [{ label: "Puls", value: "hr" }] : []),
-        ...(has("power") ? [{ label: "Leistung", value: "power" }] : []),
+        { label: tr("Tempo"), value: "speed" },
+        ...(has("hr") ? [{ label: tr("Puls"), value: "hr" }] : []),
+        ...(has("power") ? [{ label: tr("Leistung"), value: "power" }] : []),
       ];
     },
   },
@@ -138,7 +139,7 @@ export default {
           type: "line", data, showSymbol: true, symbol: "circle", connectNulls: true,
           lineStyle: { color: th.muted2, width: 1.5 },
           markLine: best == null ? undefined : {
-            silent: true, symbol: "none", label: { formatter: "Bestwert", color: th.accent, position: "insideStartTop" },
+            silent: true, symbol: "none", label: { formatter: tr("Bestwert"), color: th.accent, position: "insideStartTop" },
             lineStyle: { color: th.accent, type: "dashed" }, data: [{ yAxis: best }],
           },
         }],

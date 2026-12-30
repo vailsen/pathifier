@@ -10,6 +10,7 @@ from dataclasses import dataclass
 
 from app.auth.users import User
 from app.db import Database
+from app.i18n import tr
 from app.library import dedup, repo
 from app.library.access import Perm, can_write, item_permission, permission_for
 from app.library.service import get_library_service
@@ -55,7 +56,7 @@ def _notify(owner_id: int, rev: int) -> None:
 def update_style(db: Database, user: User, target: Target, style: Style) -> None:
     with db.transaction() as conn:
         if not can_write(_perm(conn, user, target)):
-            raise Forbidden("Stile darf nur ändern, wer Schreibrechte hat.")
+            raise Forbidden(tr("Stile darf nur ändern, wer Schreibrechte hat."))
         rev = repo.bump_revision(conn)
         set_style(conn, target.owner_id, target.kind, target.ref, style)
         touch_target(conn, target.owner_id, target.kind, target.ref, rev)
@@ -66,7 +67,7 @@ def update_hidden(db: Database, user: User, target: Target, hidden: bool | None)
     """Visibility is per viewer, so read access suffices."""
     with db.transaction() as conn:
         if _perm(conn, user, target) is None:
-            raise Forbidden("Kein Zugriff.")
+            raise Forbidden(tr("Kein Zugriff."))
         rev = repo.bump_revision(conn)
         if target.kind == "folder":
             clear_hidden_below(conn, user.id, target.owner_id, target.ref)
@@ -78,7 +79,7 @@ def update_hidden(db: Database, user: User, target: Target, hidden: bool | None)
 def _item_target(conn: sqlite3.Connection, item_id: int) -> Target:
     row = repo.get_item(conn, item_id)
     if row is None:
-        raise Forbidden("Element nicht gefunden.")
+        raise Forbidden(tr("Element nicht gefunden."))
     return Target(row["owner_id"], "item", str(item_id), row["rel_path"])
 
 
@@ -92,7 +93,7 @@ def update_note(db: Database, user: User, item_id: int, markdown: str) -> None:
     with db.transaction() as conn:
         target = _item_target(conn, item_id)
         if not can_write(_perm(conn, user, target)):
-            raise Forbidden("Notizen darf nur ändern, wer Schreibrechte hat.")
+            raise Forbidden(tr("Notizen darf nur ändern, wer Schreibrechte hat."))
         if markdown.strip():
             conn.execute(
                 "INSERT INTO notes (item_id, markdown, updated_by) VALUES (?, ?, ?) "
@@ -110,7 +111,7 @@ def update_type(db: Database, user: User, item_id: int, type_key: str | None) ->
     with db.transaction() as conn:
         target = _item_target(conn, item_id)
         if not can_write(_perm(conn, user, target)):
-            raise Forbidden("Den Typ darf nur ändern, wer Schreibrechte hat.")
+            raise Forbidden(tr("Den Typ darf nur ändern, wer Schreibrechte hat."))
         rev = repo.bump_revision(conn)
         if type_key is None:
             conn.execute("DELETE FROM type_overrides WHERE item_id = ?", (item_id,))
@@ -131,7 +132,7 @@ def update_recorded(db: Database, user: User, item_id: int, recorded: bool | Non
     with db.transaction() as conn:
         target = _item_target(conn, item_id)
         if not can_write(_perm(conn, user, target)):
-            raise Forbidden("Das darf nur ändern, wer Schreibrechte hat.")
+            raise Forbidden(tr("Das darf nur ändern, wer Schreibrechte hat."))
         rev = repo.bump_revision(conn)
         if recorded is None:
             conn.execute("DELETE FROM recorded_overrides WHERE item_id = ?", (item_id,))
@@ -313,7 +314,7 @@ def list_smart_folders(db: Database, user_id: int) -> list[SmartFolder]:
 def save_smart_folder(db: Database, user_id: int, name: str, filter_: dict) -> int:
     name = name.strip()
     if not name:
-        raise ValueError("Bitte einen Namen angeben.")
+        raise ValueError(tr("Bitte einen Namen angeben."))
     with db.connect() as conn:
         return conn.execute(
             "INSERT INTO smart_folders (owner_id, name, filter_json) VALUES (?, ?, ?) RETURNING id",
@@ -323,7 +324,7 @@ def save_smart_folder(db: Database, user_id: int, name: str, filter_: dict) -> i
 
 def rename_smart_folder(db: Database, user_id: int, folder_id: int, name: str) -> None:
     if not name.strip():
-        raise ValueError("Bitte einen Namen angeben.")
+        raise ValueError(tr("Bitte einen Namen angeben."))
     with db.connect() as conn:
         conn.execute(
             "UPDATE smart_folders SET name = ? WHERE id = ? AND owner_id = ?",
@@ -396,14 +397,14 @@ def set_share(
 ) -> None:
     """Only the owner shares their files/folders. ``perm=None`` removes the share."""
     if kind not in ("folder", "file") or grantee_kind not in ("user", "group"):
-        raise ValueError("Ungültige Freigabe.")
+        raise ValueError(tr("Ungültige Freigabe."))
     if grantee_kind == "user" and grantee_id == user.id:
-        raise ValueError("Mit sich selbst teilen ist nicht nötig.")
+        raise ValueError(tr("Mit sich selbst teilen ist nicht nötig."))
     with db.transaction() as conn:
         if kind == "file":
             row = conn.execute("SELECT owner_id FROM files WHERE id = ?", (int(ref),)).fetchone()
             if row is None or row["owner_id"] != user.id:
-                raise Forbidden("Nur eigene Dateien können freigegeben werden.")
+                raise Forbidden(tr("Nur eigene Dateien können freigegeben werden."))
         rev = repo.bump_revision(conn)
         if perm is None:
             conn.execute(
@@ -455,9 +456,9 @@ def set_garmin_share(
 ) -> None:
     """Share the owner's Garmin activities with a user or group (read-only), or stop it."""
     if grantee_kind not in ("user", "group"):
-        raise ValueError("Ungültige Freigabe.")
+        raise ValueError(tr("Ungültige Freigabe."))
     if grantee_kind == "user" and grantee_id == user.id:
-        raise ValueError("Mit sich selbst teilen ist nicht nötig.")
+        raise ValueError(tr("Mit sich selbst teilen ist nicht nötig."))
     with db.transaction() as conn:
         for item_id in item_ids:
             row = conn.execute(
@@ -466,7 +467,7 @@ def set_garmin_share(
                 (item_id,),
             ).fetchone()
             if row is None or row["owner_id"] != user.id or row["source"] != "garmin":
-                raise Forbidden("Nur eigene Garmin-Aktivitäten können freigegeben werden.")
+                raise Forbidden(tr("Nur eigene Garmin-Aktivitäten können freigegeben werden."))
         rev = repo.bump_revision(conn)
         for item_id in item_ids:
             if on:
@@ -495,11 +496,11 @@ def update_series(
     with db.transaction() as conn:
         row = conn.execute("SELECT owner_id FROM series WHERE id = ?", (series_id,)).fetchone()
         if row is None or row["owner_id"] != user.id:
-            raise Forbidden("Serie nicht gefunden.")
+            raise Forbidden(tr("Serie nicht gefunden."))
         rev = repo.bump_revision(conn)
         if name is not None:
             if not name.strip():
-                raise ValueError("Bitte einen Namen angeben.")
+                raise ValueError(tr("Bitte einen Namen angeben."))
             conn.execute("UPDATE series SET name = ? WHERE id = ?", (name.strip()[:80], series_id))
         if hidden is not None:
             conn.execute("UPDATE series SET hidden = ? WHERE id = ?", (int(hidden), series_id))
@@ -516,7 +517,7 @@ def _own_group(conn: sqlite3.Connection, user: User, series_id: int) -> sqlite3.
         "SELECT id, owner_id, merged_into FROM series WHERE id = ?", (series_id,)
     ).fetchone()
     if row is None or row["owner_id"] != user.id:
-        raise Forbidden("Gruppe nicht gefunden.")
+        raise Forbidden(tr("Gruppe nicht gefunden."))
     return row
 
 
@@ -529,7 +530,7 @@ def merge_series(db: Database, user: User, series_id: int, other_id: int) -> Non
         root = keep["merged_into"] or keep["id"]  # a part: merge into its group
         joining = other["merged_into"] or other["id"]
         if joining == root:
-            raise ValueError("Die Gruppen sind schon zusammengeführt.")
+            raise ValueError(tr("Die Gruppen sind schon zusammengeführt."))
         rev = repo.bump_revision(conn)
         conn.execute(
             "UPDATE series SET merged_into = ? WHERE id = ? OR merged_into = ?",
@@ -579,7 +580,7 @@ def link_garmin(db: Database, user: User, item_ids: list[int], folder: str) -> t
                 "SELECT 1 FROM folders WHERE owner_id = ? AND rel_path = ?", (user.id, folder)
             ).fetchone()
         ):
-            raise Forbidden("Diesen Ordner gibt es nicht (mehr).")
+            raise Forbidden(tr("Diesen Ordner gibt es nicht (mehr)."))
         ok = [
             r[0]
             for chunk in range(0, len(item_ids), 500)

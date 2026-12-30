@@ -18,6 +18,7 @@ import random
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
+from app.i18n import dec, tr
 from app.routing import codec, stops, tiles
 from app.routing.brouter import Route, RouteError, distance_m
 from app.routing.known import KnownGrid
@@ -283,9 +284,9 @@ class Generator:
                  progress: Callable[[float, str], None] | None = None,
                  cancel: asyncio.Event | None = None) -> None:  # fmt: skip
         if req.length_m < 1000:
-            raise GeneratorError("Mindestens 1 km.")
+            raise GeneratorError(tr("Mindestens 1 km."))
         if len(req.via) > 3:
-            raise GeneratorError("Höchstens 3 Zwischenziele.")
+            raise GeneratorError(tr("Höchstens 3 Zwischenziele."))
         self.req = req
         self.route_fn = route_fn
         self.grid = grid or KnownGrid.empty()
@@ -595,7 +596,7 @@ class Generator:
         if req.seeds:
             pass  # the height map already told where the climbing is: no blind probing
         elif req.end is None and (req.direction is None or self.ascent_target() is not None):
-            self.progress(0.05, "Gegend erkunden …")
+            self.progress(0.05, tr("Gegend erkunden …"))
             await self.probe()
         pool: list[Candidate] = []
         # a climbing wish gets one more refinement round (the budget has room for it)
@@ -625,14 +626,21 @@ class Generator:
                     cands += [self.jitter(b, scale) for _ in range(PER_ROUND // 4 + 1)]
             remaining = self.budget - self.used
             cands = cands[: max(0, remaining)]
-            self.progress(0.15 + 0.8 * rnd / rounds, f"Runde {rnd + 1}: {len(cands)} Varianten")
+            self.progress(
+                0.15 + 0.8 * rnd / rounds,
+                tr(
+                    "Runde {0}: {1} Varianten",
+                    rnd + 1,
+                    len(cands),
+                ),
+            )
             done = [c for c in await asyncio.gather(*(self._route(c) for c in cands))
                     if c.route is not None]  # fmt: skip
             pool += done
             best_cost = min((c.cost_km for c in pool), default=0.0)
             for c in pool:
                 c.score = self.score(c, best_cost)
-        self.progress(0.98, "Auswahl …")
+        self.progress(0.98, tr("Auswahl …"))
         self.ascent_range = self._ascent_range(pool)
         return self.pick(pool)
 
@@ -664,23 +672,23 @@ class Generator:
         dev = (c.length - req.length_m) / req.length_m
         if abs(dev) > 0.1:
             notes.append(
-                f"{c.length / 1000:.1f} km statt {req.length_m / 1000:.0f} km".replace(".", ",")
+                dec(tr("{0:.1f} km statt {1:.0f} km", c.length / 1000, req.length_m / 1000))
             )
         target = self.ascent_target()
         if target is not None and abs(c.ascent - target) > max(80.0, 0.25 * target):
             more = (
-                "mehr gibt die Gegend nicht her"
+                tr("mehr gibt die Gegend nicht her")
                 if c.ascent < target
-                else "flacher geht es hier nicht"
+                else tr("flacher geht es hier nicht")
             )
-            notes.append(f"{round(c.ascent)} hm statt {round(target)} – {more}")
+            notes.append(tr("{0} hm statt {1} – {2}", round(c.ascent), round(target), more))
         if req.novelty >= 1 and c.known_frac > 0.5:
-            notes.append(f"{round(c.known_frac * 100)} % auf bekannten Wegen")
+            notes.append(tr("{0} % auf bekannten Wegen", round(c.known_frac * 100)))
         if req.novelty <= -1 and c.known_frac < 0.5:
-            notes.append(f"nur {round(c.known_frac * 100)} % auf bekannten Wegen")
+            notes.append(tr("nur {0} % auf bekannten Wegen", round(c.known_frac * 100)))
         assert c.route is not None
         if req.want_stops > c.stops:
-            notes.append(f"nur {c.stops} von {req.want_stops} Einkehrpausen" if c.stops
-                         else "keine Einkehr unterwegs gefunden")  # fmt: skip
+            notes.append(tr("nur {0} von {1} Einkehrpausen", c.stops, req.want_stops) if c.stops
+                         else tr("keine Einkehr unterwegs gefunden"))  # fmt: skip
         return Result(c.via, c.length, c.ascent, c.known_frac, c.new_tiles, c.coords, notes,
                       c.route.sections, c.route.time_s, c.route.cost)  # fmt: skip

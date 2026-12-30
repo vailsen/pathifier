@@ -12,6 +12,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from typing import Any, Protocol
 
+from app.i18n import tr
+
 log = logging.getLogger(__name__)
 
 PAGE_SIZE = 100
@@ -96,8 +98,10 @@ def extract_fit(data: bytes) -> bytes:
                 if info.filename.lower().endswith(".fit") and info.file_size < 200 * 1024**2:
                     return zf.read(info)
     except zipfile.BadZipFile as e:
-        raise GarminError("Download ist weder FIT noch ZIP.") from e
-    raise GarminError("Der Download enthält keine FIT-Datei (z. B. manuell erfasste Aktivität).")
+        raise GarminError(tr("Download ist weder FIT noch ZIP.")) from e
+    raise GarminError(
+        tr("Der Download enthält keine FIT-Datei (z. B. manuell erfasste Aktivität).")
+    )
 
 
 def _parse_start(value: Any) -> float | None:
@@ -156,13 +160,13 @@ def _translate(e: Exception) -> GarminError:
     if isinstance(e, GarminError):
         return e
     if isinstance(e, GarminConnectAuthenticationError):
-        return GarminAuthError("Garmin hat die Anmeldung abgelehnt. Bitte neu verbinden.")
+        return GarminAuthError(tr("Garmin hat die Anmeldung abgelehnt. Bitte neu verbinden."))
     if isinstance(e, GarminConnectTooManyRequestsError):
-        return GarminRateLimited("Garmin meldet zu viele Anfragen – später erneut versuchen.")
+        return GarminRateLimited(tr("Garmin meldet zu viele Anfragen – später erneut versuchen."))
     if isinstance(e, GarminConnectConnectionError):
-        return GarminError("Garmin ist nicht erreichbar oder hat die Anfrage abgelehnt.")
+        return GarminError(tr("Garmin ist nicht erreichbar oder hat die Anfrage abgelehnt."))
     log.warning("Unexpected Garmin error: %s", type(e).__name__)
-    return GarminError("Unerwarteter Fehler bei Garmin.")
+    return GarminError(tr("Unerwarteter Fehler bei Garmin."))
 
 
 class _ConnectClient:

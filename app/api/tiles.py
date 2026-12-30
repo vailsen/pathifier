@@ -9,6 +9,7 @@ from fastapi.responses import FileResponse
 
 from app.api.common import require_user
 from app.config import get_settings
+from app.i18n import tr
 from app.maps import tile_file
 
 MEDIA_TYPES = {
@@ -25,7 +26,7 @@ def register(app: FastAPI) -> None:
         require_user()
         path = tile_file(get_settings(), rel)
         if path is None:
-            raise HTTPException(status_code=404, detail="Nicht gefunden")
+            raise HTTPException(status_code=404, detail=tr("Nicht gefunden"))
         return FileResponse(
             path,
             media_type=MEDIA_TYPES.get(path.suffix, "application/octet-stream"),

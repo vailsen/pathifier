@@ -1,13 +1,14 @@
-"""German number/date formatting for the UI."""
+"""Number and date formatting for the UI, in its language."""
 
 from datetime import UTC, datetime
 
 from app.config import local_tz
+from app.i18n import SOURCE, current, tr
 
 
 def _num(value: float, digits: int = 0) -> str:
     text = f"{value:,.{digits}f}"
-    return text.replace(",", " ").replace(".", ",")
+    return text.replace(",", " ").replace(".", ",") if current() == SOURCE else text
 
 
 def km(meters: float | None) -> str:
@@ -51,14 +52,14 @@ def number(value: float | None, unit: str) -> str:
 
 def date_time(ts: float | None) -> str:
     if ts is None:
-        return "ohne Datum"
-    return datetime.fromtimestamp(ts, local_tz()).strftime("%d.%m.%Y, %H:%M")
+        return tr("ohne Datum")
+    return datetime.fromtimestamp(ts, local_tz()).strftime(tr("%d.%m.%Y, %H:%M"))
 
 
 def date(ts: float | None) -> str:
     if ts is None:
-        return "ohne Datum"
-    return datetime.fromtimestamp(ts, local_tz()).strftime("%d.%m.%Y")
+        return tr("ohne Datum")
+    return datetime.fromtimestamp(ts, local_tz()).strftime(tr("%d.%m.%Y"))
 
 
 def stamp(iso: str | None, empty: str = "") -> str:
@@ -72,7 +73,7 @@ def stamp(iso: str | None, empty: str = "") -> str:
     return (
         (dt if dt.tzinfo else dt.replace(tzinfo=UTC))
         .astimezone(local_tz())
-        .strftime("%d.%m.%Y, %H:%M")
+        .strftime(tr("%d.%m.%Y, %H:%M"))
     )
 
 
@@ -93,5 +94,7 @@ STEP_TYPES = frozenset({"hiking", "walking", "running", "trail_running"})
 def cadence(value: float | None, type_key: str | None) -> tuple[str, str]:
     """(label, value) of an average cadence for this activity type."""
     if (type_key or "") in STEP_TYPES:
-        return "Ø Schrittfrequenz", number(value * 2 if value is not None else None, "Schritte/min")
-    return "Ø Trittfrequenz", number(value, "U/min")
+        return tr("Ø Schrittfrequenz"), number(
+            value * 2 if value is not None else None, tr("Schritte/min")
+        )
+    return tr("Ø Trittfrequenz"), number(value, "U/min")

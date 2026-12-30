@@ -15,6 +15,8 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import Any
 
+from app.i18n import tr
+
 DAY_S = 24 * 3600
 
 KIND_LABELS = {"shoes": "Schuhe", "bike": "Rad", "other": "Ausrüstung"}
@@ -205,7 +207,7 @@ def icon_key(kind: str, style: str | None) -> str:
 
 
 def label(kind: str, style: str | None) -> str:
-    return STYLE_LABELS.get(style or "bike", "Fahrrad") if kind == "bike" else KIND_LABELS[kind]
+    return tr(STYLE_LABELS.get(style or "bike", "Fahrrad") if kind == "bike" else KIND_LABELS[kind])
 
 
 # the item's Garmin activity: its own file, or for a library copy the Garmin twin's file

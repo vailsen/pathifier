@@ -9,6 +9,7 @@ from dataclasses import dataclass
 
 from app.auth.passwords import burn_verification, hash_password, needs_rehash, verify_password
 from app.db import Database
+from app.i18n import tr
 
 USERNAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,31}$")
 MIN_PASSWORD_LENGTH = 10
@@ -52,15 +53,22 @@ def normalize_username(username: str) -> str:
     name = username.strip().lower()
     if not USERNAME_RE.match(name):
         raise UserError(
-            "Benutzername: 2–32 Zeichen, nur a–z, 0–9, Punkt, Binde- und Unterstrich, "
-            "Beginn mit Buchstabe oder Ziffer."
+            tr(
+                "Benutzername: 2–32 Zeichen, nur a–z, 0–9, Punkt, Binde- und Unterstrich, "
+                "Beginn mit Buchstabe oder Ziffer."
+            )
         )
     return name
 
 
 def check_password_policy(password: str) -> None:
     if len(password) < MIN_PASSWORD_LENGTH:
-        raise UserError(f"Das Passwort muss mindestens {MIN_PASSWORD_LENGTH} Zeichen lang sein.")
+        raise UserError(
+            tr(
+                "Das Passwort muss mindestens {0} Zeichen lang sein.",
+                MIN_PASSWORD_LENGTH,
+            )
+        )
 
 
 def create_user(db: Database, username: str, password: str, *, is_admin: bool = False) -> User:
@@ -75,7 +83,7 @@ def create_user(db: Database, username: str, password: str, *, is_admin: bool = 
                 (name, pw_hash, int(is_admin)),
             ).fetchone()
     except sqlite3.IntegrityError as e:
-        raise UserError(f"Der Benutzername „{name}“ ist bereits vergeben.") from e
+        raise UserError(tr("Der Benutzername „{0}“ ist bereits vergeben.", name)) from e
     return User.from_row(row)
 
 
@@ -145,7 +153,7 @@ def set_password(db: Database, user_id: int, password: str) -> User:
         ).fetchone()
         conn.execute("DELETE FROM password_resets WHERE user_id = ?", (user_id,))
     if row is None:
-        raise UserError("Benutzer nicht gefunden.")
+        raise UserError(tr("Benutzer nicht gefunden."))
     return User.from_row(row)
 
 
@@ -155,14 +163,14 @@ def _ensure_other_active_admin(conn: sqlite3.Connection, user_id: int) -> None:
         "SELECT is_admin, is_active FROM users WHERE id = ?", (user_id,)
     ).fetchone()
     if target is None:
-        raise UserError("Benutzer nicht gefunden.")
+        raise UserError(tr("Benutzer nicht gefunden."))
     if not (target["is_admin"] and target["is_active"]):
         return
     others = conn.execute(
         "SELECT count(*) FROM users WHERE is_admin = 1 AND is_active = 1 AND id != ?", (user_id,)
     ).fetchone()[0]
     if others == 0:
-        raise UserError("Es muss mindestens ein aktiver Admin bestehen bleiben.")
+        raise UserError(tr("Es muss mindestens ein aktiver Admin bestehen bleiben."))
 
 
 def _update_flag(db: Database, user_id: int, column: str, value: bool) -> User:
@@ -176,7 +184,7 @@ def _update_flag(db: Database, user_id: int, column: str, value: bool) -> User:
             (int(value), user_id),
         ).fetchone()
     if row is None:
-        raise UserError("Benutzer nicht gefunden.")
+        raise UserError(tr("Benutzer nicht gefunden."))
     return User.from_row(row)
 
 
@@ -198,7 +206,7 @@ def delete_user(db: Database, user_id: int) -> None:
     with db.transaction() as conn:
         _ensure_other_active_admin(conn, user_id)
         if conn.execute("DELETE FROM users WHERE id = ?", (user_id,)).rowcount == 0:
-            raise UserError("Benutzer nicht gefunden.")
+            raise UserError(tr("Benutzer nicht gefunden."))
 
 
 # ------------------------------------------------------------------ forgotten passwords
@@ -265,7 +273,7 @@ def _token_hash(token: str) -> str:
 def create_reset_link(db: Database, user_id: int) -> str:
     """A one-time token for /reset?token=… (valid RESET_LINK_TTL_S); replaces older ones."""
     if not has_password(db, user_id):
-        raise UserError("Dieses Konto meldet sich über den Anmeldedienst an (kein Passwort).")
+        raise UserError(tr("Dieses Konto meldet sich über den Anmeldedienst an (kein Passwort)."))
     token = secrets.token_urlsafe(32)
     with db.transaction() as conn:
         conn.execute("DELETE FROM password_resets WHERE user_id = ?", (user_id,))

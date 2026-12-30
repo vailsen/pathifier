@@ -2,6 +2,7 @@
 // arrows for the direction. Hover shows the name, a click activates it (``onActivate(id)``);
 // on touch devices a tap opens a popup with a button instead (no hover there).
 import * as maplibregl from "/static/vendor/maplibre/maplibre-gl.mjs";
+import { tr } from "/static/js/pathifier_i18n.js";
 
 const EMPTY = { type: "FeatureCollection", features: [] };
 const COLOR = "#E8590C"; // the segment colour of the group map
@@ -56,7 +57,7 @@ export function setupKnown(map, { before, onActivate, blocked = () => false }) {
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "pf-known-btn";
-        btn.textContent = "Auswerten";
+        btn.textContent = tr("Auswerten");
         btn.addEventListener("click", () => { close(); onActivate(id); });
         row.append(btn);
       }
@@ -65,7 +66,7 @@ export function setupKnown(map, { before, onActivate, blocked = () => false }) {
     if (!buttons) {
       const hint = document.createElement("div");
       hint.className = "pf-known-hint";
-      hint.textContent = ids.length > 1 ? "Klick: ersten Abschnitt auswerten" : "Klick: Abschnitt auswerten";
+      hint.textContent = ids.length > 1 ? tr("Klick: ersten Abschnitt auswerten") : tr("Klick: Abschnitt auswerten");
       el.append(hint);
     }
     return el;

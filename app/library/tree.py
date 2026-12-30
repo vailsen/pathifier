@@ -14,6 +14,7 @@ from datetime import datetime
 from pathlib import PurePosixPath
 
 from app.config import local_tz
+from app.i18n import late, tr
 from app.ingest.symbols import glyph
 from app.library.access import (
     Perm,
@@ -217,7 +218,8 @@ class _Builder:
                 if special:
                     icon, color = "alt_route", "var(--pf-accent)"
                 node = {
-                    "id": f"{id_prefix}d:{owner_id}:{rel}", "label": PurePosixPath(rel).name,
+                    "id": f"{id_prefix}d:{owner_id}:{rel}",
+                    "label": tr(rel) if special else PurePosixPath(rel).name,
                     "icon": icon, "iconColor": color, "children": [], "folder": True,
                     "hidden": self.resolver.folder_hidden(owner_id, rel),
                     "shared": own and rel in self.shared_folders, "drag": True, "drop": True,
@@ -247,7 +249,7 @@ class _Builder:
                 return None
             others = sorted({d.rel_path for i in item_ids for d in dupes[i]})
             more = f" (+{len(others) - 2})" if len(others) > 2 else ""
-            return "Duplikat – auch in: " + ", ".join(others[:2]) + more
+            return tr("Duplikat – auch in: ") + ", ".join(others[:2]) + more
 
         def item_node(it: sqlite3.Row, rel: str, label: str) -> dict:
             style = self.resolver.style(owner_id, rel, it["file_id"], it["id"])
@@ -278,14 +280,14 @@ class _Builder:
                 if f["status"] == "conflict" and own:
                     self.data.conflicts.append(rel)
                 elif f["status"] == "error":
-                    self.data.errors[fid] = f["error"] or "Fehler"
+                    self.data.errors[fid] = late(f["error"]) if f["error"] else tr("Fehler")
             elif len(file_items) == 1:
                 node = item_node(file_items[0], rel, label)
             else:
                 node = {
                     "id": fid, "label": label, "icon": "description", "iconColor": "#6E685E",
                     "hidden": self.resolver.hidden(owner_id, rel, f["id"], None),
-                    "children": [item_node(it, rel, it["name"] or "Ohne Titel")
+                    "children": [item_node(it, rel, it["name"] or tr("Ohne Titel"))
                                  for it in file_items],
                 }  # fmt: skip
                 if rel.lower().endswith(".gpx"):  # an element can be dragged out into a folder
@@ -355,12 +357,12 @@ class _Builder:
             node_id = f"{id_prefix}l:{r['id']}:{rel}"
             style = self.resolver.style(owner_id, r["rel_path"], r["file_id"], r["id"])
             day = (
-                datetime.fromtimestamp(r["start_time"], local_tz()).strftime("%d.%m. ")
+                datetime.fromtimestamp(r["start_time"], local_tz()).strftime(tr("%d.%m. "))
                 if r["start_time"]
                 else ""
             )
             node = {
-                "id": node_id, "label": day + (r["name"] or "Aktivität"),
+                "id": node_id, "label": day + (r["name"] or tr("Aktivität")),
                 "icon": r["type_icon"] or "route",
                 "iconColor": style.color or r["color"] or "#6B7280",
                 # greyed in a hidden folder (the map shows it while Garmin shows it)
@@ -400,13 +402,13 @@ class _Builder:
         if node_id in self.data.targets:
             return
         day = (
-            datetime.fromtimestamp(r["start_time"], local_tz()).strftime("%d.%m.%y ")
+            datetime.fromtimestamp(r["start_time"], local_tz()).strftime(tr("%d.%m.%y "))
             if r["start_time"]
             else ""
         )
         style = self.resolver.style(s.owner_id, r["rel_path"], r["file_id"], r["id"])
         self.data.shared.append({
-            "id": node_id, "label": f"{day}{r['name'] or 'Aktivität'} · {s.owner_name}",
+            "id": node_id, "label": f"{day}{r['name'] or tr('Aktivität')} · {s.owner_name}",
             "icon": r["type_icon"] or "route", "iconColor": style.color or r["color"] or "#6B7280",
             "hidden": self.resolver.hidden(s.owner_id, r["rel_path"], r["file_id"], r["id"]),
             "link": True, "drag": False,
@@ -448,7 +450,7 @@ def build_tree(conn: sqlite3.Connection, viewer_id: int, sort: TreeSort | None =
                   label_suffix=suffix)  # fmt: skip
             continue
         root_id = f"{SHARED_PREFIX}d:{s.owner_id}:{s.path}"
-        label = (PurePosixPath(s.path).name if s.path else "Bibliothek") + suffix
+        label = (PurePosixPath(s.path).name if s.path else tr("Bibliothek")) + suffix
         root = {
             "id": root_id, "label": label, "icon": "folder_shared", "iconColor": FOLDER_COLOR,
             "folder": True,

@@ -16,6 +16,7 @@ from watchfiles import Change, awatch
 from app.auth.users import User, get_user, list_users
 from app.config import Settings, get_settings
 from app.db import Database, get_db
+from app.i18n import tr
 from app.jobs import Job, jobs
 from app.library import repo
 from app.library.garmin_index import garmin_enricher
@@ -39,10 +40,11 @@ def _summary(*results: ScanResult) -> str:
         for k in ("added", "changed", "moved", "removed", "errors", "conflicts"):
             setattr(total, k, getattr(total, k) + getattr(r, k))
     parts = [f"{n} {label}" for n, label in (
-        (total.added, "neu"), (total.changed, "geändert"), (total.moved, "verschoben"),
-        (total.removed, "entfernt"), (total.errors, "Fehler"), (total.conflicts, "Konflikte"),
+        (total.added, tr("neu")), (total.changed, tr("geändert")), (total.moved, tr("verschoben")),
+        (total.removed, tr("entfernt")), (total.errors, tr("Fehler")),
+        (total.conflicts, tr("Konflikte")),
     ) if n]  # fmt: skip
-    return ", ".join(parts) or "keine Änderungen"
+    return ", ".join(parts) or tr("keine Änderungen")
 
 
 class LibraryService:
@@ -96,7 +98,7 @@ class LibraryService:
         user = get_user(self.db, owner_id)
         if user is None:
             return None
-        with jobs.track("scan", "Bibliothek einlesen", owner_id) as job:
+        with jobs.track("scan", tr("Bibliothek einlesen"), owner_id) as job:
             result = await self._scan_user(user, job)
         return result
 
@@ -147,7 +149,7 @@ class LibraryService:
         finally:
             status.running = False
             self.progress.emit(owner_id, status)
-        for source, r in (("Bibliothek", result), ("Garmin", garmin)):
+        for source, r in ((tr("Bibliothek"), result), ("Garmin", garmin)):
             if r.touched:
                 log.info(
                     "Scan %s/%s: +%d ~%d →%d -%d, %d Fehler, %d Konflikte",

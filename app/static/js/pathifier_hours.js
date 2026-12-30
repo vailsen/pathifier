@@ -4,6 +4,8 @@
 // day-of-month dates, sunrise, comments only) makes the whole text unknown: null, never "closed".
 // Pure (no DOM), tests: tests/js/hours_test.mjs.
 
+import { LANG } from "/static/js/pathifier_i18n.js";
+
 const DAYS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -125,15 +127,17 @@ export function openWithin(text, from, to, stepMin = 15) {
   return false;
 }
 
-// the OSM text for people: German day names, "off" -> "Ruhetag", a little air ("Mo,Tu" -> "Mo, Di")
-const DE_DAYS = { Mo: "Mo", Tu: "Di", We: "Mi", Th: "Do", Fr: "Fr", Sa: "Sa", Su: "So", PH: "Feiertag" };
-const DE_MONTHS = { Mar: "Mär", May: "Mai", Oct: "Okt", Dec: "Dez" };
+// the OSM text for people: day names, "off" -> "Ruhetag", a little air ("Mo,Tu" -> "Mo, Di")
+const DAY_NAMES = LANG === "de"
+  ? { Mo: "Mo", Tu: "Di", We: "Mi", Th: "Do", Fr: "Fr", Sa: "Sa", Su: "So", PH: "Feiertag" }
+  : { PH: "public holidays" }; // OSM's own abbreviations are English
+const MONTH_NAMES = LANG === "de" ? { Mar: "Mär", May: "Mai", Oct: "Okt", Dec: "Dez" } : {};
 export function hoursText(text) {
   if (typeof text !== "string") return "";
   return text
-    .replace(/\b(Mo|Tu|We|Th|Fr|Sa|Su|PH)\b/g, (d) => DE_DAYS[d])
-    .replace(/\b(Mar|May|Oct|Dec)\b/g, (m) => DE_MONTHS[m])
-    .replace(/\b(off|closed)\b/gi, "Ruhetag")
+    .replace(/\b(Mo|Tu|We|Th|Fr|Sa|Su|PH)\b/g, (d) => DAY_NAMES[d] ?? d)
+    .replace(/\b(Mar|May|Oct|Dec)\b/g, (m) => MONTH_NAMES[m] ?? m)
+    .replace(/\b(off|closed)\b/gi, LANG === "de" ? "Ruhetag" : "closed")
     .replace(/\s*;\s*/g, "; ")
     .replace(/,(?=\S)/g, ", ")
     .replace(/(\d)-(\d)/g, "$1–$2");

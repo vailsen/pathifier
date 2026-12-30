@@ -15,6 +15,7 @@ from app.api.common import require_user
 from app.api.items import item_file_path, load_item
 from app.config import get_settings
 from app.db import get_db
+from app.i18n import tr
 from app.ingest.export import load_track, to_course, to_gpx
 from app.ingest.models import ParseError
 from app.library import repo
@@ -57,10 +58,10 @@ def register(app: FastAPI) -> None:
             else:
                 perm = f and permission_for(conn, user.id, f["owner_id"], f["rel_path"])
         if not f or not perm:
-            raise HTTPException(status_code=404, detail="Nicht gefunden")
+            raise HTTPException(status_code=404, detail=tr("Nicht gefunden"))
         path = get_settings().users_dir / f["owner_name"] / f["source"] / f["rel_path"]
         if not path.is_file():
-            raise HTTPException(status_code=404, detail="Datei fehlt")
+            raise HTTPException(status_code=404, detail=tr("Datei fehlt"))
         return FileResponse(path, headers=_attachment(PurePosixPath(f["rel_path"]).name))
 
     @app.get("/api/export/folder", include_in_schema=False)
@@ -69,7 +70,7 @@ def register(app: FastAPI) -> None:
         try:
             folder = normalize_rel(path)
         except PathError as e:
-            raise HTTPException(status_code=400, detail="Ungültiger Pfad") from e
+            raise HTTPException(status_code=400, detail=tr("Ungültiger Pfad")) from e
         with get_db().connect() as conn:
             perm = permission_for(conn, user.id, owner, folder)
             owner_row = conn.execute("SELECT username FROM users WHERE id = ?", (owner,)).fetchone()
@@ -83,12 +84,12 @@ def register(app: FastAPI) -> None:
                 if under(folder, r["rel_path"])
             ]
         if not perm or owner_row is None:
-            raise HTTPException(status_code=404, detail="Nicht gefunden")
+            raise HTTPException(status_code=404, detail=tr("Nicht gefunden"))
         root = library_root(get_settings(), owner_row["username"])
         tmp = await asyncio.get_running_loop().run_in_executor(
             None, _zip_folder, root, folder, sorted(files)
         )
-        name = (PurePosixPath(folder).name or "Bibliothek") + ".zip"
+        name = (PurePosixPath(folder).name or tr("Bibliothek")) + ".zip"
         return FileResponse(
             tmp,
             media_type="application/zip",
@@ -104,7 +105,7 @@ def register_course(app: FastAPI) -> None:
         user = require_user()
         found = load_item(user, item_id)
         if found is None or found[0]["kind"] != "track":
-            raise HTTPException(status_code=404, detail="Nicht gefunden")
+            raise HTTPException(status_code=404, detail=tr("Nicht gefunden"))
         item = found[0]
         try:
             track = await asyncio.get_running_loop().run_in_executor(
@@ -112,8 +113,8 @@ def register_course(app: FastAPI) -> None:
             )
             data = to_course(track, item["name"] or "Pathifier", item["type_key"])
         except (ParseError, OSError, ValueError) as e:
-            raise HTTPException(status_code=409, detail="Track nicht exportierbar") from e
-        name = sanitize_name((item["name"] or "Strecke") + ".fit")
+            raise HTTPException(status_code=409, detail=tr("Track nicht exportierbar")) from e
+        name = sanitize_name((item["name"] or tr("Strecke")) + ".fit")
         return Response(data, media_type="application/octet-stream", headers=_attachment(name))
 
     @app.get("/api/export/gpx/{item_id}", include_in_schema=False)
@@ -122,7 +123,7 @@ def register_course(app: FastAPI) -> None:
         user = require_user()
         found = load_item(user, item_id)
         if found is None or found[0]["kind"] != "track":
-            raise HTTPException(status_code=404, detail="Nicht gefunden")
+            raise HTTPException(status_code=404, detail=tr("Nicht gefunden"))
         item = found[0]
         try:
             track = await asyncio.get_running_loop().run_in_executor(
@@ -130,6 +131,6 @@ def register_course(app: FastAPI) -> None:
             )
             data = to_gpx(track, item["name"], item["type_key"])
         except (ParseError, OSError, ValueError) as e:
-            raise HTTPException(status_code=409, detail="Track nicht exportierbar") from e
-        name = sanitize_name((item["name"] or "Strecke") + ".gpx")
+            raise HTTPException(status_code=409, detail=tr("Track nicht exportierbar")) from e
+        name = sanitize_name((item["name"] or tr("Strecke")) + ".gpx")
         return Response(data, media_type="application/gpx+xml", headers=_attachment(name))

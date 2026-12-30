@@ -3,6 +3,7 @@
 import * as maplibregl from "/static/vendor/maplibre/maplibre-gl.mjs";
 import { darkBasemap, loadStyle } from "/static/js/pathifier_style.js";
 import { palette, onThemeChange } from "/static/js/pathifier_theme.js";
+import { DEC, tr, tpl } from "/static/js/pathifier_i18n.js";
 
 const EMPTY = { type: "FeatureCollection", features: [] };
 // validated type palette (no violet): loading = amber, error = red
@@ -23,15 +24,15 @@ export function tileName(lon, lat) {
 
 function fmtSize(bytes) {
   if (bytes == null) return "";
-  return bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1).replace(".", ",")} GB` : `${Math.round(bytes / 1e6)} MB`;
+  return bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1).replace(".", DEC)} GB` : `${Math.round(bytes / 1e6)} MB`;
 }
 
 export default {
-  template: `
+  template: tpl(`
   <div class="pf-group-map pf-regions-map">
     <div ref="map" style="position:absolute; inset:0"></div>
     <div v-if="hover" class="pf-pick-hint">{{ hover }}</div>
-  </div>`,
+  </div>`),
 
   props: {
     mapConfig: Object,
@@ -73,7 +74,7 @@ export default {
       const p = e.features?.[0]?.properties;
       if (!p) return;
       this.map.getCanvas().style.cursor = this.readonly ? "" : "pointer";
-      const state = { loaded: "geladen", selected: "gewählt", loading: "wird geladen", error: "Fehler" }[p.state];
+      const state = { loaded: tr("geladen"), selected: tr("gewählt"), loading: tr("wird geladen"), error: tr("Fehler") }[p.state];
       this.hover = [p.name, fmtSize(p.size), state].filter(Boolean).join(" · ");
     });
     this.map.on("mouseleave", "tiles-fill", () => {

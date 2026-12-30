@@ -5,6 +5,7 @@
 // pf-seg-hover (profile -> map) and pf-seg-map-hover (map -> profile), {channel, lat, lon}.
 import { GRADES, gradeClass, gradeProfile, nearestSample, sliceStreams } from "/static/js/pathifier_sim.js";
 import { onThemeChange, palette } from "/static/js/pathifier_theme.js";
+import { LOCALE, tr, tpl } from "/static/js/pathifier_i18n.js";
 
 let echartsPromise = null;
 function loadEcharts() {
@@ -19,10 +20,10 @@ function loadEcharts() {
   return echartsPromise;
 }
 
-const NUM = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 1 });
+const NUM = new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 1 });
 
 export default {
-  template: `
+  template: tpl(`
   <div class="pf-seg-profile">
     <div class="pf-seg-profile-head">
       <span class="pf-filter-label">Höhenprofil</span>
@@ -33,7 +34,7 @@ export default {
     <div v-if="classes.length && !note" class="pf-seg-profile-legend">
       <span v-for="c in classes" :key="c.label"><i :style="{ background: c.color }"></i>{{ c.label }}</span>
     </div>
-  </div>`,
+  </div>`),
 
   props: {
     itemId: { type: Number, default: null },
@@ -132,7 +133,7 @@ export default {
       if (token !== this.token) return; // another tour or segment meanwhile
       const part = streams?.kind === "track" ? sliceStreams(streams, this.a, this.b) : null;
       const prof = part ? gradeProfile(part) : [];
-      this.note = prof.length < 2 ? "Für diesen Abschnitt gibt es keine Höhendaten." : "";
+      this.note = prof.length < 2 ? tr("Für diesen Abschnitt gibt es keine Höhendaten.") : "";
       this.profile = prof.length < 2 ? null : prof;
       this.render();
     },
@@ -153,7 +154,7 @@ export default {
       const km = prof[prof.length - 1].d / 1000;
       const net = prof[prof.length - 1].ele - prof[0].ele;
       const avg = km > 0 ? (net / (km * 1000)) * 100 : 0;
-      this.info = `${NUM.format(km)} km · ↑ ${Math.round(up)} hm · Ø ${NUM.format(avg)} % · max ${NUM.format(max)} %`;
+      this.info = tr`${NUM.format(km)} km · ↑ ${Math.round(up)} hm · Ø ${NUM.format(avg)} % · max ${NUM.format(max)} %`;
       const cls = prof.map((p) => gradeClass(p.grade));
       const used = new Set(cls);
       this.classes = GRADES.filter((_, k) => used.has(k));

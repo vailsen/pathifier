@@ -3,19 +3,21 @@
 // start for a round trip), the compact leg format from the server (app/routing/codec.py),
 // undo/redo, where a click on the line inserts a point, profile/statistics along the route.
 
+import { DEC, tr } from "/static/js/pathifier_i18n.js";
+
 export const COORD_Q = 1e5;
 export const ELE_Q = 10;
 const R = 6371008.8;
 
 // surface / way classes, same numbers as app/routing/codec.py
 export const SURFACES = [
-  { key: "unknown", label: "unbekannt", color: "#C9C4B8" },
+  { key: "unknown", label: tr("unbekannt"), color: "#C9C4B8" },
   { key: "paved", label: "Asphalt", color: "#6B7280" },
-  { key: "compact", label: "fest", color: "#2A78D6" },
-  { key: "gravel", label: "Schotter", color: "#EDA100" },
-  { key: "natural", label: "Pfad", color: "#008300" },
+  { key: "compact", label: tr("fest"), color: "#2A78D6" },
+  { key: "gravel", label: tr("Schotter"), color: "#EDA100" },
+  { key: "natural", label: tr("Pfad"), color: "#008300" },
 ];
-export const WAYS = ["sonstige", "Straße", "Nebenstraße", "Radweg", "Feldweg", "Pfad"];
+export const WAYS = [tr("sonstige"), tr("Straße"), tr("Nebenstraße"), tr("Radweg"), tr("Feldweg"), tr("Pfad")];
 export const F_CYCLE_ROUTE = 1;
 export const F_HIKING_ROUTE = 2;
 
@@ -270,7 +272,7 @@ export function paceSeconds(p, dist, ascent, descent) {
 
 export function fmtKm(m) {
   if (m == null) return "–";
-  return m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(m < 10000 ? 2 : 1).replace(".", ",")} km`;
+  return m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(m < 10000 ? 2 : 1).replace(".", DEC)} km`;
 }
 
 export function fmtDuration(s) {
@@ -322,7 +324,7 @@ export const SURFACE_COST = {
 // how important places to stop are ("Einkehr"): none, one, some, many. Many = about four on a
 // 30 km hike or an 80 km ride, some = half of that; the count the search aims for
 export const STOP_LEVELS = [
-  { label: "keine", value: 0 }, { label: "eine", value: 1 }, { label: "mittel", value: 2 }, { label: "groß", value: 3 },
+  { label: tr("keine"), value: 0 }, { label: tr("eine"), value: 1 }, { label: tr("mittel"), value: 2 }, { label: tr("groß"), value: 3 },
 ];
 const KM_PER_STOP = { foot: 30 / 4, bike: 80 / 4, mtb: 50 / 4 };
 export const MAX_WANT_STOPS = 8;

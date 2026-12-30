@@ -23,6 +23,7 @@ import {
 import {
   gridLines, lineTiles, maxCluster, maxSquare, nextSquare, tileBounds, tileX, tileY,
 } from "/static/js/pathifier_explore.js";
+import { DEC, LOCALE, tr, tpl } from "/static/js/pathifier_i18n.js";
 
 const ACCENT = "#2F6B4F";
 // the visibility card at the top of the filter (prefs.hidden_sources)
@@ -34,21 +35,21 @@ const SUN_MARKS = [
 ];
 // sunrise / sunset are moments: the tours under way then (in every time mode but "inside")
 const SUN_PRESETS = [
-  { label: "Sonnenaufgang", icon: "wb_twilight", from: 0.32, to: 0.32 },
-  { label: "Sonnenuntergang", icon: "wb_twilight", from: 0.68, to: 0.68 },
-  { label: "Tagsüber", icon: "wb_sunny", from: 0.32, to: 0.68 },
-  { label: "Nachts", icon: "dark_mode", from: 0.78, to: 1.22 }, // end of dusk to start of dawn
+  { label: tr("Sonnenaufgang"), icon: "wb_twilight", from: 0.32, to: 0.32 },
+  { label: tr("Sonnenuntergang"), icon: "wb_twilight", from: 0.68, to: 0.68 },
+  { label: tr("Tagsüber"), icon: "wb_sunny", from: 0.32, to: 0.68 },
+  { label: tr("Nachts"), icon: "dark_mode", from: 0.78, to: 1.22 }, // end of dusk to start of dawn
 ];
 // how a tour has to sit in the time windows (pathifier_data.inWindow)
 const TIME_MODE_OPTS = [
-  { value: "touch", label: "unterwegs" },
-  { value: "inside", label: "ganz darin" },
-  { value: "cover", label: "durchgehend" },
+  { value: "touch", label: tr("unterwegs") },
+  { value: "inside", label: tr("ganz darin") },
+  { value: "cover", label: tr("durchgehend") },
 ];
 const TIME_MODE_HINTS = {
-  touch: "Irgendwann im Fenster unterwegs – beide Griffe auf einer Stelle: genau in diesem Moment.",
-  inside: "Im Fenster losgegangen und angekommen.",
-  cover: "Das ganze Fenster über unterwegs: vorher los, danach angekommen.",
+  touch: tr("Irgendwann im Fenster unterwegs – beide Griffe auf einer Stelle: genau in diesem Moment."),
+  inside: tr("Im Fenster losgegangen und angekommen."),
+  cover: tr("Das ganze Fenster über unterwegs: vorher los, danach angekommen."),
 };
 // the MapLibre twin of pathifier_data.inWindow: s0 / len are expressions, the window numbers
 function windowExpr(s0, len, from, to, period, mode) {
@@ -64,15 +65,15 @@ const SUN_CSS = sunCss(SUN_GRADIENT.map(([at, tone]) => ({ x: at, a: tone, b: to
 const FILTER_GROUPS = ["size", "effort", "time", "weather", "gear"];
 
 const SOURCE_BUTTONS = [
-  { key: "library", label: "Bibliothek", icon: "folder" },
+  { key: "library", label: tr("Bibliothek"), icon: "folder" },
   { key: "garmin", label: "Garmin", icon: "watch" },
-  { key: "plans", label: "Routen", icon: "alt_route" },
+  { key: "plans", label: tr("Routen"), icon: "alt_route" },
 ];
-const NUM_DE = new Intl.NumberFormat("de-DE");
+const NUM_DE = new Intl.NumberFormat(LOCALE);
 const PATTERNS = ["solid", "dash", "dot"];
 const SHEET_CLOSE_PX = 110; // filter sheet (phone) dragged lower than this: it snaps away
 const WIDE = window.matchMedia("(min-width: 800px)"); // same breakpoint as the CSS
-const PHOTO_DATE = new Intl.DateTimeFormat("de-DE", { day: "2-digit", month: "long", year: "numeric",
+const PHOTO_DATE = new Intl.DateTimeFormat(LOCALE, { day: "2-digit", month: "long", year: "numeric",
                                                       hour: "2-digit", minute: "2-digit" });
 const MIN_VIEW_MONTHS = 6; // the zoomed time slider never shows less than half a year
 // The time-of-day strips zoom in only for short windows (under ZOOM_BELOW of what they show):
@@ -176,7 +177,7 @@ function menuButton(icon, label, cls, handler) {
 }
 
 export default {
-  template: `
+  template: tpl(`
   <div class="pf-map-root">
     <div ref="map" class="pf-map-canvas"></div>
 
@@ -304,14 +305,14 @@ export default {
             <template v-if="hasDem">
               <q-toggle dense size="sm" label="3D-Gelände auf der Karte" :model-value="prefs.threeD" @update:model-value="toggle('threeD')" class="pf-3d-terrain" />
               <div v-if="prefs.threeD" class="pf-exaggeration-row">
-                <div class="pf-filter-label">Überhöhung <span>{{ prefs.exaggeration.toFixed(1).replace('.', ',') }}×</span></div>
+                <div class="pf-filter-label">Überhöhung <span>{{ prefs.exaggeration.toFixed(1).replace('.', DEC) }}×</span></div>
                 <q-slider v-model="prefs.exaggeration" :min="1" :max="3" :step="0.1" dense color="primary"
                           @update:model-value="applyExaggeration" />
               </div>
             </template>
             <q-btn flat dense no-caps align="left" icon="view_in_ar" label="3D-Modell / VR öffnen" class="pf-tool-vr"
                    :class="{ 'q-mt-sm': hasDem }" v-close-popup @click="openVr" />
-            <div class="pf-menu-note">Die Touren im Kartenausschnitt (höchstens ${VR_MAX}) – auch in VR/MR (Meta Quest)</div>
+            <div class="pf-menu-note">Die Touren im Kartenausschnitt (höchstens {{ vrMax }}) – auch in VR/MR (Meta Quest)</div>
           </div>
         </q-menu>
       </q-btn>
@@ -634,7 +635,7 @@ export default {
                class="pf-info-focus" />
       </div>
     </div>
-  </div>`,
+  </div>`),
 
   props: {
     mapConfig: Object, // {basemap, dem}: see app/maps.py
@@ -658,6 +659,8 @@ export default {
 
   data() {
     return {
+      DEC,
+      vrMax: VR_MAX,
       SOURCE_BUTTONS,
       SUN_MARKS,
       SUN_PRESETS,
@@ -770,8 +773,8 @@ export default {
     },
     clockLabel() {
       const w = this.clockWindow;
-      if (!w) return "ganzer Tag";
-      return w.to === w.from ? `um ${clockText(w.from)} Uhr` : `${clockText(w.from)}–${clockText(w.to)} Uhr`;
+      if (!w) return tr("ganzer Tag");
+      return w.to === w.from ? tr`um ${clockText(w.from)} Uhr` : tr`${clockText(w.from)}–${clockText(w.to)} Uhr`;
     },
     // the sun window: from in [0, 1), to in (from, from + 1] - null while it is the whole day
     sunWindow() {
@@ -783,40 +786,40 @@ export default {
     },
     sunText() {
       const w = this.sunWindow;
-      if (!w) return "ganzer Tag";
+      if (!w) return tr("ganzer Tag");
       return w.to === w.from ? sunLabel(w.from) : `${sunLabel(w.from)} – ${sunLabel(w.to)}`;
     },
     // the groups of the filter card: what each is set to, in one line
     filterGroups() {
       const span = (r, max, unit) => (r.min > 0 && r.max < max ? `${r.min}–${r.max} ${unit}`
-        : r.min > 0 ? `ab ${r.min} ${unit}` : r.max < max ? `bis ${r.max} ${unit}` : "");
+        : r.min > 0 ? tr`ab ${r.min} ${unit}` : r.max < max ? tr`bis ${r.max} ${unit}` : "");
       const join = (...parts) => parts.filter(Boolean).join(" · ");
       const size = join(span(this.distRange, this.distMax, "km"), span(this.durRange, this.durMax, "h"));
-      const effort = join(span(this.ascRange, this.ascMax, "hm"), span(this.spdRange, this.spdMax, "km/h"));
+      const effort = join(span(this.ascRange, this.ascMax, tr("hm")), span(this.spdRange, this.spdMax, "km/h"));
       const clock = this.clockWindow ? this.clockLabel : "";
       let time = join(clock, this.sunWindow ? this.sunText : "");
       if (time && this.timeMode !== "touch") time += ` · ${TIME_MODE_OPTS.find((o) => o.value === this.timeMode).label}`;
       const wxOn = this.activeWx.length !== this.presentWx.length;
       const wxNames = this.presentWx.filter((w) => this.activeWx.includes(w.key)).map((w) => w.label);
       const tempOn = this.tempRange.min > this.tempLo || this.tempRange.max < this.tempHi;
-      const weather = join(wxOn ? (wxNames.length > 2 ? `${wxNames.length} Arten` : wxNames.join(", ")) : "",
-                           tempOn ? `${this.tempRange.min} bis ${this.tempRange.max} °C` : "");
+      const weather = join(wxOn ? (wxNames.length > 2 ? tr`${wxNames.length} Arten` : wxNames.join(", ")) : "",
+                           tempOn ? tr`${this.tempRange.min} bis ${this.tempRange.max} °C` : "");
       const picked = this.pickedGear;
-      const gear = this.gearMode !== "some" ? "" : !picked.length ? "nichts gewählt"
-        : picked.length === 1 ? picked[0].name : `${picked.length} Teile`;
+      const gear = this.gearMode !== "some" ? "" : !picked.length ? tr("nichts gewählt")
+        : picked.length === 1 ? picked[0].name : tr`${picked.length} Teile`;
       const groups = [
-        { key: "size", label: "Länge & Dauer", icon: "straighten", summary: size },
-        { key: "effort", label: "Aufstieg & Tempo", icon: "trending_up", summary: effort },
-        { key: "time", label: "Tageszeit", icon: "schedule", summary: time },
-        this.presentWx.length && { key: "weather", label: "Wetter", icon: "wb_cloudy", summary: weather },
-        this.presentGear.length && { key: "gear", label: "Ausrüstung", icon: "backpack", summary: gear },
+        { key: "size", label: tr("Länge & Dauer"), icon: "straighten", summary: size },
+        { key: "effort", label: tr("Aufstieg & Tempo"), icon: "trending_up", summary: effort },
+        { key: "time", label: tr("Tageszeit"), icon: "schedule", summary: time },
+        this.presentWx.length && { key: "weather", label: tr("Wetter"), icon: "wb_cloudy", summary: weather },
+        this.presentGear.length && { key: "gear", label: tr("Ausrüstung"), icon: "backpack", summary: gear },
       ].filter(Boolean);
-      return groups.map((g) => ({ ...g, active: !!g.summary, summary: g.summary || "alle" }));
+      return groups.map((g) => ({ ...g, active: !!g.summary, summary: g.summary || tr("alle") }));
     },
     pickedGear() { return this.presentGear.filter((g) => this.activeGear.includes(g.id)); },
     // the equipment dialog: bikes, shoes, other - active pieces first
     gearGroups() {
-      const kinds = [["bike", "Räder"], ["shoes", "Schuhe"], ["other", "Sonstiges"]];
+      const kinds = [["bike", tr("Räder")], ["shoes", tr("Schuhe")], ["other", tr("Sonstiges")]];
       return kinds.map(([kind, label]) => ({
         kind, label, items: this.presentGear.filter((g) => (g.kind || "other") === kind).sort((a, b) => a.retired - b.retired),
       })).filter((grp) => grp.items.length);
@@ -970,8 +973,8 @@ export default {
       pitch: hand?.pitch ?? 0,
       attributionControl: { compact: true },
       locale: {
-        "GeolocateControl.FindMyLocation": "Auf meinen Standort zentrieren",
-        "GeolocateControl.LocationNotAvailable": "Standort nicht verfügbar",
+        "GeolocateControl.FindMyLocation": tr("Auf meinen Standort zentrieren"),
+        "GeolocateControl.LocationNotAvailable": tr("Standort nicht verfügbar"),
       },
       dragRotate: false, // only in 3D (setTerrain enables it)
       maxPitch: 75,
@@ -1238,7 +1241,7 @@ export default {
       if (this.geocoder === "photon") {
         this.searchTimer = setTimeout(() => this.fetchPlaces(value, false), 350);
       } else {
-        this.searchNote = "Enter drücken, um Orte zu suchen";
+        this.searchNote = tr("Enter drücken, um Orte zu suchen");
       }
     },
 
@@ -1269,13 +1272,13 @@ export default {
         if (ctrl.signal.aborted || query !== this.query) return; // a newer query is on its way
         this.placeHits = data.results;
         this.placeProvider = data.provider;
-        this.searchNote = !data.results.length ? (this.tourHits.length ? "" : "Nichts gefunden")
-          : data.fallback ? `${PROVIDER_NAMES[this.geocoder]} nicht erreichbar – Ergebnisse von ${PROVIDER_NAMES[data.provider]}` : "";
+        this.searchNote = !data.results.length ? (this.tourHits.length ? "" : tr("Nichts gefunden"))
+          : data.fallback ? tr`${PROVIDER_NAMES[this.geocoder]} nicht erreichbar – Ergebnisse von ${PROVIDER_NAMES[data.provider]}` : "";
         this.searchOpen = true;
       } catch (e) {
         if (e.name === "AbortError") return;
         this.placeHits = [];
-        this.searchNote = submit ? "Ortssuche gerade nicht erreichbar" : "Ortssuche nicht erreichbar – Enter versucht es über OpenStreetMap";
+        this.searchNote = submit ? tr("Ortssuche gerade nicht erreichbar") : tr("Ortssuche nicht erreichbar – Enter versucht es über OpenStreetMap");
       } finally {
         if (this.searchAbort === ctrl) this.searching = false;
       }
@@ -1333,8 +1336,8 @@ export default {
         const more = await this.photoPage(q, page, 0, token);
         if (token !== this.photoToken) return;
         if (!found.photos.length) {
-          this.searchNote = found.scope ? "Keine passenden Fotos während der gefilterten Touren"
-            : found.unlocated ? `${found.unlocated} Fotos passen, aber keins hat einen Ort` : "Keine passenden Fotos";
+          this.searchNote = found.scope ? tr("Keine passenden Fotos während der gefilterten Touren")
+            : found.unlocated ? tr`${found.unlocated} Fotos passen, aber keins hat einen Ort` : tr("Keine passenden Fotos");
           this.searchOpen = true;
           return;
         }
@@ -1342,7 +1345,7 @@ export default {
         this.photoNext = more ? { q, page: page + 1 } : null;
       } catch (e) {
         if (token !== this.photoToken) return;
-        this.searchNote = `Fotosuche nicht möglich: ${e.message}`;
+        this.searchNote = tr`Fotosuche nicht möglich: ${e.message}`;
         this.searchOpen = true;
       } finally {
         if (token === this.photoToken) {
@@ -1360,7 +1363,7 @@ export default {
       if (size) params.set("size", String(size));
       const res = await fetch(`${url}?${params}`, { credentials: "same-origin" });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.detail || `Fehler ${res.status}`);
+      if (!res.ok) throw new Error(data.detail || tr`Fehler ${res.status}`);
       if (token !== this.photoToken) return false;
       const found = this.photoFound;
       const pending = new Set(data.pending || []);
@@ -1405,8 +1408,8 @@ export default {
       const tours = [];
       for (const p of found.photos) for (const t of p[4]) if (!tours.includes(t)) tours.push(t);
       const n = found.photos.length, k = tours.length;
-      const label = `Fotos „${found.q}“ · ${n} ${n === 1 ? "Foto" : "Fotos"}` +
-        (k ? `, ${k} ${k === 1 ? "Tour" : "Touren"}` : "");
+      const label = tr`Fotos „${found.q}“ · ${n} ${n === 1 ? tr("Foto") : tr("Fotos")}` +
+        (k ? `, ${k} ${k === 1 ? "Tour" : tr("Touren")}` : "");
       // the results on the map (the filter sheet stays as it is)
       this.focusOn(tours, label, found.photos, fit);
     },
@@ -1446,7 +1449,7 @@ export default {
       const title = document.createElement("div");
       title.className = "pf-photo-popup-title";
       title.textContent = p.name;
-      const save = menuButton("bookmark_add", "Als POI speichern", "pf-save-place", () => {
+      const save = menuButton("bookmark_add", tr("Als POI speichern"), "pf-save-place", () => {
         this.placePopup?.remove();
         this.$emit("save-place", { name: p.name, detail: p.detail, lat: p.lat, lon: p.lon, kind: p.kind });
       });
@@ -1454,8 +1457,8 @@ export default {
       if (this.planMode) { // the planner: the place as start, destination or Zwischenziel
         const row = document.createElement("div");
         row.className = "pf-place-plan";
-        for (const [which, text, icon] of [["start", "Als Start", "flag"], ["via", "Als Zwischenziel", "navigation"],
-          ["end", "Als Ziel", "sports_score"]]) {
+        for (const [which, text, icon] of [["start", tr("Als Start"), "flag"], ["via", tr("Als Zwischenziel"), "navigation"],
+          ["end", tr("Als Ziel"), "sports_score"]]) {
           row.appendChild(menuButton(icon, text, `pf-place-${which}`, () => {
             this.placePopup?.remove();
             this.placeMarker?.remove();
@@ -1929,7 +1932,7 @@ export default {
       const title = document.createElement("div");
       title.className = "pf-photo-popup-title";
       // a photo without a tour ("Alle Fotos"): its date, and the large preview on click
-      title.textContent = it ? it.name || "Ohne Titel" : taken ? PHOTO_DATE.format(new Date(taken * 1000)) : "";
+      title.textContent = it ? it.name || tr("Ohne Titel") : taken ? PHOTO_DATE.format(new Date(taken * 1000)) : "";
       // the photo itself (viewer with that day's photos, Python opens it) and, with a tour,
       // the tour's details
       const view = () => {
@@ -1939,9 +1942,9 @@ export default {
       const row = document.createElement("div");
       row.className = "pf-photo-popup-row";
       const button = (label, handler, icon) => row.append(menuButton(icon, label, "", handler));
-      button(it ? "Ansehen" : "Groß ansehen", view, "photo");
+      button(it ? tr("Ansehen") : tr("Groß ansehen"), view, "photo");
       if (it) {
-        button("Tour öffnen", () => {
+        button(tr("Tour öffnen"), () => {
           this.popup?.remove();
           this.$emit("open", { id: item });
         }, "open_in_full");
@@ -1965,7 +1968,7 @@ export default {
       box.className = "pf-item-popup";
       const title = document.createElement("div");
       title.className = "pf-photo-popup-title";
-      title.textContent = it.name || "Ohne Titel";
+      title.textContent = it.name || tr("Ohne Titel");
       // two small sections: look at it (Analyse) and what the map shows (Sichtbarkeit)
       const section = (heading) => {
         const head = document.createElement("div");
@@ -2001,21 +2004,21 @@ export default {
       if (grp != null) for (const other of this.items.values()) if (other.grp === grp) n++;
       // the clicked tour itself is not in it: say so ("hier" = the tours under the click)
       const own = grp != null && grp === it.grp;
-      const analysis = section("Analyse");
+      const analysis = section(tr("Analyse"));
       button(analysis, "Details", "open_in_full", "pf-popup-details", () => this.$emit("open", { id }));
       if (grp != null) {
-        button(analysis, own ? `Gruppe · ${n} ähnliche` : `Gruppe hier · ${n} Touren`, "repeat", "pf-popup-group",
+        button(analysis, own ? tr`Gruppe · ${n} ähnliche` : tr`Gruppe hier · ${n} Touren`, "repeat", "pf-popup-group",
                () => this.$emit("group", { id: grp, item: owner.id }));
       }
-      const show = section("Sichtbarkeit");
-      button(show, "Nur diese", "filter_center_focus", "pf-popup-group", () => this.focusOn([id], it.name || "Ohne Titel"));
+      const show = section(tr("Sichtbarkeit"));
+      button(show, tr("Nur diese"), "filter_center_focus", "pf-popup-group", () => this.focusOn([id], it.name || tr("Ohne Titel")));
       if (grp != null) {
-        button(show, own ? "Nur Gruppe" : "Nur Gruppe hier", "filter_center_focus", "pf-popup-group",
-               () => this.focusGroup(grp, `Gruppe von „${owner.name || "Ohne Titel"}“`));
+        button(show, own ? tr("Nur Gruppe") : tr("Nur Gruppe hier"), "filter_center_focus", "pf-popup-group",
+               () => this.focusGroup(grp, tr`Gruppe von „${owner.name || tr("Ohne Titel")}“`));
       }
       if (tours.length > 1) {
-        button(show, `Alle hier · ${tours.length}`, "filter_center_focus", "pf-popup-group",
-               () => this.focusOn(tours, `${tours.length} Touren an dieser Stelle`));
+        button(show, tr`Alle hier · ${tours.length}`, "filter_center_focus", "pf-popup-group",
+               () => this.focusOn(tours, tr`${tours.length} Touren an dieser Stelle`));
       }
       this.popup = new maplibregl.Popup({ closeButton: false, maxWidth: "260px", offset: 10 })
         .setLngLat(lngLat)
@@ -2031,11 +2034,11 @@ export default {
       const where = document.createElement("div");
       where.className = "pf-popup-coords";
       where.textContent = `${lat.toFixed(5)}, ${lon.toFixed(5)}`.replace(/\./g, ",").replace(/, (?=\d)/, " · ");
-      const save = menuButton("add_location", "Hier einen POI speichern", "pf-save-point", () => {
+      const save = menuButton("add_location", tr("Hier einen POI speichern"), "pf-save-point", () => {
         this.popup?.remove();
         this.$emit("save-place", { name: "", detail: "", lat, lon, kind: "" });
       });
-      const circle = menuButton("radar", "Umkreis auswerten", "pf-circle-point", () => {
+      const circle = menuButton("radar", tr("Umkreis auswerten"), "pf-circle-point", () => {
         this.popup?.remove();
         this.startCircle([lngLat.lng, lngLat.lat]);
       });
@@ -2048,7 +2051,7 @@ export default {
         const plan = document.createElement("div");
         plan.className = "pf-item-popup-row";
         const at = `${lngLat.lng.toFixed(6)},${lngLat.lat.toFixed(6)}`;
-        for (const [label, query, cls] of [["Route von hier", "start", "pf-plan-from"], ["Route hierher", "end", "pf-plan-to"]]) {
+        for (const [label, query, cls] of [[tr("Route von hier"), "start", "pf-plan-from"], [tr("Route hierher"), "end", "pf-plan-to"]]) {
           plan.append(menuButton(query === "start" ? "flag" : "sports_score", label, cls,
             () => { this.handOver(); setTimeout(() => { window.location.href = `/plan?${query}=${at}`; }, 50); }));
         }
@@ -2535,7 +2538,7 @@ export default {
       const pois = list.filter((e) => this.items.get(e.id)?.kind === "poi")
         .sort((a, b) => (a.name || "").localeCompare(b.name || "", "de"));
       const rows = [];
-      if (tours.length) rows.push({ header: true, key: "h-tours", icon: "route", label: `Touren · ${tours.length}` });
+      if (tours.length) rows.push({ header: true, key: "h-tours", icon: "route", label: tr`Touren · ${tours.length}` });
       rows.push(...tours);
       if (pois.length) rows.push({ header: true, key: "h-pois", icon: "place", label: `POIs · ${pois.length}` });
       rows.push(...pois);
@@ -2565,7 +2568,7 @@ export default {
         if (ids.length >= VR_MAX) break;
       }
       if (!ids.length) {
-        this.$q.notify({ message: "Im Kartenausschnitt ist keine gefilterte Tour.", type: "warning" });
+        this.$q.notify({ message: tr("Im Kartenausschnitt ist keine gefilterte Tour."), type: "warning" });
         return;
       }
       window.open(`/vr?ids=${ids.join(",")}`, "_blank");
@@ -2576,15 +2579,15 @@ export default {
     },
 
     listEntry(it) {
-      const owner = it.owner ? ` · von ${it.owner}` : "";
+      const owner = it.owner ? tr` · von ${it.owner}` : "";
       if (it.kind === "poi") {
         return { id: it.id, name: it.name, start: null, icon: this.glyph(it.icon), color: it.color || ACCENT,
                  caption: `POI${owner}` };
       }
       const t = this.typeInfo(it.type);
-      const parts = [it.plan ? "Geplant" : formatDate(it.start), `${((it.dist ?? 0) / 1000).toFixed(1)} km`];
+      const parts = [it.plan ? tr("Geplant") : formatDate(it.start), `${((it.dist ?? 0) / 1000).toFixed(1)} km`];
       if (it.dur != null) parts.push(formatDuration(it.dur));
-      if (it.asc) parts.push(`${it.asc} hm`);
+      if (it.asc) parts.push(tr`${it.asc} hm`);
       if (it.wx) parts.push(weatherText(it.wx));
       return { id: it.id, name: it.name, start: it.start, icon: t.icon, color: it.color || t.color,
                caption: parts.join(" · ") + owner };
@@ -3273,8 +3276,8 @@ export default {
         el.innerHTML = `<i class="material-icons">${icon}</i>`;
         return new maplibregl.Marker({ element: el, draggable: true });
       };
-      const center = handle("pf-circle-center", "open_with", "Kreis verschieben");
-      const edge = handle("pf-circle-edge", "swap_horiz", "Größe ziehen");
+      const center = handle("pf-circle-center", "open_with", tr("Kreis verschieben"));
+      const edge = handle("pf-circle-edge", "swap_horiz", tr("Größe ziehen"));
       center.on("drag", () => {
         this.circleCenter = center.getLngLat().toArray();
         this.circleChanged();

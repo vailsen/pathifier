@@ -13,6 +13,7 @@ from nicegui import app
 from starlette.requests import Request
 from starlette.responses import RedirectResponse
 
+from app import i18n
 from app.auth import sso
 from app.auth.forward import forwarded
 from app.auth.users import User, get_user
@@ -55,7 +56,24 @@ def _session_user() -> User | None:
 
 
 def current_user() -> User | None:
-    """The logged-in user, re-validated against the DB on every call."""
+    """The logged-in user, re-validated against the DB on every call. On a page this also
+    settles its language (every page asks for the user before it writes anything)."""
+    user = _resolve_user()
+    client = i18n.page_client()
+    if client is not None and not hasattr(client, "pf_lang"):
+        if user is None:
+            i18n.activate()
+        else:
+            from app import prefs  # prefs needs the library, which needs auth
+
+            with get_db().connect() as conn:
+                choice = prefs.language(conn, user.id)
+            i18n.activate(choice)
+            i18n.remember(choice)
+    return user
+
+
+def _resolve_user() -> User | None:
     ident = forwarded.get()
     user = _session_user()
     if ident is None:

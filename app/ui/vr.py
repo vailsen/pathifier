@@ -2,6 +2,7 @@
 
 from app import prefs
 from app.db import get_db
+from app.i18n import tr
 from app.library.access import item_permission
 from app.library.styles import Resolver, load_styles
 from app.ui import format as fmt
@@ -45,11 +46,11 @@ def vr_items(user_id: int, ids: list[int]) -> list[dict]:
     return [
         {
             "id": r["id"],
-            "name": r["name"] or "Ohne Titel",
+            "name": r["name"] or tr("Ohne Titel"),
             "color": resolver.style(r["owner_id"], r["rel_path"], r["file_id"], r["id"]).color
             or r["type_color"]
             or "#2F6B4F",
-            "date": "Geplant" if not r["recorded"] else fmt.date(r["start_time"]),
+            "date": tr("Geplant") if not r["recorded"] else fmt.date(r["start_time"]),
             "pace": (r["type_key"] or "other") in pace,  # tempo as min/km
         }
         for r in rows

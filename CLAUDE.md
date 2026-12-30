@@ -65,11 +65,21 @@ compose.yaml
 ## Konventionen
 
 - `ruff` (Lint + Format), Typ-Hints überall, `pytest`.
-- UI-Texte deutsch, Code und Bezeichner englisch.
+- UI-Texte deutsch **und** englisch (s. „Sprachen“), Code und Bezeichner englisch.
 - DB-Migrationen: `app/db/migrations/NNNN_beschreibung.sql`, beim Start in Reihenfolge angewendet.
 - Konfiguration nur über Env-Variablen (`PATHIFIER_*`), Defaults in `config.py`.
 - Testdaten: kleine GPX/FIT/KML-Fixtures in `tests/fixtures/`. Für Performance-Tests den synthetischen Generator `tests/synth/` nutzen (1000 Tracks + 5000 Aktivitäten + POIs).
 - UI-Tests laufen mit NiceGUIs simuliertem `user`-Fixture (`main_file = app/main.py`); Elemente, die Tests ansprechen, per `.mark("…")` markieren.
+
+## Sprachen
+
+- Der deutsche Text im Code ist der Schlüssel: `tr("Alle zeigen")`, mit Werten `tr("{0} Touren", n)` (Python, `app/i18n.py`) bzw. ``tr`${n} Touren` `` (JS, `pathifier_i18n.js`). Kein f-String in `tr`. Vue-Templates und Slot-Templates durch `tpl(...)`. Englisch steht in `app/lang/en.py` und `app/static/js/pathifier_lang_en.js`; jeder neue Text braucht dort einen Eintrag (`tests/test_i18n.py`, `tests/js/i18n_test.mjs`). Zwei Bedeutungen eines Worts: `tr("Ziel§goal")`.
+- Auf Modulebene gibt es in Python noch keine Sprache: Konstanten bleiben deutsch, `tr(X)` erst beim Anzeigen. Nie eine lokale Variable `tr` nennen.
+- Hintergrundarbeit (Sync, Jobs, Scans) und alles Gespeicherte (Gruppennamen, Zustände, Meldungen) schreibt Deutsch; angezeigt wird es mit `late(...)` bzw. `group_name(...)`. Fehler in der UI: `ui.notify(late(e))`.
+- Zahlen mit `dec(...)`/`thousands(...)` (JS: `DEC`, `LOCALE`), Datumsformate über `tr("%d.%m.%Y")` (JS: `SHORT_MONTH`).
+- Sprache pro User (`prefs.language`: auto/de/en; auto = Browser, sonst `PATHIFIER_LANGUAGE`), gesetzt in `session.current_user()` → `i18n.activate`, vor dem ersten Text einer Seite. Ohne Accept-Language (Tests) Deutsch. Payloads mit übersetzten Texten brauchen die Sprache im ETag (`loops_layer`).
+- JS-Tests brauchen `node --import ./tests/js/register.mjs <test>` (`/static/…`-Importe); pytest setzt das in `conftest.py`.
+- README.md und docs/MANUAL.md sind englisch, README.de.md und docs/HANDBUCH.md deutsch – beide Fassungen zusammen ändern.
 
 ## Befehle
 

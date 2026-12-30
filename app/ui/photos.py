@@ -5,6 +5,7 @@ from collections.abc import Callable
 
 from nicegui import ui
 
+from app.i18n import tr
 from app.integrations.immich_sync import Photo
 from app.ui import format as fmt
 
@@ -20,11 +21,11 @@ def open_viewer(photos: list[Photo], index: int, immich_url: str | None) -> None
             with ui.row().classes("w-full items-center no-wrap gap-2 px-3 py-2"):
                 counter = ui.label().classes("text-sm pf-muted")
                 caption = ui.label().classes("text-sm truncate flex-1").mark("viewer-caption")
-                open_link = ui.link("In Immich öffnen", "#", new_tab=True).mark("viewer-immich")
+                open_link = ui.link(tr("In Immich öffnen"), "#", new_tab=True).mark("viewer-immich")
                 open_link.classes("text-sm text-primary no-underline")
                 ui.button(icon="download", on_click=lambda: download()).props(
                     "flat round dense"
-                ).tooltip("Original herunterladen").mark("viewer-original")
+                ).tooltip(tr("Original herunterladen")).mark("viewer-original")
                 ui.button(icon="close", on_click=dialog.close).props("flat round dense")
             with ui.element("div").classes("pf-viewer-stage"):
                 image = ui.image().props("fit=contain").classes("pf-viewer-image")
@@ -172,7 +173,7 @@ def photo_strip(photos: list[Photo], immich_url: str | None) -> Callable[[int], 
             if limit and rest > 0:
                 ui.button(f"+{rest}", on_click=lambda: fill(None)).props("flat no-caps").classes(
                     "pf-photo-more"
-                ).tooltip("Alle Fotos anzeigen")
+                ).tooltip(tr("Alle Fotos anzeigen"))
 
     if photos:
         fill(INITIAL)

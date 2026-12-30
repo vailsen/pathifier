@@ -23,6 +23,7 @@ from pathlib import Path
 import httpx
 
 from app.config import Settings, get_settings
+from app.i18n import tr
 from app.jobs import jobs
 
 log = logging.getLogger(__name__)
@@ -127,11 +128,11 @@ def tiles(bbox: tuple[float, float, float, float]) -> list[Tile]:
     """The cache tiles covering ``bbox`` (refuses invalid and too large areas)."""
     w, s, e, n = bbox
     if not (-180 <= w < e <= 180 and -90 <= s < n <= 90):
-        raise ValueError("Ungültiger Kartenausschnitt")
+        raise ValueError(tr("Ungültiger Kartenausschnitt"))
     x0, y0 = math.floor(w / TILE + 1e-9), math.floor(s / TILE + 1e-9)
     x1, y1 = math.ceil(e / TILE - 1e-9), math.ceil(n / TILE - 1e-9)
     if (x1 - x0) * TILE > MAX_SPAN_DEG + 1e-9 or (y1 - y0) * TILE > MAX_SPAN_DEG + 1e-9:
-        raise AreaTooLarge("Gebiet zu groß für die Einkehrsuche (Touren bis etwa 100 km).")
+        raise AreaTooLarge(tr("Gebiet zu groß für die Einkehrsuche (Touren bis etwa 100 km)."))
     return [(x, y) for x in range(x0, x1) for y in range(y0, y1)]
 
 
@@ -198,15 +199,15 @@ class StopsClient:
                 url = str(self.settings.overpass_url)
                 res = await self._http.post(url, data={"data": query(_box(keys))})
             except httpx.HTTPError as e:
-                raise StopsError(f"Overpass nicht erreichbar: {e}") from e
+                raise StopsError(tr("Overpass nicht erreichbar: {0}", e)) from e
             finally:
                 self._last = time.monotonic()
         if res.status_code != 200:
-            raise StopsError(f"Overpass antwortet mit {res.status_code}")
+            raise StopsError(tr("Overpass antwortet mit {0}", res.status_code))
         try:
             fresh = parse(res.json())
         except ValueError as e:
-            raise StopsError("Overpass-Antwort nicht lesbar") from e
+            raise StopsError(tr("Overpass-Antwort nicht lesbar")) from e
         per: dict[Tile, list[Stop]] = {k: [] for k in keys}
         for st in fresh:
             if (key := tile_of(st.lon, st.lat)) in per:
@@ -216,7 +217,7 @@ class StopsClient:
         return per
 
     async def _refresh(self, keys: list[Tile]) -> None:
-        with jobs.track("overpass", f"Einkehr aktualisieren ({len(keys)} Kacheln)") as job:
+        with jobs.track("overpass", tr("Einkehr aktualisieren ({0} Kacheln)", len(keys))) as job:
             try:
                 await self._fetch(keys)
             except StopsError as e:  # stays as it was, next time again
@@ -257,7 +258,7 @@ class StopsClient:
 
     async def stops(self, bbox: tuple[float, float, float, float]) -> list[Stop]:
         if not self.enabled:
-            raise StopsError("Einkehrsuche ist abgeschaltet.")
+            raise StopsError(tr("Einkehrsuche ist abgeschaltet."))
         keys = tiles(bbox)
         found: dict[Tile, list[Stop]] = {}
         stale: list[Tile] = []

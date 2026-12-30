@@ -2,6 +2,8 @@
 // month, key figures. The payload holds one array per metric, index = days since `start`
 // (null where there is no value). Pure functions, tested in tests/js/wellness_test.mjs.
 
+import { tr } from "/static/js/pathifier_i18n.js";
+
 export const DAY_MS = 86400000;
 
 export function parseDay(iso) {
@@ -14,10 +16,10 @@ export function isoDay(ms) {
 }
 
 export const RANGES = [
-  { value: "30", label: "30 Tage", days: 30 },
-  { value: "90", label: "90 Tage", days: 90 },
-  { value: "365", label: "1 Jahr", days: 365 },
-  { value: "all", label: "Alles", days: Infinity },
+  { value: "30", label: tr("30 Tage"), days: 30 },
+  { value: "90", label: tr("90 Tage"), days: 90 },
+  { value: "365", label: tr("1 Jahr"), days: 365 },
+  { value: "all", label: tr("Alles"), days: Infinity },
 ];
 
 export const MIN_SPAN_DAYS = 7; // the slider never narrows below a week

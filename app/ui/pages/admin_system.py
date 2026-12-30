@@ -13,6 +13,7 @@ from app.auth import session
 from app.backup import get_backup_service
 from app.config import get_settings, local_tz
 from app.db import get_db
+from app.i18n import dec, late, thousands, tr
 from app.jobs import Job
 from app.library.service import get_library_service
 from app.routing.service import get_routing_service
@@ -28,7 +29,7 @@ STATE_LABELS = {
 
 
 def _clock(ts: float) -> str:
-    return datetime.fromtimestamp(ts, local_tz()).strftime("%d.%m. %H:%M:%S")
+    return datetime.fromtimestamp(ts, local_tz()).strftime(tr("%d.%m. %H:%M:%S"))
 
 
 def _ago(ts: float | None) -> str:
@@ -36,12 +37,12 @@ def _ago(ts: float | None) -> str:
         return "–"
     s = max(0, time.time() - ts)
     if s < 90:
-        return "gerade eben"
+        return tr("gerade eben")
     if s < 5400:
-        return f"vor {round(s / 60)} min"
+        return tr("vor {0} min", round(s / 60))
     if s < 172800:
-        return f"vor {round(s / 3600)} h"
-    return f"vor {round(s / 86400)} Tagen"
+        return tr("vor {0} h", round(s / 3600))
+    return tr("vor {0} Tagen", round(s / 86400))
 
 
 def _iso_ts(iso: str | None) -> float | None:
@@ -60,22 +61,22 @@ def _plural(n: int, one: str, many: str) -> str:
 def _problem_text(errors: int, conflicts: int) -> str:
     parts = []
     if errors:
-        parts.append(_plural(errors, "Fehler", "Fehler"))
+        parts.append(_plural(errors, tr("Fehler"), tr("Fehler")))
     if conflicts:
-        parts.append(_plural(conflicts, "Konflikt", "Konflikte"))
+        parts.append(_plural(conflicts, tr("Konflikt"), tr("Konflikte")))
     return ", ".join(parts)
 
 
 def _size(n: int) -> str:
     for unit in ("B", "KB", "MB", "GB"):
         if n < 1024 or unit == "GB":
-            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}".replace(".", ",")
+            return f"{n:.0f} {unit}" if unit == "B" else dec(f"{n:.1f} {unit}")
         n /= 1024
     return str(n)
 
 
 def _duration(s: float) -> str:
-    return f"{s:.1f} s".replace(".", ",") if s < 60 else f"{int(s // 60)} min {int(s % 60):02d} s"
+    return dec(f"{s:.1f} s") if s < 60 else f"{int(s // 60)} min {int(s % 60):02d} s"
 
 
 def _still_admin() -> bool:
@@ -95,9 +96,9 @@ def _result(ok: bool | None) -> None:
     if ok is None:
         ui.spinner(size="xs")
     elif ok:
-        ui.icon("check_circle", size="xs").classes("text-positive").tooltip("erfolgreich")
+        ui.icon("check_circle", size="xs").classes("text-positive").tooltip(tr("erfolgreich"))
     else:
-        ui.icon("error", size="xs").classes("text-negative").tooltip("fehlgeschlagen")
+        ui.icon("error", size="xs").classes("text-negative").tooltip(tr("fehlgeschlagen"))
 
 
 def _service(state: dict | None) -> None:
@@ -110,10 +111,10 @@ def _service(state: dict | None) -> None:
             ui.icon("error" if bad else "check_circle", size="xs").classes(
                 "text-negative" if bad else "text-positive"
             )
-            ui.label(f"{STATE_LABELS.get(state['state'], state['state'])} · "
+            ui.label(f"{tr(STATE_LABELS.get(state['state'], state['state']))} · "
                      f"{_ago(_iso_ts(state['last_sync_at']))}")  # fmt: skip
         if bad and state["message"]:
-            ui.label(state["message"]).classes("text-xs text-negative pf-wrap")
+            ui.label(late(state["message"])).classes("text-xs text-negative pf-wrap")
 
 
 def _kpis(s: SystemStatus) -> None:
@@ -125,15 +126,16 @@ def _kpis(s: SystemStatus) -> None:
     )
     with ui.element("div").classes("pf-kpis pf-kpis--auto w-full"):
         for label, value, sub, warn in (
-            ("Benutzer", str(len(s.users)), f"{sum(u.is_active for u in s.users)} aktiv", False),
-            ("Dateien", f"{sum(u.files + u.garmin_files for u in s.users):,}".replace(",", "."),
-             f"{s.items:,} Einträge".replace(",", "."), False),
-            ("Dateiprobleme", str(s.problem_count), "Fehler und Sync-Konflikte",
+            (tr("Benutzer"), str(len(s.users)),
+             tr("{0} aktiv", sum(u.is_active for u in s.users)), False),
+            (tr("Dateien"), thousands(sum(u.files + u.garmin_files for u in s.users)),
+             tr("{0} Einträge", thousands(s.items)), False),
+            (tr("Dateiprobleme"), str(s.problem_count), tr("Fehler und Sync-Konflikte"),
              s.problem_count > 0),
-            ("Datenbank", _size(s.db_size), f"WAL {_size(s.wal_size)}", False),
-            ("Letzte Sicherung", _ago(newest.mtime) if newest else "keine",
-             service.last_error or (_plural(len(s.backups), "Kopie", "Kopien")
-                                    if newest else "noch nie gesichert"),
+            (tr("Datenbank"), _size(s.db_size), f"WAL {_size(s.wal_size)}", False),
+            (tr("Letzte Sicherung"), _ago(newest.mtime) if newest else tr("keine"),
+             late(service.last_error or "") or (_plural(len(s.backups), tr("Kopie"), tr("Kopien"))
+                                    if newest else tr("noch nie gesichert")),
              bool(backup_old or service.last_error)),
             _routing_kpi(),
         ):  # fmt: skip
@@ -145,21 +147,21 @@ def _kpis(s: SystemStatus) -> None:
 
 def _routing_kpi() -> tuple[str, str, str, bool]:
     state, text = get_routing_service().status_line()
-    value = {"off": "aus", "ok": "bereit", "error": "Fehler"}[state]
-    return "Routenplaner", value, text, state == "error"
+    value = {"off": tr("aus"), "ok": tr("bereit"), "error": tr("Fehler")}[state]
+    return tr("Routenplaner"), value, text, state == "error"
 
 
 def _jobs(s: SystemStatus, names: dict[int, str]) -> None:
     rows: list[Job] = [*reversed(s.running), *s.history]
     if not rows:
-        ui.label("Seit dem Start lief noch nichts.").classes("text-sm pf-muted")
+        ui.label(tr("Seit dem Start lief noch nichts.")).classes("text-sm pf-muted")
         return
     with (
         ui.element("div").classes("pf-table-wrap"),
         ui.element("table").classes("pf-table pf-table--text"),
     ):
         with ui.element("thead"), ui.element("tr"):
-            for h in ("", "Start", "Job", "Benutzer", "Dauer", "Ergebnis"):
+            for h in ("", "Start", "Job", tr("Benutzer"), tr("Dauer"), tr("Ergebnis")):
                 with ui.element("th"):
                     ui.label(h)
         with ui.element("tbody"):
@@ -168,10 +170,10 @@ def _jobs(s: SystemStatus, names: dict[int, str]) -> None:
                     with ui.element("td"):
                         _result(j.ok if j.finished else None)
                     _cell(_clock(j.started))
-                    _cell(j.label)
+                    _cell(late(j.label))
                     _cell(names.get(j.user_id, "–") if j.user_id else "–")
                     _cell(_duration(j.duration))
-                    _cell(j.message or "", "pf-wrap")
+                    _cell(late(j.message or ""), "pf-wrap")
 
 
 def _users(s: SystemStatus, rescan) -> None:
@@ -180,8 +182,8 @@ def _users(s: SystemStatus, rescan) -> None:
         ui.element("table").classes("pf-table pf-table--text"),
     ):
         with ui.element("thead"), ui.element("tr"):
-            for h in ("Benutzer", "Anmeldung", "Dateien", "Probleme", "Letzter Scan", "Garmin",
-                      "Immich", ""):  # fmt: skip
+            for h in (tr("Benutzer"), tr("Anmeldung"), tr("Dateien"), tr("Probleme"),
+                      tr("Letzter Scan"), "Garmin", "Immich", ""):  # fmt: skip
                 with ui.element("th"):
                     ui.label(h)
         with ui.element("tbody"):
@@ -194,7 +196,7 @@ def _users(s: SystemStatus, rescan) -> None:
                         if u.auth_source != "local":
                             ui.badge("SSO").props("outline color=grey-7")
                         if not u.is_active:
-                            ui.badge("inaktiv").props("color=grey-6")
+                            ui.badge(tr("inaktiv")).props("color=grey-6")
                     _cell(_ago(_iso_ts(u.last_login_at)))
                     _cell(
                         f"{u.files} + {u.garmin_files} Garmin" if u.garmin_files else str(u.files)
@@ -204,10 +206,12 @@ def _users(s: SystemStatus, rescan) -> None:
                     with ui.element("td"), ui.row().classes("items-center gap-1 no-wrap"):
                         if u.scanning:
                             ui.spinner(size="xs")
-                            ui.label("läuft")
+                            ui.label(tr("läuft"))
                         elif u.last_scan:
                             _result(u.last_scan.ok)
-                            ui.label(_ago(u.last_scan.finished)).tooltip(u.last_scan.message or "")
+                            ui.label(_ago(u.last_scan.finished)).tooltip(
+                                late(u.last_scan.message or "")
+                            )
                         else:
                             ui.label("–").classes("pf-muted")
                     _service(u.garmin)
@@ -215,19 +219,19 @@ def _users(s: SystemStatus, rescan) -> None:
                     with ui.element("td"):
                         ui.button(icon="sync", on_click=lambda _, uid=u.id: rescan(uid)).props(
                             "flat round dense size=sm"
-                        ).tooltip("Neu einlesen").mark(f"rescan-{u.username}")
+                        ).tooltip(tr("Neu einlesen")).mark(f"rescan-{u.username}")
 
 
 def _problems(s: SystemStatus) -> None:
     if not s.problems:
-        ui.label("Keine – alle Dateien wurden gelesen.").classes("text-sm pf-muted")
+        ui.label(tr("Keine – alle Dateien wurden gelesen.")).classes("text-sm pf-muted")
         return
     with (
         ui.element("div").classes("pf-table-wrap"),
         ui.element("table").classes("pf-table pf-table--text"),
     ):
         with ui.element("thead"), ui.element("tr"):
-            for h in ("Benutzer", "Datei", "Art", "Meldung"):
+            for h in (tr("Benutzer"), tr("Datei"), tr("Art"), tr("Meldung")):
                 with ui.element("th"):
                     ui.label(h)
         with ui.element("tbody"):
@@ -235,15 +239,17 @@ def _problems(s: SystemStatus) -> None:
                 with ui.element("tr"):
                     _cell(p.username)
                     _cell(("Garmin: " if p.source == "garmin" else "") + p.rel_path, "pf-wrap")
-                    _cell("Sync-Konflikt" if p.status == "conflict" else "Fehler")
-                    _cell(p.error or "", "pf-wrap pf-muted")
+                    _cell(tr("Sync-Konflikt") if p.status == "conflict" else tr("Fehler"))
+                    _cell(late(p.error or ""), "pf-wrap pf-muted")
     if s.problem_count > len(s.problems):
-        ui.label(f"… und {s.problem_count - len(s.problems)} weitere").classes("text-sm pf-muted")
+        ui.label(tr("… und {0} weitere", s.problem_count - len(s.problems))).classes(
+            "text-sm pf-muted"
+        )
 
 
 def _log(s: SystemStatus) -> None:
     if not s.log:
-        ui.label("Keine Warnungen seit dem Start.").classes("text-sm pf-muted")
+        ui.label(tr("Keine Warnungen seit dem Start.")).classes("text-sm pf-muted")
         return
     with ui.column().classes("w-full gap-1 pf-log"):
         for line in s.log:
@@ -272,13 +278,13 @@ def admin_system_page(request: Request) -> RedirectResponse | None:
     def rescan(user_id: int) -> None:
         if _still_admin():
             library.request_scan(user_id)
-            ui.notify("Einlesen gestartet.")
+            ui.notify(tr("Einlesen gestartet."))
             refresh()
 
     def rescan_all() -> None:
         if _still_admin():
             background_tasks.create(library.scan_all(), name="scan-all")
-            ui.notify("Alle Bibliotheken werden neu eingelesen.")
+            ui.notify(tr("Alle Bibliotheken werden neu eingelesen."))
 
     async def backup_now() -> None:
         if not _still_admin():
@@ -286,10 +292,11 @@ def admin_system_page(request: Request) -> RedirectResponse | None:
         f = await get_backup_service().run()
         if f is None:
             ui.notify(
-                f"Sicherung fehlgeschlagen: {get_backup_service().last_error}", type="negative"
+                tr("Sicherung fehlgeschlagen: {0}", late(get_backup_service().last_error or "")),
+                type="negative",
             )
         else:
-            ui.notify(f"Gesichert: {f.path.name}", type="positive")
+            ui.notify(tr("Gesichert: {0}", f.path.name), type="positive")
         refresh()
 
     @ui.refreshable
@@ -301,13 +308,13 @@ def admin_system_page(request: Request) -> RedirectResponse | None:
             ui.label("Jobs").classes("pf-section-title q-mb-sm")
             _jobs(s, names)
         with ui.element("section").classes("pf-card w-full"):
-            ui.label("Benutzer und Dienste").classes("pf-section-title q-mb-sm")
+            ui.label(tr("Benutzer und Dienste")).classes("pf-section-title q-mb-sm")
             _users(s, rescan)
         with ui.element("section").classes("pf-card w-full"):
-            ui.label(f"Dateiprobleme ({s.problem_count})").classes("pf-section-title q-mb-sm")
+            ui.label(tr("Dateiprobleme ({0})", s.problem_count)).classes("pf-section-title q-mb-sm")
             _problems(s)
         with ui.element("section").classes("pf-card w-full"):
-            ui.label("Warnungen und Fehler im Protokoll").classes("pf-section-title q-mb-sm")
+            ui.label(tr("Warnungen und Fehler im Protokoll")).classes("pf-section-title q-mb-sm")
             _log(s)
 
     def refresh() -> None:
@@ -318,10 +325,10 @@ def admin_system_page(request: Request) -> RedirectResponse | None:
             with ui.row().classes("w-full items-center gap-2"):
                 ui.label("System").classes("text-2xl font-semibold")
                 ui.space()
-                ui.button("Alle neu einlesen", icon="sync", on_click=rescan_all).props(
+                ui.button(tr("Alle neu einlesen"), icon="sync", on_click=rescan_all).props(
                     "flat no-caps"
                 ).mark("rescan-all")
-                ui.button("Jetzt sichern", icon="backup", on_click=backup_now).props(
+                ui.button(tr("Jetzt sichern"), icon="backup", on_click=backup_now).props(
                     "no-caps"
                 ).mark("backup-now")
             content()

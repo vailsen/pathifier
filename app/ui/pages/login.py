@@ -7,6 +7,7 @@ from app.auth import session
 from app.auth.provider import LocalAuthProvider
 from app.config import get_settings
 from app.db import get_db
+from app.i18n import tr
 from app.ui.theme import apply_colors
 
 
@@ -26,14 +27,14 @@ def login_page(next: str | None = None, sso: str | None = None) -> RedirectRespo
 
     async def submit() -> None:
         if not username.value or not password.value:
-            ui.notify("Bitte Benutzername und Passwort eingeben.", type="warning")
+            ui.notify(tr("Bitte Benutzername und Passwort eingeben."), type="warning")
             return
         button.props("loading")
         user = await run.io_bound(provider.authenticate, username.value, password.value)
         button.props(remove="loading")
         if user is None:
             password.value = ""
-            ui.notify("Benutzername oder Passwort ist falsch.", type="negative")
+            ui.notify(tr("Benutzername oder Passwort ist falsch."), type="negative")
             return
         session.login(user)
         ui.navigate.to(target)
@@ -48,28 +49,31 @@ def login_page(next: str | None = None, sso: str | None = None) -> RedirectRespo
                 ui.label(error).classes("text-sm text-negative").mark("login-error")
             if settings.auth_mode == "oidc":
                 ui.button(
-                    f"Mit {settings.oidc_name} anmelden", icon="login",
+                    tr("Mit {0} anmelden", settings.oidc_name), icon="login",
                     on_click=lambda: ui.navigate.to(oidc_url),
                 ).classes("w-full").mark("oidc-login")  # fmt: skip
             elif settings.auth_mode == "header" and not error:
                 ui.label(
-                    f"Die Anmeldung läuft über {settings.oidc_name}. Diese Seite wurde direkt "
-                    "aufgerufen, nicht über den Proxy."
+                    tr(
+                        "Die Anmeldung läuft über {0}. Diese Seite wurde direkt aufgerufen, "
+                        "nicht über den Proxy.",
+                        settings.oidc_name,
+                    )
                 ).classes("text-sm pf-muted").mark("header-hint")
             if settings.auth_local_login:
                 if settings.auth_mode != "local":
                     ui.separator()
-                    ui.label("Lokales Konto").classes("text-sm pf-muted")
-                username = ui.input("Benutzername").props("autofocus autocomplete=username")
+                    ui.label(tr("Lokales Konto")).classes("text-sm pf-muted")
+                username = ui.input(tr("Benutzername")).props("autofocus autocomplete=username")
                 username.classes("w-full").mark("username")
-                password = ui.input("Passwort", password=True).props(
+                password = ui.input(tr("Passwort"), password=True).props(
                     "autocomplete=current-password"
                 )
                 password.classes("w-full").mark("password").on("keydown.enter", submit)
-                button = ui.button("Anmelden", on_click=submit).classes("w-full")
+                button = ui.button(tr("Anmelden"), on_click=submit).classes("w-full")
                 if settings.auth_mode != "local":
                     button.props("outline")
-                ui.link("Passwort vergessen?", "/reset").classes(
+                ui.link(tr("Passwort vergessen?"), "/reset").classes(
                     "text-sm self-center pf-muted"
                 ).mark("forgot-password")
     return None

@@ -22,6 +22,7 @@ from app.api.overview import visible_scope_sql
 from app.auth.secrets import SecretError
 from app.config import get_settings
 from app.db import get_db
+from app.i18n import tr
 from app.integrations.immich import ImmichError, ImmichNotFound
 from app.integrations.immich_sync import MARGIN_S, get_immich_service
 from app.integrations.track_points import cached_points, load_points, position_at
@@ -244,14 +245,14 @@ def _asset(user_id: int, photo_id: int) -> tuple[str, str, str, str | None]:
     except SecretError as e:
         raise HTTPException(status_code=409, detail=str(e)) from e
     if creds is None:
-        raise HTTPException(status_code=404, detail="Immich ist nicht verbunden")
+        raise HTTPException(status_code=404, detail=tr("Immich ist nicht verbunden"))
     with get_db().connect() as conn:
         row = conn.execute(
             "SELECT asset_id, name FROM immich_assets WHERE id = ? AND user_id = ?",
             (photo_id, user_id),
         ).fetchone()
     if row is None:
-        raise HTTPException(status_code=404, detail="Foto nicht gefunden")
+        raise HTTPException(status_code=404, detail=tr("Foto nicht gefunden"))
     return creds[0], creds[1], row[0], row[1]
 
 
@@ -273,7 +274,7 @@ def make_mini(data: bytes) -> bytes:
 
 def _http_error(e: ImmichError) -> HTTPException:
     if isinstance(e, ImmichNotFound):
-        return HTTPException(status_code=404, detail="Foto in Immich nicht gefunden")
+        return HTTPException(status_code=404, detail=tr("Foto in Immich nicht gefunden"))
     return HTTPException(status_code=502, detail=str(e))
 
 
@@ -315,7 +316,7 @@ def register(app: FastAPI) -> None:
         except SecretError as e:
             raise HTTPException(status_code=409, detail=str(e)) from e
         if creds is None:
-            raise HTTPException(status_code=404, detail="Immich ist nicht verbunden")
+            raise HTTPException(status_code=404, detail=tr("Immich ist nicht verbunden"))
         try:
             asset_ids, more = await service.client.smart_search(*creds, query, size, page)
         except ImmichError as e:
@@ -335,7 +336,7 @@ def register(app: FastAPI) -> None:
         try:
             photo_ids = [int(i) for i in ids.split(",") if i][:SEARCH_SIZE]
         except ValueError as e:
-            raise HTTPException(status_code=400, detail="Ungültige IDs") from e
+            raise HTTPException(status_code=400, detail=tr("Ungültige IDs")) from e
         placed = await place_photos(user.id, photo_ids) if photo_ids else []
         return Response(
             json.dumps({"placed": placed}, separators=(",", ":")), media_type="application/json",
@@ -384,7 +385,7 @@ def register(app: FastAPI) -> None:
             except ImmichError as e:
                 raise _http_error(e) from e
             except OSError as e:  # not decodable
-                raise HTTPException(status_code=502, detail="Bild nicht lesbar") from e
+                raise HTTPException(status_code=502, detail=tr("Bild nicht lesbar")) from e
             await loop.run_in_executor(None, _write_atomic, path, mini_data)
         else:
             mini_data = await loop.run_in_executor(None, path.read_bytes)
@@ -408,7 +409,7 @@ def register(app: FastAPI) -> None:
                 "SELECT kind FROM immich_assets WHERE id = ? AND user_id = ?", (photo_id, user.id)
             ).fetchone()[0]
         if kind != "video":
-            raise HTTPException(status_code=404, detail="Kein Video")
+            raise HTTPException(status_code=404, detail=tr("Kein Video"))
         try:
             upstream = await get_immich_service().client.playback(
                 url, key, asset_id, request.headers.get("range")
@@ -418,7 +419,7 @@ def register(app: FastAPI) -> None:
         media_type = upstream.headers.get("content-type", "").split(";")[0].strip()
         if not media_type.startswith("video/"):
             await upstream.aclose()
-            raise HTTPException(status_code=502, detail="Immich lieferte kein Video")
+            raise HTTPException(status_code=502, detail=tr("Immich lieferte kein Video"))
         headers = {"Accept-Ranges": "bytes", "Cache-Control": "private, max-age=604800",
                    "X-Content-Type-Options": "nosniff"}  # fmt: skip
         for name in ("content-length", "content-range"):  # aiter_bytes decodes: lengths fit

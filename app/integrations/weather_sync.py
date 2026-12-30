@@ -15,6 +15,7 @@ from nicegui import background_tasks
 
 from app.config import Settings, get_settings
 from app.db import Database, get_db
+from app.i18n import tr
 from app.integrations.weather import (
     GRID,
     NO_DATA,
@@ -90,9 +91,9 @@ class WeatherService:
         if not self.client.enabled or self._lock.locked():
             return 0
         async with self._lock:
-            with jobs.track("weather", "Wetter zu Touren") as job:
+            with jobs.track("weather", tr("Wetter zu Touren")) as job:
                 done, note = await self._run()
-                job.message = f"{done} Touren{note}"
+                job.message = tr("{0} Touren{1}", done, note)
                 return done
 
     async def _run(self) -> tuple[int, str]:
@@ -107,16 +108,16 @@ class WeatherService:
         note = ""
         for n, ((_, _, first, last), tours) in enumerate(groups.items()):
             if n >= REQUESTS_PER_RUN:
-                note = ", Rest beim nächsten Lauf"
+                note = tr(", Rest beim nächsten Lauf")
                 break
             try:
                 hourly = await self.client.hourly(tours[0]["lat"], tours[0]["lon"], first, last)
             except WeatherRateLimited:
-                note = ", Open-Meteo bremst – Rest später"
+                note = tr(", Open-Meteo bremst – Rest später")
                 break
             except WeatherError as e:
                 log.info("Weather for %s..%s skipped: %s", first, last, e)
-                note = f", Fehler: {e}"
+                note = tr(", Fehler: {0}", e)
                 break  # offline or blocked: try again next run, do not mark anything
             with self.db.transaction() as conn:
                 rev = repo.bump_revision(conn)

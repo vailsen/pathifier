@@ -4,6 +4,7 @@ import json
 import sqlite3
 
 from app.config import Settings
+from app.i18n import CHOICES
 from app.integrations.geocode import PROVIDERS
 from app.library.tree import FILE_SORTS, FOLDER_SORTS, TreeSort
 
@@ -194,6 +195,17 @@ def set_wellness_smooth(conn: sqlite3.Connection, user_id: int, value: object) -
     }
     set_pref(conn, user_id, "wellness_smooth", clean)
     return clean
+
+
+def language(conn: sqlite3.Connection, user_id: int) -> str:
+    """auto (the browser's language, default) | de | en."""
+    value = _load(conn, user_id).get("language")
+    return value if value in CHOICES else "auto"
+
+
+def set_language(conn: sqlite3.Connection, user_id: int, value: object) -> None:
+    if value in CHOICES:
+        set_pref(conn, user_id, "language", value)
 
 
 THEMES = ("light", "dark", "auto")

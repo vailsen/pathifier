@@ -8,6 +8,7 @@ import math
 from pathlib import Path
 from typing import Any
 
+from app.i18n import tr
 from app.ingest.gpx import parse_time
 from app.ingest.models import ParsedItem, ParsedPoi, ParseError, track_from_points
 
@@ -80,9 +81,9 @@ def parse_geojson(source: Path | bytes) -> list[ParsedItem]:
         raw = source if isinstance(source, bytes) else source.read_bytes()
         data = json.loads(raw)
     except (ValueError, UnicodeDecodeError) as e:
-        raise ParseError(f"Ungültiges JSON: {e}") from e
+        raise ParseError(tr("Ungültiges JSON: {0}", e)) from e
     if not isinstance(data, dict):
-        raise ParseError("Kein GeoJSON-Objekt.")
+        raise ParseError(tr("Kein GeoJSON-Objekt."))
     if data.get("type") == "FeatureCollection":
         features = data.get("features") or []
     elif data.get("type") == "Feature":

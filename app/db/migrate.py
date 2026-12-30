@@ -6,6 +6,8 @@ import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 
+from app.i18n import tr
+
 log = logging.getLogger(__name__)
 
 MIGRATIONS_DIR = Path(__file__).parent / "migrations"
@@ -28,10 +30,10 @@ def discover_migrations(directory: Path = MIGRATIONS_DIR) -> list[Migration]:
     for path in sorted(directory.glob("*.sql")):
         match = _NAME_RE.match(path.name)
         if not match:
-            raise MigrationError(f"Ungültiger Migrationsname: {path.name}")
+            raise MigrationError(tr("Ungültiger Migrationsname: {0}", path.name))
         version = int(match.group(1))
         if version in migrations:
-            raise MigrationError(f"Doppelte Migrationsnummer {version:04d}")
+            raise MigrationError(tr("Doppelte Migrationsnummer {0:04d}", version))
         migrations[version] = Migration(version, match.group(2), path)
     return [migrations[v] for v in sorted(migrations)]
 
@@ -48,7 +50,7 @@ def apply_migrations(conn: sqlite3.Connection, directory: Path = MIGRATIONS_DIR)
     unknown = applied - {m.version for m in migrations}
     if unknown:
         raise MigrationError(
-            f"Datenbank kennt Migrationen, die dieser Version fehlen: {sorted(unknown)}"
+            tr("Datenbank kennt Migrationen, die dieser Version fehlen: {0}", sorted(unknown))
         )
 
     done: list[int] = []
@@ -66,7 +68,9 @@ def apply_migrations(conn: sqlite3.Connection, directory: Path = MIGRATIONS_DIR)
         except sqlite3.Error as e:
             if conn.in_transaction:
                 conn.execute("ROLLBACK")
-            raise MigrationError(f"Migration {migration.path.name} fehlgeschlagen: {e}") from e
+            raise MigrationError(
+                tr("Migration {0} fehlgeschlagen: {1}", migration.path.name, e)
+            ) from e
         log.info("Migration %s angewendet", migration.path.name)
         done.append(migration.version)
     return done

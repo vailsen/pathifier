@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from app.config import local_tz
+from app.i18n import tr
 
 PAGE_SIZE = 1000
 TIMEOUT = httpx.Timeout(20.0, connect=10.0)
@@ -56,7 +57,7 @@ def normalize_url(raw: str) -> str:
         url = url[:-4]
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.netloc:
-        raise ImmichError("Bitte die Adresse mit http:// oder https:// angeben.")
+        raise ImmichError(tr("Bitte die Adresse mit http:// oder https:// angeben."))
     return url
 
 
@@ -145,9 +146,9 @@ class ImmichClient:
                 **kwargs,  # type: ignore[arg-type]
             )  # fmt: skip
         except httpx.TimeoutException as e:
-            raise ImmichError("Immich antwortet nicht (Zeitüberschreitung).") from e
+            raise ImmichError(tr("Immich antwortet nicht (Zeitüberschreitung).")) from e
         except httpx.HTTPError as e:
-            raise ImmichError(f"Immich ist nicht erreichbar ({type(e).__name__}).") from e
+            raise ImmichError(tr("Immich ist nicht erreichbar ({0}).", type(e).__name__)) from e
         _check(response)
         return response
 
@@ -157,9 +158,9 @@ class ImmichClient:
         try:
             me = response.json()
         except ValueError as e:
-            raise ImmichError("Unter dieser Adresse antwortet kein Immich-Server.") from e
+            raise ImmichError(tr("Unter dieser Adresse antwortet kein Immich-Server.")) from e
         if not isinstance(me, dict) or "email" not in me:
-            raise ImmichError("Unter dieser Adresse antwortet kein Immich-Server.")
+            raise ImmichError(tr("Unter dieser Adresse antwortet kein Immich-Server."))
         name = me.get("name") or ""
         return f"{name} ({me['email']})" if name else str(me["email"])
 
@@ -179,7 +180,7 @@ class ImmichClient:
                 result = response.json()["assets"]
                 items = result["items"]
             except (ValueError, KeyError, TypeError) as e:
-                raise ImmichError("Unerwartete Antwort von Immich (Suche).") from e
+                raise ImmichError(tr("Unerwartete Antwort von Immich (Suche).")) from e
             for item in items:
                 if isinstance(item, dict):
                     yield item
@@ -196,18 +197,18 @@ class ImmichClient:
         try:
             response = await self._request("POST", url, key, "/api/search/smart", json=body)
         except ImmichNotFound as e:
-            raise ImmichError("Diese Immich-Version kennt die Smart-Suche nicht.") from e
+            raise ImmichError(tr("Diese Immich-Version kennt die Smart-Suche nicht.")) from e
         except ImmichError as e:
             if "400" in str(e) or "500" in str(e):
                 raise ImmichError(
-                    "Immich kann gerade nicht nach Inhalten suchen (Machine Learning aus?)."
+                    tr("Immich kann gerade nicht nach Inhalten suchen (Machine Learning aus?).")
                 ) from e
             raise
         try:
             assets = response.json()["assets"]
             items = assets["items"]
         except (ValueError, KeyError, TypeError) as e:
-            raise ImmichError("Unerwartete Antwort von Immich (Smart-Suche).") from e
+            raise ImmichError(tr("Unerwartete Antwort von Immich (Smart-Suche).")) from e
         ids = [i["id"] for i in items if isinstance(i, dict) and isinstance(i.get("id"), str)]
         return ids, bool(assets.get("nextPage")) and len(items) >= size
 
@@ -217,14 +218,14 @@ class ImmichClient:
         try:
             exif = response.json().get("exifInfo") or {}
         except (ValueError, AttributeError) as e:
-            raise ImmichError("Unerwartete Antwort von Immich (Foto).") from e
+            raise ImmichError(tr("Unerwartete Antwort von Immich (Foto).")) from e
         lat, lon = _coord(exif.get("latitude"), 90), _coord(exif.get("longitude"), 180)
         return (lat, lon) if lat is not None and lon is not None else None
 
     async def set_location(self, url: str, key: str, asset_id: str, lat: float, lon: float) -> None:
         """Write a new location (Immich keeps it in its database and the XMP sidecar)."""
         if not (-90 <= lat <= 90 and -180 <= lon <= 180):
-            raise ImmichError("Ungültige Koordinaten.")
+            raise ImmichError(tr("Ungültige Koordinaten."))
         try:
             await self._request(
                 "PUT", url, key, f"/api/assets/{asset_id}",
@@ -232,8 +233,10 @@ class ImmichClient:
             )  # fmt: skip
         except ImmichAuthError as e:
             raise ImmichAuthError(
-                "Der API-Schlüssel darf keine Fotos ändern – in Immich das Recht "
-                "„asset.update“ ergänzen (oder einen neuen Schlüssel anlegen)."
+                tr(
+                    "Der API-Schlüssel darf keine Fotos ändern – in Immich das Recht "
+                    "„asset.update“ ergänzen (oder einen neuen Schlüssel anlegen)."
+                )
             ) from e
 
     async def image(self, url: str, key: str, asset_id: str, size: str) -> tuple[bytes, str]:
@@ -243,7 +246,7 @@ class ImmichClient:
         )
         media_type = response.headers.get("content-type", "").split(";")[0].strip()
         if media_type not in IMAGE_TYPES:
-            raise ImmichError("Immich lieferte kein Bild.")
+            raise ImmichError(tr("Immich lieferte kein Bild."))
         return response.content, media_type
 
     async def playback(
@@ -260,11 +263,11 @@ class ImmichClient:
         try:
             response = await self._http.send(request, stream=True)
         except httpx.HTTPError as e:
-            raise ImmichError("Immich ist nicht erreichbar.") from e
+            raise ImmichError(tr("Immich ist nicht erreichbar.")) from e
         if response.status_code not in (200, 206, 416):
             await response.aclose()
             _check(response)
-            raise ImmichError(f"Immich-Fehler {response.status_code}.")
+            raise ImmichError(tr("Immich-Fehler {0}.", response.status_code))
         return response
 
     async def original(
@@ -277,11 +280,11 @@ class ImmichClient:
         try:
             response = await self._http.send(request, stream=True)
         except httpx.HTTPError as e:
-            raise ImmichError("Immich ist nicht erreichbar.") from e
+            raise ImmichError(tr("Immich ist nicht erreichbar.")) from e
         if response.status_code != 200:
             await response.aclose()
             _check(response)
-            raise ImmichError(f"Immich-Fehler {response.status_code}.")
+            raise ImmichError(tr("Immich-Fehler {0}.", response.status_code))
         media_type = response.headers.get("content-type", "application/octet-stream")
         return response.aiter_bytes(), media_type, response
 
@@ -289,9 +292,9 @@ class ImmichClient:
 def _check(response: httpx.Response) -> None:
     if response.status_code in (401, 403):
         raise ImmichAuthError(
-            "Immich hat den API-Schlüssel abgelehnt (ungültig oder fehlende Berechtigungen)."
+            tr("Immich hat den API-Schlüssel abgelehnt (ungültig oder fehlende Berechtigungen).")
         )
     if response.status_code == 404:
-        raise ImmichNotFound("Nicht gefunden – ist das die Adresse eines Immich-Servers?")
+        raise ImmichNotFound(tr("Nicht gefunden – ist das die Adresse eines Immich-Servers?"))
     if response.status_code >= 400:
-        raise ImmichError(f"Immich-Fehler {response.status_code}.")
+        raise ImmichError(tr("Immich-Fehler {0}.", response.status_code))

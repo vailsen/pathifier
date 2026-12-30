@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from app.config import local_tz
+from app.i18n import group_name, tr
 from app.ingest.types import map_activity_type
 from app.integrations.garmin_summary import HAS_TRACK_SQL
 from app.library.styles import Resolver, load_links, load_styles, load_visibility
@@ -95,10 +96,10 @@ class GarminTree:
             Activity(
                 r["id"],
                 r["file_id"],
-                r["name"] or "Aktivität",
+                r["name"] or tr("Aktivität"),
                 r["start_time"],
                 r["key"] or "other",
-                r["tname"] or "Sonstiges",
+                r["tname"] or tr("Sonstiges"),
                 r["icon"] or "route",
                 r["color"] or "#6B7280",
                 r["series_id"],
@@ -121,8 +122,8 @@ class GarminTree:
         ):
             t = types.get(map_activity_type(r["type_key"])) or types.get("other")
             self.no_track.append(Activity(
-                None, None, r["name"] or "Aktivität", r["start_time"],
-                t["key"] if t else "other", t["name"] if t else "Sonstiges",
+                None, None, r["name"] or tr("Aktivität"), r["start_time"],
+                t["key"] if t else "other", tr(t["name"] if t else "Sonstiges"),
                 t["icon"] if t else "route", t["color"] if t else "#6B7280", None, False,
                 activity_id=r["activity_id"],
             ))  # fmt: skip
@@ -134,7 +135,9 @@ class GarminTree:
             if a.series_id is not None:
                 garmin_counts[a.series_id] = garmin_counts.get(a.series_id, 0) + 1
         self.series = {
-            r["id"]: Series(r["id"], r["name"], bool(r["hidden"]), garmin_counts[r["id"]])
+            r["id"]: Series(
+                r["id"], group_name(r["name"]), bool(r["hidden"]), garmin_counts[r["id"]]
+            )
             for r in sorted(
                 conn.execute(
                     "SELECT id, name, hidden FROM series WHERE owner_id = ? "
@@ -194,10 +197,10 @@ class GarminTree:
                 years.setdefault(a.year or "none", {}).setdefault(leaf, 0)
                 years[a.year or "none"][leaf] += 1
             for year, months in years.items():
-                y = group(f"g:y:{year}", str(year) if year != "none" else "Ohne Datum",
+                y = group(f"g:y:{year}", str(year) if year != "none" else tr("Ohne Datum"),
                           sum(months.values()), "calendar_today")  # fmt: skip
                 for gid, n in months.items():
-                    label = MONTHS[int(gid[-2:]) - 1] if gid != "g:m:none" else "Ohne Datum"
+                    label = tr(MONTHS[int(gid[-2:]) - 1]) if gid != "g:m:none" else tr("Ohne Datum")
                     y["children"].append(group(gid, label, n, "date_range", lazy=True))
                 out.append(y)
         elif mode == "type":
@@ -212,7 +215,7 @@ class GarminTree:
                           sample.color)  # fmt: skip
                 for gid, n in years_.items():
                     year = gid.rsplit(":", 1)[1]
-                    label = "Ohne Datum" if year == "none" else year
+                    label = tr("Ohne Datum") if year == "none" else year
                     t["children"].append(group(gid, label, n, "calendar_today", lazy=True))
                 out.append(t)
         else:
@@ -248,12 +251,16 @@ class GarminTree:
     def leaf_nodes(self, group_id: str, mode: str) -> list[dict]:
         nodes = []
         for a in self.members(group_id, mode):
-            day = datetime.fromtimestamp(a.start, local_tz()).strftime("%d.%m. ") if a.start else ""
+            day = (
+                datetime.fromtimestamp(a.start, local_tz()).strftime(tr("%d.%m. "))
+                if a.start
+                else ""
+            )
             if a.item_id is None:  # no track: details only, nothing to hide, link or share
                 nodes.append({"id": a.node_id, "label": day + a.name, "icon": a.icon,
                               "iconColor": a.color, "nomap": True})  # fmt: skip
                 continue
-            linked = ", ".join(f or "Bibliothek" for f in sorted(self.links.get(a.item_id, [])))
+            linked = ", ".join(f or tr("Bibliothek") for f in sorted(self.links.get(a.item_id, [])))
             nodes.append({"id": a.node_id, "label": day + a.name, "icon": a.icon,
                           "iconColor": a.color, "hidden": self.is_hidden(a),
                           "twin": a.twin, "linked": linked,

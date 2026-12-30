@@ -11,13 +11,13 @@ from fastapi import FastAPI
 from fastapi.responses import Response
 from nicegui import ui
 
+from app.i18n import current, tr
 from app.ui.theme import ACCENT, BACKGROUND
 
 MANIFEST = {
     "name": "Pathifier",
     "short_name": "Pathifier",
     "description": "All your tracks, one map",
-    "lang": "de",
     "start_url": "/",
     "scope": "/",
     "display": "standalone",
@@ -38,7 +38,7 @@ self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim(
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET" || !event.request.url.startsWith(self.location.origin)) return;
   event.respondWith(fetch(event.request).catch(() =>
-    new Response("Pathifier ist gerade nicht erreichbar.", { status: 503,
+    new Response("__OFFLINE__", { status: 503,
       headers: { "Content-Type": "text/plain; charset=utf-8" } })));
 });
 """
@@ -86,7 +86,8 @@ BACK_JS = """
   const toast = () => {
     const el = document.createElement("div");
     el.className = "pf-back-toast";
-    el.textContent = "Zum Beenden erneut zurück";
+    el.textContent = document.documentElement.lang.startsWith("de")
+      ? "Zum Beenden erneut zurück" : "Back again to exit";
     document.body.appendChild(el);
     setTimeout(() => el.remove(), WINDOW_MS);
   };
@@ -178,13 +179,18 @@ HEAD = (
 def register(app: FastAPI) -> None:
     @app.get("/manifest.json", include_in_schema=False)
     async def manifest() -> Response:
-        return Response(json.dumps(MANIFEST), media_type="application/manifest+json",
+        body = json.dumps({**MANIFEST, "lang": current()})
+        return Response(body, media_type="application/manifest+json",
                         headers={"Cache-Control": "no-cache"})  # fmt: skip
 
     # served from the root: a worker under /static/ could only control /static/*
     @app.get("/sw.js", include_in_schema=False)
     async def service_worker() -> Response:
         headers = {"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"}
-        return Response(SERVICE_WORKER, media_type="application/javascript", headers=headers)
+        return Response(
+            SERVICE_WORKER.replace("__OFFLINE__", tr("Pathifier ist gerade nicht erreichbar.")),
+            media_type="application/javascript",
+            headers=headers,
+        )
 
     ui.add_head_html(HEAD, shared=True)

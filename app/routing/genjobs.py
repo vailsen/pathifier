@@ -10,6 +10,7 @@ from functools import lru_cache
 
 from nicegui import background_tasks
 
+from app.i18n import tr
 from app.jobs import jobs
 from app.routing import codec, profiles
 from app.routing.generator import Generator, GeneratorError, GenRequest, wants_climbing
@@ -70,7 +71,7 @@ class GeneratorJobs:
             j.cancel.set()
         others = [j for j in self.running() if j.owner_id != owner_id]
         if len(others) >= self.service.config().max_jobs:
-            raise JobLimit("Gerade laufen zu viele Vorschläge. Bitte gleich noch einmal.")
+            raise JobLimit(tr("Gerade laufen zu viele Vorschläge. Bitte gleich noch einmal."))
         prof = profiles.get(profile)
         job = GenJob(next(self._ids), owner_id)
         # wished climbing vs. a profile told to avoid climbs: BRouter would route around every
@@ -103,7 +104,7 @@ class GeneratorJobs:
             job.progress, job.message = f, msg
 
         try:
-            with jobs.track("generate", "Rundtour vorschlagen", job.owner_id) as tracked:
+            with jobs.track("generate", tr("Rundtour vorschlagen"), job.owner_id) as tracked:
                 mine = await get_personal().get(job.owner_id)
                 params: dict[str, str] = {}
                 if req.novelty > 0:
@@ -128,20 +129,20 @@ class GeneratorJobs:
                 results = await gen.run()
                 job.results = [self._as_legs(r, req, profile, options) for r in results]
                 job.ascent_range = gen.ascent_range
-                tracked.message = f"{len(results)} Vorschläge, {gen.used} Anfragen"
+                tracked.message = tr("{0} Vorschläge, {1} Anfragen", len(results), gen.used)
                 if job.cancel.is_set():
-                    job.message = "Abgebrochen"
+                    job.message = tr("Abgebrochen")
                 elif not results:
-                    job.error = (
+                    job.error = tr(
                         "Keine passende Runde gefunden. Andere Länge oder Richtung probieren."
                     )
                 else:
-                    job.message = "Fertig"
+                    job.message = tr("Fertig")
         except GeneratorError as e:
             job.error = str(e)
         except Exception as e:  # the planner must get an answer
             log.exception("Generator failed")
-            job.error = f"Fehler: {e}"
+            job.error = tr("Fehler: {0}", e)
         finally:
             job.progress = 1.0
             job.done = True

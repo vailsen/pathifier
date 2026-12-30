@@ -9,6 +9,7 @@ import {
 } from "/static/js/pathifier_style.js";
 import { setupKnown } from "/static/js/pathifier_known.js";
 import { SPEEDS, directedSlice, fmtClock, sliceStreams, stateAt, timeline } from "/static/js/pathifier_sim.js";
+import { DEC, tr, tpl } from "/static/js/pathifier_i18n.js";
 
 const EMPTY = { type: "FeatureCollection", features: [] };
 // during a race the runners get clearly different colours (the validated type palette, no
@@ -48,7 +49,7 @@ function slice(coords, a, b) {
 }
 
 export default {
-  template: `
+  template: tpl(`
   <div class="pf-group-map">
     <div ref="map" style="position:absolute; inset:0"></div>
     <div class="pf-map-tools pf-map-tools--detail">${layerMenu("sm")}</div>
@@ -72,7 +73,7 @@ export default {
       <q-btn flat round dense size="sm" icon="close" @click="stopRace" aria-label="Rennen beenden" class="pf-race-stop" />
     </div>
     <div v-if="raceNote" class="pf-pick-hint pf-pick-hint--bottom">{{ raceNote }}</div>
-  </div>`,
+  </div>`),
 
   props: {
     ids: { type: Array, default: () => [] },
@@ -294,7 +295,7 @@ export default {
       const ref = this.reference();
       if (!ref || ref.length < 2) return;
       for (const [pt, icon, cls, tip] of [[ref[0], "flag", "pf-end-start", "Start"],
-                                          [ref[ref.length - 1], "sports_score", "pf-end-finish", "Ziel"]]) {
+                                          [ref[ref.length - 1], "sports_score", "pf-end-finish", tr("Ziel")]]) {
         const el = document.createElement("div");
         el.className = `pf-end-marker ${cls}`;
         el.title = tip;
@@ -335,7 +336,7 @@ export default {
     // entries: [{id, color, name}] - the full streams come from /api/items (HTTP, cached)
     async startRace(entries) {
       this.stopRace(false);
-      this.raceNote = "Rennen wird geladen …";
+      this.raceNote = tr("Rennen wird geladen …");
       const seg = this.segment?.a && this.segment?.b ? this.segment : null;
       const loaded = await Promise.all(entries.map((e) =>
         fetch(`/api/items/${e.id}`, { credentials: "same-origin" })
@@ -351,11 +352,11 @@ export default {
         runners.push({ ...entries[k], color: RACE_COLORS[runners.length % RACE_COLORS.length], tl });
       });
       if (runners.length < 1) {
-        this.raceNote = "Keine der gewählten Touren hat Zeitstempel" + (seg ? " auf diesem Abschnitt." : ".");
+        this.raceNote = tr("Keine der gewählten Touren hat Zeitstempel") + (seg ? tr(" auf diesem Abschnitt.") : ".");
         setTimeout(() => (this.raceNote = ""), 4000);
         return;
       }
-      this.raceNote = skipped ? `${skipped} Tour(en) ohne passende Zeitdaten ausgelassen` : "";
+      this.raceNote = skipped ? tr`${skipped} Tour(en) ohne passende Zeitdaten ausgelassen` : "";
       if (skipped) setTimeout(() => (this.raceNote = ""), 4000);
       this.runners = runners;
       this.raceColors = Object.fromEntries(runners.map((r) => [r.id, r.color]));
@@ -423,7 +424,7 @@ export default {
       this.race.board = board.map((r) => ({
         id: r.id, color: r.color, name: r.name,
         value: r.done ? fmtClock(r.finish)
-          : r === lead ? `${(r.dist / 1000).toFixed(2).replace(".", ",")} km`
+          : r === lead ? `${(r.dist / 1000).toFixed(2).replace(".", DEC)} km`
           : `−${Math.round(lead.dist - r.dist)} m`,
       }));
       this.race.clock = fmtClock(t);

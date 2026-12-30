@@ -45,7 +45,9 @@ RESUME_JS = """
   const showVeil = () => {
     veil = document.createElement("div");
     veil.className = "pf-resume";
-    veil.innerHTML = '<span class="pf-resume-pill">Verbinde …</span>';
+    veil.innerHTML = '<span class="pf-resume-pill">'
+      + (document.documentElement.lang.startsWith('de') ? 'Verbinde …' : 'Connecting …')
+      + '</span>';
     document.body.appendChild(veil);
   };
   document.addEventListener("visibilitychange", () => {

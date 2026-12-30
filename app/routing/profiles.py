@@ -13,6 +13,8 @@ All profiles use BRouter's stock profiles (MIT, shipped with BRouter 1.7.10).
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from app.i18n import tr
+
 BRF_DIR = Path(__file__).parent / "brf"
 
 
@@ -48,7 +50,7 @@ _WET = Param("iswet", "Nasse Wege", (("0", "egal"), ("1", "meiden")))
 
 def _sac(default: str) -> Param:
     levels = (("1", "T1"), ("2", "T2"), ("3", "T3"), ("4", "T4"), ("5", "T5"))
-    return Param("SAC_scale_limit", "Max. Schwierigkeit",
+    return Param("SAC_scale_limit", tr("Max. Schwierigkeit"),
                  tuple(sorted(levels, key=lambda c: c[0] != default)))  # fmt: skip
 
 
@@ -179,7 +181,7 @@ def get(key: str) -> Profile:
     try:
         return PROFILES[key]
     except KeyError as e:
-        raise ProfileError(f"Unbekanntes Profil: {key!r}") from e
+        raise ProfileError(tr("Unbekanntes Profil: {0!r}", key)) from e
 
 
 def defaults(profile: Profile) -> dict[str, str]:

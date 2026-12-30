@@ -19,6 +19,7 @@ import {
   EXAGGERATIONS, HeightField, TILE, decodeHeights, imageZoom, localFrame, lonLatToPx, pickGrid,
   thinIndices, trackBounds,
 } from "/static/js/pathifier_vrgeo.js";
+import { DEC, tr, tpl } from "/static/js/pathifier_i18n.js";
 
 const MODEL_SIZE = 1.2; // m: the longer side of the model on a table (VR/MR, screen)
 const DESK_SIZE = 0.5; // m: on a phone's desk (AR)
@@ -29,9 +30,9 @@ const MAX_POINTS = 2000; // per line
 const DOT_ROOM = 0.007; // m: the dot's radius in the room, whatever the model's scale
 const LINE_PX = 3; // line width in pixels (the same at every zoom)
 const METRICS = [
-  { key: "ele", label: "Höhe", unit: "Höhe (m)", stroke: "#6E685E", filled: true },
-  { key: "hr", label: "Puls", unit: "Puls (bpm)", stroke: "#E34948" },
-  { key: "speed", label: "Tempo", unit: "Tempo (km/h)", stroke: "#2A78D6" },
+  { key: "ele", label: tr("Höhe"), unit: tr("Höhe (m)"), stroke: "#6E685E", filled: true },
+  { key: "hr", label: tr("Puls"), unit: tr("Puls (bpm)"), stroke: "#E34948" },
+  { key: "speed", label: tr("Tempo"), unit: tr("Tempo (km/h)"), stroke: "#2A78D6" },
 ];
 const PROFILE_W = 260, PROFILE_H = 54;
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
@@ -41,7 +42,7 @@ const DOCK = { tablet: { pos: [0, 0.12, 0.03], rx: -0.75 }, legend: { pos: [0, 0
 const PANEL_REACH = 0.16; // m: a grip this close to a panel takes the panel, not the model
 const LONG_PRESS = 0.6; // s: holding Y swaps the hands of the panels
 const absolute = (url) => (url.startsWith("/") ? location.origin + url : url);
-const num = (v, d = 0) => v.toFixed(d).replace(".", ",");
+const num = (v, d = 0) => v.toFixed(d).replace(".", DEC);
 
 // tile loader for the map config's dem/satellite entry: (z, x, y) -> ImageBitmap | null
 async function tileSource(cfg) {
@@ -113,7 +114,7 @@ function loadLayout() {
 }
 
 export default {
-  template: `
+  template: tpl(`
   <div class="pf-vr">
     <div ref="stage" class="pf-vr-stage"></div>
     <div ref="ui" class="pf-vr-ui" :class="{ 'pf-vr-ui--ar': arPhone }">
@@ -219,7 +220,7 @@ export default {
         </div>
       </div>
     </div>
-  </div>`,
+  </div>`),
 
   props: {
     items: Array, // [{id, name, color, date, pace}]
@@ -230,7 +231,7 @@ export default {
 
   data() {
     return {
-      status: "Lade Touren …", ready: false, modes: { vr: false, ar: false }, tours: [], current: null,
+      status: tr("Lade Touren …"), ready: false, modes: { vr: false, ar: false }, tours: [], current: null,
       playing: false, exaggeration: 1.5, speed: 60, metric: "ele", rows: [], profile: null, cursorX: 0,
       xrMode: null, arPhone: false, placing: false, metricOptions: [],
       listOpen: window.innerWidth >= 600, // phones: the model first, the list on request
@@ -258,7 +259,7 @@ export default {
     try {
       await this.build();
     } catch (e) {
-      this.status = `Fehler: ${e.message || e}`;
+      this.status = tr`Fehler: ${e.message || e}`;
       return;
     }
     this.ready = true;
@@ -399,12 +400,12 @@ export default {
         return s.kind === "track" ? { ...it, streams: s } : null;
       });
       const tours = loaded.filter(Boolean);
-      if (!tours.length) throw new Error("keine Tour mit Strecke");
+      if (!tours.length) throw new Error(tr("keine Tour mit Strecke"));
       const bounds = trackBounds(tours.map((t) => t.streams));
-      if (!bounds) throw new Error("keine Positionen");
+      if (!bounds) throw new Error(tr("keine Positionen"));
 
       // 2. the terrain: DEM tiles -> one height field
-      this.status = "Lade Gelände …";
+      this.status = tr("Lade Gelände …");
       const dem = await tileSource(this.mapConfig?.dem);
       const grid = pickGrid(bounds, Math.min(13, dem?.maxzoom ?? 13), 36);
       const hf = new HeightField(grid);
@@ -431,11 +432,11 @@ export default {
       this.lift = this.size / 1500; // lines just above the surface
 
       // 3. imagery for the surface (satellite if there is one)
-      this.status = "Lade Luftbild …";
+      this.status = tr("Lade Luftbild …");
       const texture = await this.loadImagery(grid);
 
       // 4. meshes; the heavy part (streams, meshes) stays outside Vue, the list gets a copy
-      this.status = "Baue Modell …";
+      this.status = tr("Baue Modell …");
       this.buildTerrain(texture);
       this.tourData = tours.map((t) => this.prepareTour(t));
       this.tours = this.tourData.map((t) => ({ id: t.id, name: t.name, color: t.color, date: t.date }));
@@ -443,8 +444,8 @@ export default {
       this.buildDot();
       this.placeForScreen();
       const area = `${num(this.frameGeo.width / 1000, 1)} × ${num(this.frameGeo.depth / 1000, 1)} km`;
-      this.status = `${tours.length} ${tours.length === 1 ? "Tour" : "Touren"} · ${area}`
-        + (this.items.length > tours.length ? ` · ${this.items.length - tours.length} ohne Strecke` : "");
+      this.status = `${tours.length} ${tours.length === 1 ? "Tour" : tr("Touren")} · ${area}`
+        + (this.items.length > tours.length ? tr` · ${this.items.length - tours.length} ohne Strecke` : "");
     },
 
     // a tour's replay clock and its points on the model (x, z and the ground below, once)
@@ -732,7 +733,7 @@ export default {
           this.onResize();
         });
       } catch (e) {
-        this.status = `VR nicht möglich: ${e.message || e}`;
+        this.status = tr`VR nicht möglich: ${e.message || e}`;
       }
     },
 
@@ -1205,10 +1206,10 @@ export default {
       ctx.textBaseline = "top";
       ctx.fillStyle = "#1f2937";
       ctx.font = "600 46px Inter, sans-serif";
-      ctx.fillText((t?.name || "Trigger auf eine Tour").slice(0, 34), 36, 30);
+      ctx.fillText((t?.name || tr("Trigger auf eine Tour")).slice(0, 34), 36, 30);
       ctx.font = "32px Inter, sans-serif";
       ctx.fillStyle = "#6E685E";
-      ctx.fillText(t ? `${t.date} · ${this.playing ? "läuft" : "Pause"} · ${this.speed}× · Überhöhung ${this.exaggerationLabel}` : "", 36, 88);
+      ctx.fillText(t ? tr`${t.date} · ${this.playing ? tr("läuft") : "Pause"} · ${this.speed}× · Überhöhung ${this.exaggerationLabel}` : "", 36, 88);
       rows.forEach((r, j) => {
         const x = 36 + (j % 3) * 320, y = 150 + Math.floor(j / 3) * 92;
         ctx.fillStyle = r.color || "#6E685E";
@@ -1265,9 +1266,9 @@ export default {
       }
       ctx.fillStyle = "#6E685E";
       ctx.font = "28px Inter, sans-serif";
-      ctx.fillText("Links: X Überhöhung · Y zurück (halten: Tafel-Hand tauschen)", 36, 600);
-      ctx.fillText("Stick: fliegen, wohin du schaust · drücken: Diagramm", 36, 645);
-      ctx.fillText("Tafel mit der anderen Hand greifen: im Raum abstellen", 36, 690);
+      ctx.fillText(tr("Links: X Überhöhung · Y zurück (halten: Tafel-Hand tauschen)"), 36, 600);
+      ctx.fillText(tr("Stick: fliegen, wohin du schaust · drücken: Diagramm"), 36, 645);
+      ctx.fillText(tr("Tafel mit der anderen Hand greifen: im Raum abstellen"), 36, 690);
       p.tex.needsUpdate = true;
     },
 
@@ -1283,12 +1284,12 @@ export default {
       ctx.textBaseline = "top";
       ctx.fillStyle = "#1f2937";
       ctx.font = "600 34px Inter, sans-serif";
-      ctx.fillText(`Rechts: A ${this.playing ? "Pause" : "Start"} · B nächste`, 26, 22);
+      ctx.fillText(tr`Rechts: A ${this.playing ? "Pause" : "Start"} · B nächste`, 26, 22);
       ctx.font = "30px Inter, sans-serif";
       ctx.fillStyle = "#6E685E";
-      ctx.fillText("Stick ↔ drehen · ↕ zoomen", 26, 82);
-      ctx.fillText(`Stick drücken: Tempo (${this.speed}×)`, 26, 132);
-      ctx.fillText("Trigger: Tour · Griff (beide): kippen", 26, 182);
+      ctx.fillText(tr("Stick ↔ drehen · ↕ zoomen"), 26, 82);
+      ctx.fillText(tr`Stick drücken: Tempo (${this.speed}×)`, 26, 132);
+      ctx.fillText(tr("Trigger: Tour · Griff (beide): kippen"), 26, 182);
       p.tex.needsUpdate = true;
     },
 

@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from app.db import Database
+from app.i18n import tr
 from app.ingest.models import ParseError
 from app.ingest.pipeline import (
     FileAnalysis,
@@ -243,7 +244,7 @@ async def scan_library(
                     repo.replace_items(conn, owner_id, file_id, outcome.items, rev, types)
                 else:
                     result.errors += 1
-                    message = str(outcome) if isinstance(outcome, ParseError) else "Lesefehler"
+                    message = str(outcome) if isinstance(outcome, ParseError) else tr("Lesefehler")
                     if not isinstance(outcome, ParseError):
                         log.warning("Parsing %s failed", f.rel_path, exc_info=outcome)
                     repo.clear_items(conn, file_id)

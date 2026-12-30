@@ -25,6 +25,7 @@ from app.auth import secrets
 from app.auth.users import get_user
 from app.config import Settings, get_settings, local_tz
 from app.db import Database, get_db
+from app.i18n import tr
 from app.ingest.fit import fit_summary
 from app.integrations import garmin_gear as gg
 from app.integrations import garmin_import as gi
@@ -95,9 +96,9 @@ def _check_gpx(data: bytes) -> None:
     try:
         items = parse_gpx(data)
     except Exception as e:  # any parser failure: keep what we have
-        raise GarminError("Garmin hat keine lesbare GPX-Datei geliefert.") from e
+        raise GarminError(tr("Garmin hat keine lesbare GPX-Datei geliefert.")) from e
     if not any(isinstance(i, ParsedTrack) and len(i.lat) >= 2 for i in items):
-        raise GarminError("Garmin liefert für diese Aktivität keine Strecke.")
+        raise GarminError(tr("Garmin liefert für diese Aktivität keine Strecke."))
 
 
 def garmin_dir(settings: Settings, username: str) -> Path:
@@ -173,7 +174,7 @@ class GarminService:
         self._drop_stale_logins()
         pending = self._logins.get(user_id)
         if pending is None:
-            raise GarminError("Die Anmeldung ist abgelaufen – bitte erneut starten.")
+            raise GarminError(tr("Die Anmeldung ist abgelaufen – bitte erneut starten."))
         session, _, email = pending
         await run.io_bound(session.finish_mfa, code)  # a wrong code keeps the session for a retry
         del self._logins[user_id]
@@ -188,7 +189,7 @@ class GarminService:
         """Forget the tokens. Downloaded activities stay (they are the user's data)."""
         secrets.delete(self.db, user_id, "garmin")
         self._logins.pop(user_id, None)
-        self._set_state(user_id, state="idle", message="Verbindung getrennt.")
+        self._set_state(user_id, state="idle", message=tr("Verbindung getrennt."))
 
     # ------------------------------------------------------------ sync
 
@@ -202,7 +203,7 @@ class GarminService:
         if lock.locked():
             return  # a sync is running; it picks up everything new anyway
         async with lock:
-            with jobs.track("garmin", "Garmin-Sync", user_id) as job:
+            with jobs.track("garmin", tr("Garmin-Sync"), user_id) as job:
                 await self._sync_guarded(user_id, full)
                 s = self.status(user_id)
                 job.ok, job.message = s.state not in ("error", "auth_error"), s.message
@@ -219,14 +220,14 @@ class GarminService:
             self._set_state(user_id, state="error", message=str(e))
         except Exception:
             log.exception("Garmin sync for user %s failed", user_id)
-            self._set_state(user_id, state="error", message="Sync fehlgeschlagen (siehe Log).")
+            self._set_state(user_id, state="error", message=tr("Sync fehlgeschlagen (siehe Log)."))
 
     async def _sync(self, user_id: int, full: bool = False) -> None:
         user = get_user(self.db, user_id)
         tokens = secrets.load(self.db, user_id, "garmin")
         if user is None or tokens is None:
             return
-        self._set_state(user_id, state="running", message="Verbinde …", done=0, total=0)
+        self._set_state(user_id, state="running", message=tr("Verbinde …"), done=0, total=0)
         client: GarminClient = await run.io_bound(self.backend.from_tokens, tokens)
         status = self.status(user_id)
 
@@ -247,7 +248,7 @@ class GarminService:
         listed: list[Activity] = []
         start = 0
         while True:
-            self._set_state(user_id, message=f"Lese Aktivitätenliste ({len(listed)}) …")
+            self._set_state(user_id, message=tr("Lese Aktivitätenliste ({0}) …", len(listed)))
             page = await run.io_bound(client.list_activities, start, PAGE_SIZE)
             listed.extend(page)
             fresh = [a for a in page if a.id not in known]
@@ -273,7 +274,15 @@ class GarminService:
             self._mark(user_id, aid, downloaded=True, error=None)
         todo = [a for a in todo if a.id not in adopted]
         errors = 0
-        self._set_state(user_id, total=len(todo), done=0, message=f"Lade {len(todo)} Aktivitäten …")
+        self._set_state(
+            user_id,
+            total=len(todo),
+            done=0,
+            message=tr(
+                "Lade {0} Aktivitäten …",
+                len(todo),
+            ),
+        )
         for i, activity in enumerate(todo, 1):
             try:
                 raw = await run.io_bound(client.download_original, activity.id)
@@ -298,7 +307,13 @@ class GarminService:
         edited = await run.io_bound(self._edited, user_id, listed)
         updated = 0
         for activity in edited[:REFETCH_PER_SYNC]:
-            self._set_state(user_id, message=f"Aktualisiere „{activity.name or activity.id}“ …")
+            self._set_state(
+                user_id,
+                message=tr(
+                    "Aktualisiere „{0}“ …",
+                    activity.name or activity.id,
+                ),
+            )
             try:
                 await self._refetch(user_id, client, folder, activity)
                 updated += 1
@@ -317,13 +332,13 @@ class GarminService:
         wellness_note = await self._sync_wellness(user_id, client)
         gear_note = await self._sync_gear(user_id, client, force=full)
         secrets.store(self.db, user_id, "garmin", await run.io_bound(client.dump_tokens))
-        message = f"{len(todo) - errors} neue Aktivitäten" if todo else "Alles aktuell"
+        message = tr("{0} neue Aktivitäten", len(todo) - errors) if todo else tr("Alles aktuell")
         if updated:
-            message += f", {updated} in Garmin bearbeitete aktualisiert"
+            message += tr(", {0} in Garmin bearbeitete aktualisiert", updated)
         if retitled:
-            message += f", {retitled} Titel/Typen aus Garmin übernommen"
+            message += tr(", {0} Titel/Typen aus Garmin übernommen", retitled)
         if errors:
-            message += f", {errors} nicht ladbar (z. B. ohne GPS-Datei)"
+            message += tr(", {0} nicht ladbar (z. B. ohne GPS-Datei)", errors)
         if wellness_note:
             message += f" · {wellness_note}"
         if gear_note:
@@ -338,7 +353,7 @@ class GarminService:
         more history, within a request budget shared round robin by the sources. A source that
         fails is skipped until the next sync; nothing here fails the activity sync
         except an expired login. Returns a note for the status message, if any."""
-        self._set_state(user_id, message="Lade Gesundheitswerte …")
+        self._set_state(user_id, message=tr("Lade Gesundheitswerte …"))
         today = datetime.now(local_tz()).date()
         with self.db.connect() as conn:
             first = gw.first_activity_day(conn, user_id, local_tz())
@@ -360,7 +375,7 @@ class GarminService:
                 except GarminAuthError:
                     raise
                 except GarminRateLimited:
-                    return "Gesundheitswerte: Garmin bremst, Rest beim nächsten Sync"
+                    return tr("Gesundheitswerte: Garmin bremst, Rest beim nächsten Sync")
                 except GarminError as e:
                     log.info("Garmin wellness %s for user %s skipped: %s", key, user_id, e)
                     queues.pop(key)
@@ -381,7 +396,7 @@ class GarminService:
         with self.db.connect() as conn:
             if not force and not gg.due(conn, user_id):
                 return None
-        self._set_state(user_id, message="Lade Ausrüstung …")
+        self._set_state(user_id, message=tr("Lade Ausrüstung …"))
         try:
             gear = gg.parse_gear(await run.io_bound(client.gear))
         except GarminAuthError:
@@ -400,7 +415,7 @@ class GarminService:
             except GarminAuthError:
                 raise
             except GarminRateLimited:
-                return "Ausrüstung: Garmin bremst, Rest beim nächsten Sync"
+                return tr("Ausrüstung: Garmin bremst, Rest beim nächsten Sync")
             except GarminError as e:
                 log.info("Garmin gear %s skipped: %s", piece.uuid, e)
                 continue
@@ -435,13 +450,20 @@ class GarminService:
         Waits for a running sync; works without a Garmin connection."""
         lock = self._locks.setdefault(user_id, asyncio.Lock())
         async with lock:
-            with jobs.track("garmin-import", "Garmin-Export importieren", user_id) as job:
+            with jobs.track("garmin-import", tr("Garmin-Export importieren"), user_id) as job:
                 staging = self.settings.data_dir / "tmp" / f"garmin-import-{uuid.uuid4().hex}"
                 try:
                     result = await self._import(user_id, sources, staging)
                 except Exception as e:
                     log.exception("Garmin-Export-Import für %s fehlgeschlagen", user_id)
-                    self._set_state(user_id, state="error", message=f"Import fehlgeschlagen: {e}")
+                    self._set_state(
+                        user_id,
+                        state="error",
+                        message=tr(
+                            "Import fehlgeschlagen: {0}",
+                            e,
+                        ),
+                    )
                     job.ok, job.message = False, str(e)
                     return None
                 finally:
@@ -455,7 +477,7 @@ class GarminService:
         assert user is not None
         store = garmin_dir(self.settings, user.username)
         store.mkdir(parents=True, exist_ok=True)
-        self._set_state(user_id, state="running", message="Entpacke Garmin-Export …",
+        self._set_state(user_id, state="running", message=tr("Entpacke Garmin-Export …"),
                         done=0, total=0)  # fmt: skip
         fits, activities = await run.io_bound(gi.collect, sources, staging)
         result = ImportResult(activities=activities)
@@ -495,7 +517,7 @@ class GarminService:
 
             await run.io_bound(place_batch)
             done = min(total, start + IMPORT_BATCH)
-            self._set_state(user_id, message=f"Importiere Garmin-Export … {done}/{total}",
+            self._set_state(user_id, message=tr("Importiere Garmin-Export … {0}/{1}", done, total),
                             done=done, total=total)  # fmt: skip
             if result.imported and (start // IMPORT_BATCH) % 10 == 9:
                 self.library.request_scan(user_id)  # the map fills while importing
@@ -694,11 +716,11 @@ class GarminService:
     async def refetch_activity(self, user_id: int, activity_id: int) -> str:
         """Fetch one activity again as Garmin shows it now (button in the Garmin panel)."""
         if self.status(user_id).state == "running":
-            return "Der Garmin-Sync läuft gerade – bitte danach erneut versuchen."
+            return tr("Der Garmin-Sync läuft gerade – bitte danach erneut versuchen.")
         user = get_user(self.db, user_id)
         tokens = secrets.load(self.db, user_id, "garmin")
         if user is None or tokens is None:
-            return "Nicht mit Garmin verbunden."
+            return tr("Nicht mit Garmin verbunden.")
         with self.db.connect() as conn:
             row = conn.execute(
                 "SELECT name, type_key, start_time, duration_s, distance_m "

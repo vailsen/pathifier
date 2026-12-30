@@ -2,15 +2,17 @@
 // dashboard's load widget (tests: tests/js/load_test.mjs).
 
 // heart rate zones 1-5, an ordinal scale (checked for colour blindness, like the type palette)
+import { tr } from "/static/js/pathifier_i18n.js";
+
 export const ZONE_COLORS = ["#D9D4CA", "#9DC3EC", "#2A78D6", "#F2A33A", "#B3261E"];
 
 // what a session trained, after Garmin's "load focus" (its training effect label) plus strength
 export const EFFECTS = [
-  { key: "easy", label: "Locker", hint: "Erholung, Grundlage", color: "#7FB3E6" },
-  { key: "aerobic", label: "Intensiv aerob", hint: "Tempo, Schwelle, VO2max", color: "#1F5F99" },
-  { key: "anaerobic", label: "Anaerob", hint: "Anaerobe Kapazität, Sprint", color: "#EB6834" },
-  { key: "strength", label: "Kraft", hint: "Krafttraining", color: "#5C3A21" },
-  { key: "none", label: "Ohne Angabe", hint: "kein Trainingseffekt von Garmin", color: "#C9C3B8" },
+  { key: "easy", label: tr("Locker"), hint: tr("Erholung, Grundlage"), color: "#7FB3E6" },
+  { key: "aerobic", label: tr("Intensiv aerob"), hint: tr("Tempo, Schwelle, VO2max"), color: "#1F5F99" },
+  { key: "anaerobic", label: tr("Anaerob"), hint: tr("Anaerobe Kapazität, Sprint"), color: "#EB6834" },
+  { key: "strength", label: tr("Kraft"), hint: tr("Krafttraining"), color: "#5C3A21" },
+  { key: "none", label: tr("Ohne Angabe"), hint: tr("kein Trainingseffekt von Garmin"), color: "#C9C3B8" },
 ];
 const LABEL_EFFECT = {
   RECOVERY: "easy", BASE: "easy", AEROBIC_BASE: "easy",
@@ -152,11 +154,11 @@ export function acuteChronic(days, at) {
 
 // how the ratio reads (the usual bands of the acute:chronic workload ratio)
 export function ratioStatus(ratio) {
-  if (ratio == null) return { key: "none", text: "noch zu wenig Verlauf" };
-  if (ratio < 0.8) return { key: "low", text: "weniger als gewohnt" };
-  if (ratio <= 1.3) return { key: "ok", text: "im Gleichgewicht" };
-  if (ratio <= 1.5) return { key: "high", text: "steigt schnell" };
-  return { key: "risk", text: "zu schnell – Verletzungsrisiko" };
+  if (ratio == null) return { key: "none", text: tr("noch zu wenig Verlauf") };
+  if (ratio < 0.8) return { key: "low", text: tr("weniger als gewohnt") };
+  if (ratio <= 1.3) return { key: "ok", text: tr("im Gleichgewicht") };
+  if (ratio <= 1.5) return { key: "high", text: tr("steigt schnell") };
+  return { key: "risk", text: tr("zu schnell – Verletzungsrisiko") };
 }
 
 // weekday (Mon = 0) x hour of day: how often (and how long) training starts there
@@ -194,10 +196,10 @@ export function polarClass(p) {
   const total = p.easy + p.mid + p.hard;
   if (!total) return null;
   const easy = p.easy / total, mid = p.mid / total, hard = p.hard / total;
-  if (easy >= 0.75 && hard >= mid) return { key: "polarised", text: "polarisiert – viel locker, wenig dazwischen" };
-  if (easy >= 0.7) return { key: "pyramidal", text: "pyramidal – viel locker, nach oben weniger" };
-  if (mid >= 0.25) return { key: "threshold", text: "schwellenlastig – viel im mittleren Bereich" };
-  return { key: "hard", text: "intensiv – wenig lockere Zeit" };
+  if (easy >= 0.75 && hard >= mid) return { key: "polarised", text: tr("polarisiert – viel locker, wenig dazwischen") };
+  if (easy >= 0.7) return { key: "pyramidal", text: tr("pyramidal – viel locker, nach oben weniger") };
+  if (mid >= 0.25) return { key: "threshold", text: tr("schwellenlastig – viel im mittleren Bereich") };
+  return { key: "hard", text: tr("intensiv – wenig lockere Zeit") };
 }
 
 // ---------------------------------------------------------------- consistency

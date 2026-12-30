@@ -7,6 +7,8 @@ from pathlib import Path
 from nicegui import app, ui
 from nicegui.dependencies import register_importmap_override
 
+from app import i18n
+
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
 # Accent is still an open question in ROADMAP.md (Waldgrün vs. Signal-Orange); change it here.
@@ -214,6 +216,8 @@ def apply_colors(theme: str = "light") -> ui.dark_mode:
     switches it on the open page)."""
     mode = theme_mode(theme)
     client = ui.context.client
+    if not hasattr(client, "pf_lang"):  # a page without a login (reset)
+        i18n.activate()
     # Quasar starts in the user's mode (else it starts light and the dark-mode element
     # switches a moment later - a white flash on every page change); a copy of the page
     # object: it is shared by all clients of the route

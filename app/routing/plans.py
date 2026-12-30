@@ -20,6 +20,7 @@ from xml.sax.saxutils import escape, quoteattr
 from shapely.geometry import LineString
 
 from app.config import Settings
+from app.i18n import tr
 from app.library.ops import sanitize_name
 from app.library.paths import PLANS_FOLDER, PathError, library_root, resolve_rel
 from app.routing import codec, profiles
@@ -73,15 +74,15 @@ def _stop(raw) -> tuple | None:
 
 def parse_waypoints(raw) -> list[Waypoint]:
     if not isinstance(raw, list) or not 2 <= len(raw) <= MAX_LEGS + 1:
-        raise PlanError(f"Eine Route braucht 2 bis {MAX_LEGS + 1} Punkte.")
+        raise PlanError(tr("Eine Route braucht 2 bis {0} Punkte.", MAX_LEGS + 1))
     out = []
     for w in raw:
         try:
             lon, lat = float(w["lon"]), float(w["lat"])
         except (KeyError, TypeError, ValueError) as e:
-            raise PlanError("Ungültiger Wegpunkt.") from e
+            raise PlanError(tr("Ungültiger Wegpunkt.")) from e
         if not (-180 <= lon <= 180 and -85 <= lat <= 85) or math.isnan(lon + lat):
-            raise PlanError("Wegpunkt außerhalb der Karte.")
+            raise PlanError(tr("Wegpunkt außerhalb der Karte."))
         name = str(w.get("name") or "").strip()[:NAME_MAX] or None
         out.append(Waypoint(round(lon, 6), round(lat, 6), name, bool(w.get("straight")),
                             _stop(w.get("stop"))))  # fmt: skip
@@ -189,7 +190,8 @@ def to_gpx(name: str, profile: str, coords: list[tuple], wps: list[Waypoint],
            '<gpx version="1.1" creator="Pathifier" xmlns="http://www.topografix.com/GPX/1/1">\n'
            f"  <metadata><name>{escape(name)}</name>{_link(plan_id)}</metadata>\n"]  # fmt: skip
     for i, w in enumerate(wps if points else []):
-        label = w.name or ("Start" if i == 0 else "Ziel" if i == len(wps) - 1 else f"Punkt {i}")
+        last = i == len(wps) - 1
+        label = w.name or ("Start" if i == 0 else tr("Ziel") if last else tr("Punkt {0}", i))
         extra = "<sym>Restaurant</sym><type>Einkehr</type>" if w.stop else ""
         out.append(f"  <wpt lat={quoteattr(f'{w.lat:.6f}')} lon={quoteattr(f'{w.lon:.6f}')}>"
                    f"<name>{escape(label)}</name>{extra}</wpt>\n")  # fmt: skip
@@ -263,8 +265,11 @@ async def save_plan(
     legs = await service.legs(profile, options, leg_list(wps, loop))
     bad = [i for i, leg in enumerate(legs) if not leg["ok"]]
     if bad:
-        raise PlanError(f"Abschnitt {bad[0] + 1} lässt sich nicht berechnen: "
-                        f"{legs[bad[0]]['message']}")  # fmt: skip
+        raise PlanError(tr(
+            "Abschnitt {0} lässt sich nicht berechnen: {1}",
+            bad[0] + 1,
+            legs[bad[0]]['message'],
+        ))  # fmt: skip
     coords = join_legs(legs)
     ascent, descent = codec.climb(coords)
     length = sum(leg["dist_m"] for leg in legs)
@@ -297,7 +302,7 @@ async def save_plan(
                 (*values.values(), plan_id, owner_id),
             )
             if cur.rowcount == 0:
-                raise PlanError("Route nicht gefunden.")
+                raise PlanError(tr("Route nicht gefunden."))
         bump_rev(conn, owner_id)
         gpx = to_gpx(name, profile, coords, wps, plan_id)
         _write_atomic(gpx_path(settings, username, plan_id), gpx)
@@ -336,13 +341,15 @@ def update_meta(conn: sqlite3.Connection, owner_id: int, plan_id: int, data: dic
 def delete_plan(
     conn: sqlite3.Connection, settings: Settings, owner_id: int, username: str, plan_id: int
 ) -> bool:
+    # looked up first: the plan's row knows its path, the library index may not yet (no scan since)
+    copy = _find_copy(conn, settings, owner_id, username, plan_id)
     cur = conn.execute("DELETE FROM plans WHERE id = ? AND owner_id = ?", (plan_id, owner_id))
     if not cur.rowcount:
         return False
     bump_rev(conn, owner_id)
     gpx_path(settings, username, plan_id).unlink(missing_ok=True)
     legs_path(settings, username, plan_id).unlink(missing_ok=True)
-    if (copy := _find_copy(conn, settings, owner_id, username, plan_id)) is not None:
+    if copy is not None:
         copy.unlink(missing_ok=True)  # the route goes, its library copy with it
     return True
 

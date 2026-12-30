@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from app.auth.users import User
 from app.config import get_settings
 from app.db import Database
+from app.i18n import group_name, tr
 from app.library import repo
 from app.library.access import direct_items, shared_links, shares_for
 from app.library.colors import tour_shade
@@ -68,7 +69,7 @@ GROUP_SQL = (
 def _group(row: sqlite3.Row | None) -> Group | None:
     if row is None:
         return None
-    return Group(row["id"], row["name"], bool(row["hidden"]), row["n"], row["parts"],
+    return Group(row["id"], group_name(row["name"]), bool(row["hidden"]), row["n"], row["parts"],
                  bool(row["favorite"]))  # fmt: skip
 
 
@@ -113,7 +114,7 @@ def members(conn: sqlite3.Connection, user_id: int, series_id: int) -> list[dict
     for r in rows:
         style = resolver.style(user_id, r["rel_path"], r["file_id"], r["id"])
         out.append({
-            "id": r["id"], "name": r["name"] or "Ohne Titel", "start": r["start_time"],
+            "id": r["id"], "name": r["name"] or tr("Ohne Titel"), "start": r["start_time"],
             "distance_m": r["distance_m"], "duration_s": r["duration_s"],
             "moving_s": r["moving_s"],
             "speed_kmh": r["speed_avg"] * 3.6 if r["speed_avg"] else None,
@@ -152,7 +153,7 @@ def collection(conn: sqlite3.Connection, user_id: int, item_ids: list[int]) -> l
     )  # fmt: skip
     return [
         {
-            "id": r["id"], "name": r["name"] or "Ohne Titel", "start": r["start_time"],
+            "id": r["id"], "name": r["name"] or tr("Ohne Titel"), "start": r["start_time"],
             "distance_m": r["distance_m"], "duration_s": r["duration_s"],
             "moving_s": r["moving_s"],
             "speed_kmh": r["speed_avg"] * 3.6 if r["speed_avg"] else None,
@@ -202,7 +203,7 @@ def set_member_visibility(
     """Show ``show`` (None: all members) and hide ``hide`` - per viewer, like the eye toggle."""
     with db.connect() as conn:
         if get_group(conn, user.id, series_id) is None:
-            raise Forbidden("Diese Gruppe gibt es nicht (mehr).")
+            raise Forbidden(tr("Diese Gruppe gibt es nicht (mehr)."))
         rows = {r["id"]: r for r in conn.execute(
             "SELECT i.id, f.rel_path FROM merged_members m JOIN items i ON i.id = m.item_id "
             "JOIN files f ON f.id = i.file_id WHERE m.series_id = ?", (series_id,))}  # fmt: skip
@@ -259,7 +260,7 @@ def save_segment(
 ) -> int:
     name = name.strip()
     if not name:
-        raise ValueError("Bitte einen Namen angeben.")
+        raise ValueError(tr("Bitte einen Namen angeben."))
     with db.transaction() as conn:
         return conn.execute(
             "INSERT INTO segments (owner_id, name, a_lat, a_lon, b_lat, b_lon, distance_m, "
@@ -287,7 +288,7 @@ def set_segment_favorite(db: Database, user: User, segment_id: int, on: bool) ->
 def rename_segment(db: Database, user: User, segment_id: int, name: str) -> None:
     name = name.strip()
     if not name:
-        raise ValueError("Bitte einen Namen angeben.")
+        raise ValueError(tr("Bitte einen Namen angeben."))
     with db.transaction() as conn:
         conn.execute(
             "UPDATE segments SET name = ? WHERE id = ? AND owner_id = ?",
@@ -403,7 +404,7 @@ async def efforts(
         e = found.get(r["id"])
         if e:
             out.append({
-                "id": r["id"], "name": r["name"] or "Ohne Titel", "src": r["source"],
+                "id": r["id"], "name": r["name"] or tr("Ohne Titel"), "src": r["source"],
                 "color": tour_shade(r["color"] or "#6B7280", r["id"], GROUP_SPREAD),
                 "type_name": r["type_name"], **e,
             })  # fmt: skip

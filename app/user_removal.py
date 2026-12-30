@@ -21,6 +21,7 @@ from app.auth import users as users_repo
 from app.auth.users import User, UserError
 from app.config import Settings
 from app.db import Database
+from app.i18n import tr
 
 log = logging.getLogger(__name__)
 
@@ -47,7 +48,7 @@ def user_dir(settings: Settings, user: User) -> Path:
     path = settings.users_dir / user.username
     # usernames are validated ([a-z0-9][a-z0-9._-]*), but never leave the users directory
     if path.resolve().parent != settings.users_dir.resolve():
-        raise UserError("Ungültiger Benutzerordner.")
+        raise UserError(tr("Ungültiger Benutzerordner."))
     return path
 
 
@@ -109,7 +110,7 @@ async def _quiet(user_id: int) -> AsyncIterator[None]:
                 await stack.enter_async_context(get_library_service().exclusive(user_id))
         except TimeoutError as e:
             raise UserError(
-                "Für diesen Benutzer läuft noch ein Abgleich – bitte gleich noch einmal."
+                tr("Für diesen Benutzer läuft noch ein Abgleich – bitte gleich noch einmal.")
             ) from e
         yield
 
@@ -151,7 +152,7 @@ async def remove_user(db: Database, settings: Settings, user_id: int) -> Result:
 
     user = users_repo.get_user(db, user_id)
     if user is None:
-        raise UserError("Benutzer nicht gefunden.")
+        raise UserError(tr("Benutzer nicht gefunden."))
     users_repo.check_deletable(db, user_id)
     folder = user_dir(settings, user)
     result = Result()

@@ -8,6 +8,7 @@ from cryptography.fernet import Fernet, InvalidToken
 
 from app.config import get_settings
 from app.db import Database
+from app.i18n import tr
 
 
 class SecretError(RuntimeError):
@@ -43,7 +44,10 @@ def load(db: Database, user_id: int, service: str) -> str | None:
         return _fernet().decrypt(row[0].encode()).decode()
     except InvalidToken as e:
         raise SecretError(
-            "Gespeicherte Zugangsdaten sind nicht lesbar (wurde PATHIFIER_SECRET_KEY geändert?)."
+            tr(
+                "Gespeicherte Zugangsdaten sind nicht lesbar (wurde PATHIFIER_SECRET_KEY "
+                "geändert?)."
+            )
         ) from e
 
 

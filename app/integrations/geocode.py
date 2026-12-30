@@ -21,6 +21,7 @@ from functools import lru_cache
 import httpx
 
 from app.config import Settings, get_settings
+from app.i18n import current, tr
 
 log = logging.getLogger(__name__)
 
@@ -122,7 +123,7 @@ class Geocoder:
         await self._http.aclose()
 
     async def _photon(self, q: str, bias: tuple[float, float] | None) -> list[Place]:
-        params: dict[str, object] = {"q": q, "limit": LIMIT, "lang": "de"}
+        params: dict[str, object] = {"q": q, "limit": LIMIT, "lang": current()}
         if bias:
             params["lon"], params["lat"] = bias
         data = await self._get(f"{self.settings.photon_url}/api", params)
@@ -130,7 +131,7 @@ class Geocoder:
 
     async def _nominatim(self, q: str, bias: tuple[float, float] | None) -> list[Place]:
         params: dict[str, object] = {
-            "q": q, "format": "jsonv2", "limit": LIMIT, "accept-language": "de",
+            "q": q, "format": "jsonv2", "limit": LIMIT, "accept-language": current(),
         }  # fmt: skip
         if bias:  # prefer (not restrict to) a box of roughly 2° around the map centre
             lon, lat = bias
@@ -151,13 +152,13 @@ class Geocoder:
         try:
             r = await self._http.get(url, params=params)
         except httpx.HTTPError as e:
-            raise GeocodeError(f"nicht erreichbar ({type(e).__name__})") from e
+            raise GeocodeError(tr("nicht erreichbar ({0})", type(e).__name__)) from e
         if r.status_code != 200:
-            raise GeocodeError(f"Fehler {r.status_code}")
+            raise GeocodeError(tr("Fehler {0}", r.status_code))
         try:
             return r.json()
         except ValueError as e:
-            raise GeocodeError("unerwartete Antwort") from e
+            raise GeocodeError(tr("unerwartete Antwort")) from e
 
     async def search(
         self, q: str, provider: str, *, bias: tuple[float, float] | None = None, submit: bool
@@ -181,7 +182,7 @@ class Geocoder:
     async def _cached(self, name: str, q: str, bias: tuple[float, float] | None) -> list[Place]:
         # the bias is rounded, so panning a little still hits the cache
         rb = (round(bias[0]), round(bias[1])) if bias else None
-        key = (name, " ".join(q.lower().split()), rb)
+        key = (current(), name, " ".join(q.lower().split()), rb)
         hit = self._cache.get(key)
         if hit and time.time() - hit[0] < CACHE_TTL_S:
             self._cache.move_to_end(key)

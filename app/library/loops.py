@@ -9,6 +9,7 @@ Garmin data): only the owner's own.
 import sqlite3
 from collections import Counter
 
+from app.i18n import group_name
 from app.library import repo
 from app.library.styles import Resolver, load_links, load_styles, load_visibility
 
@@ -51,7 +52,7 @@ def loop_fitness(conn: sqlite3.Connection, user_id: int) -> list[dict]:
     out = [
         {
             "id": g["id"],
-            "name": g["name"],
+            "name": group_name(g["name"]),
             "type": g["types"].most_common(1)[0][0],
             "points": g["points"],
         }

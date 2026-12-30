@@ -14,6 +14,7 @@ from app import prefs
 from app.auth.groups import list_groups
 from app.auth.users import User, list_users
 from app.db import get_db
+from app.i18n import SOURCE, current, late, tpl, tr
 from app.ingest.symbols import SYMBOLS, map_symbol
 from app.library import groups, ops, organise
 from app.library.access import Perm, can_write, permission, shares_for, under
@@ -106,7 +107,7 @@ def _symbol_select(none_label: str, value: str, **kwargs: object) -> ui.select:
     # option values are indices (NiceGUI): 0 is "none", then the symbols in order
     glyphs = ",".join(f"'{g}'" for g in ["auto_awesome", *(s.glyph for s in SYMBOLS)])
     select = ui.select(
-        {"": none_label, **{s.key: s.label for s in SYMBOLS}}, value=value, with_input=True,
+        {"": none_label, **{s.key: tr(s.label) for s in SYMBOLS}}, value=value, with_input=True,
         **kwargs,
     )  # fmt: skip
     select.add_slot("option", f"""
@@ -165,9 +166,11 @@ def _more_button(
 ) -> None:
     if not expanded and shown >= total:
         return
-    ui.button("Weniger anzeigen" if expanded else f"Alle {total} {noun}", on_click=toggle).props(
-        "flat dense no-caps size=sm"
-    ).classes("text-primary").mark(mark)
+    if current() != SOURCE:  # only German writes a noun with a capital inside a sentence
+        noun = noun.lower()
+    ui.button(
+        tr("Weniger anzeigen") if expanded else tr("Alle {0} {1}", total, noun), on_click=toggle
+    ).props("flat dense no-caps size=sm").classes("text-primary").mark(mark)
 
 
 def _section(icon: str, title: str) -> ui.row:
@@ -199,14 +202,16 @@ class LibraryPanel:
         # dialogs live here: the action bar that opens them is rebuilt on every change
         self.dialog_host = ui.element("div")
         with ui.column().classes("w-full gap-2 no-wrap") as host:
-            with _section("folder", "Bibliothek") as root_row:
+            with _section("folder", tr("Bibliothek")) as root_row:
                 _icon_button(
-                    "create_new_folder", "Neuer Ordner", self.new_folder_dialog, "new-folder"
+                    "create_new_folder", tr("Neuer Ordner"), self.new_folder_dialog, "new-folder"
                 )
-                _icon_button("upload", "Dateien oder ZIP hochladen", self.upload_dialog, "upload")
+                _icon_button(
+                    "upload", tr("Dateien oder ZIP hochladen"), self.upload_dialog, "upload"
+                )
                 self._sort_button()
-                self.multi = _icon_button("checklist", "Mehrfachauswahl", self.toggle_multi)
-                _icon_button("sync", "Neu einlesen", self.rescan)
+                self.multi = _icon_button("checklist", tr("Mehrfachauswahl"), self.toggle_multi)
+                _icon_button("sync", tr("Neu einlesen"), self.rescan)
 
             self.progress_row = ui.row().classes("w-full items-center gap-2 no-wrap")
             with self.progress_row:
@@ -228,31 +233,31 @@ class LibraryPanel:
             self.error_label.set_visibility(False)
 
             self.empty = ui.label(
-                "Noch keine Dateien. Über ⤒ hochladen oder per Syncthing ablegen."
+                tr("Noch keine Dateien. Über ⤒ hochladen oder per Syncthing ablegen.")
             )
             self.empty.classes("text-sm pf-muted")
             # while dragging: a clear target for the top level (e.g. out of an imported folder)
             self.root_zone = ui.element("div").classes("pf-root-dropzone").mark("root-dropzone")
             with self.root_zone:
                 ui.icon("vertical_align_top", size="xs")
-                ui.label("Hier ablegen: oberste Ebene der Bibliothek")
+                ui.label(tr("Hier ablegen: oberste Ebene der Bibliothek"))
             self.tree = self._make_tree("library-tree")
 
             self.shared_box = ui.column().classes("w-full gap-1 mt-3")
             with self.shared_box:
-                _section("folder_shared", "Geteilt")
+                _section("folder_shared", tr("Geteilt"))
                 ui.label(
-                    "Was andere mit dir teilen und was du freigibst – antippen für die Aktionen"
+                    tr("Was andere mit dir teilen und was du freigibst – antippen für die Aktionen")
                 ).classes("text-xs pf-muted -mt-1")
                 self.actions_shared = ui.element("div").classes("w-full")
                 self.shared_tree = self._make_tree("shared-tree")
 
             with below if below is not None else host, ui.column().classes("w-full gap-1 mt-3"):
-                _section("filter_alt", "Smart Folders")
+                _section("filter_alt", tr("Smart Folders"))
                 self.smart_box = ui.column().classes("w-full gap-0")
 
             with below if below is not None else host, ui.column().classes("w-full gap-1 mt-3"):
-                _section("repeat", "Gruppen & Abschnitte")
+                _section("repeat", tr("Gruppen & Abschnitte"))
                 self.groups_box = ui.column().classes("w-full gap-0")
 
         # dropping onto the "Bibliothek" heading: into the top level of the own library
@@ -287,7 +292,7 @@ class LibraryPanel:
         tree.classes("w-full text-sm").props("dense no-transition selected-color=primary").mark(
             mark
         )
-        tree.add_slot("default-header", _NODE_HEADER)
+        tree.add_slot("default-header", tpl(_NODE_HEADER))
         tree.on_tick(self.on_tick)
         tree._props["ticked"] = []
         tree._props["tick-strategy"] = "none"  # checkboxes only in multi-select mode
@@ -296,15 +301,15 @@ class LibraryPanel:
     def _sort_button(self) -> None:
         with self.db.connect() as conn:
             self.sort = prefs.tree_sort(conn, self.user.id)
-        with _icon_button("sort", "Sortieren", lambda: None, "tree-sort"):
+        with _icon_button("sort", tr("Sortieren"), lambda: None, "tree-sort"):
             with ui.menu().props("anchor='bottom right' self='top right'"):
                 with ui.column().classes("gap-1 p-3"):
-                    ui.label("Dateien").classes("pf-section-title")
-                    ui.radio(FILE_SORTS, value=self.sort.files,
+                    ui.label(tr("Dateien")).classes("pf-section-title")
+                    ui.radio({k: tr(v) for k, v in FILE_SORTS.items()}, value=self.sort.files,
                              on_change=lambda e: self.set_sort(files=e.value)).props(
                         "dense").classes("text-sm").mark("sort-files")  # fmt: skip
-                    ui.label("Ordner").classes("pf-section-title mt-2")
-                    ui.radio(FOLDER_SORTS, value=self.sort.folders,
+                    ui.label(tr("Ordner")).classes("pf-section-title mt-2")
+                    ui.radio({k: tr(v) for k, v in FOLDER_SORTS.items()}, value=self.sort.folders,
                              on_change=lambda e: self.set_sort(folders=e.value)).props(
                         "dense").classes("text-sm").mark("sort-folders")  # fmt: skip
 
@@ -376,7 +381,7 @@ class LibraryPanel:
 
     async def rescan(self) -> None:
         await self.service.scan(self.user.id)
-        ui.notify("Bibliothek neu eingelesen.")
+        ui.notify(tr("Bibliothek neu eingelesen."))
 
     # ------------------------------------------------------------ selection
 
@@ -411,13 +416,13 @@ class LibraryPanel:
         """Only the selected tours/folders on the map ("Alle zeigen" on the map goes back)."""
         ids = list(dict.fromkeys(i for node, _ in selection for i in self._node_items(node)))
         if not ids:
-            ui.notify("Darin ist nichts, das die Karte zeigen kann.", type="warning")
+            ui.notify(tr("Darin ist nichts, das die Karte zeigen kann."), type="warning")
             return
         if len(selection) == 1:
             node = self.nodes_by_id.get(selection[0][0], {})
-            label = node.get("display") or node.get("label") or "Auswahl"
+            label = node.get("display") or node.get("label") or tr("Auswahl")
         else:
-            label = f"{len(selection)} ausgewählt"
+            label = tr("{0} ausgewählt", len(selection))
         self.map.focus(ids, label)
 
     def on_tick(self, _: events.ValueChangeEventArguments) -> None:
@@ -498,7 +503,7 @@ class LibraryPanel:
         selection = self._selection()
         self.actions.set_visibility(bool(selection))
         error = self.data.errors.get(self.selected or "") if len(selection) == 1 else None
-        self.error_label.text = f"Fehler: {error}" if error else ""
+        self.error_label.text = tr("Fehler: {0}", error) if error else ""
         self.error_label.set_visibility(bool(error))
         if not selection:
             return
@@ -521,7 +526,7 @@ class LibraryPanel:
                 label = node.get("display") or node.get("label", "")
                 ui.label(label).classes("text-xs truncate flex-1 min-w-0 pf-selection-label")
             else:
-                ui.label(f"{len(targets)} ausgewählt").classes(
+                ui.label(tr("{0} ausgewählt", len(targets))).classes(
                     "text-xs flex-1 min-w-0 pf-selection-label"
                 )
             if single and single.item_id is not None:
@@ -531,46 +536,53 @@ class LibraryPanel:
                     with self.db.connect() as conn:
                         group = groups.group_of(conn, self.user.id, single.item_id)
                     if group:
-                        _icon_button("repeat", f"Gruppe „{group.name}“ ({group.count} Touren)",
+                        _icon_button("repeat", tr(
+                            "Gruppe „{0}“ ({1} Touren)",
+                            group.name,
+                            group.count,
+                        ),
                                      lambda g=group, i=single.item_id: self.open_group(g.id, i),
                                      "action-group")  # fmt: skip
             _icon_button(
                 "visibility" if hidden else "visibility_off",
-                "Einblenden" if hidden else "Ausblenden",
+                tr("Einblenden") if hidden else tr("Ausblenden"),
                 lambda: self.set_hidden(targets, not hidden),
                 "action-hide",
             )
-            _icon_button("filter_center_focus", "Nur das auf der Karte zeigen",
+            _icon_button("filter_center_focus", tr("Nur das auf der Karte zeigen"),
                          lambda: self.focus_selection(selection), "action-focus")  # fmt: skip
             if single and writable:
-                _icon_button("palette", "Stil", lambda: self.style_dialog(single), "action-style")
+                _icon_button(
+                    "palette", tr("Stil"), lambda: self.style_dialog(single), "action-style"
+                )
             if single and single.kind == "link":
-                _icon_button("download", "Herunterladen (GPX oder Garmin-Strecke)",
+                _icon_button("download", tr("Herunterladen (GPX oder Garmin-Strecke)"),
                              lambda: download_dialog(single.item_id or 0),
                              "action-download")  # fmt: skip
             elif single and single.kind != "item":
-                _icon_button("download", "Herunterladen", lambda: self.download(single),
+                _icon_button("download", tr("Herunterladen"), lambda: self.download(single),
                              "action-download")  # fmt: skip
             if (
                 links
                 and len(links) == len(targets)
                 and all(t.owner_id == self.user.id for t in links)
             ):
-                _icon_button("link_off", "Verknüpfung entfernen (die Aktivität bleibt bei Garmin)",
+                _icon_button("link_off",
+                             tr("Verknüpfung entfernen (die Aktivität bleibt bei Garmin)"),
                              lambda: self.unlink(links), "action-unlink")  # fmt: skip
             if single and single in direct and single.perm == "owner":
-                _icon_button("share", "Freigabe ändern",
+                _icon_button("share", tr("Freigabe ändern"),
                              lambda: garmin_share_dialog(self.db, self.user, [single.item_id or 0],
                                                          label), "action-share")  # fmt: skip
             if single and single.kind in ("folder", "file") and single.perm == "owner":
-                _icon_button("share", "Freigeben", lambda: self.share_dialog(single),
+                _icon_button("share", tr("Freigeben"), lambda: self.share_dialog(single),
                              "action-share")  # fmt: skip
             if single and single.kind not in ("item", "link") and writable and single.rel_path:
-                _icon_button("edit", "Umbenennen", lambda: self.rename_dialog(single),
+                _icon_button("edit", tr("Umbenennen"), lambda: self.rename_dialog(single),
                              "action-rename")  # fmt: skip
             acts = self._quick_actions(single) if single else ""
             if "c" in acts:
-                _icon_button("add_location_alt", "POI duplizieren",
+                _icon_button("add_location_alt", tr("POI duplizieren"),
                              lambda: self.duplicate_poi(single), "action-duplicate")  # fmt: skip
             items = [t for t in targets if t.kind == "item"]
             if (
@@ -579,29 +591,29 @@ class LibraryPanel:
                 and all("d" in self._quick_actions(t) for t in items)
             ):
                 if all(t.rel_path.lower().endswith(".gpx") for t in items) and same_owner:
-                    _icon_button("call_split", "Als eigene Datei herauslösen",
+                    _icon_button("call_split", tr("Als eigene Datei herauslösen"),
                                  lambda: self.extract_dialog(items), "action-extract")  # fmt: skip
                 b = _icon_button(
-                    "delete", "Aus der Datei löschen", lambda: self.delete_item_dialog(items),
+                    "delete", tr("Aus der Datei löschen"), lambda: self.delete_item_dialog(items),
                     "action-delete-item",
                 )  # fmt: skip
                 b.props("color=negative").classes(remove="text-grey-8")
             # files/folders only: a selection with single elements just offers hiding/deleting
             copyable = [t for t in paths if t.rel_path] if not items and not links else []
             if copyable and len(copyable) == len(paths) and same_owner:
-                _icon_button("content_copy", "Kopieren", lambda: self.copy_dialog(paths),
+                _icon_button("content_copy", tr("Kopieren"), lambda: self.copy_dialog(paths),
                              "action-copy")  # fmt: skip
             # the root of a share is not movable/deletable for the recipient
             movable = [t for t in paths if t.rel_path and (t.perm == "owner" or not t.share_root)]
             movable = movable if not items and not links else []
             if movable and len(movable) == len(paths) and writable and same_owner:
-                _icon_button("drive_file_move", "Verschieben", lambda: self.move_dialog(paths),
+                _icon_button("drive_file_move", tr("Verschieben"), lambda: self.move_dialog(paths),
                              "action-move")  # fmt: skip
                 b = _icon_button(
-                    "delete", "Löschen", lambda: self.delete_dialog(paths), "action-delete"
+                    "delete", tr("Löschen"), lambda: self.delete_dialog(paths), "action-delete"
                 )
                 b.props("color=negative").classes(remove="text-grey-8")
-            _icon_button("close", "Auswahl aufheben", self.drop_selection, "action-close")
+            _icon_button("close", tr("Auswahl aufheben"), self.drop_selection, "action-close")
 
     def drop_selection(self) -> None:
         if self.ticked:
@@ -669,7 +681,7 @@ class LibraryPanel:
         if row is None or row["lat"] is None:
             return
         self.save_place_dialog(
-            {"name": row["name"] or "Punkt", "lat": row["lat"], "lon": row["lon"],
+            {"name": row["name"] or tr("Punkt"), "lat": row["lat"], "lon": row["lon"],
              "sym": row["icon"], "detail": row["description"] or "",
              "folder": f"{target.owner_id}:{parent_of(target.rel_path)}"},
             duplicate=True,
@@ -690,18 +702,20 @@ class LibraryPanel:
         ):
             if len(rows) == 1:
                 t, r = rows[0]
-                ui.label(f"„{r['name'] or 'Ohne Titel'}“ löschen?").classes("text-lg font-medium")
-                where = f"aus „{PurePosixPath(t.rel_path).name}“"
+                ui.label(tr("„{0}“ löschen?", r["name"] or tr("Ohne Titel"))).classes(
+                    "text-lg font-medium"
+                )
+                where = tr("aus „{0}“", PurePosixPath(t.rel_path).name)
             else:
-                ui.label(f"{len(rows)} Elemente löschen?").classes("text-lg font-medium")
-                where = "aus ihren Dateien"
-            ui.label(f"Wird {where} entfernt; die übrigen Elemente der Dateien bleiben.").classes(
-                "text-sm pf-muted"
-            )
+                ui.label(tr("{0} Elemente löschen?", len(rows))).classes("text-lg font-medium")
+                where = tr("aus ihren Dateien")
+            ui.label(
+                tr("Wird {0} entfernt; die übrigen Elemente der Dateien bleiben.", where)
+            ).classes("text-sm pf-muted")
 
             async def ok() -> None:
                 if not all(can_write(self._perm(t.owner_id, t.rel_path)) for t, _ in rows):
-                    ui.notify("Keine Schreibrechte (mehr).", type="negative")
+                    ui.notify(tr("Keine Schreibrechte (mehr)."), type="negative")
                     return
                 # from the end of each file, so the positions of the rest stay valid
                 for t, r in sorted(rows, key=lambda tr: (tr[1]["file_id"], -tr[1]["idx_in_file"])):
@@ -709,7 +723,7 @@ class LibraryPanel:
                         await run.io_bound(ops.remove_gpx_item, self._root(t.owner_id),
                                            t.rel_path, r["idx_in_file"])  # fmt: skip
                     except _ERRORS as e:
-                        ui.notify(str(e), type="negative")
+                        ui.notify(late(e), type="negative")
                         break
                     organise.item_removed(self.db, t.owner_id, r["file_id"], r["idx_in_file"])
                 for owner in {t.owner_id for t, _ in rows}:
@@ -717,12 +731,12 @@ class LibraryPanel:
                 self.selected = None
                 self.ticked = []
                 dialog.close()
-                ui.notify("Gelöscht.", type="positive")
+                ui.notify(tr("Gelöscht."), type="positive")
                 self.map.refresh()
 
             with ui.row().classes("w-full justify-end gap-2"):
-                ui.button("Abbrechen", on_click=dialog.close).props("flat")
-                ui.button("Löschen", on_click=ok).props("color=negative").mark("item-delete-ok")
+                ui.button(tr("Abbrechen"), on_click=dialog.close).props("flat")
+                ui.button(tr("Löschen"), on_click=ok).props("color=negative").mark("item-delete-ok")
         dialog.on("hide", dialog.delete)
         dialog.open()
 
@@ -732,7 +746,7 @@ class LibraryPanel:
                 organise.unlink_garmin(self.db, self.user, t.item_id, t.rel_path)
         self.selected = None
         self.ticked = []
-        ui.notify("Verknüpfung entfernt – die Aktivität bleibt im Garmin-Bereich.")
+        ui.notify(tr("Verknüpfung entfernt – die Aktivität bleibt im Garmin-Bereich."))
 
     @staticmethod
     def _as_target(t: NodeTarget) -> Target:
@@ -752,11 +766,13 @@ class LibraryPanel:
             return
         with (
             self.conflict_box,
-            ui.expansion(f"{len(self.data.conflicts)} Sync-Konflikt(e)", icon="sync_problem")
+            ui.expansion(tr("{0} Sync-Konflikt(e)", len(self.data.conflicts)), icon="sync_problem")
             .classes("w-full text-sm bg-orange-1 rounded-borders")
             .props("dense"),
         ):
-            ui.label("Syncthing hat abweichende Versionen abgelegt. Sie werden nicht importiert.")
+            ui.label(
+                tr("Syncthing hat abweichende Versionen abgelegt. Sie werden nicht importiert.")
+            )
             for rel in self.data.conflicts:
                 with ui.row().classes("w-full items-center no-wrap gap-1"):
                     ui.label(PurePosixPath(rel).name).classes("text-xs truncate flex-1").tooltip(
@@ -764,12 +780,12 @@ class LibraryPanel:
                     )
                     _icon_button(
                         "done",
-                        "Als eigene Datei behalten",
+                        tr("Als eigene Datei behalten"),
                         lambda r=rel: self._run(self.user.id, ops.keep_conflict, r),
                     )
                     _icon_button(
                         "delete",
-                        "Konfliktkopie löschen",
+                        tr("Konfliktkopie löschen"),
                         lambda r=rel: self._run(self.user.id, ops.delete, [r]),
                     )
 
@@ -797,8 +813,10 @@ class LibraryPanel:
         with self.groups_box:
             if not every and not segments:
                 ui.label(
-                    "Ähnliche Touren (z. B. der Arbeitsweg) werden automatisch gruppiert, "
-                    "sobald es mindestens drei davon gibt."
+                    tr(
+                        "Ähnliche Touren (z. B. der Arbeitsweg) werden automatisch gruppiert, "
+                        "sobald es mindestens drei davon gibt."
+                    )
                 ).classes("text-xs pf-muted")
             for g in _shortlist(rows, show_all):
                 gid = g.id
@@ -810,7 +828,7 @@ class LibraryPanel:
                         "flex-1 min-w-0 text-grey-9 pf-group-btn"
                     ).mark(f"group-{gid}")
                     if g.parts:
-                        b.tooltip(f"Zusammengeführt aus {g.parts + 1} Gruppen")
+                        b.tooltip(tr("Zusammengeführt aus {0} Gruppen", g.parts + 1))
                     if g.hidden:
                         b.classes("pf-node-hidden")
                     self._star("group", g)
@@ -821,15 +839,17 @@ class LibraryPanel:
                         .mark(f"group-menu-{gid}"),
                         ui.menu(),
                     ):
-                        icon_item("Auf der Karte zeigen", "zoom_in_map",
+                        icon_item(tr("Auf der Karte zeigen"), "zoom_in_map",
                                   lambda g=gid: self.map.run_method("fitGroup", g))  # fmt: skip
-                        icon_item("Nur diese Gruppe zeigen", "filter_center_focus",
+                        icon_item(tr("Nur diese Gruppe zeigen"), "filter_center_focus",
                                   lambda g=gid, n=g.name: self.map.focus_group(g, n)
                                   ).mark(f"group-focus-{gid}")  # fmt: skip
                         icon_item(
-                            "Umbenennen", "edit", lambda g=gid, n=g.name: self._rename_group(g, n)
+                            tr("Umbenennen"),
+                            "edit",
+                            lambda g=gid, n=g.name: self._rename_group(g, n),
                         ).mark(f"group-rename-{gid}")
-                        hide_label = "Einblenden" if g.hidden else "Ausblenden"
+                        hide_label = tr("Einblenden") if g.hidden else tr("Ausblenden")
                         icon_item(
                             hide_label,
                             "visibility" if g.hidden else "visibility_off",
@@ -837,13 +857,13 @@ class LibraryPanel:
                         ).mark(f"group-hide-{gid}")
                         if len(every) > 1:
                             icon_item(
-                                "Zusammenführen mit …",
+                                tr("Zusammenführen mit …"),
                                 "merge",
                                 lambda g=gid, n=g.name: self._merge_group(g, n, every),
                             ).mark(f"group-merge-{gid}")
                         if g.parts:
                             icon_item(
-                                "Zusammenführung aufheben",
+                                tr("Zusammenführung aufheben"),
                                 "call_split",
                                 lambda g=gid: self._unmerge_group(g),
                             ).mark(f"group-unmerge-{gid}")
@@ -852,7 +872,7 @@ class LibraryPanel:
                 row.on("mouseenter", js_handler=f"() => {map_js}.hoverGroup({gid})")
                 row.on("mouseleave", js_handler=f"() => {map_js}.hoverGroup(null)")
             with ui.row().classes("w-full items-center gap-0"):
-                _more_button(len(_shortlist(rows, show_all)), len(rows), show_all, "Gruppen",
+                _more_button(len(_shortlist(rows, show_all)), len(rows), show_all, tr("Gruppen"),
                              lambda: self._render_groups(not show_all), "groups-more")  # fmt: skip
                 if hidden_n:
 
@@ -861,9 +881,9 @@ class LibraryPanel:
                         self._render_groups()
 
                     label = (
-                        "Ausgeblendete verbergen"
+                        tr("Ausgeblendete verbergen")
                         if self.groups_show_hidden
-                        else f"{hidden_n} ausgeblendete zeigen"
+                        else tr("{0} ausgeblendete zeigen", hidden_n)
                     )
                     ui.button(label, icon="visibility_off", on_click=flip).props(
                         "flat dense no-caps size=sm"
@@ -884,7 +904,8 @@ class LibraryPanel:
                 self.segments_expanded = not self.segments_expanded
                 self._render_groups()
 
-            _more_button(len(_shortlist(segments, seg_all)), len(segments), seg_all, "Abschnitte",
+            _more_button(len(_shortlist(segments, seg_all)), len(segments), seg_all,
+                         tr("Abschnitte"),
                          flip_segments, "segments-more")  # fmt: skip
 
     def _star(self, kind: str, entry) -> None:
@@ -894,7 +915,9 @@ class LibraryPanel:
                       on_click=lambda: self._favorite(kind, entry.id, not on))  # fmt: skip
         b.props("flat round dense size=sm").classes("pf-fav-on" if on else "pf-fav-off")
         b.mark(f"{kind}-fav-{entry.id}")
-        b.tooltip("Aus den Favoriten nehmen" if on else "Favorit: immer in der Liste zeigen")
+        b.tooltip(
+            tr("Aus den Favoriten nehmen") if on else tr("Favorit: immer in der Liste zeigen")
+        )
 
     def _favorite(self, kind: str, key: int, on: bool) -> None:
         """Star a group, segment or smart folder: favourites are what the sidebar lists."""
@@ -919,21 +942,23 @@ class LibraryPanel:
             ui.dialog() as dialog,
             ui.card().classes("w-full max-w-md p-5 gap-3"),
         ):
-            ui.label("POI duplizieren" if duplicate else "Als POI speichern").classes(
+            ui.label(tr("POI duplizieren") if duplicate else tr("Als POI speichern")).classes(
                 "text-lg font-medium"
             )
-            name = ui.input("Name", value=place.get("name") or "Neuer Punkt").classes("w-full")
+            name = ui.input("Name", value=place.get("name") or tr("Neuer Punkt")).classes("w-full")
             if not place.get("name"):  # a point picked on the map: name it right away
                 name.props("autofocus").on("focus", js_handler="(e) => e.target.select()")
             name.mark("place-name")
             coords = None
             if duplicate:  # the copy may go to another spot, too
-                coords = ui.input("Koordinaten (Breite, Länge)",
+                coords = ui.input(tr("Koordinaten (Breite, Länge)"),
                                   value=f"{place['lat']:.6f}, {place['lon']:.6f}")  # fmt: skip
                 coords.classes("w-full").mark("place-coords")
-            folder = ui.select(folders, value=start, label="Ordner",
+            folder = ui.select(folders, value=start, label=tr("Ordner"),
                                with_input=True).classes("w-full").mark("place-folder")  # fmt: skip
-            target = ui.select({"": "Neue Datei"}, value="", label="Datei").classes("w-full")
+            target = ui.select({"": tr("Neue Datei")}, value="", label=tr("Datei")).classes(
+                "w-full"
+            )
             target.mark("place-file")
 
             def files_in(key: str) -> dict[str, str]:
@@ -945,7 +970,7 @@ class LibraryPanel:
                         (int(owner),),
                     ).fetchall()
                 return {
-                    "": "Neue Datei",
+                    "": tr("Neue Datei"),
                     **{r[0]: PurePosixPath(r[0]).name for r in rows if parent_of(r[0]) == rel},
                 }
 
@@ -957,7 +982,9 @@ class LibraryPanel:
             folder.on_value_change(lambda _: refresh_files())
             refresh_files()
             sym_start = place.get("sym") if place.get("sym") in {s.key for s in SYMBOLS} else ""
-            symbol = _symbol_select("wie der Ordner bzw. automatisch", sym_start, label="Symbol")
+            symbol = _symbol_select(
+                tr("wie der Ordner bzw. automatisch"), sym_start, label=tr("Symbol")
+            )
             symbol.classes("w-full").mark("place-symbol")
             ui.label(place.get("detail") or "").classes("text-xs pf-muted")
 
@@ -965,7 +992,7 @@ class LibraryPanel:
                 owner, _, rel = str(folder.value).partition(":")
                 owner_id = int(owner)
                 if owner_id != self.user.id and not can_write(self._perm(owner_id, rel)):
-                    ui.notify("Keine Schreibrechte für diesen Ordner.", type="negative")
+                    ui.notify(tr("Keine Schreibrechte für diesen Ordner."), type="negative")
                     return
                 if symbol.value:
                     sym = symbol.value
@@ -985,7 +1012,7 @@ class LibraryPanel:
                         if not (-90 <= lat <= 90 and -180 <= lon <= 180):
                             raise ValueError
                     except ValueError:
-                        ui.notify("Koordinaten als „Breite, Länge“ angeben, z. B. 47.5, 11.2.",
+                        ui.notify(tr("Koordinaten als „Breite, Länge“ angeben, z. B. 47.5, 11.2."),
                                   type="warning")  # fmt: skip
                         return
                 try:
@@ -995,16 +1022,16 @@ class LibraryPanel:
                         place.get("detail") or None,
                     )  # fmt: skip
                 except _ERRORS as e:
-                    ui.notify(str(e), type="negative")
+                    ui.notify(late(e), type="negative")
                     return
                 await self.service.scan(owner_id)
                 dialog.close()
-                ui.notify(f"Gespeichert in „{written}“.", type="positive")
+                ui.notify(tr("Gespeichert in „{0}“.", written), type="positive")
                 self.map.refresh()
 
             with ui.row().classes("w-full justify-end gap-2"):
-                ui.button("Abbrechen", on_click=dialog.close).props("flat")
-                ui.button("Speichern", on_click=ok).mark("place-save")
+                ui.button(tr("Abbrechen"), on_click=dialog.close).props("flat")
+                ui.button(tr("Speichern"), on_click=ok).mark("place-save")
         dialog.on("hide", dialog.delete)
         dialog.open()
 
@@ -1014,7 +1041,7 @@ class LibraryPanel:
             ui.dialog() as dialog,
             ui.card().classes("w-full max-w-sm p-5 gap-4"),
         ):
-            ui.label("Gruppe umbenennen").classes("text-lg font-medium")
+            ui.label(tr("Gruppe umbenennen")).classes("text-lg font-medium")
             name = ui.input("Name", value=current).props("autofocus").classes("w-full")
             name.mark("group-rename-name")
 
@@ -1022,15 +1049,15 @@ class LibraryPanel:
                 try:
                     organise.update_series(self.db, self.user, series_id, name=name.value or "")
                 except (ValueError, Forbidden) as e:
-                    ui.notify(str(e), type="warning")
+                    ui.notify(late(e), type="warning")
                     return
                 dialog.close()
                 self._render_groups()
 
             name.on("keydown.enter", ok)
             with ui.row().classes("w-full justify-end gap-2"):
-                ui.button("Abbrechen", on_click=dialog.close).props("flat")
-                ui.button("Umbenennen", on_click=ok).mark("group-rename-ok")
+                ui.button(tr("Abbrechen"), on_click=dialog.close).props("flat")
+                ui.button(tr("Umbenennen"), on_click=ok).mark("group-rename-ok")
         dialog.on("hide", dialog.delete)
         dialog.open()
 
@@ -1041,32 +1068,36 @@ class LibraryPanel:
             ui.dialog() as dialog,
             ui.card().classes("w-full max-w-md p-5 gap-4"),
         ):
-            ui.label("Gruppen zusammenführen").classes("text-lg font-medium")
+            ui.label(tr("Gruppen zusammenführen")).classes("text-lg font-medium")
             ui.label(
-                f"Die gewählte Gruppe wird Teil von „{name}“ (der Name bleibt). Neue Touren "
-                "beider Strecken landen "
-                "dann automatisch in der zusammengeführten Gruppe; über das Menü lässt sich das "
-                "wieder aufheben."
+                tr(
+                    "Die gewählte Gruppe wird Teil von „{0}“ (der Name bleibt). Neue Touren "
+                    "beider Strecken landen dann automatisch in der zusammengeführten Gruppe; "
+                    "über das Menü lässt sich das wieder aufheben.",
+                    name,
+                )
             ).classes("text-sm pf-muted")
-            target = ui.select(others, label="Zusammenführen mit", with_input=True)
+            target = ui.select(others, label=tr("Zusammenführen mit"), with_input=True)
             target.classes("w-full").mark("group-merge-target")
 
             def ok() -> None:
                 if target.value is None:
-                    ui.notify("Bitte eine Gruppe wählen.", type="warning")
+                    ui.notify(tr("Bitte eine Gruppe wählen."), type="warning")
                     return
                 try:
                     organise.merge_series(self.db, self.user, series_id, int(target.value))
                 except (ValueError, Forbidden) as e:
-                    ui.notify(str(e), type="warning")
+                    ui.notify(late(e), type="warning")
                     return
                 dialog.close()
-                ui.notify("Gruppen zusammengeführt.", type="positive")
+                ui.notify(tr("Gruppen zusammengeführt."), type="positive")
                 self._group_changed()
 
             with ui.row().classes("w-full justify-end gap-2"):
-                ui.button("Abbrechen", on_click=dialog.close).props("flat")
-                ui.button("Zusammenführen", icon="call_merge", on_click=ok).mark("group-merge-ok")
+                ui.button(tr("Abbrechen"), on_click=dialog.close).props("flat")
+                ui.button(tr("Zusammenführen"), icon="call_merge", on_click=ok).mark(
+                    "group-merge-ok"
+                )
         dialog.on("hide", dialog.delete)
         dialog.open()
 
@@ -1074,16 +1105,16 @@ class LibraryPanel:
         try:
             organise.unmerge_series(self.db, self.user, series_id)
         except Forbidden as e:
-            ui.notify(str(e), type="negative")
+            ui.notify(late(e), type="negative")
             return
-        ui.notify("Zusammenführung aufgehoben.")
+        ui.notify(tr("Zusammenführung aufgehoben."))
         self._group_changed()
 
     def _hide_group(self, series_id: int, hidden: bool) -> None:
         try:
             organise.update_series(self.db, self.user, series_id, hidden=hidden)
         except Forbidden as e:
-            ui.notify(str(e), type="negative")
+            ui.notify(late(e), type="negative")
             return
         self._render_groups()
 
@@ -1106,7 +1137,7 @@ class LibraryPanel:
         with self.smart_box:
             if not folders:
                 ui.label(
-                    "Filter auf der Karte setzen und „Als Smart Folder speichern“ wählen."
+                    tr("Filter auf der Karte setzen und „Als Smart Folder speichern“ wählen.")
                 ).classes("text-xs pf-muted")
             expanded = self.smart_expanded
             for sf in _shortlist(folders, expanded):
@@ -1124,8 +1155,8 @@ class LibraryPanel:
                         .classes("text-grey-7")
                     ):
                         with ui.menu():
-                            icon_item("Umbenennen", "edit", lambda f=sf: self._rename_smart(f))
-                            icon_item("Löschen", "delete", lambda f=sf: self._delete_smart(f),
+                            icon_item(tr("Umbenennen"), "edit", lambda f=sf: self._rename_smart(f))
+                            icon_item(tr("Löschen"), "delete", lambda f=sf: self._delete_smart(f),
                                       negative=True)  # fmt: skip
 
             def flip() -> None:
@@ -1133,37 +1164,37 @@ class LibraryPanel:
                 self._render_smart_folders()
 
             shown = len(_shortlist(folders, expanded))
-            _more_button(shown, len(folders), expanded, "Smart Folders", flip, "smart-more")
+            _more_button(shown, len(folders), expanded, tr("Smart Folders"), flip, "smart-more")
 
     def save_smart_dialog(self, filter_: dict) -> None:
         async def save(name: str) -> bool:
             try:
                 organise.save_smart_folder(self.db, self.user.id, name, filter_)
             except ValueError as e:
-                ui.notify(str(e), type="negative")
+                ui.notify(late(e), type="negative")
                 return False
-            ui.notify("Smart Folder gespeichert.", type="positive")
+            ui.notify(tr("Smart Folder gespeichert."), type="positive")
             self._render_smart_folders()
             return True
 
-        self._name_dialog("Als Smart Folder speichern", "", "Speichern", save)
+        self._name_dialog(tr("Als Smart Folder speichern"), "", tr("Speichern"), save)
 
     def _rename_smart(self, sf: organise.SmartFolder) -> None:
         async def save(name: str) -> bool:
             try:
                 organise.rename_smart_folder(self.db, self.user.id, sf.id, name)
             except ValueError as e:
-                ui.notify(str(e), type="negative")
+                ui.notify(late(e), type="negative")
                 return False
             self._render_smart_folders()
             return True
 
-        self._name_dialog("Smart Folder umbenennen", sf.name, "Umbenennen", save)
+        self._name_dialog(tr("Smart Folder umbenennen"), sf.name, tr("Umbenennen"), save)
 
     def _delete_smart(self, sf: organise.SmartFolder) -> None:
         organise.delete_smart_folder(self.db, self.user.id, sf.id)
         self._render_smart_folders()
-        ui.notify(f"„{sf.name}“ gelöscht.")
+        ui.notify(tr("„{0}“ gelöscht.", sf.name))
 
     # ------------------------------------------------------------ operations
 
@@ -1180,13 +1211,13 @@ class LibraryPanel:
         since the tree was built)."""
         foreign = owner_id != self.user.id
         if foreign and not all(can_write(self._perm(owner_id, p)) for p in paths):
-            ui.notify("Keine Schreibrechte (mehr) für diesen Ordner.", type="negative")
+            ui.notify(tr("Keine Schreibrechte (mehr) für diesen Ordner."), type="negative")
             self.reload()
             return None
         try:
             result = await run.io_bound(func, self._root(owner_id), *args)
         except _ERRORS as e:
-            ui.notify(str(e), type="negative")
+            ui.notify(late(e), type="negative")
             return None
         await self.service.scan(owner_id)
         if success:
@@ -1213,20 +1244,25 @@ class LibraryPanel:
 
             name.on("keydown.enter", ok)
             with ui.row().classes("w-full justify-end gap-2"):
-                ui.button("Abbrechen", on_click=lambda: _dismiss(dialog)).props("flat")
+                ui.button(tr("Abbrechen"), on_click=lambda: _dismiss(dialog)).props("flat")
                 ui.button(action, on_click=ok).mark("name-ok")
         dialog.open()
 
     def new_folder_dialog(self) -> None:
         owner, parent = self._target_folder()
-        where = f" in „{PurePosixPath(parent).name}“" if parent else ""
+        where = tr(" in „{0}“", PurePosixPath(parent).name) if parent else ""
 
         async def create(name: str) -> object:
             return await self._run(
-                owner, ops.create_folder, parent, name, success="Ordner angelegt.", paths=(parent,)
+                owner,
+                ops.create_folder,
+                parent,
+                name,
+                success=tr("Ordner angelegt."),
+                paths=(parent,),
             )
 
-        self._name_dialog(f"Neuer Ordner{where}", "", "Anlegen", create)
+        self._name_dialog(tr("Neuer Ordner{0}", where), "", tr("Anlegen"), create)
 
     def rename_dialog(self, target: NodeTarget) -> None:
         async def ok(name: str) -> bool:
@@ -1238,13 +1274,13 @@ class LibraryPanel:
             if target.kind == "folder":
                 organise.folder_renamed(self.db, target.owner_id, target.rel_path, str(new))
                 await self.service.scan(target.owner_id)
-            ui.notify("Umbenannt.", type="positive")
+            ui.notify(tr("Umbenannt."), type="positive")
             return True
 
         # files: only the name - the extension (.gpx …) stays as it is
         current = PurePosixPath(target.rel_path)
         shown = current.name if target.kind == "folder" else current.stem
-        self._name_dialog("Umbenennen", shown, "Umbenennen", ok)
+        self._name_dialog(tr("Umbenennen"), shown, tr("Umbenennen"), ok)
 
     # ------------------------------------------------------------ drag and drop
 
@@ -1290,7 +1326,7 @@ class LibraryPanel:
         src = sources[0]
         if any(t.kind == "folder" and t.owner_id == dst_owner and under(t.rel_path, dst_folder)
                for t in sources):  # fmt: skip
-            ui.notify("Ein Ordner kann nicht in sich selbst abgelegt werden.", type="warning")
+            ui.notify(tr("Ein Ordner kann nicht in sich selbst abgelegt werden."), type="warning")
             return
         if src.owner_id != dst_owner or copy:
             # into someone else's library (or out of it): always a copy, never a move
@@ -1302,7 +1338,7 @@ class LibraryPanel:
                       for t in sources)  # fmt: skip
         if not movable:
             ui.notify(
-                "Keine Schreibrechte zum Verschieben – mit Strg/⌥ wird kopiert.", type="warning"
+                tr("Keine Schreibrechte zum Verschieben – mit Strg/⌥ wird kopiert."), type="warning"
             )
             return
         await self.move_to(sources, dst_folder)
@@ -1311,12 +1347,12 @@ class LibraryPanel:
         """Elements of GPX files with several elements -> a GPX file of their own each in
         ``dst_folder`` (same library). Notes, style, type and visibility come along."""
         if any(t.owner_id != dst_owner for t in items):
-            ui.notify("Herauslösen geht nur innerhalb derselben Bibliothek.", type="warning")
+            ui.notify(tr("Herauslösen geht nur innerhalb derselben Bibliothek."), type="warning")
             return
         if not all(can_write(self._perm(t.owner_id, t.rel_path)) for t in items) or not can_write(
             self._perm(dst_owner, dst_folder)
         ):
-            ui.notify("Keine Schreibrechte.", type="negative")
+            ui.notify(tr("Keine Schreibrechte."), type="negative")
             return
         with self.db.connect() as conn:
             sql = "SELECT idx_in_file FROM items WHERE id = ?"
@@ -1330,7 +1366,7 @@ class LibraryPanel:
                 new_rel = await run.io_bound(ops.extract_gpx_item, self._root(t.owner_id),
                                              t.rel_path, idx, dst_folder)  # fmt: skip
             except _ERRORS as e:
-                ui.notify(str(e), type="negative")
+                ui.notify(late(e), type="negative")
                 break
             organise.item_removed(self.db, t.owner_id, t.file_id or 0, idx)
             done.append((new_rel, meta))
@@ -1342,13 +1378,16 @@ class LibraryPanel:
         self.selected = None
         self.ticked = []
         n = len(done)
-        ui.notify(f"{n} Element{'e' if n > 1 else ''} als eigene Datei abgelegt.", type="positive")
+        ui.notify(
+            tr("{0} Element{1} als eigene Datei abgelegt.", n, "e" if n > 1 else ""),
+            type="positive",
+        )
 
     def extract_dialog(self, items: list[NodeTarget]) -> None:
         owner = items[0].owner_id
         start = parent_of(items[0].rel_path)
         with self.db.connect() as conn:
-            folders = {"": "Bibliothek (oberste Ebene)"} | {
+            folders = {"": tr("Bibliothek (oberste Ebene)")} | {
                 r[0]: r[0]
                 for r in conn.execute(
                     "SELECT rel_path FROM folders WHERE owner_id = ? ORDER BY rel_path", (owner,)
@@ -1360,13 +1399,16 @@ class LibraryPanel:
             ui.card().classes("w-full max-w-md p-5 gap-3"),
         ):
             n = len(items)
-            ui.label("Als eigene Datei herauslösen").classes("text-lg font-medium")
+            ui.label(tr("Als eigene Datei herauslösen")).classes("text-lg font-medium")
             ui.label(
-                f"{'Das Element wird' if n == 1 else f'Die {n} Elemente werden'} aus der Datei "
-                "genommen und als eigene GPX-Datei abgelegt – Notizen, Stil und Typ bleiben."
+                tr(
+                    "{0} aus der Datei genommen und als eigene GPX-Datei abgelegt – Notizen, "
+                    "Stil und Typ bleiben.",
+                    tr("Das Element wird") if n == 1 else tr("Die {0} Elemente werden", n),
+                )
             ).classes("text-sm pf-muted -mt-2")
             target = ui.select(folders, value=start if start in folders else "",
-                               with_input=True, label="Ordner")  # fmt: skip
+                               with_input=True, label=tr("Ordner"))  # fmt: skip
             target.classes("w-full").mark("extract-target")
 
             async def ok() -> None:
@@ -1374,15 +1416,15 @@ class LibraryPanel:
                 await self.extract(items, owner, target.value or "")
 
             with ui.row().classes("w-full justify-end gap-2"):
-                ui.button("Abbrechen", on_click=dialog.close).props("flat")
-                ui.button("Herauslösen", icon="call_split", on_click=ok).mark("extract-ok")
+                ui.button(tr("Abbrechen"), on_click=dialog.close).props("flat")
+                ui.button(tr("Herauslösen"), icon="call_split", on_click=ok).mark("extract-ok")
         dialog.on("hide", dialog.delete)
         dialog.open()
 
     async def _drop_garmin(self, source_id: str, dst_owner: int, dst_folder: str,
                            copy: bool) -> None:  # fmt: skip
         if dst_owner != self.user.id:
-            ui.notify("Garmin-Aktivitäten sind privat – nur in die eigene Bibliothek.",
+            ui.notify(tr("Garmin-Aktivitäten sind privat – nur in die eigene Bibliothek."),
                       type="warning")  # fmt: skip
             return
         try:
@@ -1400,30 +1442,30 @@ class LibraryPanel:
                     self.db, self.user, [int(source_id[3:])], dst_folder
                 )
                 if not linked:
-                    ui.notify("Schon verknüpft – oder die Aktivität liegt bereits als Kopie in "
-                              "der Bibliothek.", type="warning")  # fmt: skip
+                    ui.notify(tr("Schon verknüpft – oder die Aktivität liegt bereits als Kopie in "
+                              "der Bibliothek."), type="warning")  # fmt: skip
                     return
-                ui.notify("Verknüpft.", type="positive")
+                ui.notify(tr("Verknüpft."), type="positive")
         except Forbidden as e:
-            ui.notify(str(e), type="negative")
+            ui.notify(late(e), type="negative")
 
     def _writable_folders(self) -> dict[str, str]:
         """Copy targets: the own library and folders others share with write access.
         Keys are "<owner>:<folder>"."""
-        options = {f"{self.user.id}:": "Meine Bibliothek"}
+        options = {f"{self.user.id}:": tr("Meine Bibliothek")}
         foreign: dict[str, str] = {}
         with self.db.connect() as conn:
             for (f,) in conn.execute(
                 "SELECT rel_path FROM folders WHERE owner_id = ? ORDER BY rel_path",
                 (self.user.id,),
             ):
-                options[f"{self.user.id}:{f}"] = f"Meine Bibliothek / {f}"
+                options[f"{self.user.id}:{f}"] = tr("Meine Bibliothek / {0}", f)
             for s in shares_for(conn, self.user.id):
                 if s.kind != "folder" or not can_write(s.perm):
                     continue
                 owner = self.owner_names.get(s.owner_id, "?")
                 if s.path == "":
-                    foreign[f"{s.owner_id}:"] = f"Bibliothek · {owner}"
+                    foreign[f"{s.owner_id}:"] = tr("Bibliothek · {0}", owner)
                 for (f,) in conn.execute(
                     "SELECT rel_path FROM folders WHERE owner_id = ?", (s.owner_id,)
                 ):
@@ -1437,11 +1479,11 @@ class LibraryPanel:
         src_owner = targets[0].owner_id
         rels = [t.rel_path for t in targets]
         if src_owner != self.user.id and not all(self._perm(src_owner, r) for r in rels):
-            ui.notify("Kein Zugriff (mehr) auf die Quelle.", type="negative")
+            ui.notify(tr("Kein Zugriff (mehr) auf die Quelle."), type="negative")
             self.reload()
             return False
         if dst_owner != self.user.id and not can_write(self._perm(dst_owner, dst_folder)):
-            ui.notify("Keine Schreibrechte (mehr) für den Zielordner.", type="negative")
+            ui.notify(tr("Keine Schreibrechte (mehr) für den Zielordner."), type="negative")
             self.reload()
             return False
         try:
@@ -1449,13 +1491,14 @@ class LibraryPanel:
                 ops.copy, self._root(src_owner), rels, self._root(dst_owner), dst_folder
             )
         except _ERRORS as e:
-            ui.notify(str(e), type="negative")
+            ui.notify(late(e), type="negative")
             return False
         await self.service.scan(dst_owner)
         await run.io_bound(organise.copy_metadata, self.db, self.user, src_owner, dst_owner, pairs)
-        where = PurePosixPath(dst_folder).name or "Bibliothek"
+        where = PurePosixPath(dst_folder).name or tr("Bibliothek")
         n = len(targets)
-        ui.notify(f"{'Kopiert' if n == 1 else f'{n} Elemente kopiert'} nach „{where}“.",
+        done = tr("Kopiert") if n == 1 else tr("{0} Elemente kopiert", n)
+        ui.notify(tr("{0} nach „{1}“.", done, where),
                   type="positive")  # fmt: skip
         self.map.refresh()
         return True
@@ -1470,7 +1513,7 @@ class LibraryPanel:
             if t.kind == "folder" and new != t.rel_path:
                 organise.folder_renamed(self.db, owner, t.rel_path, new)
         await self.service.scan(owner)
-        ui.notify("Verschoben.", type="positive")
+        ui.notify(tr("Verschoben."), type="positive")
         return True
 
     def copy_dialog(self, targets: list[NodeTarget]) -> None:
@@ -1481,13 +1524,22 @@ class LibraryPanel:
             ui.card().classes("w-full max-w-md p-5 gap-4"),
         ):
             n = len(targets)
-            what = f"„{PurePosixPath(targets[0].rel_path).name}“" if n == 1 else f"{n} Elemente"
-            ui.label(f"{what} kopieren nach").classes("text-lg font-medium")
+            what = (
+                tr("„{0}“", PurePosixPath(targets[0].rel_path).name)
+                if n == 1
+                else tr(
+                    "{0} Elemente",
+                    n,
+                )
+            )
+            ui.label(tr("{0} kopieren nach", what)).classes("text-lg font-medium")
             target = ui.select(options, value=next(iter(options)), with_input=True)
             target.classes("w-full").mark("copy-target")
             ui.label(
-                "Notizen, Typ und Stil werden mitkopiert. Freigaben nicht – die Kopie ist "
-                "zunächst privat."
+                tr(
+                    "Notizen, Typ und Stil werden mitkopiert. Freigaben nicht – die Kopie ist "
+                    "zunächst privat."
+                )
             ).classes("text-sm pf-muted")
 
             async def ok() -> None:
@@ -1496,8 +1548,8 @@ class LibraryPanel:
                     _dismiss(dialog)
 
             with ui.row().classes("w-full justify-end gap-2"):
-                ui.button("Abbrechen", on_click=lambda: _dismiss(dialog)).props("flat")
-                ui.button("Kopieren", on_click=ok).mark("copy-ok")
+                ui.button(tr("Abbrechen"), on_click=lambda: _dismiss(dialog)).props("flat")
+                ui.button(tr("Kopieren"), on_click=ok).mark("copy-ok")
         dialog.open()
 
     def move_dialog(self, targets: list[NodeTarget]) -> None:
@@ -1510,7 +1562,7 @@ class LibraryPanel:
             )
         options: dict[str, str] = {}
         if owner == self.user.id:
-            options[""] = "Bibliothek (oberste Ebene)"
+            options[""] = tr("Bibliothek (oberste Ebene)")
         for f in folders:
             if can_write(self._perm(owner, f)) and not any(
                 f == r or f.startswith(r + "/") for r in rels
@@ -1521,7 +1573,9 @@ class LibraryPanel:
             ui.dialog() as dialog,
             ui.card().classes("w-full max-w-md p-5 gap-4"),
         ):
-            ui.label(f"{len(rels)} Element(e) verschieben nach").classes("text-lg font-medium")
+            ui.label(tr("{0} Element(e) verschieben nach", len(rels))).classes(
+                "text-lg font-medium"
+            )
             target = ui.select(options, value=next(iter(options), None), with_input=True)
             target.classes("w-full").mark("move-target")
 
@@ -1530,23 +1584,32 @@ class LibraryPanel:
                     _dismiss(dialog)
 
             with ui.row().classes("w-full justify-end gap-2"):
-                ui.button("Abbrechen", on_click=lambda: _dismiss(dialog)).props("flat")
-                ui.button("Verschieben", on_click=ok).mark("move-ok")
+                ui.button(tr("Abbrechen"), on_click=lambda: _dismiss(dialog)).props("flat")
+                ui.button(tr("Verschieben"), on_click=ok).mark("move-ok")
         dialog.open()
 
     def delete_dialog(self, targets: list[NodeTarget]) -> None:
         owner = targets[0].owner_id
         rels = [t.rel_path for t in targets]
-        label = f"„{PurePosixPath(rels[0]).name}“" if len(rels) == 1 else f"{len(rels)} Elemente"
+        label = (
+            tr("„{0}“", PurePosixPath(rels[0]).name)
+            if len(rels) == 1
+            else tr(
+                "{0} Elemente",
+                len(rels),
+            )
+        )
         with (
             self.dialog_host,
             ui.dialog() as dialog,
             ui.card().classes("w-full max-w-sm p-5 gap-4"),
         ):
-            ui.label(f"{label} löschen?").classes("text-lg font-medium")
+            ui.label(tr("{0} löschen?", label)).classes("text-lg font-medium")
             ui.label(
-                "Die Dateien werden von der Festplatte gelöscht (bei Syncthing auch auf den "
-                "anderen Geräten). Ordner werden mit Inhalt gelöscht."
+                tr(
+                    "Die Dateien werden von der Festplatte gelöscht (bei Syncthing auch auf den "
+                    "anderen Geräten). Ordner werden mit Inhalt gelöscht."
+                )
             ).classes("text-sm pf-muted")
 
             async def ok() -> None:
@@ -1554,14 +1617,14 @@ class LibraryPanel:
                     for t in targets:
                         if t.kind == "folder":
                             organise.folder_deleted(self.db, owner, t.rel_path)
-                    ui.notify("Gelöscht.", type="positive")
+                    ui.notify(tr("Gelöscht."), type="positive")
                     self.selected = None
                     self.ticked = []
                     _dismiss(dialog)
 
             with ui.row().classes("w-full justify-end gap-2"):
-                ui.button("Abbrechen", on_click=lambda: _dismiss(dialog)).props("flat")
-                ui.button("Löschen", on_click=ok).props("color=negative").mark("delete-ok")
+                ui.button(tr("Abbrechen"), on_click=lambda: _dismiss(dialog)).props("flat")
+                ui.button(tr("Löschen"), on_click=ok).props("color=negative").mark("delete-ok")
         dialog.open()
 
     def set_hidden(self, targets: list[NodeTarget], hidden: bool) -> None:
@@ -1569,9 +1632,9 @@ class LibraryPanel:
             for t in targets:
                 organise.update_hidden(self.db, self.user, self._as_target(t), hidden)
         except Forbidden as e:
-            ui.notify(str(e), type="negative")
+            ui.notify(late(e), type="negative")
             return
-        ui.notify("Ausgeblendet." if hidden else "Eingeblendet.")
+        ui.notify(tr("Ausgeblendet.") if hidden else tr("Eingeblendet."))
 
     def download(self, target: NodeTarget) -> None:
         if target.kind == "folder":
@@ -1586,24 +1649,30 @@ class LibraryPanel:
         with self.db.connect() as conn:
             current = get_style(conn, target.owner_id, target.kind, target.ref)
         state: dict[str, str | None] = {"color": current.color}
-        what = {"folder": "Ordner – gilt für alles darin", "file": "Datei", "item": "Element"}
+        what = {
+            "folder": tr("Ordner – gilt für alles darin"),
+            "file": tr("Datei"),
+            "item": tr("Element"),
+        }
 
         with (
             self.dialog_host,
             ui.dialog() as dialog,
             ui.card().classes("w-full max-w-md p-5 gap-4"),
         ):
-            ui.label("Stil").classes("text-lg font-medium")
+            ui.label(tr("Stil")).classes("text-lg font-medium")
             ui.label(what[target.kind]).classes("text-sm pf-muted -mt-3")
 
-            ui.label("Farbe").classes("text-sm font-medium")
+            ui.label(tr("Farbe")).classes("text-sm font-medium")
             swatches = ui.row().classes("gap-2")
 
             def render_swatches() -> None:
                 swatches.clear()
                 with swatches:
                     b = ui.button(icon="format_color_reset", on_click=lambda: pick(None))
-                    b.props("round dense flat").tooltip("Erben (Typfarbe)").mark("color-inherit")
+                    b.props("round dense flat").tooltip(tr("Erben (Typfarbe)")).mark(
+                        "color-inherit"
+                    )
                     if state["color"] is None:
                         b.props("color=primary")
                     for c in PALETTE:
@@ -1620,12 +1689,15 @@ class LibraryPanel:
 
             render_swatches()
 
-            ui.label("Linienmuster").classes("text-sm font-medium")
-            pattern = ui.toggle({"": "erben", **_PATTERN_LABELS}, value=current.pattern or "")
+            ui.label(tr("Linienmuster")).classes("text-sm font-medium")
+            pattern = ui.toggle(
+                {"": tr("erben"), **{k: tr(v) for k, v in _PATTERN_LABELS.items()}},
+                value=current.pattern or "",
+            )
             pattern.props("no-caps dense unelevated toggle-color=primary").mark("style-pattern")
 
-            ui.label("Symbol für POIs (Garmin)").classes("text-sm font-medium")
-            icons = _symbol_select("erben / aus Datei", current.icon or "")
+            ui.label(tr("Symbol für POIs (Garmin)")).classes("text-sm font-medium")
+            icons = _symbol_select(tr("erben / aus Datei"), current.icon or "")
             icons.classes("w-full").mark("style-icon")
 
             async def save() -> None:
@@ -1633,36 +1705,39 @@ class LibraryPanel:
                 try:
                     await run.io_bound(organise.update_style, self.db, self.user, target, style)
                 except Forbidden as e:
-                    ui.notify(str(e), type="negative")
+                    ui.notify(late(e), type="negative")
                     return
-                ui.notify("Stil gespeichert.", type="positive")
+                ui.notify(tr("Stil gespeichert."), type="positive")
                 _dismiss(dialog)
 
             with ui.row().classes("w-full justify-end gap-2"):
-                ui.button("Abbrechen", on_click=lambda: _dismiss(dialog)).props("flat")
-                ui.button("Speichern", on_click=save).mark("style-ok")
+                ui.button(tr("Abbrechen"), on_click=lambda: _dismiss(dialog)).props("flat")
+                ui.button(tr("Speichern"), on_click=save).mark("style-ok")
         dialog.open()
 
     def share_dialog(self, node: NodeTarget) -> None:
         kind = node.kind
         ref = node.rel_path if kind == "folder" else str(node.file_id)
-        name = PurePosixPath(node.rel_path).name or "Bibliothek"
+        name = PurePosixPath(node.rel_path).name or tr("Bibliothek")
         grantees: dict[str, str] = {}
         for u in list_users(self.db):
             if u.id != self.user.id and u.is_active:
                 grantees[f"user:{u.id}"] = u.username
         for g in list_groups(self.db):
-            grantees[f"group:{g.id}"] = f"Gruppe: {g.name}"
+            grantees[f"group:{g.id}"] = tr("Gruppe: {0}", g.name)
 
         with (
             self.dialog_host,
             ui.dialog() as dialog,
             ui.card().classes("w-full max-w-md p-5 gap-4"),
         ):
-            ui.label("Freigeben").classes("text-lg font-medium")
-            what = "mit allen Unterordnern " if kind == "folder" else ""
-            ui.label(f"„{name}“ {what}für andere freigeben. Es erscheint bei allen unter "
-                     "„Geteilt“.").classes("text-sm pf-muted -mt-2")  # fmt: skip
+            ui.label(tr("Freigeben")).classes("text-lg font-medium")
+            what = tr("mit allen Unterordnern ") if kind == "folder" else ""
+            ui.label(tr(
+                "„{0}“ {1}für andere freigeben. Es erscheint bei allen unter „Geteilt“.",
+                name,
+                what,
+            )).classes("text-sm pf-muted -mt-2")  # fmt: skip
             entries = ui.column().classes("w-full gap-1")
 
             def change(grantee: str, perm: str | None) -> None:
@@ -1670,7 +1745,7 @@ class LibraryPanel:
                 try:
                     organise.set_share(self.db, self.user, kind, ref, gkind, int(gid), perm)
                 except (Forbidden, ValueError) as e:
-                    ui.notify(str(e), type="negative")
+                    ui.notify(late(e), type="negative")
                     return
                 render()
 
@@ -1679,19 +1754,19 @@ class LibraryPanel:
                 with entries:
                     shares = organise.list_shares(self.db, self.user.id, kind, ref)
                     if not shares:
-                        ui.label("Noch nicht freigegeben.").classes("text-sm pf-muted")
+                        ui.label(tr("Noch nicht freigegeben.")).classes("text-sm pf-muted")
                     for sh in shares:
                         key = f"{sh.grantee_kind}:{sh.grantee_id}"
                         with ui.row().classes("w-full items-center no-wrap gap-2"):
                             ui.icon("group" if sh.grantee_kind == "group" else "person", size="xs")
                             ui.label(sh.name).classes("flex-1 truncate")
                             toggle = ui.toggle(
-                                {"r": "Lesen", "rw": "Schreiben"}, value=sh.perm,
+                                {"r": tr("Lesen"), "rw": tr("Schreiben")}, value=sh.perm,
                                 on_change=lambda e, k=key: change(k, e.value),
                             )  # fmt: skip
                             toggle.props("dense no-caps unelevated toggle-color=primary")
                             _icon_button(
-                                "close", "Freigabe entfernen", lambda k=key: change(k, None)
+                                "close", tr("Freigabe entfernen"), lambda k=key: change(k, None)
                             )
 
             render()
@@ -1701,24 +1776,28 @@ class LibraryPanel:
                     if not e.value:
                         return
                     change(e.value, perm.value)
-                    ui.notify(f"Freigegeben für {grantees.get(e.value, '?')}.", type="positive")
+                    ui.notify(
+                        tr("Freigegeben für {0}.", grantees.get(e.value, "?")), type="positive"
+                    )
                     who.set_value(None)
 
                 with ui.row().classes("w-full items-center no-wrap gap-2"):
-                    perm = ui.toggle({"r": "Lesen", "rw": "Schreiben"}, value="r")
+                    perm = ui.toggle({"r": tr("Lesen"), "rw": tr("Schreiben")}, value="r")
                     perm.props("dense no-caps unelevated toggle-color=primary")
-                    who = ui.select(grantees, label="Freigeben für …", with_input=True,
+                    who = ui.select(grantees, label=tr("Freigeben für …"), with_input=True,
                                     on_change=pick)  # fmt: skip
                     who.classes("flex-1").mark("share-grantee")
                 if kind == "folder":
                     ui.label(
-                        "Mit dem Ordner werden auch die darin verknüpften Garmin-Aktivitäten "
-                        "freigegeben (nur lesend)."
+                        tr(
+                            "Mit dem Ordner werden auch die darin verknüpften Garmin-Aktivitäten "
+                            "freigegeben (nur lesend)."
+                        )
                     ).classes("text-xs pf-muted -mt-2")
             else:
-                ui.label("Es gibt noch keine anderen Benutzer.").classes("text-sm pf-muted")
+                ui.label(tr("Es gibt noch keine anderen Benutzer.")).classes("text-sm pf-muted")
             with ui.row().classes("w-full justify-end"):
-                ui.button("Fertig", on_click=lambda: _dismiss(dialog)).props("flat")
+                ui.button(tr("Fertig"), on_click=lambda: _dismiss(dialog)).props("flat")
         dialog.open()
 
     def upload_dialog(self) -> None:
@@ -1729,10 +1808,10 @@ class LibraryPanel:
         async def handle(e: events.UploadEventArguments) -> None:
             name = e.file.name
             if owner != self.user.id and not can_write(self._perm(owner, folder)):
-                ui.notify("Keine Schreibrechte (mehr) für diesen Ordner.", type="negative")
+                ui.notify(tr("Keine Schreibrechte (mehr) für diesen Ordner."), type="negative")
                 return
             if e.file.size() > max_bytes:  # the client-side limit is only a convenience
-                ui.notify(f"{name}: Datei zu groß.", type="negative")
+                ui.notify(tr("{0}: Datei zu groß.", name), type="negative")
                 return
             try:
                 if name.lower().endswith(".zip"):
@@ -1746,10 +1825,10 @@ class LibraryPanel:
             except _ERRORS as err:
                 ui.notify(f"{name}: {err}", type="negative")
                 return
-            ui.notify(f"{name}: {len(written)} Datei(en) übernommen.", type="positive")
+            ui.notify(tr("{0}: {1} Datei(en) übernommen.", name, len(written)), type="positive")
             self.service.request_scan(owner)
 
-        where = folder or "Bibliothek (oberste Ebene)"
+        where = folder or tr("Bibliothek (oberste Ebene)")
         if owner != self.user.id:
             where += f" · {self.owner_names[owner]}"
         with (
@@ -1757,15 +1836,15 @@ class LibraryPanel:
             ui.dialog() as dialog,
             ui.card().classes("w-full max-w-md p-5 gap-3"),
         ):
-            ui.label("Hochladen").classes("text-lg font-medium")
-            ui.label(f"Ziel: {where}").classes("text-sm pf-muted")
+            ui.label(tr("Hochladen")).classes("text-lg font-medium")
+            ui.label(tr("Ziel: {0}", where)).classes("text-sm pf-muted")
             ui.upload(
                 on_upload=handle, multiple=True, auto_upload=True, max_file_size=max_bytes,
-                on_rejected=lambda: ui.notify("Datei zu groß.", type="negative"),
+                on_rejected=lambda: ui.notify(tr("Datei zu groß."), type="negative"),
             ).props(f'accept="{ACCEPT}" flat bordered').classes("w-full")  # fmt: skip
-            ui.label("GPX, KML, KMZ, GeoJSON – oder ein ZIP mit Ordnerstruktur.").classes(
+            ui.label(tr("GPX, KML, KMZ, GeoJSON – oder ein ZIP mit Ordnerstruktur.")).classes(
                 "text-xs pf-muted"
             )
             with ui.row().classes("w-full justify-end"):
-                ui.button("Fertig", on_click=lambda: _dismiss(dialog)).props("flat")
+                ui.button(tr("Fertig"), on_click=lambda: _dismiss(dialog)).props("flat")
         dialog.open()

@@ -6,6 +6,7 @@ from app import prefs
 from app.auth import session
 from app.config import get_settings
 from app.db import get_db
+from app.i18n import tr
 from app.integrations.immich_sync import get_immich_service, photos_of_day
 from app.library.service import get_library_service
 from app.routing import plans
@@ -59,7 +60,7 @@ def home_page(request: Request) -> RedirectResponse | None:
                 .props("dense no-caps inline-label align=justify")
                 .classes("w-full pf-source-tabs") as tabs
             ):
-                lib_tab = ui.tab("library", "Bibliothek", icon="folder").mark("tab-library")
+                lib_tab = ui.tab("library", tr("Bibliothek"), icon="folder").mark("tab-library")
                 garmin_tab = ui.tab("garmin", "Garmin", icon="watch").mark("tab-garmin")
             # dragging a Garmin activity over the library tab opens it (to drop it on a folder)
             for tab in (lib_tab, garmin_tab):

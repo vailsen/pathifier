@@ -23,6 +23,7 @@ from pathlib import Path
 from nicegui import background_tasks, run
 
 from app.config import Settings, get_settings
+from app.i18n import tr
 from app.jobs import jobs
 
 log = logging.getLogger(__name__)
@@ -71,14 +72,14 @@ def snapshot(db_path: Path, dest: Path, keep: int) -> BackupFile:
             src.backup(dst)
             result = dst.execute("PRAGMA quick_check").fetchone()[0]
             if result != "ok":
-                raise BackupError(f"Prüfung der Kopie fehlgeschlagen: {result}")
+                raise BackupError(tr("Prüfung der Kopie fehlgeschlagen: {0}", result))
             dst.execute("PRAGMA journal_mode = DELETE")  # a single self-contained file
         finally:
             dst.close()
             src.close()
         os.replace(tmp, target)
     except sqlite3.Error as e:
-        raise BackupError(f"Sicherung fehlgeschlagen: {e}") from e
+        raise BackupError(tr("Sicherung fehlgeschlagen: {0}", e)) from e
     finally:
         tmp.unlink(missing_ok=True)
     for old in list_backups(dest)[keep:]:
@@ -98,7 +99,7 @@ class BackupService:
 
     async def run(self) -> BackupFile | None:
         async with self._lock:
-            with jobs.track("backup", "Datenbank sichern") as job:
+            with jobs.track("backup", tr("Datenbank sichern")) as job:
                 try:
                     f = await run.io_bound(
                         snapshot, self.settings.db_path, self.settings.backup_dir,
@@ -141,7 +142,7 @@ def get_backup_service() -> BackupService:
 
 def main() -> None:
     settings = get_settings()
-    parser = argparse.ArgumentParser(description="Konsistente Sicherung von index.sqlite")
+    parser = argparse.ArgumentParser(description=tr("Konsistente Sicherung von index.sqlite"))
     parser.add_argument("--dest", type=Path, default=settings.backup_dir)
     parser.add_argument("--keep", type=int, default=settings.backup_keep)
     args = parser.parse_args()

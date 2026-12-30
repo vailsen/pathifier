@@ -2,9 +2,11 @@
 // requests), the filter predicate and formatting helpers. One source of truth for "which
 // items does this filter select", so map and statistics always agree.
 
+import { LOCALE, tr, SHORT_MONTH } from "/static/js/pathifier_i18n.js";
+
 const CACHE_VERSION = 8; // 7: items carry "wx" (weather), 8: "gear" (Garmin equipment)
 
-export const MONTHS = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
+export const MONTHS = ["Jan", "Feb", tr("Mär"), "Apr", tr("Mai"), "Jun", "Jul", "Aug", "Sep", tr("Okt"), "Nov", tr("Dez")];
 
 
 export function decodePolyline(str, precision = 5) {
@@ -75,10 +77,10 @@ export function formatDuration(s) {
 }
 
 // one formatter instance: toLocaleDateString() builds a new one per call (~0.15 ms each)
-const DATE_FORMAT = new Intl.DateTimeFormat("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" });
+const DATE_FORMAT = new Intl.DateTimeFormat(LOCALE, { day: "2-digit", month: SHORT_MONTH, year: "numeric" });
 
 export function formatDate(ts) {
-  if (ts == null) return "ohne Datum";
+  if (ts == null) return tr("ohne Datum");
   return DATE_FORMAT.format(new Date(ts * 1000));
 }
 
@@ -131,7 +133,11 @@ export function tourShade(hex, id, spread = 1) {
   return "#" + ch.map((c) => Math.max(0, Math.min(255, c)).toString(16).padStart(2, "0")).join("");
 }
 
-const OTHER_TYPE = { key: "other", name: "Sonstiges", color: "#6B7280", icon: "route", ord: 99 };
+const OTHER_TYPE = { key: "other", name: tr("Sonstiges"), color: "#6B7280", icon: "route", ord: 99 };
+
+// activity types with their names in the interface language
+const namedTypes = (types) => types.map((t) => ({ ...t, name: tr(t.name) }));
+const labelledGear = (gear) => (gear || []).map((g) => ({ ...g, label: tr(g.label) }));
 
 export function typeInfo(types, key) {
   return types.find((t) => t.key === key) || OTHER_TYPE;
@@ -145,6 +151,7 @@ export class OverviewStore {
     this.cacheKey = cacheKey;
     this.items = new Map(); // id -> {id, kind, type, start, dist, dur, moving, asc, name, ...}
     this.types = [];
+    this.rawTypes = []; // as the server sent them (cached: the language may change)
     this.gear = [];
     this.symbols = {};
     this.rev = 0;
@@ -177,8 +184,10 @@ export class OverviewStore {
   async load(pending = null) {
     const { cached, data } = await (pending ?? this.fetch());
     if (cached) {
-      this.types = cached.types;
-      this.gear = cached.gear || [];
+      this.rawTypes = cached.types;
+      this.types = namedTypes(cached.types);
+      this.rawGear = cached.gear;
+      this.gear = labelledGear(cached.gear);
       this.symbols = cached.symbols;
       for (const row of cached.items) this.items.set(row.id, row);
       this.rev = cached.rev;
@@ -188,7 +197,7 @@ export class OverviewStore {
     if (data) this.apply(data);
     if (data && this.cacheKey && (data.items.length || data.deleted.length || !cached || data.rev !== before)) {
       cachePut(this.cacheKey, {
-        v: CACHE_VERSION, rev: this.rev, scope: this.scope, types: this.types, symbols: this.symbols, gear: this.gear,
+        v: CACHE_VERSION, rev: this.rev, scope: this.scope, types: this.rawTypes, symbols: this.symbols, gear: this.rawGear,
         items: [...this.items.values()],
       });
     }
@@ -204,8 +213,10 @@ export class OverviewStore {
       this.items.set(item.id, item);
     }
     for (const id of data.deleted || []) this.items.delete(id);
-    this.types = data.types;
-    this.gear = data.gear || []; // the viewer's Garmin equipment (item.gear = [uuid, ...])
+    this.rawTypes = data.types;
+    this.types = namedTypes(data.types);
+    this.rawGear = data.gear;
+    this.gear = labelledGear(data.gear); // the viewer's Garmin equipment (item.gear = [uuid, ...])
     this.symbols = data.symbols || {};
     this.rev = data.rev;
     this.scope = data.scope;
@@ -220,12 +231,12 @@ export class OverviewStore {
 // weather during a tour (item.wx = [category, °C mean, °C min, °C max, mm, cm snow, km/h wind,
 // km/h gusts] or null): categories in order of severity, with label and icon
 export const WEATHER = [
-  { key: "clear", label: "Sonnig", icon: "wb_sunny" },
-  { key: "cloudy", label: "Bewölkt", icon: "cloud" },
-  { key: "fog", label: "Nebel", icon: "blur_on" },
-  { key: "rain", label: "Regen", icon: "umbrella" },
-  { key: "snow", label: "Schnee", icon: "ac_unit" },
-  { key: "storm", label: "Gewitter", icon: "thunderstorm" },
+  { key: "clear", label: tr("Sonnig"), icon: "wb_sunny" },
+  { key: "cloudy", label: tr("Bewölkt"), icon: "cloud" },
+  { key: "fog", label: tr("Nebel"), icon: "blur_on" },
+  { key: "rain", label: tr("Regen"), icon: "umbrella" },
+  { key: "snow", label: tr("Schnee"), icon: "ac_unit" },
+  { key: "storm", label: tr("Gewitter"), icon: "thunderstorm" },
 ];
 
 export function weatherInfo(key) {
@@ -270,15 +281,15 @@ export const SUN_GRADIENT = [[0, "night"], [0.21, "night"], [0.29, "twilight"], 
                              [0.71, "twilight"], [0.79, "night"], [1, "night"]];
 // the strip the filter draws, in axis order (labels for the slider ends)
 export const SUN_PHASES = [
-  { key: "night", label: "Nacht", icon: "dark_mode", from: 0, to: 0.22 },
-  { key: "dawn", label: "Morgendämmerung", icon: "wb_twilight", from: 0.22, to: 0.32 },
-  { key: "am", label: "Vormittag", icon: "light_mode", from: 0.32, to: 0.5 },
-  { key: "pm", label: "Nachmittag", icon: "light_mode", from: 0.5, to: 0.68 },
-  { key: "dusk", label: "Abenddämmerung", icon: "wb_twilight", from: 0.68, to: 0.78 },
-  { key: "night", label: "Nacht", icon: "dark_mode", from: 0.78, to: 1 },
+  { key: "night", label: tr("Nacht"), icon: "dark_mode", from: 0, to: 0.22 },
+  { key: "dawn", label: tr("Morgendämmerung"), icon: "wb_twilight", from: 0.22, to: 0.32 },
+  { key: "am", label: tr("Vormittag"), icon: "light_mode", from: 0.32, to: 0.5 },
+  { key: "pm", label: tr("Nachmittag"), icon: "light_mode", from: 0.5, to: 0.68 },
+  { key: "dusk", label: tr("Abenddämmerung"), icon: "wb_twilight", from: 0.68, to: 0.78 },
+  { key: "night", label: tr("Nacht"), icon: "dark_mode", from: 0.78, to: 1 },
 ];
-const SUN_MOMENTS = { 0: "Mitternacht", 0.22: "Morgengrauen", 0.32: "Sonnenaufgang", 0.5: "Mittag",
-                      0.68: "Sonnenuntergang", 0.78: "Dunkelheit" };
+const SUN_MOMENTS = { 0: tr("Mitternacht"), 0.22: tr("Morgengrauen"), 0.32: tr("Sonnenaufgang"), 0.5: tr("Mittag"),
+                      0.68: tr("Sonnenuntergang"), 0.78: tr("Dunkelheit") };
 const RAD = Math.PI / 180;
 const DAY_S = 86400;
 
@@ -423,8 +434,8 @@ export function sunStrip(t0, t1, lat, lon) {
   }
   stops.push({ x: 1, ...sunTone(p1) });
   const events = [];
-  const MOMENTS = [["dawn", -1, "civil", "Morgengrauen"], ["sunrise", -1, "rise", "Sonnenaufgang"],
-                   ["sunset", 1, "rise", "Sonnenuntergang"], ["dusk", 1, "civil", "Dunkelheit"]];
+  const MOMENTS = [["dawn", -1, "civil", tr("Morgengrauen")], ["sunrise", -1, "rise", tr("Sonnenaufgang")],
+                   ["sunset", 1, "rise", tr("Sonnenuntergang")], ["dusk", 1, "civil", tr("Dunkelheit")]];
   const first = Math.floor((t0 + lon * 240) / DAY_S) - 1, last = Math.floor((t1 + lon * 240) / DAY_S) + 1;
   for (let day = first; day <= last; day++) {
     const d = sunDay(day, lat, lon);
@@ -462,7 +473,7 @@ export function skySymbols(runs, minWidth = 0.07) {
 export function sunLabel(p) {
   const x = Math.round((((p % 1) + 1) % 1) * 100) / 100;
   if (SUN_MOMENTS[x] != null) return SUN_MOMENTS[x];
-  return SUN_PHASES.find((ph) => x >= ph.from && x < ph.to)?.label ?? "Mitternacht";
+  return SUN_PHASES.find((ph) => x >= ph.from && x < ph.to)?.label ?? tr("Mitternacht");
 }
 
 // minutes -> "06:30" (1440 -> "24:00", past midnight from the next day: 1500 -> "01:00")

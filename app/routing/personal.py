@@ -13,6 +13,7 @@ from functools import lru_cache
 from shapely.geometry import LineString
 
 from app.db import Database, get_db
+from app.i18n import tr
 from app.ingest.geometry import decode_polyline
 from app.jobs import jobs
 from app.library import repo
@@ -100,10 +101,14 @@ class PersonalCache:
             have = self._data.get(owner_id)
             if have is not None and have.rev == self.current_rev():
                 return have
-            with jobs.track("known", "Bekannte Wege für den Planer", owner_id) as job:
+            with jobs.track("known", tr("Bekannte Wege für den Planer"), owner_id) as job:
                 data = await asyncio.to_thread(_build, owner_id, self.db)
-                job.message = (f"{data.grid.tours} Touren, {len(data.grid.keys)} Zellen, "
-                               f"{len(data.explored)} Kacheln")  # fmt: skip
+                job.message = (tr(
+                    "{0} Touren, {1} Zellen, {2} Kacheln",
+                    data.grid.tours,
+                    len(data.grid.keys),
+                    len(data.explored),
+                ))  # fmt: skip
             self._data[owner_id] = data
             return data
 

@@ -7,6 +7,7 @@ from starlette.responses import RedirectResponse
 
 from app.auth import session
 from app.db import get_db
+from app.i18n import tr
 from app.routing import plans
 from app.routing.service import get_routing_service
 from app.ui.components.map import Planner, user_geocoder, user_map_config
@@ -59,12 +60,15 @@ def _page(request: Request, plan_id: int | None) -> RedirectResponse | None:
     if me is None:
         return session.login_redirect(request)
     if not get_routing_service().enabled():
-        with frame(me, title="Planen"), ui.column().classes("w-full max-w-xl mx-auto p-4 gap-2"):
-            ui.label("Der Routenplaner ist nicht freigeschaltet.").classes("text-lg").mark(
+        with (
+            frame(me, title=tr("Planen")),
+            ui.column().classes("w-full max-w-xl mx-auto p-4 gap-2"),
+        ):
+            ui.label(tr("Der Routenplaner ist nicht freigeschaltet.")).classes("text-lg").mark(
                 "plan-disabled"
             )
             if me.is_admin:
-                ui.link("Routenplaner einrichten", "/admin/routing")
+                ui.link(tr("Routenplaner einrichten"), "/admin/routing")
         return None
     if plan_id is not None:
         with get_db().connect() as conn:
@@ -76,7 +80,7 @@ def _page(request: Request, plan_id: int | None) -> RedirectResponse | None:
         template = template_from_item(me, int(q["item"]))
     ui.query(".q-page").classes("flex")
     ui.query(".nicegui-content").classes("p-0 flex-1 relative")
-    with frame(me, title="Planen"):
+    with frame(me, title=tr("Planen")):
         planner = Planner(
             map_config=user_map_config(me.id), plan_id=plan_id, start=_lonlat(q.get("start")),
             end=_lonlat(q.get("end")), loop=q.get("loop") == "1", profile=q.get("profile"),

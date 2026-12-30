@@ -45,7 +45,7 @@ Jede Phase endet mit einem lauffähigen, deploybaren Stand.
 - [x] Token pro User, Verbindungstest (Konto → Immich; Schlüssel verschlüsselt, Foto-Index lokal)
 - [x] Galerie im Detaildialog (Thumbnail-Proxy, Viewer mit Vorschaugröße, Original auf Klick, Marker auf der Detailkarte)
 - [x] Optionaler Foto-Layer auf der Karte (geclustert, folgt den Kartenfiltern)
-- ⚠️ Nur gegen einen Fake-Server getestet (`tests/immich_fake.py`); gegen ein echtes Immich noch zu prüfen
+- [x] Gegen ein echtes Immich im Einsatz; die Tests nutzen `tests/immich_fake.py`
 
 ## Phase 5 – Karten erweitert
 - [x] 3D-Terrain mit Überhöhungs-Slider (1–3×), Hillshading (Relief), auch in der Detailkarte
@@ -61,7 +61,7 @@ Jede Phase endet mit einem lauffähigen, deploybaren Stand.
 - [x] OIDC- bzw. Header-Auth-Provider (Authelia): `PATHIFIER_AUTH_MODE=header|oidc`, Konten automatisch anlegen/verknüpfen, Admin per Gruppe
 - [x] Backup-Doku (`docs/BACKUP.md`) plus automatische konsistente Sicherung von `index.sqlite`
 - [x] Fehler- und Job-Übersicht für den Admin (`/admin/system`)
-- ⚠️ SSO nur gegen einen Fake-OIDC-Anbieter und per Header-Probe getestet, noch nicht gegen ein echtes Authelia
+- [x] Hinter einem echten Authelia im Einsatz; die Tests nutzen einen Fake-Anbieter
 
 ## Nachtrag – Suche
 - [x] Suchfeld auf der Karte: eigene Touren + Orte (Photon Standard, Nominatim als Ausweich, pro User wählbar)

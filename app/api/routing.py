@@ -12,6 +12,7 @@ from app import prefs
 from app.api.common import compress, encoded_response, require_user
 from app.config import get_settings
 from app.db import get_db
+from app.i18n import tr
 from app.ingest.export import to_course
 from app.ingest.models import ParsedTrack
 from app.ingest.pipeline import parse_path
@@ -36,19 +37,19 @@ def _attachment(name: str) -> dict[str, str]:
 
 def _require_enabled() -> None:
     if not get_routing_service().enabled():
-        raise HTTPException(status_code=404, detail="Routenplaner ist nicht freigeschaltet")
+        raise HTTPException(status_code=404, detail=tr("Routenplaner ist nicht freigeschaltet"))
 
 
 async def _json(request: Request) -> dict:
     body = await request.body()
     if len(body) > MAX_BODY:
-        raise HTTPException(status_code=413, detail="Anfrage zu groß")
+        raise HTTPException(status_code=413, detail=tr("Anfrage zu groß"))
     try:
         data = json.loads(body or b"{}")
     except ValueError as e:
-        raise HTTPException(status_code=400, detail="Kein JSON") from e
+        raise HTTPException(status_code=400, detail=tr("Kein JSON")) from e
     if not isinstance(data, dict):
-        raise HTTPException(status_code=400, detail="Kein JSON-Objekt")
+        raise HTTPException(status_code=400, detail=tr("Kein JSON-Objekt"))
     return data
 
 
@@ -56,9 +57,9 @@ def _point(raw) -> tuple[float, float]:
     try:
         lon, lat = float(raw[0]), float(raw[1])
     except (TypeError, ValueError, IndexError) as e:
-        raise HTTPException(status_code=400, detail="Ungültiger Punkt") from e
+        raise HTTPException(status_code=400, detail=tr("Ungültiger Punkt")) from e
     if not (-180 <= lon <= 180 and -85 <= lat <= 85):
-        raise HTTPException(status_code=400, detail="Punkt außerhalb der Karte")
+        raise HTTPException(status_code=400, detail=tr("Punkt außerhalb der Karte"))
     return lon, lat
 
 
@@ -74,10 +75,10 @@ def profile_list(user_id: int) -> dict:
     out = []
     for p in profiles.PROFILES.values():
         out.append({
-            "key": p.key, "label": p.label, "icon": p.icon, "type": p.type_key,
+            "key": p.key, "label": tr(p.label), "icon": p.icon, "type": p.type_key,
             "speed": p.speed_kmh,
-            "params": [{"var": q.var, "label": q.label,
-                        "choices": [{"value": v, "label": lab} for v, lab in q.choices]}
+            "params": [{"var": q.var, "label": tr(q.label),
+                        "choices": [{"value": v, "label": tr(lab)} for v, lab in q.choices]}
                        for q in p.params],
             "options": profiles.clean_options(p, remembered["options"].get(p.key)),
         })  # fmt: skip
@@ -89,7 +90,7 @@ def _own_plan(user_id: int, plan_id: int) -> dict:
     with get_db().connect() as conn:
         p = plans.get_plan(conn, user_id, plan_id)
     if p is None:
-        raise HTTPException(status_code=404, detail="Route nicht gefunden")
+        raise HTTPException(status_code=404, detail=tr("Route nicht gefunden"))
     return p
 
 
@@ -101,11 +102,11 @@ def register(app: FastAPI) -> None:
         data = await _json(request)
         raw_legs = data.get("legs")
         if not isinstance(raw_legs, list) or not 1 <= len(raw_legs) <= MAX_LEGS:
-            raise HTTPException(status_code=400, detail=f"1 bis {MAX_LEGS} Abschnitte")
+            raise HTTPException(status_code=400, detail=tr("1 bis {0} Abschnitte", MAX_LEGS))
         legs = []
         for leg in raw_legs:
             if not isinstance(leg, list) or len(leg) < 2:
-                raise HTTPException(status_code=400, detail="Ungültiger Abschnitt")
+                raise HTTPException(status_code=400, detail=tr("Ungültiger Abschnitt"))
             legs.append((_point(leg[0]), _point(leg[1]), bool(leg[2]) if len(leg) > 2 else False))
         profile = str(data.get("profile") or "")
         try:
@@ -159,12 +160,14 @@ def register(app: FastAPI) -> None:
         require_user()
         client = get_stops_client()
         if not client.enabled:
-            raise HTTPException(status_code=503, detail="Einkehrsuche ist abgeschaltet")
+            raise HTTPException(status_code=503, detail=tr("Einkehrsuche ist abgeschaltet"))
         try:
             w, s, e, n = (float(v) for v in bbox.split(","))
             found = await client.stops((w, s, e, n))
         except (overpass.AreaTooLarge, ValueError) as e:
-            raise HTTPException(status_code=400, detail=str(e) or "Ungültiger Ausschnitt") from e
+            raise HTTPException(
+                status_code=400, detail=str(e) or tr("Ungültiger Ausschnitt")
+            ) from e
         except overpass.StopsError as e:
             raise HTTPException(status_code=503, detail=str(e)) from e
         return _json_response(request, {"stops": [s.compact() for s in found]})
@@ -206,7 +209,7 @@ def register(app: FastAPI) -> None:
                 seed=int(data.get("seed") or 0),
             )
             if not 1000 <= req.length_m <= 300_000:
-                raise GeneratorError("Länge zwischen 1 und 300 km.")
+                raise GeneratorError(tr("Länge zwischen 1 und 300 km."))
             job = get_generator_jobs().start(user.id, profile, options, req)
         except (ProfileError, GeneratorError, ValueError, TypeError) as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
@@ -219,7 +222,7 @@ def register(app: FastAPI) -> None:
         user = require_user()
         job = get_generator_jobs().get(user.id, job_id)
         if job is None:
-            raise HTTPException(status_code=404, detail="Unbekannter Vorschlag")
+            raise HTTPException(status_code=404, detail=tr("Unbekannter Vorschlag"))
         return _json_response(request, job.as_dict())
 
     @app.delete("/api/route/generate/{job_id}", include_in_schema=False)
@@ -227,7 +230,7 @@ def register(app: FastAPI) -> None:
         user = require_user()
         job = get_generator_jobs().get(user.id, job_id)
         if job is None:
-            raise HTTPException(status_code=404, detail="Unbekannter Vorschlag")
+            raise HTTPException(status_code=404, detail=tr("Unbekannter Vorschlag"))
         job.cancel.set()
         return Response(status_code=204)
 
@@ -291,7 +294,7 @@ def register(app: FastAPI) -> None:
         data = await _json(request)
         with get_db().transaction() as conn:
             if not plans.update_meta(conn, user.id, plan_id, data):
-                raise HTTPException(status_code=404, detail="Route nicht gefunden")
+                raise HTTPException(status_code=404, detail=tr("Route nicht gefunden"))
         return _json_response(request, _own_plan(user.id, plan_id))
 
     @app.delete("/api/plans/{plan_id}", include_in_schema=False)
@@ -300,7 +303,7 @@ def register(app: FastAPI) -> None:
         with get_db().transaction() as conn:
             ok = plans.delete_plan(conn, get_settings(), user.id, user.username, plan_id)
         if not ok:
-            raise HTTPException(status_code=404, detail="Route nicht gefunden")
+            raise HTTPException(status_code=404, detail=tr("Route nicht gefunden"))
         get_library_service().request_scan(user.id)
         return Response(status_code=204)
 
@@ -308,7 +311,7 @@ def register(app: FastAPI) -> None:
         p = _own_plan(user.id, plan_id)
         path = plans.gpx_path(get_settings(), user.username, plan_id)
         if not path.exists():
-            raise HTTPException(status_code=404, detail="Routendatei fehlt")
+            raise HTTPException(status_code=404, detail=tr("Routendatei fehlt"))
         return p, path
 
     @app.get("/api/plans/{plan_id}/gpx", include_in_schema=False)

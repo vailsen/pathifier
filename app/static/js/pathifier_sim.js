@@ -1,6 +1,8 @@
 // Replaying a track over time: the simulation in the detail dialog (3D, follow camera) and the
 // race of several tours in the group dialog (2D). Pure functions, tested in tests/js/sim_test.mjs.
 
+import { DEC, tr } from "/static/js/pathifier_i18n.js";
+
 const STOP_GAP_S = 30; // a longer pause in the recording ...
 const STOP_PLAY_S = 2; // ... is replayed this short (the replay would stand still otherwise)
 const ASCENT_STEP_M = 3; // hysteresis against GPS/barometer noise when summing the ascent
@@ -250,8 +252,8 @@ export function gradeAt(tl, d, half = 50) {
 // palettes, no violet): steep downhill blue, downhill grey, flat green, then amber to dark red.
 export const GRADES = [
   { min: -Infinity, color: "#2A78D6", label: "< −6 %" },
-  { min: -6, color: "#8A847A", label: "−6 bis −2 %" },
-  { min: -2, color: "#1BAF7A", label: "−2 bis 3 %" },
+  { min: -6, color: "#8A847A", label: tr("−6 bis −2 %") },
+  { min: -2, color: "#1BAF7A", label: tr("−2 bis 3 %") },
   { min: 3, color: "#EDA100", label: "3–6 %" },
   { min: 6, color: "#EB6834", label: "6–10 %" },
   { min: 10, color: "#E34948", label: "10–15 %" },
@@ -338,25 +340,25 @@ export function fmtPace(min, unit = true) {
 export function simRows(tl, streams, st, { pace = false, ranges = null } = {}) {
   const kmh = streams.speed?.[st.i];
   const speed = kmh == null || !tl.timed ? ""
-    : pace ? (kmh >= 2 ? fmtPace(60 / kmh) : "–") : `${kmh.toFixed(1).replace(".", ",")} km/h`;
+    : pace ? (kmh >= 2 ? fmtPace(60 / kmh) : "–") : `${kmh.toFixed(1).replace(".", DEC)} km/h`;
   const tint = (key, v) => {
     const r = ranges?.[key];
     return r && v != null ? scaleColor(v, r.lo, r.hi) : null;
   };
   const rows = [
-    { key: "time", icon: "schedule", label: "Zeit", value: fmtClock(st.tReal) + (tl.timed ? "" : " (geschätzt)") },
-    { key: "dist", icon: "straighten", label: "Distanz", value: `${(st.dist / 1000).toFixed(2).replace(".", ",")} km` },
+    { key: "time", icon: "schedule", label: tr("Zeit"), value: fmtClock(st.tReal) + (tl.timed ? "" : tr(" (geschätzt)")) },
+    { key: "dist", icon: "straighten", label: tr("Distanz"), value: `${(st.dist / 1000).toFixed(2).replace(".", DEC)} km` },
   ];
-  if (st.ele != null) rows.push({ key: "ele", icon: "landscape", label: "Höhe",
+  if (st.ele != null) rows.push({ key: "ele", icon: "landscape", label: tr("Höhe"),
     value: `${Math.round(st.ele)} m`, color: tint("ele", st.ele) });
-  if (tl.asc[tl.n - 1] > 0) rows.push({ key: "asc", icon: "trending_up", label: "Aufstieg",
-    value: `${Math.round(st.asc)} hm` });
+  if (tl.asc[tl.n - 1] > 0) rows.push({ key: "asc", icon: "trending_up", label: tr("Aufstieg"),
+    value: tr`${Math.round(st.asc)} hm` });
   const grade = gradeAt(tl, st.dist);
-  if (grade != null) rows.push({ key: "grade", icon: "north_east", label: "Steigung",
-    value: `${grade > 0 ? "+" : ""}${grade.toFixed(1).replace(".", ",")} %`,
+  if (grade != null) rows.push({ key: "grade", icon: "north_east", label: tr("Steigung"),
+    value: `${grade > 0 ? "+" : ""}${grade.toFixed(1).replace(".", DEC)} %`,
     color: scaleColor(grade, -12, 12) });  // downhill blue .. steep red
-  if (speed) rows.push({ key: "speed", icon: "speed", label: "Tempo", value: speed, color: tint("speed", kmh) });
-  if (st.hr != null) rows.push({ key: "hr", icon: "favorite", label: "Puls",
+  if (speed) rows.push({ key: "speed", icon: "speed", label: tr("Tempo"), value: speed, color: tint("speed", kmh) });
+  if (st.hr != null) rows.push({ key: "hr", icon: "favorite", label: tr("Puls"),
     value: `${Math.round(st.hr)} bpm`, color: tint("hr", st.hr) });
   return rows;
 }

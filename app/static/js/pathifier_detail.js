@@ -16,13 +16,14 @@ import {
   baseStyle, canCopy, canShareFile, compose, copyImage, download, fileName, gradeShares, layoutFor, orientation,
   profileImage, profileOf, renderMap, shareFile, toBlob,
 } from "/static/js/pathifier_share.js";
+import { DEC, LOCALE, tr, tpl, SHORT_MONTH } from "/static/js/pathifier_i18n.js";
 
-const CLOCK = new Intl.DateTimeFormat("de-DE", { hour: "2-digit", minute: "2-digit" });
+const CLOCK = new Intl.DateTimeFormat(LOCALE, { hour: "2-digit", minute: "2-digit" });
 // what the simulation can colour the route by (and show in its running profile)
 const SIM_METRICS = [
-  { key: "ele", label: "Höhe", icon: "landscape" },
-  { key: "hr", label: "Puls", icon: "favorite" },
-  { key: "speed", label: "Tempo", icon: "speed" },
+  { key: "ele", label: tr("Höhe"), icon: "landscape" },
+  { key: "hr", label: tr("Puls"), icon: "favorite" },
+  { key: "speed", label: tr("Tempo"), icon: "speed" },
 ];
 const PROFILE_W = 260, PROFILE_H = 54;
 // the simulation camera: lower and further away than before - steep terrain clipped the view
@@ -37,11 +38,11 @@ function loadSimCam() {
 }
 
 const METRICS = [
-  { key: "ele", label: "Höhe", unit: "m", color: "#6E685E", area: true },
-  { key: "speed", label: "Tempo", unit: "km/h", color: "#1D4ED8" },
-  { key: "hr", label: "Puls", unit: "bpm", color: "#DC2626" },
-  { key: "cadence", label: "Kadenz", unit: "rpm", color: "#0F766E" },
-  { key: "power", label: "Leistung", unit: "W", color: "#C77700" },
+  { key: "ele", label: tr("Höhe"), unit: "m", color: "#6E685E", area: true },
+  { key: "speed", label: tr("Tempo"), unit: "km/h", color: "#1D4ED8" },
+  { key: "hr", label: tr("Puls"), unit: "bpm", color: "#DC2626" },
+  { key: "cadence", label: tr("Kadenz"), unit: "rpm", color: "#0F766E" },
+  { key: "power", label: tr("Leistung"), unit: "W", color: "#C77700" },
 ];
 // the same metrics on a dark background: lighter tones of the same hues (elevation: muted)
 const DARK_METRIC = { speed: "#6F9BF2", hr: "#F07A7A", cadence: "#3DBFAE", power: "#E5A443" };
@@ -95,7 +96,7 @@ function fmtDuration(s) {
 }
 
 export default {
-  template: `
+  template: tpl(`
   <div class="pf-detail column q-gutter-y-md">
     <div ref="frame" class="pf-detail-map"><div ref="map" style="position:absolute; inset:0"></div>
       <div v-if="hasDem || offer.satellite || canSim" class="pf-map-tools pf-map-tools--detail">
@@ -165,7 +166,7 @@ export default {
             <q-slider :model-value="18 - simCam.zoom" :min="1" :max="6" :step="0.1" dense color="primary"
                       @update:model-value="(v) => { simCam.zoom = 18 - v; camChanged(); }" class="pf-sim-dist" />
             <template v-if="threeD">
-              <div class="text-caption">Überhöhung <span class="pf-muted">{{ exaggeration.toFixed(1).replace('.', ',') }}×</span></div>
+              <div class="text-caption">Überhöhung <span class="pf-muted">{{ exaggeration.toFixed(1).replace('.', DEC) }}×</span></div>
               <q-slider v-model="exaggeration" :min="1" :max="3" :step="0.1" dense color="primary"
                         @update:model-value="setExaggeration" />
             </template>
@@ -288,7 +289,7 @@ export default {
         <q-btn round unelevated icon="close" color="white" text-color="black" class="pf-share-viewer-close" @click="shareViewer = false" aria-label="Schließen" />
       </div>
     </q-dialog>
-  </div>`,
+  </div>`),
 
   props: {
     itemId: Number,
@@ -308,7 +309,7 @@ export default {
   emits: ["thumbnail", "photo", "segment"],
 
   data() {
-    return { metrics: [], metric: "ele", xMode: "dist", hasTime: false, segment: "", error: "", hasDem: false, threeD: false,
+    return { DEC, metrics: [], metric: "ele", xMode: "dist", hasTime: false, segment: "", error: "", hasDem: false, threeD: false,
       canSim: false, sim: null, speeds: SPEEDS, exaggeration: 1.5, simCam: loadSimCam(),
       simMetric: "ele", simMetricOptions: [], simProfile: null, exporting: null, recNote: null,
       recRange: { min: 0, max: 1 },
@@ -320,12 +321,12 @@ export default {
 
   computed: {
     shareBases() {
-      return [{ label: "Karte", value: "map" }, ...(this.offer.satellite ? [{ label: "Satellit", value: "satellite" }] : [])];
+      return [{ label: tr("Karte"), value: "map" }, ...(this.offer.satellite ? [{ label: tr("Satellit"), value: "satellite" }] : [])];
     },
     // the marked part and how long its video will be at the current tempo
     recLabel() {
       const v = (this.recRange.max - this.recRange.min) / (this.sim?.speed || 1);
-      return `${fmtClock(v)} Min.`;
+      return tr`${fmtClock(v)} Min.`;
     },
   },
 
@@ -344,7 +345,7 @@ export default {
       fetch(`/api/items/${this.itemId}`, { credentials: "same-origin" })
         .then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.statusText))))
         .catch((e) => {
-          this.error = "Detaildaten konnten nicht geladen werden.";
+          this.error = tr("Detaildaten konnten nicht geladen werden.");
           return null;
         }),
     ]);
@@ -456,7 +457,7 @@ export default {
       } catch (e) {
         if (token !== this.shareToken) return;
         console.error(e);
-        this.shareError = `Bild fehlgeschlagen: ${e.message || e}`;
+        this.shareError = tr`Bild fehlgeschlagen: ${e.message || e}`;
       } finally {
         if (token === this.shareToken) this.shareBusy = false;
       }
@@ -466,15 +467,15 @@ export default {
       try {
         await shareFile(this.shareImage.blob, this.shareImage.name, this.shareTitle || "Tour");
       } catch (e) {
-        if (e?.name !== "AbortError") this.shareError = `Teilen nicht möglich: ${e.message || e}`;
+        if (e?.name !== "AbortError") this.shareError = tr`Teilen nicht möglich: ${e.message || e}`;
       }
     },
     async copyShareImage() {
       try {
         await copyImage(this.shareImage.blob);
-        this.shareNote = "Bild in der Zwischenablage";
+        this.shareNote = tr("Bild in der Zwischenablage");
       } catch (e) {
-        this.shareError = `Kopieren nicht möglich: ${e.message || e}`;
+        this.shareError = tr`Kopieren nicht möglich: ${e.message || e}`;
       }
     },
     // the picture: the map (landscape or portrait after the tour's shape) with the tour,
@@ -483,7 +484,7 @@ export default {
       const s = this.streams, info = this.shareInfo;
       const coords = [];
       for (let i = 0; i < s.lat.length; i++) if (s.lat[i] != null && s.lon[i] != null) coords.push([s.lon[i], s.lat[i]]);
-      if (coords.length < 2) throw new Error("Keine Strecke");
+      if (coords.length < 2) throw new Error(tr("Keine Strecke"));
       const first = coords[0], last = coords[coords.length - 1];
       const loop = Math.hypot(first[0] - last[0], (first[1] - last[1]) * 1.5) < 0.002; // ~150 m
       const points = loop ? [{ lon: first[0], lat: first[1], kind: "end" }]
@@ -510,7 +511,7 @@ export default {
         stats: info.stats || [], notes: info.notes || [], gear,
         photos: photoIds.map((id) => `/api/immich/preview/${id}`),
         profile: profilePng, grades: gradeShares(prof), surfaces: [], stops: [], sky: this.sky,
-        created: info.created || new Intl.DateTimeFormat("de-DE").format(new Date()),
+        created: info.created || new Intl.DateTimeFormat(LOCALE, { day: "numeric", month: SHORT_MONTH, year: "numeric" }).format(new Date()),
       });
       return toBlob(canvas);
     },
@@ -716,7 +717,7 @@ export default {
       if (v == null) return "–";
       if (key === "ele") return `${Math.round(v)} m`;
       if (key === "hr") return `${Math.round(v)} bpm`;
-      return this.pace ? fmtPace(v) : `${v.toFixed(1).replace(".", ",")} km/h`;
+      return this.pace ? fmtPace(v) : `${v.toFixed(1).replace(".", DEC)} km/h`;
     },
 
     // the route coloured by the chosen metric (blue = low .. red = high) + the running profile
@@ -740,8 +741,8 @@ export default {
         filled: key === "ele", stroke: { ele: "#6E685E", hr: "#E34948", speed: "#2A78D6" }[key],
         lo: this.fmtMetric(key, key === "speed" && this.pace ? 60 / lo : lo),
         hi: this.fmtMetric(key, key === "speed" && this.pace ? 60 / hi : hi),
-        unit: { ele: "Höhe (m)", hr: "Puls (bpm)", speed: this.pace ? "Tempo (min/km)" : "Tempo (km/h)" }[key],
-        total: `${(total / 1000).toFixed(1).replace(".", ",")} km`,
+        unit: { ele: tr("Höhe (m)"), hr: tr("Puls (bpm)"), speed: this.pace ? tr("Tempo (min/km)") : tr("Tempo (km/h)") }[key],
+        total: `${(total / 1000).toFixed(1).replace(".", DEC)} km`,
         loColor: scaleColor(r.lo, r.lo, r.hi), hiColor: scaleColor(r.hi, r.lo, r.hi),
       };
       if (this.sim) this.drawSim(true);
@@ -848,7 +849,7 @@ export default {
       // still fail with "The given encoding is not supported"): test-encode one frame each
       const found = await this.probeEncoder(W, H, FPS);
       if (!found) {
-        this.recNote = { ok: false, text: "Dieser Browser kann keine Videos erstellen – bitte ein aktuelles Chrome, Edge, Safari oder Firefox verwenden." };
+        this.recNote = { ok: false, text: tr("Dieser Browser kann keine Videos erstellen – bitte ein aktuelles Chrome, Edge, Safari oder Firefox verwenden.") };
         return;
       }
       const [config, muxCodec] = found;
@@ -856,7 +857,7 @@ export default {
       try {
         ({ Muxer, ArrayBufferTarget } = await import("/static/vendor/mp4-muxer/mp4-muxer.mjs"));
       } catch (e) {
-        this.recNote = { ok: false, text: `Video-Modul nicht ladbar: ${e.message || e}` };
+        this.recNote = { ok: false, text: tr`Video-Modul nicht ladbar: ${e.message || e}` };
         return;
       }
       const muxer = new Muxer({ target: new ArrayBufferTarget(), fastStart: "in-memory",
@@ -959,7 +960,7 @@ export default {
     async recordStep(ts) {
       const rec = this.rec;
       if (!rec || rec.busy) return;
-      if (rec.failed) return this.finishRecording(`Aufnahme fehlgeschlagen: ${rec.failed.message || rec.failed}`);
+      if (rec.failed) return this.finishRecording(tr`Aufnahme fehlgeschlagen: ${rec.failed.message || rec.failed}`);
       if (rec.encoder.encodeQueueSize > 6) return; // let the encoder catch up
       rec.busy = true;
       try {
@@ -976,7 +977,7 @@ export default {
         rec.pending = this.recState();
         this.exporting.progress = Math.round((100 * (this.simT - min)) / Math.max(1, max - min));
       } catch (e) {
-        return this.finishRecording(`Aufnahme fehlgeschlagen: ${e.message || e}`);
+        return this.finishRecording(tr`Aufnahme fehlgeschlagen: ${e.message || e}`);
       } finally {
         rec.busy = false;
       }
@@ -1007,12 +1008,12 @@ export default {
           a.click();
           a.remove();
           setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-          this.recNote = { ok: true, text: `Video gespeichert (${Math.round(rec.k / rec.FPS)} s, MP4/${rec.codec}) – siehe Downloads.` };
+          this.recNote = { ok: true, text: tr`Video gespeichert (${Math.round(rec.k / rec.FPS)} s, MP4/${rec.codec}) – siehe Downloads.` };
         } else if (error) {
           this.recNote = { ok: false, text: error };
         }
       } catch (e) {
-        this.recNote = { ok: false, text: `Video fehlgeschlagen: ${e.message || e}` };
+        this.recNote = { ok: false, text: tr`Video fehlgeschlagen: ${e.message || e}` };
       } finally {
         if (rec.encoder.state !== "closed") rec.encoder.close();
       }
@@ -1364,16 +1365,16 @@ export default {
         start, end, lat, lon, t0, t1,
         // labels inside the tour's span; a short tour has no room there: outside
         marks: [{ key: "start", label: "Start", text: clock(start), x: x(start), side: inside ? "after" : "before" },
-                { key: "end", label: "Ende", text: clock(end), x: x(end), side: inside ? "before" : "after" }],
-        summary: a === b ? `ganz: ${a}` : `${a} bis ${b}`,
+                { key: "end", label: tr("Ende"), text: clock(end), x: x(end), side: inside ? "before" : "after" }],
+        summary: a === b ? tr`ganz: ${a}` : tr`${a} bis ${b}`,
       };
     },
 
     metricOf(key) {
       const m = METRICS.find((mm) => mm.key === key);
       if (key !== "cadence") return { ...m, scale: 1 };
-      return this.steps ? { ...m, label: "Schrittfrequenz", unit: "Schritte/min", scale: 2 }
-        : { ...m, label: "Trittfrequenz", unit: "U/min", scale: 1 };
+      return this.steps ? { ...m, label: tr("Schrittfrequenz"), unit: tr("Schritte/min"), scale: 2 }
+        : { ...m, label: tr("Trittfrequenz"), unit: tr("U/min"), scale: 1 };
     },
 
     // x per point: km along the track, or hours since the start (the replay timeline's real
@@ -1425,7 +1426,7 @@ export default {
             const lines = [`<b>${((s.dist[i] ?? 0) / 1000).toFixed(2)} km</b>`];
             if (s.time[i] != null) {
               // elapsed and the time of day there (in the browser's zone, like all charts)
-              const clock = s.start != null ? ` · ${CLOCK.format((s.start + s.time[i]) * 1000)} Uhr` : "";
+              const clock = s.start != null ? tr` · ${CLOCK.format((s.start + s.time[i]) * 1000)} Uhr` : "";
               lines.push(fmtDuration(s.time[i]) + clock);
             }
             for (const base of METRICS) {
@@ -1435,7 +1436,7 @@ export default {
               else lines.push(`${mm.label}: ${Math.round(s[mm.key][i] * mm.scale)} ${mm.unit}`);
               if (mm.key === "ele") { // the incline there (over about ±50 m, as in the simulation)
                 const g = gradeAt(this.tl ??= timeline(s), s.dist[i] ?? 0);
-                if (g != null) lines.push(`Steigung: ${g > 0.05 ? "+" : ""}${g.toFixed(1).replace(".", ",")} %`);
+                if (g != null) lines.push(tr`Steigung: ${g > 0.05 ? "+" : ""}${g.toFixed(1).replace(".", DEC)} %`);
               }
             }
             return lines.join("<br>");
@@ -1443,7 +1444,7 @@ export default {
         },
         xAxis: { type: "value", min: 0, max: this.x[this.x.length - 1], ...axis, splitLine: { show: false },
                  axisLabel: { color: th.muted, formatter: byTime ? (v) => `${fmtHours(v)} h`
-                   : (v) => `${Number(v.toFixed(1)).toLocaleString("de-DE")} km` } },
+                   : (v) => `${Number(v.toFixed(1)).toLocaleString(LOCALE)} km` } },
         yAxis: { type: "value", scale: true, name: pace ? "min/km" : m.unit, nameGap: 6,
                  nameTextStyle: { align: "right", color: th.muted }, inverse: pace, ...axis,
                  axisLabel: pace ? { color: th.muted, formatter: (v) => fmtPace(v, false) } : { color: th.muted },
@@ -1510,7 +1511,7 @@ export default {
         if (e - ref >= 5) { up += e - ref; ref = e; } else if (ref - e >= 5) ref = e;
       }
       const parts = [`${(((s.dist[i1] ?? 0) - (s.dist[i0] ?? 0)) / 1000).toFixed(2)} km`];
-      if (s.ele[i0] != null) parts.push(`${Math.round(up)} hm ↑`);
+      if (s.ele[i0] != null) parts.push(tr`${Math.round(up)} hm ↑`);
       if (s.time[i0] != null && s.time[i1] != null) parts.push(fmtDuration(s.time[i1] - s.time[i0]));
       this.segment = parts.join(" · ");
     },

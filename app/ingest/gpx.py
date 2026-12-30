@@ -7,6 +7,7 @@ from pathlib import Path
 
 from lxml import etree
 
+from app.i18n import tr
 from app.ingest.models import ParsedItem, ParsedPoi, ParseError, track_from_points
 from app.ingest.xmlsafe import child_text, local, parse_xml
 
@@ -122,7 +123,7 @@ def iter_items(root: etree._Element) -> Iterator[tuple[etree._Element, ParsedIte
 def gpx_root(source: Path | bytes) -> etree._Element:
     root = parse_xml(source)
     if local(root.tag) != "gpx":
-        raise ParseError("Keine GPX-Datei (Wurzelelement ist nicht <gpx>).")
+        raise ParseError(tr("Keine GPX-Datei (Wurzelelement ist nicht <gpx>)."))
     return root
 
 

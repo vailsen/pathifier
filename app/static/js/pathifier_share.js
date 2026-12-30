@@ -7,6 +7,7 @@
 import * as maplibregl from "/static/vendor/maplibre/maplibre-gl.mjs";
 import { applyLayers } from "/static/js/pathifier_style.js";
 import { GRADES, gradeClass, gradeProfile } from "/static/js/pathifier_sim.js";
+import { LOCALE, tr } from "/static/js/pathifier_i18n.js";
 
 const ACCENT = "#2F6B4F";
 const STOP = "#B45309";
@@ -284,7 +285,7 @@ export async function renderMap(style, { coords, points, box, pad, layers = null
   });
   try {
     await new Promise((resolve, reject) => {
-      const t = setTimeout(() => reject(new Error("Karte lädt nicht")), timeoutMs);
+      const t = setTimeout(() => reject(new Error(tr("Karte lädt nicht"))), timeoutMs);
       map.once("load", () => { clearTimeout(t); resolve(); });
     });
     if (layers) {
@@ -391,7 +392,7 @@ function wrap(g, text, width, lines) {
 const loadImage = (src) => new Promise((resolve, reject) => {
   const img = new Image();
   img.onload = () => resolve(img);
-  img.onerror = () => reject(new Error("Bild nicht ladbar"));
+  img.onerror = () => reject(new Error(tr("Bild nicht ladbar")));
   img.src = src;
 });
 
@@ -554,8 +555,8 @@ export async function compose(layout, mapCanvas, data) {
     g.textBaseline = "middle";
     g.textAlign = "left";
     g.fillStyle = MUTED;
-    g.fillText("Steigung:", x, y + 10);
-    x += g.measureText("Steigung:").width + 10;
+    g.fillText(tr("Steigung:"), x, y + 10);
+    x += g.measureText(tr("Steigung:")).width + 10;
     for (const s of data.grades) {
       const label = `${s.label} (${s.pct} %)`;
       const lw = 16 + g.measureText(label).width + 14;
@@ -606,7 +607,7 @@ export async function compose(layout, mapCanvas, data) {
     g.textBaseline = "top";
     g.fillStyle = INK;
     g.font = `600 19px ${FONT}`;
-    g.fillText("Einkehr unterwegs", px, y + 6);
+    g.fillText(tr("Einkehr unterwegs"), px, y + 6);
     y += STOPS_HEAD;
     const right = px + pw;
     data.stops.forEach((s, i) => {
@@ -626,17 +627,17 @@ export async function compose(layout, mapCanvas, data) {
       g.textAlign = "right";
       g.font = `600 16px ${FONT}`;
       g.fillStyle = INK;
-      const when = s.clock || `nach ${s.after}`;
+      const when = s.clock || tr`nach ${s.after}`;
       g.fillText(when, right - 14, s.open == null ? mid : mid - 8);
       if (s.open != null) {
         g.font = `600 12px ${FONT}`;
         g.fillStyle = s.open ? ACCENT : CLOSED;
-        g.fillText(s.open ? "geöffnet" : "bei Ankunft zu", right - 14, mid + 11);
+        g.fillText(s.open ? tr("geöffnet") : tr("bei Ankunft zu"), right - 14, mid + 11);
       }
       const whenW = Math.max(100, g.measureText(when).width + 20);
       g.font = `400 14px ${FONT}`;
       g.fillStyle = MUTED;
-      const meta = s.clock ? `km ${s.km} · nach ${s.after}` : `km ${s.km}`;
+      const meta = s.clock ? tr`km ${s.km} · nach ${s.after}` : `km ${s.km}`;
       g.fillText(meta, right - 14 - whenW, mid);
       const metaW = g.measureText(meta).width;
       // the left side: name, kind and opening hours
@@ -678,7 +679,7 @@ export async function compose(layout, mapCanvas, data) {
   }
   g.fillStyle = INK;
   g.font = `600 15px ${FONT}`;
-  g.fillText("Erstellt mit Pathifier", fx, fy - 8);
+  g.fillText(tr("Erstellt mit Pathifier"), fx, fy - 8);
   g.fillStyle = MUTED;
   g.font = `400 13px ${FONT}`;
   g.fillText(PROJECT_URL, fx, fy + 10);
@@ -729,7 +730,7 @@ export function profileImage(echarts, prof, w, h) {
     const eles = prof.map((p) => p.ele);
     const lo = Math.min(...eles), hi = Math.max(...eles), pad = Math.max(5, (hi - lo) * 0.1);
     const km = prof[prof.length - 1].d / 1000;
-    const nf = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 1 });
+    const nf = new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 1 });
     chart.setOption({
       animation: false, backgroundColor: "#ffffff", textStyle: { fontFamily: "Inter, sans-serif" },
       grid: { left: 58, right: 18, top: 12, bottom: 30 },
@@ -752,7 +753,7 @@ export function profileImage(echarts, prof, w, h) {
 }
 
 export const toBlob = (canvas) => new Promise((resolve, reject) => {
-  canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Bild nicht erzeugt"))), "image/png");
+  canvas.toBlob((b) => (b ? resolve(b) : reject(new Error(tr("Bild nicht erzeugt")))), "image/png");
 });
 
 // a file name from the title: "Rund um den Hohberg" -> "Rund-um-den-Hohberg.png"

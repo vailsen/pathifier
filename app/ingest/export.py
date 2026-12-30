@@ -7,6 +7,7 @@ from xml.sax.saxutils import escape, quoteattr
 
 import numpy as np
 
+from app.i18n import tr
 from app.ingest.fitwrite import (
     SPORT_CYCLING,
     SPORT_HIKING,
@@ -32,7 +33,7 @@ _FIT_SPORT = {
 def load_track(path: Path, idx: int) -> ParsedTrack:
     items = parse_path(path)
     if not 0 <= idx < len(items) or isinstance(items[idx], ParsedPoi):
-        raise ParseError("Kein Track.")
+        raise ParseError(tr("Kein Track."))
     track = items[idx]
     assert isinstance(track, ParsedTrack)
     return track

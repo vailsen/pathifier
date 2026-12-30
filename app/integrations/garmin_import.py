@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
+from app.i18n import tr
 from app.ingest.fit import parse_fit
 from app.ingest.models import ParsedTrack, ParseError
 
@@ -60,13 +61,13 @@ class ImportResult:
 
     @property
     def message(self) -> str:
-        parts = [f"{self.imported} Aktivitäten importiert"]
+        parts = [tr("{0} Aktivitäten importiert", self.imported)]
         if self.known:
-            parts.append(f"{self.known} schon vorhanden")
+            parts.append(tr("{0} schon vorhanden", self.known))
         if self.no_gps:
-            parts.append(f"{self.no_gps} ohne GPS übersprungen")
+            parts.append(tr("{0} ohne GPS übersprungen", self.no_gps))
         if self.failed:
-            parts.append(f"{self.failed} nicht lesbar")
+            parts.append(tr("{0} nicht lesbar", self.failed))
         return ", ".join(parts)
 
 

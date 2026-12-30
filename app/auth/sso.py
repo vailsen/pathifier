@@ -20,6 +20,7 @@ from app.auth.bootstrap import env_admin_name
 from app.auth.users import _COLUMNS, NO_PASSWORD, User, UserError, normalize_username
 from app.config import Settings
 from app.db import Database
+from app.i18n import tr
 
 log = logging.getLogger(__name__)
 
@@ -53,8 +54,11 @@ def resolve(db: Database, settings: Settings, ident: Identity) -> User:
         username = normalize_username(ident.username)
     except UserError as e:
         raise SSOError(
-            f"Der Benutzername „{ident.username}“ vom Anmeldedienst passt nicht zu Pathifier "
-            "(erlaubt: a–z, 0–9, Punkt, Binde- und Unterstrich)."
+            tr(
+                "Der Benutzername „{0}“ vom Anmeldedienst passt nicht zu Pathifier (erlaubt: "
+                "a–z, 0–9, Punkt, Binde- und Unterstrich).",
+                ident.username,
+            )
         ) from e
     with db.transaction() as conn:
         row = None
@@ -71,14 +75,14 @@ def resolve(db: Database, settings: Settings, ident: Identity) -> User:
                 and ident.subject
                 and row["external_id"] not in (None, ident.subject)
             ):
-                raise SSOError(f"Das Konto „{username}“ gehört zu einer anderen Anmeldung.")
+                raise SSOError(tr("Das Konto „{0}“ gehört zu einer anderen Anmeldung.", username))
         wants_admin = (
             settings.auth_admin_group in ident.groups if settings.auth_admin_group else None
         )
         if row is None:
             if not settings.auth_autocreate:
                 raise SSOError(
-                    f"Für „{username}“ gibt es kein Pathifier-Konto. Bitte den Admin fragen."
+                    tr("Für „{0}“ gibt es kein Pathifier-Konto. Bitte den Admin fragen.", username)
                 )
             row = conn.execute(
                 f"INSERT INTO users (username, pw_hash, is_admin, external_id, auth_source) "
@@ -87,7 +91,7 @@ def resolve(db: Database, settings: Settings, ident: Identity) -> User:
             ).fetchone()
             log.info("Konto „%s“ per %s angelegt", username, ident.source)
         if not row["is_active"]:
-            raise SSOError(f"Das Konto „{row['username']}“ ist deaktiviert.")
+            raise SSOError(tr("Das Konto „{0}“ ist deaktiviert.", row["username"]))
         user_id = row["id"]
         if ident.subject and row["external_id"] is None:
             conn.execute("UPDATE users SET external_id = ? WHERE id = ?", (ident.subject, user_id))
@@ -99,7 +103,7 @@ def resolve(db: Database, settings: Settings, ident: Identity) -> User:
                 conn.execute(
                     "UPDATE users SET is_admin = ? WHERE id = ?", (int(wants_admin), user_id)
                 )
-                change = "erteilt" if wants_admin else "entzogen"
+                change = tr("erteilt") if wants_admin else tr("entzogen")
                 log.info("Admin-Recht für „%s“ %s (Gruppe %s)", row["username"], change,
                          settings.auth_admin_group)  # fmt: skip
             else:

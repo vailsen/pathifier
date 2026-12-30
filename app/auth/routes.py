@@ -10,6 +10,7 @@ from nicegui import run
 from app.auth import oidc, session, sso
 from app.config import get_settings
 from app.db import get_db
+from app.i18n import tr
 
 log = logging.getLogger(__name__)
 
@@ -37,7 +38,7 @@ def register(app: FastAPI) -> None:
             return RedirectResponse("/login", status_code=303)
         try:
             if error:
-                raise sso.SSOError("Der Anmeldedienst hat die Anmeldung abgebrochen.")
+                raise sso.SSOError(tr("Der Anmeldedienst hat die Anmeldung abgebrochen."))
             ident, target = await oidc.finish(settings, code, state)
             user = await run.io_bound(sso.resolve, get_db(), settings, ident)
         except sso.SSOError as e:

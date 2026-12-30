@@ -1,14 +1,16 @@
 // The device's position, once (planner: "Start / Ziel: mein Standort"), and the explanation
 // when the browser refuses it - the same text as the map's "Mein Standort" button.
 
-const OS_HINT = "Am PC muss außerdem die Ortung des Systems an sein (Windows: Einstellungen → Datenschutz → Position, macOS: Datenschutz → Ortungsdienste).";
+import { tr } from "/static/js/pathifier_i18n.js";
+
+const OS_HINT = tr("Am PC muss außerdem die Ortung des Systems an sein (Windows: Einstellungen → Datenschutz → Position, macOS: Datenschutz → Ortungsdienste).");
 
 // why there is no position: err.code 1 denied, 2 unavailable, 3 timeout (null = unknown)
 export function locateHint(code) {
-  if (!window.isSecureContext) return "Der Standort braucht eine HTTPS-Verbindung.";
-  if (code === 2) return `Standort nicht ermittelbar. ${OS_HINT}`;
-  if (code === 3) return "Der Standort kam nicht rechtzeitig – bitte noch einmal versuchen.";
-  return `Standortzugriff ist für diese Seite blockiert: im Browser beim Schloss neben der Adresse „Standort“ erlauben. ${OS_HINT}`;
+  if (!window.isSecureContext) return tr("Der Standort braucht eine HTTPS-Verbindung.");
+  if (code === 2) return tr`Standort nicht ermittelbar. ${OS_HINT}`;
+  if (code === 3) return tr("Der Standort kam nicht rechtzeitig – bitte noch einmal versuchen.");
+  return tr`Standortzugriff ist für diese Seite blockiert: im Browser beim Schloss neben der Adresse „Standort“ erlauben. ${OS_HINT}`;
 }
 
 // -> Promise<{ ll: [lon, lat], accuracy }>; rejects with { code } (see locateHint).

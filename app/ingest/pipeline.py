@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
+from app.i18n import tr
 from app.ingest.fit import parse_fit
 from app.ingest.geojson import parse_geojson
 from app.ingest.geometry import encode_polyline, simplify, step_distances
@@ -40,7 +41,7 @@ def parse_path(path: Path) -> list[ParsedItem]:
         return parse_geojson(path)
     if fmt == "fit":
         return parse_fit(path)
-    raise ParseError(f"Nicht unterstütztes Format: {path.suffix}")
+    raise ParseError(tr("Nicht unterstütztes Format: {0}", path.suffix))
 
 
 def sha256_file(path: Path) -> str:
@@ -153,7 +154,7 @@ def analyze_file(path: str, tolerance_m: float = OVERVIEW_TOLERANCE_M) -> FileAn
     p = Path(path)
     fmt = file_format(p)
     if fmt is None:
-        raise ParseError(f"Nicht unterstütztes Format: {p.suffix}")
+        raise ParseError(tr("Nicht unterstütztes Format: {0}", p.suffix))
     return FileAnalysis(fmt, [item_record(i, tolerance_m) for i in parse_path(p)])
 
 
@@ -165,7 +166,7 @@ def item_streams(path: str, idx: int) -> dict:
     """Full-resolution geometry and streams of one item, for the detail dialog."""
     items = parse_path(Path(path))
     if not 0 <= idx < len(items):
-        raise ParseError("Item nicht mehr in der Datei vorhanden.")
+        raise ParseError(tr("Item nicht mehr in der Datei vorhanden."))
     item = items[idx]
     if isinstance(item, ParsedPoi):
         return {"kind": "poi", "lat": item.lat, "lon": item.lon, "ele": item.ele}

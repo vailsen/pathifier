@@ -6,6 +6,7 @@ from pathlib import Path
 
 from lxml import etree
 
+from app.i18n import tr
 from app.ingest.gpx import parse_time
 from app.ingest.models import ParsedItem, ParsedPoi, ParseError, track_from_points
 from app.ingest.xmlsafe import child_text, local, parse_xml
@@ -69,7 +70,7 @@ def _placemark(pm: etree._Element) -> list[ParsedItem]:
 def parse_kml(source: Path | bytes) -> list[ParsedItem]:
     root = parse_xml(source)
     if local(root.tag) != "kml":
-        raise ParseError("Keine KML-Datei (Wurzelelement ist nicht <kml>).")
+        raise ParseError(tr("Keine KML-Datei (Wurzelelement ist nicht <kml>)."))
     items: list[ParsedItem] = []
     for el in root.iter():
         if local(el.tag) == "Placemark":
@@ -82,16 +83,16 @@ def parse_kmz(path: Path) -> list[ParsedItem]:
         with zipfile.ZipFile(path) as zf:
             names = [n for n in zf.namelist() if n.lower().endswith(".kml")]
             if not names:
-                raise ParseError("KMZ enthält keine KML-Datei.")
+                raise ParseError(tr("KMZ enthält keine KML-Datei."))
             name = "doc.kml" if "doc.kml" in names else names[0]
             info = zf.getinfo(name)
             if info.file_size > MAX_KMZ_KML_BYTES:
-                raise ParseError("KML in der KMZ ist zu groß.")
+                raise ParseError(tr("KML in der KMZ ist zu groß."))
             with zf.open(info) as fh:
                 # file_size in the header can lie; never read more than the limit
                 data = fh.read(MAX_KMZ_KML_BYTES + 1)
     except (zipfile.BadZipFile, OSError) as e:
-        raise ParseError(f"Ungültige KMZ-Datei: {e}") from e
+        raise ParseError(tr("Ungültige KMZ-Datei: {0}", e)) from e
     if len(data) > MAX_KMZ_KML_BYTES:
-        raise ParseError("KML in der KMZ ist zu groß.")
+        raise ParseError(tr("KML in der KMZ ist zu groß."))
     return parse_kml(data)

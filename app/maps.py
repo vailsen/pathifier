@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from app.config import DEFAULT_ROUTES_ATTRIBUTION, DEFAULT_ROUTES_URL, Settings
+from app.i18n import current
 
 SOURCES = {"online": "Online-Karte", "local": "Lokale Karte (PMTiles)"}
 PROTOMAPS_ASSETS = "https://protomaps.github.io/basemaps-assets"
@@ -72,7 +73,7 @@ def _protomaps(settings: Settings, tiles: LocalTiles, flavor: str) -> dict:
         "kind": "protomaps",
         "url": "/tiles/basemap.pmtiles",
         "flavor": flavor,
-        "lang": "de",
+        "lang": current(),
         "glyphs": "/tiles/fonts/{fontstack}/{range}.pbf"
         if tiles.fonts
         else f"{PROTOMAPS_ASSETS}/fonts/{{fontstack}}/{{range}}.pbf",

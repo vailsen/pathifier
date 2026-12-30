@@ -21,6 +21,7 @@ from nicegui import Event, background_tasks
 from app.auth import secrets
 from app.config import Settings, get_settings, local_tz
 from app.db import Database, get_db
+from app.i18n import tr
 from app.integrations.immich import (
     Asset,
     ImmichAuthError,
@@ -187,7 +188,7 @@ class ImmichService:
         """(normalized url, account) or ImmichError."""
         url = normalize_url(url)
         if not key.strip():
-            raise ImmichError("Bitte einen API-Schlüssel angeben.")
+            raise ImmichError(tr("Bitte einen API-Schlüssel angeben."))
         return url, await self.client.whoami(url, key.strip())
 
     async def connect(self, user_id: int, url: str, key: str) -> str:
@@ -237,7 +238,7 @@ class ImmichService:
                     pass
             return
         async with lock:
-            label = "Immich-Abgleich" + (" (voll)" if full else "")
+            label = tr("Immich-Abgleich") + (tr(" (voll)") if full else "")
             with jobs.track("immich", label, user_id) as job:
                 await self._sync_guarded(user_id, full)
                 s = self.status(user_id)
@@ -253,7 +254,7 @@ class ImmichService:
             self._set_state(user_id, state="error", message=str(e))
         except Exception:
             log.exception("Immich sync for user %s failed", user_id)
-            self._set_state(user_id, state="error", message="Sync fehlgeschlagen (siehe Log).")
+            self._set_state(user_id, state="error", message=tr("Sync fehlgeschlagen (siehe Log)."))
 
     async def _sync(self, user_id: int, full: bool | None) -> None:
         creds = self.credentials(user_id)
@@ -267,7 +268,7 @@ class ImmichService:
         if full is None:
             stale = last_full is None or time.time() - last_full > FULL_SYNC_EVERY_S
             full = cursor is None or stale
-        self._set_state(user_id, state="running", message="Lese Fotos aus Immich …")
+        self._set_state(user_id, state="running", message=tr("Lese Fotos aus Immich …"))
 
         seen: set[str] = set()
         upserts: list[Asset] = []
@@ -288,7 +289,7 @@ class ImmichService:
             if len(upserts) >= BATCH:
                 changed += self._write(user_id, upserts, drops)
                 upserts, drops = [], []
-                self._set_state(user_id, message=f"Lese Fotos aus Immich ({len(seen)}) …")
+                self._set_state(user_id, message=tr("Lese Fotos aus Immich ({0}) …", len(seen)))
         changed += self._write(user_id, upserts, drops)
         with self.db.connect() as conn:
             if full:  # everything not listed any more was deleted in Immich
@@ -308,7 +309,7 @@ class ImmichService:
             ).fetchone()[0]
         fields: dict[str, object] = {
             "state": "idle", "cursor": newest,
-            "message": f"{total} Fotos und Videos im Index",
+            "message": tr("{0} Fotos und Videos im Index", total),
             "last_sync_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         }  # fmt: skip
         if full:

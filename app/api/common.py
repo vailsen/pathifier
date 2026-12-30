@@ -8,12 +8,13 @@ from fastapi.responses import Response
 
 from app.auth import session
 from app.auth.users import User
+from app.i18n import tr
 
 
 def require_user() -> User:
     user = session.current_user()
     if user is None:
-        raise HTTPException(status_code=401, detail="Nicht angemeldet")
+        raise HTTPException(status_code=401, detail=tr("Nicht angemeldet"))
     return user
 
 

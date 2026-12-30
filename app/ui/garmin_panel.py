@@ -11,6 +11,7 @@ from nicegui import background_tasks, events, run, ui
 from app.auth.users import User
 from app.config import get_settings
 from app.db import get_db
+from app.i18n import late, tpl, tr
 from app.integrations.garmin_sync import (
     GarminService,
     GarminStatus,
@@ -95,22 +96,24 @@ def status_text(s: GarminStatus) -> str:
     """One line about the Garmin connection and sync (sidebar of the map and the dashboard)."""
     running = s.state == "running"
     if running and not s.connected:  # e.g. an export import without a connection
-        text = s.message or "Importiere …"
+        text = late(s.message or "") or tr("Importiere …")
     elif not s.connected:
-        text = s.message or "Nicht verbunden."
+        text = late(s.message or "") or tr("Nicht verbunden.")
     elif running:
-        text = s.message or "Synchronisiere …"
-        if s.total and not text.startswith("Importiere"):
-            text = f"Lade Aktivitäten {s.done}/{s.total}"
+        text = late(s.message or "") or tr("Synchronisiere …")
+        if s.total and not (s.message or "").startswith("Importiere"):
+            text = tr("Lade Aktivitäten {0}/{1}", s.done, s.total)
     elif s.state in ("error", "auth_error"):
-        text = f"⚠ {s.message}"
+        text = f"⚠ {late(s.message)}"
     else:
         last = fmt.stamp(s.last_sync_at)
         text = (
-            f"{s.activities} Aktivitäten · zuletzt {last}" if last else "Noch nicht synchronisiert."
+            tr("{0} Aktivitäten · zuletzt {1}", s.activities, last)
+            if last
+            else tr("Noch nicht synchronisiert.")
         )
         if s.message:
-            text += f" · {s.message}"
+            text += f" · {late(s.message)}"
     return text
 
 
@@ -136,9 +139,9 @@ class GarminPanel:
                 ui.label("Garmin").classes("pf-section-title ml-2")
                 ui.space()
                 self.sync_button = _button(
-                    "sync", "Jetzt synchronisieren", self.sync, "garmin-sync"
+                    "sync", tr("Jetzt synchronisieren"), self.sync, "garmin-sync"
                 )
-                _button("upload_file", "Garmin-Export importieren", self.import_dialog,
+                _button("upload_file", tr("Garmin-Export importieren"), self.import_dialog,
                         "garmin-import")  # fmt: skip
             # only the hidden activities, all groups open: to find them again
             with ui.row().classes("w-full items-center gap-0"):
@@ -150,7 +153,7 @@ class GarminPanel:
                 )
                 # while only the hidden ones are listed: show them all again at once
                 self.show_all_hidden = (
-                    ui.button("Alle einblenden", on_click=self.show_hidden)
+                    ui.button(tr("Alle einblenden"), on_click=self.show_hidden)
                     .props("flat dense no-caps size=sm icon=visibility")
                     .classes("text-primary")
                     .mark("garmin-show-hidden")
@@ -159,7 +162,7 @@ class GarminPanel:
             self.progress = ui.linear_progress(value=0, show_value=False, size="4px")
             self.connect_button = (
                 ui.button(
-                    "Mit Garmin Connect verbinden",
+                    tr("Mit Garmin Connect verbinden"),
                     icon="link",
                     on_click=lambda: ui.navigate.to("/account"),
                 )
@@ -168,17 +171,21 @@ class GarminPanel:
                 .mark("garmin-connect")
             )
             with ui.row().classes("w-full items-center no-wrap gap-1") as self.mode_row:
-                self.mode_toggle = ui.toggle(MODES, value=self.mode, on_change=self._change_mode)
+                self.mode_toggle = ui.toggle(
+                    {k: tr(v) for k, v in MODES.items()},
+                    value=self.mode,
+                    on_change=self._change_mode,
+                )
                 self.mode_toggle.props("dense no-caps unelevated toggle-color=primary size=sm")
                 ui.space()
-                self.multi = _button("checklist", "Mehrfachauswahl (z. B. zum Verknüpfen)",
+                self.multi = _button("checklist", tr("Mehrfachauswahl (z. B. zum Verknüpfen)"),
                                      self.toggle_multi, "garmin-multi")  # fmt: skip
             # while the map shows only some activities ("Nur das zeigen"): back to all of them
             self.focus_row = ui.row().classes("w-full items-center no-wrap gap-1 pf-focus-row")
             with self.focus_row:
                 ui.icon("filter_center_focus", size="xs").classes("text-primary")
                 self.focus_label = ui.label().classes("text-xs truncate flex-1 min-w-0")
-                ui.button("Alle zeigen", icon="close",
+                ui.button(tr("Alle zeigen"), icon="close",
                           on_click=lambda: self.map.run_method("clearFocus")).props(
                     "flat dense no-caps size=sm").classes("text-primary").mark(
                     "garmin-focus-clear")  # fmt: skip
@@ -188,7 +195,7 @@ class GarminPanel:
             self.actions.mark("garmin-actions")
             self.tree = ui.tree([], node_key="id", label_key="label", on_select=self._on_select)
             self.tree.classes("w-full text-sm").props("dense no-transition selected-color=primary")
-            self.tree.add_slot("default-header", _HEADER)
+            self.tree.add_slot("default-header", tpl(_HEADER))
             self.tree.on_expand(self._on_expand)
             self.tree.on_tick(self._on_tick)
             self.tree.on("node_focus", lambda e: self._focus_node(str(e.args.get("id", ""))))
@@ -256,7 +263,7 @@ class GarminPanel:
         for sid in series:
             self._series(sid, hidden=False)
         self.only_hidden = False
-        ui.notify(f"{len(hidden)} Aktivitäten eingeblendet.")
+        ui.notify(tr("{0} Aktivitäten eingeblendet.", len(hidden)))
         self.reload()
 
     def reload(self) -> None:
@@ -267,7 +274,12 @@ class GarminPanel:
             self.only_hidden = False
         self.hidden_toggle.set_visibility(hidden_n > 0)
         self.hidden_toggle.text = (
-            "Alle Aktivitäten zeigen" if self.only_hidden else f"{hidden_n} ausgeblendete zeigen"
+            tr("Alle Aktivitäten zeigen")
+            if self.only_hidden
+            else tr(
+                "{0} ausgeblendete zeigen",
+                hidden_n,
+            )
         )
         self.hidden_toggle.props(f"icon={'list' if self.only_hidden else 'visibility_off'}")
         self.show_all_hidden.set_visibility(self.only_hidden)
@@ -375,7 +387,7 @@ class GarminPanel:
             return
         ids = self._node_items(node)
         if not ids:
-            ui.notify("Darin ist keine Aktivität mit Strecke.")
+            ui.notify(tr("Darin ist keine Aktivität mit Strecke."))
             return
         label = re.sub(r"\s*\(\d+\)$", "", self._node_label(node))  # without the count
         self._focus(ids, f"Garmin · {label}" if label else "Garmin")
@@ -392,7 +404,7 @@ class GarminPanel:
     def _on_map_focus(self, e: events.GenericEventArguments) -> None:
         """The map's focus (set here, in the library or on the map; ended there or here)."""
         args = e.args if isinstance(e.args, dict) else {}
-        self.focus_label.text = f"Nur: {args.get('label') or 'Auswahl'}"
+        self.focus_label.text = tr("Nur: {0}", args.get("label") or tr("Auswahl"))
         self.focus_row.set_visibility(bool(args.get("on")))
 
     def clear_selection(self) -> None:
@@ -441,11 +453,11 @@ class GarminPanel:
         if self.data is not None:
             item_ids = [i for i in item_ids if i in self.data.by_id and not self.data.by_id[i].twin]
         if not item_ids:
-            ui.notify("Diese Aktivitäten liegen schon als Kopie in der Bibliothek.")
+            ui.notify(tr("Diese Aktivitäten liegen schon als Kopie in der Bibliothek."))
             return
         with self.db.connect() as conn:
-            folders = {"": "Meine Bibliothek"} | {
-                r[0]: f"Meine Bibliothek / {r[0]}"
+            folders = {"": tr("Meine Bibliothek")} | {
+                r[0]: tr("Meine Bibliothek / {0}", r[0])
                 for r in conn.execute(
                     "SELECT rel_path FROM folders WHERE owner_id = ? ORDER BY rel_path",
                     (self.user.id,),
@@ -457,14 +469,21 @@ class GarminPanel:
             ui.card().classes("w-full max-w-md p-5 gap-3"),
         ):
             n = len(item_ids)
-            ui.label("In Ordner verknüpfen").classes("text-lg font-medium")
+            ui.label(tr("In Ordner verknüpfen")).classes("text-lg font-medium")
             ui.label(
-                f"{'Die Aktivität erscheint' if n == 1 else f'Die {n} Aktivitäten erscheinen'} "
-                "zusätzlich im gewählten Ordner – als Verknüpfung, nicht als Kopie. Ein- und "
-                "Ausblenden wirkt an beiden Stellen; nur du siehst sie dort (auch in geteilten "
-                "Ordnern)."
+                tr(
+                    "{0} zusätzlich im gewählten Ordner – als Verknüpfung, nicht als Kopie. Ein- "
+                    "und Ausblenden wirkt an beiden Stellen; nur du siehst sie dort (auch in "
+                    "geteilten Ordnern).",
+                    tr("Die Aktivität erscheint")
+                    if n == 1
+                    else tr(
+                        "Die {0} Aktivitäten erscheinen",
+                        n,
+                    ),
+                )
             ).classes("text-sm pf-muted -mt-2")
-            target = ui.select(folders, value="", with_input=True, label="Ordner")
+            target = ui.select(folders, value="", with_input=True, label=tr("Ordner"))
             target.classes("w-full").mark("garmin-link-target")
 
             def ok() -> None:
@@ -473,15 +492,15 @@ class GarminPanel:
                         self.db, self.user, item_ids, target.value or ""
                     )
                 except Forbidden as e:
-                    ui.notify(str(e), type="negative")
+                    ui.notify(late(e), type="negative")
                     return
-                note = f" ({skipped} schon dort)" if skipped else ""
-                ui.notify(f"{linked} verknüpft{note}.", type="positive")
+                note = tr(" ({0} schon dort)", skipped) if skipped else ""
+                ui.notify(tr("{0} verknüpft{1}.", linked, note), type="positive")
                 _dismiss(dialog)
 
             with ui.row().classes("w-full justify-end gap-2"):
-                ui.button("Abbrechen", on_click=lambda: _dismiss(dialog)).props("flat")
-                ui.button("Verknüpfen", icon="link", on_click=ok).mark("garmin-link-ok")
+                ui.button(tr("Abbrechen"), on_click=lambda: _dismiss(dialog)).props("flat")
+                ui.button(tr("Verknüpfen"), icon="link", on_click=ok).mark("garmin-link-ok")
         dialog.open()
 
     def _render_actions(self) -> None:
@@ -495,7 +514,7 @@ class GarminPanel:
         with self.actions:
             self._action_buttons(item_id)
             if single or self.ticked:
-                _button("close", "Auswahl aufheben", self.drop_selection, "garmin-close")
+                _button("close", tr("Auswahl aufheben"), self.drop_selection, "garmin-close")
 
     def drop_selection(self) -> None:
         if self.ticked:
@@ -507,52 +526,52 @@ class GarminPanel:
         assert self.data is not None
         if self.ticked:
             ticked = list(self.ticked)
-            ui.label(f"{len(ticked)} ausgewählt").classes(
+            ui.label(tr("{0} ausgewählt", len(ticked))).classes(
                 "text-xs flex-1 min-w-0 pf-selection-label"
             )
-            _button("filter_center_focus", "Nur diese auf der Karte zeigen",
+            _button("filter_center_focus", tr("Nur diese auf der Karte zeigen"),
                     lambda: self._focus([self.data.twins.get(i, i) for i in ticked],
-                                        f"{len(ticked)} Aktivitäten"),
+                                        tr("{0} Aktivitäten", len(ticked))),
                     "garmin-focus-ticked")  # fmt: skip
-            _button("link", "In einen Ordner der Bibliothek verknüpfen",
+            _button("link", tr("In einen Ordner der Bibliothek verknüpfen"),
                     lambda: self.link_dialog(ticked), "garmin-link")  # fmt: skip
-            _button("visibility_off", "Ausblenden",
+            _button("visibility_off", tr("Ausblenden"),
                     lambda: [self._hide_item(i, True) for i in ticked],
                     "garmin-hide-ticked")  # fmt: skip
-            _button("share", "Freigeben (nur ansehen)",
+            _button("share", tr("Freigeben (nur ansehen)"),
                     lambda: garmin_share_dialog(self.db, self.user, ticked,
-                                                f"{len(ticked)} Aktivitäten"),
+                                                tr("{0} Aktivitäten", len(ticked))),
                     "garmin-share-ticked")  # fmt: skip
             return
         if item_id is not None and item_id in self.data.by_id:
             a = self.data.by_id[item_id]
             ui.label(a.name).classes("text-xs truncate flex-1 min-w-0 pf-selection-label")
             _button("open_in_full", "Details", lambda: self.on_open(item_id), "garmin-details")
-            _button("filter_center_focus", "Nur diese auf der Karte zeigen",
+            _button("filter_center_focus", tr("Nur diese auf der Karte zeigen"),
                     lambda: self._focus([self.data.twins.get(item_id, item_id)], a.name),
                     "garmin-focus")  # fmt: skip
             _button("visibility" if a.hidden else "visibility_off",
-                    "Einblenden" if a.hidden else "Ausblenden",
+                    tr("Einblenden") if a.hidden else tr("Ausblenden"),
                     lambda: self._hide_item(a.item_id, not a.hidden),
                     "garmin-hide")  # fmt: skip
             if a.twin:
                 twin = self.data.twins[item_id]
-                _button("library_books", "Ist in der Bibliothek – dort öffnen",
+                _button("library_books", tr("Ist in der Bibliothek – dort öffnen"),
                         lambda: self.on_open(twin), "garmin-twin")  # fmt: skip
-                _button("swap_horiz", "Bibliothekskopie durch eine Verknüpfung ersetzen",
+                _button("swap_horiz", tr("Bibliothekskopie durch eine Verknüpfung ersetzen"),
                         lambda: self.replace_copy_dialog(item_id),
                         "garmin-replace-copy")  # fmt: skip
             else:
-                _button("link", "In einen Ordner der Bibliothek verknüpfen (keine Kopie)",
+                _button("link", tr("In einen Ordner der Bibliothek verknüpfen (keine Kopie)"),
                         lambda: self.link_dialog([item_id]), "garmin-link")  # fmt: skip
-            _button("share", "Freigeben (nur ansehen)",
+            _button("share", tr("Freigeben (nur ansehen)"),
                     lambda: garmin_share_dialog(self.db, self.user, [item_id], a.name),
                     "garmin-share")  # fmt: skip
-            _button("download", "Herunterladen (GPX oder Garmin-Strecke)",
+            _button("download", tr("Herunterladen (GPX oder Garmin-Strecke)"),
                     lambda: download_dialog(item_id), "garmin-download")  # fmt: skip
             if self.garmin.status(self.user.id).connected:
-                _button("cloud_sync", "Von Garmin neu laden (mit Änderungen aus Garmin "
-                        "Connect, z. B. gekürzt)", lambda: self._refetch(a.file_id),
+                _button("cloud_sync", tr("Von Garmin neu laden (mit Änderungen aus Garmin "
+                        "Connect, z. B. gekürzt)"), lambda: self._refetch(a.file_id),
                         "garmin-refetch")  # fmt: skip
         elif (aid := self._selected_no_track()) is not None:
             act = next((x for x in self.data.no_track if x.activity_id == aid), None)
@@ -572,14 +591,18 @@ class GarminPanel:
                 (file_id, self.user.id),
             ).fetchone()
         if row is None or row[0] is None:
-            ui.notify("Keine Garmin-Aktivität (z. B. aus dem Export ohne ID).", type="warning")
+            ui.notify(tr("Keine Garmin-Aktivität (z. B. aus dem Export ohne ID)."), type="warning")
             return
-        ui.notify("Lade die Aktivität neu von Garmin …")
+        ui.notify(tr("Lade die Aktivität neu von Garmin …"))
         error = await self.garmin.refetch_activity(self.user.id, row[0])
         if error:  # title and type are updated even without a new track
-            ui.notify(f"Titel und Typ aktualisiert, die Strecke nicht: {error}", type="warning")
+            ui.notify(
+                tr("Titel und Typ aktualisiert, die Strecke nicht: {0}", error), type="warning"
+            )
         else:
-            ui.notify("Aktualisiert – so, wie sie jetzt in Garmin Connect ist.", type="positive")
+            ui.notify(
+                tr("Aktualisiert – so, wie sie jetzt in Garmin Connect ist."), type="positive"
+            )
         self.map.refresh()
 
     def _hide_item(self, item_id: int, hidden: bool) -> None:
@@ -587,19 +610,19 @@ class GarminPanel:
         try:
             organise.update_hidden(self.db, self.user, target, hidden)
         except Forbidden as e:
-            ui.notify(str(e), type="negative")
+            ui.notify(late(e), type="negative")
 
     def _series(self, series_id: int, **changes: object) -> bool:
         try:
             organise.update_series(self.db, self.user, series_id, **changes)  # type: ignore[arg-type]
         except (Forbidden, ValueError) as e:
-            ui.notify(str(e), type="negative")
+            ui.notify(late(e), type="negative")
             return False
         return True
 
     async def sync(self) -> None:
         self.garmin.request_sync(self.user.id)
-        ui.notify("Synchronisation gestartet.")
+        ui.notify(tr("Synchronisation gestartet."))
 
     def replace_copy_dialog(self, item_id: int) -> None:
         """An activity copied into the library as GPX (the former "In Library übernehmen"):
@@ -610,8 +633,10 @@ class GarminPanel:
         copy = organise.library_copy(self.db, self.user, item_id)
         if copy is None:
             ui.notify(
-                "Die Bibliotheksdatei enthält noch andere Strecken (oder gehört nicht dir) – "
-                "bitte in der Bibliothek selbst aufräumen.",
+                tr(
+                    "Die Bibliotheksdatei enthält noch andere Strecken (oder gehört nicht dir) – "
+                    "bitte in der Bibliothek selbst aufräumen."
+                ),
                 type="warning",
             )
             return
@@ -621,12 +646,16 @@ class GarminPanel:
             ui.dialog() as dialog,
             ui.card().classes("w-full max-w-md p-5 gap-3"),
         ):
-            ui.label("Kopie durch Verknüpfung ersetzen").classes("text-lg font-medium")
+            ui.label(tr("Kopie durch Verknüpfung ersetzen")).classes("text-lg font-medium")
             ui.label(
-                f"Die Datei „{rel}“ wird aus der Bibliothek gelöscht (Notizen und Stil dieser "
-                f"Kopie gehen mit). „{activity.name}“ erscheint stattdessen als Verknüpfung im "
-                f"Ordner „{folder or 'Bibliothek'}“. Die Garmin-Aktivität selbst bleibt "
-                "unverändert."
+                tr(
+                    "Die Datei „{0}“ wird aus der Bibliothek gelöscht (Notizen und Stil dieser "
+                    "Kopie gehen mit). „{1}“ erscheint stattdessen als Verknüpfung im Ordner "
+                    "„{2}“. Die Garmin-Aktivität selbst bleibt unverändert.",
+                    rel,
+                    activity.name,
+                    folder or tr("Bibliothek"),
+                )
             ).classes("text-sm")
 
             async def ok() -> None:
@@ -634,21 +663,21 @@ class GarminPanel:
                 try:
                     await run.io_bound(ops.delete, root, [rel])
                 except (ops.OpsError, PathError, OSError) as e:
-                    ui.notify(f"Löschen fehlgeschlagen: {e}", type="negative")
+                    ui.notify(tr("Löschen fehlgeschlagen: {0}", e), type="negative")
                     return
                 await self.library.scan(self.user.id)
                 try:
                     linked, _ = organise.link_garmin(self.db, self.user, [item_id], folder)
                 except Forbidden as e:
-                    ui.notify(str(e), type="negative")
+                    ui.notify(late(e), type="negative")
                     return
-                ui.notify("Kopie gelöscht, Aktivität verknüpft." if linked else
-                          "Kopie gelöscht.", type="positive")  # fmt: skip
+                ui.notify(tr("Kopie gelöscht, Aktivität verknüpft.") if linked else
+                          tr("Kopie gelöscht."), type="positive")  # fmt: skip
                 _dismiss(dialog)
 
             with ui.row().classes("w-full justify-end gap-2"):
-                ui.button("Abbrechen", on_click=lambda: _dismiss(dialog)).props("flat")
-                ui.button("Ersetzen", on_click=ok).props("color=negative").mark(
+                ui.button(tr("Abbrechen"), on_click=lambda: _dismiss(dialog)).props("flat")
+                ui.button(tr("Ersetzen"), on_click=ok).props("color=negative").mark(
                     "garmin-replace-copy-ok"
                 )
         dialog.open()
@@ -666,27 +695,31 @@ class GarminPanel:
             ui.dialog() as dialog,
             ui.card().classes("w-full max-w-md p-5 gap-3"),
         ):
-            ui.label("Garmin-Export importieren").classes("text-lg font-medium")
+            ui.label(tr("Garmin-Export importieren")).classes("text-lg font-medium")
             ui.markdown(
-                "Den Export von Garmin (*Konto → Datenverwaltung → Daten exportieren*) "
-                "hier hochladen – die ZIP-Datei so, wie Garmin sie schickt. Übernommen werden "
-                "nur Aktivitäten mit GPS; was schon da ist, wird übersprungen. Danach lädt der "
-                "Sync nur noch, was fehlt."
+                tr(
+                    "Den Export von Garmin (*Konto → Datenverwaltung → Daten exportieren*) "
+                    "hier hochladen – die ZIP-Datei so, wie Garmin sie schickt. Übernommen werden "
+                    "nur Aktivitäten mit GPS; was schon da ist, wird übersprungen. Danach lädt der "
+                    "Sync nur noch, was fehlt."
+                )
             ).classes("text-sm")
             count = ui.label().classes("text-sm pf-muted").mark("garmin-import-count")
 
             async def handle(e: events.UploadEventArguments) -> None:
                 if e.file.size() > max_bytes:
-                    ui.notify(f"„{e.file.name}“ ist zu groß.", type="negative")
+                    ui.notify(tr("„{0}“ ist zu groß.", e.file.name), type="negative")
                     return
                 name = e.file.name.replace("/", "_").replace("\\", "_")
                 if not name.lower().endswith((".zip", ".fit", ".json")):
-                    ui.notify(f"„{name}“ ist keine ZIP-, FIT- oder JSON-Datei.", type="warning")
+                    ui.notify(
+                        tr("„{0}“ ist keine ZIP-, FIT- oder JSON-Datei.", name), type="warning"
+                    )
                     return
                 staging.mkdir(parents=True, exist_ok=True)
                 await e.file.save(staging / f"{len(uploaded)}-{name}")
                 uploaded.append(name)
-                count.text = f"{len(uploaded)} Datei(en) bereit"
+                count.text = tr("{0} Datei(en) bereit", len(uploaded))
                 start.enable()
 
             ui.upload(
@@ -695,30 +728,33 @@ class GarminPanel:
                 "garmin-import-upload"
             )
             ui.label(
-                f"Sehr große Exporte lieber direkt auf den Server legen: in den Ordner {drop} "
-                "(z. B. per Syncthing oder Netzlaufwerk) und dann „Aus dem Import-Ordner“."
+                tr(
+                    "Sehr große Exporte lieber direkt auf den Server legen: in den Ordner {0} "
+                    "(z. B. per Syncthing oder Netzlaufwerk) und dann „Aus dem Import-Ordner“.",
+                    drop,
+                )
             ).classes("text-xs pf-muted")
 
             def run_import(sources: list, cleanup: list) -> None:
                 state["started"] = True
                 self.garmin.request_import(self.user.id, sources, cleanup)
-                ui.notify("Import läuft – der Fortschritt steht unter „Garmin“.", type="info")
+                ui.notify(tr("Import läuft – der Fortschritt steht unter „Garmin“."), type="info")
                 dialog.close()
 
             def from_folder() -> None:
                 if not drop.is_dir() or not any(drop.iterdir()):
                     drop.mkdir(parents=True, exist_ok=True)
-                    ui.notify(f"Der Import-Ordner {drop} ist leer.", type="warning")
+                    ui.notify(tr("Der Import-Ordner {0} ist leer.", drop), type="warning")
                     return
                 run_import([drop], [staging])
 
             with ui.row().classes("w-full justify-end gap-2"):
-                ui.button("Abbrechen", on_click=dialog.close).props("flat")
-                ui.button("Aus dem Import-Ordner", on_click=from_folder).props("flat no-caps").mark(
-                    "garmin-import-folder"
-                )
+                ui.button(tr("Abbrechen"), on_click=dialog.close).props("flat")
+                ui.button(tr("Aus dem Import-Ordner"), on_click=from_folder).props(
+                    "flat no-caps"
+                ).mark("garmin-import-folder")
                 start = ui.button(
-                    "Importieren", on_click=lambda: run_import([staging], [staging])
+                    tr("Importieren"), on_click=lambda: run_import([staging], [staging])
                 ).mark("garmin-import-start")
                 start.disable()
 

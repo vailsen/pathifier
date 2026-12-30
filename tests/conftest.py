@@ -1,3 +1,4 @@
+import os
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -6,6 +7,9 @@ import pytest
 from app.config import get_settings
 from app.db import Database, get_db
 from app.library.service import get_library_service
+
+# the JS tests run the browser modules with their "/static/…" imports
+os.environ["NODE_OPTIONS"] = f"--import={(Path(__file__).parent / 'js/register.mjs').as_uri()}"
 
 ADMIN_USER = "admin"
 ADMIN_PASSWORD = "admin-secret-123"

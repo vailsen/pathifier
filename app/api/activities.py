@@ -10,6 +10,7 @@ from fastapi.responses import Response
 
 from app.api.common import compress, encoded_response, not_modified, require_user
 from app.db import get_db
+from app.i18n import current, in_language
 from app.integrations import garmin_summary as gs
 from app.library import repo
 from app.library.loops import loop_fitness
@@ -30,7 +31,7 @@ def activities_layer(user_id: int, known_etags: str = "") -> tuple[str, bytes | 
 
 def loops_layer(user_id: int, known_etags: str = "") -> tuple[str, bytes | None]:
     with get_db().connect() as conn:
-        etag = f'"lf1-{user_id}-{repo.get_revision(conn)}"'
+        etag = f'"lf2-{current()}-{user_id}-{repo.get_revision(conn)}"'
         if etag in known_etags:
             return etag, None
         data = {"groups": loop_fitness(conn, user_id)}
@@ -43,7 +44,12 @@ def register(app: FastAPI) -> None:
         user = require_user()
         loop = asyncio.get_running_loop()
         etag, raw = await loop.run_in_executor(
-            None, loops_layer, user.id, request.headers.get("if-none-match", "")
+            None,
+            in_language,
+            current(),
+            loops_layer,
+            user.id,
+            request.headers.get("if-none-match", ""),
         )
         if raw is None or not_modified(request, etag):
             return Response(status_code=304, headers={"ETag": etag})

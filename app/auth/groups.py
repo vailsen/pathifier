@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 from app.auth.users import UserError
 from app.db import Database
+from app.i18n import tr
 
 
 @dataclass(frozen=True)
@@ -26,14 +27,14 @@ def list_groups(db: Database) -> list[Group]:
 def create_group(db: Database, name: str) -> int:
     name = name.strip()
     if not name or len(name) > 60:
-        raise UserError("Gruppenname: 1–60 Zeichen.")
+        raise UserError(tr("Gruppenname: 1–60 Zeichen."))
     try:
         with db.connect() as conn:
             return conn.execute(
                 "INSERT INTO groups (name) VALUES (?) RETURNING id", (name,)
             ).fetchone()[0]
     except sqlite3.IntegrityError as e:
-        raise UserError(f"Die Gruppe „{name}“ gibt es schon.") from e
+        raise UserError(tr("Die Gruppe „{0}“ gibt es schon.", name)) from e
 
 
 def delete_group(db: Database, group_id: int) -> None:

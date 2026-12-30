@@ -12,27 +12,29 @@ import {
 } from "/static/js/pathifier_load.js";
 import { onThemeChange, palette } from "/static/js/pathifier_theme.js";
 import { clampSpan, isoDay, parseDay, zoomView } from "/static/js/pathifier_welldata.js";
+import { DEC, LOCALE, tr, tpl } from "/static/js/pathifier_i18n.js";
 
 // polarisation: easy / moderate / hard (zone colours 2, 3, 4); outdoor / indoor (blue/orange)
 const POLAR = [
-  { key: "easy", label: "Locker (Zone 1–2)", color: ZONE_COLORS[1] },
-  { key: "mid", label: "Mittel (Zone 3)", color: ZONE_COLORS[2] },
-  { key: "hard", label: "Hart (Zone 4–5)", color: ZONE_COLORS[3] },
+  { key: "easy", label: tr("Locker (Zone 1–2)"), color: ZONE_COLORS[1] },
+  { key: "mid", label: tr("Mittel (Zone 3)"), color: ZONE_COLORS[2] },
+  { key: "hard", label: tr("Hart (Zone 4–5)"), color: ZONE_COLORS[3] },
 ];
 const OUTDOOR = "#1F5F99", INDOOR = "#EB6834";
 const YEAR_S = 365.25 * 86400;
 
 const LOAD_VIEWS = [
-  { label: "Typ", value: "type" }, { label: "Effekt", value: "effect" },
-  { label: "Zonen", value: "zones" }, { label: "Kalorien", value: "kcal" },
+  { label: tr("Typ"), value: "type" }, { label: tr("Effekt"), value: "effect" },
+  { label: tr("Zonen"), value: "zones" }, { label: tr("Kalorien"), value: "kcal" },
 ];
-const WEEKDAYS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
+const WEEKDAYS = [0, 1, 2, 3, 4, 5, 6].map((d) => // Monday first: "Mo", "Mon"
+  new Intl.DateTimeFormat(LOCALE, { weekday: "short", timeZone: "UTC" }).format(Date.UTC(2024, 0, 1 + d)).replace(".", ""));
 // the time charts' buckets: "auto" = as fine as the bars still fit the chart's width
 const GRAIN_OPTIONS = [
-  { label: "Auto", value: "auto" }, { label: "Wochen", value: "week" }, { label: "Monate", value: "month" },
-  { label: "Quartale", value: "quarter" }, { label: "Jahre", value: "year" },
+  { label: "Auto", value: "auto" }, { label: tr("Wochen"), value: "week" }, { label: tr("Monate"), value: "month" },
+  { label: tr("Quartale"), value: "quarter" }, { label: tr("Jahre"), value: "year" },
 ];
-const GRAIN_NAMES = { week: "Woche", month: "Monat", quarter: "Quartal", year: "Jahr" };
+const GRAIN_NAMES = { week: tr("Woche"), month: tr("Monat"), quarter: tr("Quartal"), year: tr("Jahr") };
 const BAR_PX = 9; // the narrowest bar "auto" allows
 const GRAIN_KEY = "pf-stats-grain";
 const SUGGESTIONS = 8;
@@ -40,9 +42,9 @@ const edwardsOk = (a) => !!a.zones && a.zones.some((z) => z > 0);
 
 const METRICS = [
   { value: "dist", label: "km", unit: "km", get: (it) => (it.dist ?? 0) / 1000 },
-  { value: "asc", label: "Höhenmeter", unit: "hm", get: (it) => it.asc ?? 0 },
-  { value: "count", label: "Anzahl", unit: "", get: () => 1 },
-  { value: "time", label: "Stunden", unit: "h", get: (it) => (it.moving ?? it.dur ?? 0) / 3600 },
+  { value: "asc", label: tr("Höhenmeter"), unit: tr("hm"), get: (it) => it.asc ?? 0 },
+  { value: "count", label: tr("Anzahl"), unit: "", get: () => 1 },
+  { value: "time", label: tr("Stunden"), unit: "h", get: (it) => (it.moving ?? it.dur ?? 0) / 3600 },
 ];
 // chart colours of the current light/dark palette (pathifier_theme.js), refreshed per drawing
 let SURFACE, INK, MUTED, GRID;
@@ -53,9 +55,9 @@ useTheme();
 const DAY_S = 86400;
 const CELL = 11, GAP = 2;
 
-const NUM = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 0 });
-const NUM1 = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 1 });
-const DAY_FORMAT = new Intl.DateTimeFormat("de-DE", { weekday: "short", day: "2-digit", month: "long", year: "numeric" });
+const NUM = new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 0 });
+const NUM1 = new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 1 });
+const DAY_FORMAT = new Intl.DateTimeFormat(LOCALE, { weekday: "short", day: "2-digit", month: "long", year: "numeric" });
 
 // stacked bars: a white edge keeps the segments apart - but on narrow bars (many months on a
 // phone) the edges cover the whole bar, so below ~8 px per column the bars go without
@@ -94,21 +96,21 @@ function bucketLabel(k, grain) {
 
 function bucketTitle(k, grain) {
   const d = new Date(k);
-  if (grain === "week") return `Woche ab ${formatDate(k / 1000)}`;
-  if (grain === "quarter") return `${Math.floor(d.getMonth() / 3) + 1}. Quartal ${d.getFullYear()}`;
+  if (grain === "week") return tr`Woche ab ${formatDate(k / 1000)}`;
+  if (grain === "quarter") return tr`${Math.floor(d.getMonth() / 3) + 1}. Quartal ${d.getFullYear()}`;
   if (grain === "year") return String(d.getFullYear());
   return `${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
 }
 
-const SHORT_DATE = new Intl.DateTimeFormat("de-DE", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+const SHORT_DATE = new Intl.DateTimeFormat(LOCALE, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 
 function compact(v) {
-  if (v >= 100000) return `${NUM1.format(v / 1000)} Tsd.`;
+  if (v >= 100000) return tr`${NUM1.format(v / 1000)} Tsd.`;
   return v >= 100 ? NUM.format(v) : NUM1.format(v);
 }
 
 export default {
-  template: `
+  template: tpl(`
   <div class="pf-stats">
     <div class="pf-stats-filters">
       <!-- substring of the title, live while typing (like the map); below it the existing
@@ -421,7 +423,7 @@ export default {
         </div>
       </section>
     </template>
-  </div>`,
+  </div>`),
 
   props: {
     dataUrl: { type: String, default: "/api/overview" },
@@ -493,7 +495,7 @@ export default {
       }));
     },
     countLabel() {
-      return this.noTrack.length ? "Aktivitäten" : "Touren";
+      return this.noTrack.length ? tr("Aktivitäten") : tr("Touren");
     },
     presentTypes() {
       const keys = new Set(this.allTracks.map((it) => typeInfo(this.types, it.type).key));
@@ -505,19 +507,19 @@ export default {
     },
     periodOptions() {
       const out = [
-        { label: "Alles", value: "all" },
-        { label: "Letzte 90 Tage", value: "90d" },
-        { label: "Letzte 12 Monate", value: "12m" },
+        { label: tr("Alles"), value: "all" },
+        { label: tr("Letzte 90 Tage"), value: "90d" },
+        { label: tr("Letzte 12 Monate"), value: "12m" },
         ...[...this.years].reverse().map((y) => ({ label: String(y), value: String(y) })),
       ];
-      if (this.period === "custom") out.push({ label: "Eigener Zeitraum", value: "custom", disable: true });
+      if (this.period === "custom") out.push({ label: tr("Eigener Zeitraum"), value: "custom", disable: true });
       return out;
     },
     typesLabel() {
       const on = this.activeTypes.length, all = this.presentTypes.length;
-      if (on === all) return "Alle Typen";
-      if (on <= 2) return this.presentTypes.filter((t) => this.activeTypes.includes(t.key)).map((t) => t.name).join(", ") || "Keine Typen";
-      return `${on} von ${all} Typen`;
+      if (on === all) return tr("Alle Typen");
+      if (on <= 2) return this.presentTypes.filter((t) => this.activeTypes.includes(t.key)).map((t) => t.name).join(", ") || tr("Keine Typen");
+      return tr`${on} von ${all} Typen`;
     },
     // the effective filter, in the map's format (see matchesFilter)
     filter() {
@@ -597,8 +599,8 @@ export default {
     scrubLabel() {
       const { min, max } = this.scrubModel;
       const n = max - min + 1;
-      const len = n >= 730 ? `${(n / 365.25).toFixed(1).replace(".", ",")} Jahre`
-        : n >= 60 ? `${Math.round(n / 30.4)} Monate` : `${n} Tage`;
+      const len = n >= 730 ? tr`${(n / 365.25).toFixed(1).replace(".", DEC)} Jahre`
+        : n >= 60 ? tr`${Math.round(n / 30.4)} Monate` : tr`${n} Tage`;
       const day = (i) => SHORT_DATE.format((this.history.start + i * DAY_S) * 1000);
       return `${day(min)} – ${day(max)} · ${len}`;
     },
@@ -661,10 +663,10 @@ export default {
       return new Set(this.tracks.filter((it) => it.start != null).map((it) => dayKey(it.start))).size;
     },
     metricLabel() {
-      return { dist: "Kilometer", asc: "Höhenmeter", count: this.countLabel, time: "Stunden in Bewegung" }[this.metric];
+      return { dist: tr("Kilometer"), asc: tr("Höhenmeter"), count: this.countLabel, time: tr("Stunden in Bewegung") }[this.metric];
     },
     calUnit() {
-      return { dist: "km", asc: "hm", count: this.countLabel, time: "Stunden" }[this.metric];
+      return { dist: "km", asc: tr("hm"), count: this.countLabel, time: tr("Stunden") }[this.metric];
     },
     chartTypes() {
       const keys = new Set(this.tracks.map((it) => typeInfo(this.types, it.type).key));
@@ -714,8 +716,8 @@ export default {
     },
     loadTitle() {
       const per = this.grainName;
-      return { type: "Belastung", effect: "Belastung nach Effekt", zones: "Stunden in Herzfrequenz-Zonen",
-               kcal: "Kalorien" }[this.loadView] + ` pro ${per}`;
+      return { type: tr("Belastung"), effect: tr("Belastung nach Effekt"), zones: tr("Stunden in Herzfrequenz-Zonen"),
+               kcal: tr("Kalorien") }[this.loadView] + tr` pro ${per}`;
     },
     // the heart rate profile for load estimates (max from the activities, rest 60)
     hrProfile() {
@@ -779,9 +781,9 @@ export default {
     },
     loadEmpty() {
       return {
-        zones: "Keine Zeiten in Herzfrequenz-Zonen in diesem Zeitraum – Garmin liefert sie mit dem nächsten Sync (Uhr mit Puls).",
-        kcal: "Keine Kalorien in diesem Zeitraum.",
-      }[this.loadView] ?? "Keine Belastungswerte in diesem Zeitraum – dafür braucht es Pulsdaten (Garmins Werte kommen mit dem nächsten Sync).";
+        zones: tr("Keine Zeiten in Herzfrequenz-Zonen in diesem Zeitraum – Garmin liefert sie mit dem nächsten Sync (Uhr mit Puls)."),
+        kcal: tr("Keine Kalorien in diesem Zeitraum."),
+      }[this.loadView] ?? tr("Keine Belastungswerte in diesem Zeitraum – dafür braucht es Pulsdaten (Garmins Werte kommen mit dem nächsten Sync).");
     },
     acwr() {
       if (this.loadView === "zones" || this.loadView === "kcal") return null;
@@ -791,19 +793,19 @@ export default {
       const now = Date.now();
       const at = f.to != null ? Math.min(f.to * 1000 - 1, now) : now;
       const r = acuteChronic(days, at);
-      return { ...r, status: ratioStatus(r.ratio), until: at < now - 86400000 ? ` (bis ${formatDate(at / 1000)})` : "" };
+      return { ...r, status: ratioStatus(r.ratio), until: at < now - 86400000 ? tr` (bis ${formatDate(at / 1000)})` : "" };
     },
     loadNote() {
-      if (this.loadView === "kcal") return "Kalorien laut Garmin (Gesamtverbrauch während der Aktivität).";
-      if (this.loadView === "zones") return "Zeit in Garmins Herzfrequenz-Zonen (nur Aktivitäten mit Pulsdaten).";
+      if (this.loadView === "kcal") return tr("Kalorien laut Garmin (Gesamtverbrauch während der Aktivität).");
+      if (this.loadView === "zones") return tr("Zeit in Garmins Herzfrequenz-Zonen (nur Aktivitäten mit Pulsdaten).");
       const n = { garmin: 0, zones: 0, pulse: 0, none: 0 };
       for (const a of this.loadRows) n[loadSource(a, this.hrProfile) || "none"]++;
-      const parts = [`${n.garmin} von Garmin`];
-      if (n.zones) parts.push(`${n.zones} aus den Pulszonen`);
-      if (n.pulse) parts.push(`${n.pulse} aus Ø-Puls und Dauer geschätzt`);
-      if (n.none) parts.push(`${n.none} ohne Pulsdaten (zählen nicht)`);
-      return `Belastung: ${parts.join(", ")}.` +
-        (n.pulse && !n.garmin ? " Garmins eigene Werte kommen mit dem nächsten Garmin-Sync." : "");
+      const parts = [tr`${n.garmin} von Garmin`];
+      if (n.zones) parts.push(tr`${n.zones} aus den Pulszonen`);
+      if (n.pulse) parts.push(tr`${n.pulse} aus Ø-Puls und Dauer geschätzt`);
+      if (n.none) parts.push(tr`${n.none} ohne Pulsdaten (zählen nicht)`);
+      return tr`Belastung: ${parts.join(", ")}.` +
+        (n.pulse && !n.garmin ? tr(" Garmins eigene Werte kommen mit dem nächsten Garmin-Sync.") : "");
     },
     polar() {
       const p = polarisation(this.loadRows);
@@ -888,7 +890,7 @@ export default {
       return {
         max, step, left, top0, width: left + 24 * step, height: top0 + 7 * step,
         cells: cells.map((row) => row.map((c) => ({ ...c, r: c.n ? 3 + (step / 2 - 4) * Math.sqrt(c.n / max) : 2 }))),
-        top: best && best.n ? `am häufigsten: ${WEEKDAYS[best.i]} ${best.h}–${best.h + 1} Uhr` : "",
+        top: best && best.n ? tr`am häufigsten: ${WEEKDAYS[best.i]} ${best.h}–${best.h + 1} Uhr` : "",
       };
     },
     tableRows() {
@@ -950,8 +952,8 @@ export default {
                          items: day ? day.items : [] });
         if (d.getDate() === 1) out.months.push({ x: left + col * step, label: MONTHS[d.getMonth()] });
       }
-      out.weekdays = [{ y: top + 1 * step + cell - 2, label: "Di" }, { y: top + 3 * step + cell - 2, label: "Do" },
-                      { y: top + 5 * step + cell - 2, label: "Sa" }];
+      out.weekdays = [{ y: top + 1 * step + cell - 2, label: WEEKDAYS[1] }, { y: top + 3 * step + cell - 2, label: WEEKDAYS[3] },
+                      { y: top + 5 * step + cell - 2, label: WEEKDAYS[5] }];
       out.width = left + 54 * step;
       return out;
     },
@@ -965,11 +967,11 @@ export default {
       return { days: days.length, streak };
     },
     records() {
-      const tr = this.tracks.filter((it) => it.geom); // records are tours
+      const tours = this.tracks.filter((it) => it.geom); // records are tours
       if (!tr.length) return [];
       const best = (fn, filter = () => true) => {
         let top = null, v = -Infinity;
-        for (const it of tr) {
+        for (const it of tours) {
           if (!filter(it)) continue;
           const x = fn(it);
           if (x != null && x > v) { v = x; top = it; }
@@ -979,29 +981,29 @@ export default {
       const card = (label, r, value) => {
         if (!r) return null;
         const t = typeInfo(this.types, r.it.type);
-        return { label, id: r.it.id, value: value(r.v), sub: `${r.it.name || "Ohne Titel"} · ${formatDate(r.it.start)}`,
+        return { label, id: r.it.id, value: value(r.v), sub: `${r.it.name || tr("Ohne Titel")} · ${formatDate(r.it.start)}`,
                  icon: t.icon, color: t.color };
       };
       const out = [
-        card("Längste Tour", best((it) => (it.dist ?? 0) / 1000), (v) => `${NUM1.format(v)} km`),
-        card("Meiste Höhenmeter", best((it) => it.asc ?? 0), (v) => `${NUM.format(v)} hm`),
-        card("Längste Dauer", best((it) => it.dur), (v) => formatDuration(v)),
-        card("Schnellste Tour (ab 10 km)", best((it) => (it.dist / 1000) / ((it.moving ?? it.dur) / 3600),
+        card(tr("Längste Tour"), best((it) => (it.dist ?? 0) / 1000), (v) => `${NUM1.format(v)} km`),
+        card(tr("Meiste Höhenmeter"), best((it) => it.asc ?? 0), (v) => tr`${NUM.format(v)} hm`),
+        card(tr("Längste Dauer"), best((it) => it.dur), (v) => formatDuration(v)),
+        card(tr("Schnellste Tour (ab 10 km)"), best((it) => (it.dist / 1000) / ((it.moving ?? it.dur) / 3600),
              (it) => it.dist >= 10000 && (it.moving ?? it.dur) > 0), (v) => `${NUM1.format(v)} km/h`),
       ];
       // busiest month by distance
       const months = new Map();
-      for (const it of tr) {
+      for (const it of tours) {
         if (it.start == null) continue;
         const d = new Date(it.start * 1000), k = d.getFullYear() * 12 + d.getMonth();
         months.set(k, (months.get(k) || 0) + (it.dist ?? 0) / 1000);
       }
       if (months.size) {
         const [k, km] = [...months.entries()].sort((a, b) => b[1] - a[1])[0];
-        out.push({ label: "Aktivster Monat", value: `${NUM.format(km)} km`, sub: `${MONTHS[k % 12]} ${Math.floor(k / 12)}` });
+        out.push({ label: tr("Aktivster Monat"), value: `${NUM.format(km)} km`, sub: `${MONTHS[k % 12]} ${Math.floor(k / 12)}` });
       }
       const streak = this.longestStreak();
-      if (streak.n > 1) out.push({ label: "Längste Serie", value: `${streak.n} Tage`, sub: `bis ${streak.end}` });
+      if (streak.n > 1) out.push({ label: tr("Längste Serie"), value: tr`${streak.n} Tage`, sub: tr`bis ${streak.end}` });
       return out.filter(Boolean);
     },
     typeRows() {
@@ -1127,7 +1129,7 @@ export default {
       }
     },
 
-    fmt2(v) { return new Intl.NumberFormat("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(v); },
+    fmt2(v) { return new Intl.NumberFormat(LOCALE, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(v); },
 
     // the smaller charts (polarisation, home loops, outdoor/indoor): one instance per ref
     async drawChart(ref, option, onClick) {
@@ -1195,11 +1197,11 @@ export default {
                    axisLabel: { color: MUTED, fontSize: 11, hideOverlap: true,
                                 formatter: years ? (v) => String(new Date(v).getFullYear()) : undefined },
                    splitLine: { show: false } },
-          yAxis: { ...value((v) => v.toFixed(2).replace(".", ",")), scale: true },
+          yAxis: { ...value((v) => v.toFixed(2).replace(".", DEC)), scale: true },
           tooltip: { trigger: "item", confine: true, backgroundColor: SURFACE, borderColor: GRID,
                      textStyle: { color: INK, fontSize: 12 },
                      formatter: (p) => p.seriesType === "scatter"
-                       ? `<b>${formatDate(p.value[0] / 1000)}</b><br>${this.fmt2(p.value[1])} m pro Herzschlag` : "" },
+                       ? tr`<b>${formatDate(p.value[0] / 1000)}</b><br>${this.fmt2(p.value[1])} m pro Herzschlag` : "" },
           series,
         }, (p) => { if (p.seriesType === "scatter" && p.value[2]) this.$emit("open", { id: p.value[2] }); });
       } else this.drawChart("loopChart");
@@ -1210,8 +1212,8 @@ export default {
           tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, confine: true, backgroundColor: SURFACE,
                      borderColor: GRID, textStyle: { color: INK, fontSize: 12 }, valueFormatter: (v) => `${NUM1.format(v)} h` },
           series: [
-            { name: "Draußen", type: "bar", stack: "o", barMaxWidth: 24, itemStyle: barStyle(OUTDOOR, this.$refs.outdoorChart, od.labels.length), data: od.out },
-            { name: "Drinnen", type: "bar", stack: "o", barMaxWidth: 24, itemStyle: barStyle(INDOOR, this.$refs.outdoorChart, od.labels.length), data: od.inn },
+            { name: tr("Draußen"), type: "bar", stack: "o", barMaxWidth: 24, itemStyle: barStyle(OUTDOOR, this.$refs.outdoorChart, od.labels.length), data: od.out },
+            { name: tr("Drinnen"), type: "bar", stack: "o", barMaxWidth: 24, itemStyle: barStyle(INDOOR, this.$refs.outdoorChart, od.labels.length), data: od.inn },
           ],
         });
       } else this.drawChart("outdoorChart");
@@ -1290,7 +1292,7 @@ export default {
     },
 
     setFilterState(f) {
-      this.applyFilter(f, "Smart Folder");
+      this.applyFilter(f, tr("Smart Folder"));
     },
 
     longestStreak() {
@@ -1314,8 +1316,8 @@ export default {
       this.hover = {
         x: Math.max(0, x), y: above ? r.top - box.top - 6 : r.bottom - box.top + 6, above,
         title: DAY_FORMAT.format(c.date),
-        text: c.n ? [`${c.n} ${c.n === 1 ? "Aktivität" : "Aktivitäten"}`, c.km ? `${NUM1.format(c.km)} km` : null,
-                     c.time ? formatDuration(c.time * 3600) : null].filter(Boolean).join(" · ") : "keine Aktivität",
+        text: c.n ? [`${c.n} ${c.n === 1 ? tr("Aktivität") : tr("Aktivitäten")}`, c.km ? `${NUM1.format(c.km)} km` : null,
+                     c.time ? formatDuration(c.time * 3600) : null].filter(Boolean).join(" · ") : tr("keine Aktivität"),
       };
     },
 
@@ -1331,7 +1333,7 @@ export default {
           const t = typeInfo(this.types, it.type);
           return { id: it.id, aid: it.aid, kind: it.kind, name: it.name, icon: t.icon, color: t.color,
                    caption: [it.dist ? `${NUM1.format(it.dist / 1000)} km` : null, formatDuration(it.dur),
-                             it.kind === "activity" ? "ohne Strecke" : null].filter(Boolean).join(" · ") };
+                             it.kind === "activity" ? tr("ohne Strecke") : null].filter(Boolean).join(" · ") };
         }),
       };
     },
@@ -1357,7 +1359,7 @@ export default {
         data: values[si],
       }));
       if (chronic) {
-        series.push({ name: "Ø 4 Wochen", type: "line", data: chronic, symbol: "none", smooth: true, z: 5,
+        series.push({ name: tr("Ø 4 Wochen"), type: "line", data: chronic, symbol: "none", smooth: true, z: 5,
                       lineStyle: { color: INK, width: 1.5, type: "dashed" }, itemStyle: { color: INK } });
       }
       try {
@@ -1387,7 +1389,7 @@ export default {
               `<span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${p.color};margin-right:6px"></span>` +
               `${p.seriesName}: ${num.format(p.value)}${p.seriesType === "line" ? "" : unit}`);
             return `<b>${titles[i]}</b><br>${lines.join("<br>")}` +
-              `<br><span style="color:${MUTED}">Summe: ${num.format(totals[i])}${unit}</span>`;
+              tr`<br><span style="color:${MUTED}">Summe: ${num.format(totals[i])}${unit}</span>`;
           },
         },
         series,
@@ -1432,7 +1434,7 @@ export default {
           formatter: (p) => `<b>${titles[p.dataIndex]}</b><br>` +
             `<span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${p.color};margin-right:6px"></span>` +
             `${p.seriesName}: ${NUM1.format(p.value)}${unit}<br>` +
-            `<span style="color:${MUTED}">Summe: ${NUM1.format(totals[p.dataIndex])}${unit}</span>`,
+            tr`<span style="color:${MUTED}">Summe: ${NUM1.format(totals[p.dataIndex])}${unit}</span>`,
         },
         series: this.chartTypes.map((t, si) => ({
           name: t.name, type: "bar", stack: "total", barMaxWidth: 36, barCategoryGap: "28%", cursor: "pointer",

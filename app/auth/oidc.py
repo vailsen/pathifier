@@ -19,6 +19,7 @@ from nicegui import app
 
 from app.auth.sso import Identity, SSOError
 from app.config import Settings
+from app.i18n import tr
 
 FLOW_KEY = "oidc_flow"
 FLOW_TTL_S = 600
@@ -56,12 +57,12 @@ async def discovery(settings: Settings) -> dict:
             r.raise_for_status()
             doc = r.json()
     except (httpx.HTTPError, ValueError) as e:
-        raise SSOError(f"Der Anmeldedienst ist nicht erreichbar ({type(e).__name__}).") from e
+        raise SSOError(tr("Der Anmeldedienst ist nicht erreichbar ({0}).", type(e).__name__)) from e
     if doc.get("issuer", "").rstrip("/") != issuer:
-        raise SSOError("Der Anmeldedienst meldet einen anderen Issuer als konfiguriert.")
+        raise SSOError(tr("Der Anmeldedienst meldet einen anderen Issuer als konfiguriert."))
     for key in ("authorization_endpoint", "token_endpoint"):
         if not doc.get(key):
-            raise SSOError(f"Der Anmeldedienst nennt keinen {key}.")
+            raise SSOError(tr("Der Anmeldedienst nennt keinen {0}.", key))
     _discovery[issuer] = (time.time(), doc)
     return doc
 
@@ -91,32 +92,32 @@ async def start(settings: Settings, next_url: str) -> str:
 def _claims(id_token: str) -> dict:
     parts = id_token.split(".")
     if len(parts) != 3:
-        raise SSOError("Ungültiges ID-Token.")
+        raise SSOError(tr("Ungültiges ID-Token."))
     try:
         claims = json.loads(_b64url_decode(parts[1]))
     except (ValueError, UnicodeDecodeError) as e:
-        raise SSOError("Ungültiges ID-Token.") from e
+        raise SSOError(tr("Ungültiges ID-Token.")) from e
     if not isinstance(claims, dict):
-        raise SSOError("Ungültiges ID-Token.")
+        raise SSOError(tr("Ungültiges ID-Token."))
     return claims
 
 
 def _check(claims: dict, settings: Settings, nonce: str) -> None:
     if str(claims.get("iss", "")).rstrip("/") != settings.oidc_issuer:
-        raise SSOError("ID-Token von einem anderen Issuer.")
+        raise SSOError(tr("ID-Token von einem anderen Issuer."))
     aud = claims.get("aud")
     audiences = aud if isinstance(aud, list) else [aud]
     if settings.oidc_client_id not in audiences:
-        raise SSOError("ID-Token ist nicht für Pathifier ausgestellt.")
+        raise SSOError(tr("ID-Token ist nicht für Pathifier ausgestellt."))
     if len(audiences) > 1 and claims.get("azp") != settings.oidc_client_id:
-        raise SSOError("ID-Token ist nicht für Pathifier ausgestellt.")
+        raise SSOError(tr("ID-Token ist nicht für Pathifier ausgestellt."))
     now = time.time()
     if not isinstance(claims.get("exp"), int | float) or claims["exp"] < now - CLOCK_SKEW_S:
-        raise SSOError("Die Anmeldung ist abgelaufen – bitte erneut versuchen.")
+        raise SSOError(tr("Die Anmeldung ist abgelaufen – bitte erneut versuchen."))
     if claims.get("nonce") != nonce:
-        raise SSOError("Die Anmeldung passt nicht zu dieser Sitzung (nonce).")
+        raise SSOError(tr("Die Anmeldung passt nicht zu dieser Sitzung (nonce)."))
     if not claims.get("sub"):
-        raise SSOError("ID-Token ohne Benutzerkennung (sub).")
+        raise SSOError(tr("ID-Token ohne Benutzerkennung (sub)."))
 
 
 async def finish(settings: Settings, code: str | None, state: str | None) -> tuple[Identity, str]:
@@ -127,11 +128,11 @@ async def finish(settings: Settings, code: str | None, state: str | None) -> tup
         or not state
         or not secrets.compare_digest(str(flow.get("state", "")), state)
     ):
-        raise SSOError("Die Anmeldung passt nicht zu dieser Sitzung – bitte erneut starten.")
+        raise SSOError(tr("Die Anmeldung passt nicht zu dieser Sitzung – bitte erneut starten."))
     if time.time() - flow.get("ts", 0) > FLOW_TTL_S:
-        raise SSOError("Die Anmeldung hat zu lange gedauert – bitte erneut starten.")
+        raise SSOError(tr("Die Anmeldung hat zu lange gedauert – bitte erneut starten."))
     if not code:
-        raise SSOError("Der Anmeldedienst hat die Anmeldung abgelehnt.")
+        raise SSOError(tr("Der Anmeldedienst hat die Anmeldung abgelehnt."))
     doc = await discovery(settings)
     data = {
         "grant_type": "authorization_code", "code": code,
@@ -147,7 +148,7 @@ async def finish(settings: Settings, code: str | None, state: str | None) -> tup
             r = await client.post(doc["token_endpoint"], data=data, auth=auth)
             if r.status_code >= 400:
                 raise SSOError(
-                    f"Der Anmeldedienst hat den Code nicht angenommen ({r.status_code})."
+                    tr("Der Anmeldedienst hat den Code nicht angenommen ({0}).", r.status_code)
                 )
             tokens = r.json()
             claims = _claims(str(tokens.get("id_token", "")))
@@ -166,10 +167,10 @@ async def finish(settings: Settings, code: str | None, state: str | None) -> tup
                     if info.get("sub") == claims["sub"]:  # never mix two identities
                         claims = {**info, **claims}
     except (httpx.HTTPError, ValueError) as e:
-        raise SSOError(f"Der Anmeldedienst ist nicht erreichbar ({type(e).__name__}).") from e
+        raise SSOError(tr("Der Anmeldedienst ist nicht erreichbar ({0}).", type(e).__name__)) from e
     username = claims.get("preferred_username") or ""
     if not username:
-        raise SSOError("Der Anmeldedienst liefert keinen Benutzernamen (preferred_username).")
+        raise SSOError(tr("Der Anmeldedienst liefert keinen Benutzernamen (preferred_username)."))
     groups = claims.get("groups") or []
     ident = Identity(
         username=str(username), source="oidc",

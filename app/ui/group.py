@@ -16,6 +16,7 @@ from nicegui import background_tasks, run, ui
 from app import prefs
 from app.auth.users import User
 from app.db import get_db
+from app.i18n import late, tpl, tr
 from app.library import groups
 from app.library.organise import Forbidden, update_series
 from app.library.service import get_library_service
@@ -122,7 +123,7 @@ def _day(ts: float) -> int:
 def _behind(seconds: float | None) -> str:
     if seconds is None:
         return "–"
-    return "Bestzeit" if seconds < 0.5 else "+" + fmt.clock(seconds)
+    return tr("Bestzeit") if seconds < 0.5 else "+" + fmt.clock(seconds)
 
 
 @dataclass
@@ -173,7 +174,7 @@ class GroupDialog:
         with self.db.connect() as conn:
             group = groups.get_group(conn, self.user.id, self.series_id) if self.series_id else None
         if self.series_id and group is None:
-            ui.notify("Diese Gruppe gibt es nicht mehr.", type="warning")
+            ui.notify(tr("Diese Gruppe gibt es nicht mehr."), type="warning")
             return
         if group:
             self.series_id = group.id  # a merged part opens the group it was merged into
@@ -205,12 +206,12 @@ class GroupDialog:
                         .classes("text-grey-8")
                         .mark("group-hide")
                     )
-                    self.hide_btn.tooltip("Ganze Gruppe auf der Karte aus-/einblenden")
+                    self.hide_btn.tooltip(tr("Ganze Gruppe auf der Karte aus-/einblenden"))
                     self.group_hidden = group.hidden
                 elif self.saved:
                     ui.button(icon="delete", on_click=self.delete_segment).props(
                         "flat round"
-                    ).classes("text-grey-8").tooltip("Abschnitt löschen").mark("segment-delete")
+                    ).classes("text-grey-8").tooltip(tr("Abschnitt löschen")).mark("segment-delete")
                 ui.button(icon="close", on_click=self.dialog.close).props("flat round").classes(
                     "text-grey-8"
                 )
@@ -233,7 +234,7 @@ class GroupDialog:
                 self.segment_bar = ui.row().classes("w-full items-center gap-2")
                 # time range for the chart, table and map: applied when the handle is let go
                 with ui.row().classes("w-full items-center no-wrap gap-3") as self.date_row:
-                    ui.label("Zeitraum").classes("text-sm font-medium")
+                    ui.label(tr("Zeitraum")).classes("text-sm font-medium")
                     self.date_slider = ui.range(min=0, max=1, step=1, value={"min": 0, "max": 1})
                     self.date_slider.props("dense").classes("flex-1 pf-range")
                     self.date_slider.on("change", self.set_dates).mark("group-dates")
@@ -271,7 +272,9 @@ class GroupDialog:
                         # only when tours of the group are hidden (eye in the table)
                         self.show_all_btn = (
                             ui.button(
-                                "Alle Touren einblenden", icon="visibility", on_click=self.show_all
+                                tr("Alle Touren einblenden"),
+                                icon="visibility",
+                                on_click=self.show_all,
                             )
                             .props("flat no-caps")
                             .mark("group-show-all")
@@ -352,7 +355,7 @@ class GroupDialog:
     async def compute(self, among: list[int] | None) -> None:
         s = self.state
         assert s.segment and s.segment.get("a") and s.segment.get("b")
-        self.summary.text = "Abschnitt wird ausgewertet …"
+        self.summary.text = tr("Abschnitt wird ausgewertet …")
         try:
             found = await groups.efforts(
                 self.db,
@@ -365,7 +368,7 @@ class GroupDialog:
                 cache=s.saved_id,
             )
         except Exception as e:  # unreadable files must not break the dialog
-            ui.notify(f"Auswertung fehlgeschlagen: {e}", type="negative")
+            ui.notify(tr("Auswertung fehlgeschlagen: {0}", e), type="negative")
             found = []
         s.efforts = {e["id"]: e for e in found}
         if among is not None and found and s.focus not in s.efforts:
@@ -434,7 +437,7 @@ class GroupDialog:
         columns[0:0] = [
             {
                 "name": shown[0].name,
-                "label": shown[0].label,
+                "label": tr(shown[0].label),
                 "field": shown[0].name,
                 "align": "left",
                 "sortable": True,
@@ -444,7 +447,7 @@ class GroupDialog:
             columns.append(
                 {
                     "name": c.name,
-                    "label": c.label,
+                    "label": tr(c.label),
                     "field": c.name,
                     "align": c.align,
                     "sortable": True,
@@ -475,7 +478,7 @@ class GroupDialog:
                 for r in table_rows
                 if not r["hidden"]  # hidden in the table: no point in the chart either
             ],
-            "Zeit" if seg_on else "Zeit in Bewegung",
+            tr("Zeit") if seg_on else tr("Zeit in Bewegung"),
             s.focus,
             self.pace,
             self.item_ids is None,  # a plain list: different routes, no "best"
@@ -488,7 +491,7 @@ class GroupDialog:
             " const r = typeof x === 'string' ? x.localeCompare(y) : x - y;"
             " return desc ? -r : r; })"
         )
-        self.table.add_slot("body-cell-name", _NAME_CELL)
+        self.table.add_slot("body-cell-name", tpl(_NAME_CELL))
         for c in shown:
             self.table.add_slot(
                 f"body-cell-{c.name}",
@@ -496,9 +499,9 @@ class GroupDialog:
                 f"'{c.name}' === 'elapsed_s' }}\">{{{{ props.row.{c.name}_txt }}}}</q-td>",
             )
         if self.series_id:
-            self.table.add_slot("body-cell-actions", _ACTIONS_CELL)
+            self.table.add_slot("body-cell-actions", tpl(_ACTIONS_CELL))
         elif self.item_ids is not None:
-            self.table.add_slot("body-cell-actions", _OPEN_CELL)
+            self.table.add_slot("body-cell-actions", tpl(_OPEN_CELL))
         self.table.update()
 
         ids = [r["id"] for r in rows]
@@ -513,18 +516,23 @@ class GroupDialog:
         n = len(rows)
         if seg_on:
             done = len(s.efforts)
-            where = "in dieser Gruppe" if self.series_id else "in der Bibliothek"
+            where = tr("in dieser Gruppe") if self.series_id else tr("in der Bibliothek")
             self.summary.text = (
-                f"Abschnitt {fmt.km(s.ref_m)} · {done} von {len(s.rows)} Touren {where} "
-                "fahren ihn von A nach B"
+                tr(
+                    "Abschnitt {0} · {1} von {2} Touren {3} fahren ihn von A nach B",
+                    fmt.km(s.ref_m),
+                    done,
+                    len(s.rows),
+                    where,
+                )
                 if self.series_id
-                else f"Abschnitt {fmt.km(s.ref_m)} · {done} Touren {where}"
+                else tr("Abschnitt {0} · {1} Touren {2}", fmt.km(s.ref_m), done, where)
             )
         elif self.item_ids is not None:
             km = sum(r["distance_m"] or 0 for r in rows)
-            self.summary.text = f"{n} {'Tour' if n == 1 else 'Touren'} · {fmt.km(km)}"
+            self.summary.text = f"{n} {'Tour' if n == 1 else tr('Touren')} · {fmt.km(km)}"
         else:
-            self.summary.text = f"{n} ähnliche Touren · gleiche Strecke, gleiche Richtung"
+            self.summary.text = tr("{0} ähnliche Touren · gleiche Strecke, gleiche Richtung", n)
         self.render_segment_bar()
         self.render_known()
 
@@ -565,7 +573,7 @@ class GroupDialog:
     def start_race(self) -> None:
         entries = self._race_entries()
         if len(entries) < 2:
-            ui.notify("Für ein Rennen mindestens zwei Touren in der Tabelle auswählen.")
+            ui.notify(tr("Für ein Rennen mindestens zwei Touren in der Tabelle auswählen."))
             return
         self.map.run_method("startRace", entries)
 
@@ -575,31 +583,33 @@ class GroupDialog:
         with self.segment_bar:
             if not s.picking:
                 n = len(self._race_entries())
-                race = ui.button(f"Rennen ({n})" if n else "Rennen", icon="sports_score",
+                race = ui.button(tr("Rennen ({0})", n) if n else tr("Rennen"), icon="sports_score",
                                  on_click=self.start_race)  # fmt: skip
                 race.props("outline dense no-caps").mark("group-race")
                 race.tooltip(
-                    "Gewählte Touren (Häkchen in der Tabelle) gleichzeitig starten lassen"
-                    + (" – nur auf dem gewählten Abschnitt" if s.segment and s.segment.get("b")
+                    tr("Gewählte Touren (Häkchen in der Tabelle) gleichzeitig starten lassen")
+                    + (tr(" – nur auf dem gewählten Abschnitt") if s.segment and s.segment.get("b")
                        else "")
                 )  # fmt: skip
                 if n < 2:
                     race.props("disable")
             if s.picking:
                 ui.label(
-                    "Tippe auf der Karte auf den Anfang (A)"
+                    tr("Tippe auf der Karte auf den Anfang (A)")
                     if s.picking == "a"
-                    else "… und jetzt auf das Ende (B)"
+                    else tr("… und jetzt auf das Ende (B)")
                 ).classes("text-sm")
-                ui.button("Abbrechen", on_click=self.cancel_pick).props("flat dense no-caps")
+                ui.button(tr("Abbrechen"), on_click=self.cancel_pick).props("flat dense no-caps")
                 return
             if not self.series_id:
                 return  # a saved segment: A and B are fixed
-            ui.button("Abschnitt wählen", icon="straighten", on_click=self.start_pick).props(
+            ui.button(tr("Abschnitt wählen"), icon="straighten", on_click=self.start_pick).props(
                 "outline dense no-caps"
             ).mark("segment-pick").tooltip(
-                "Anfang und Ende einer Stelle (z. B. eines Anstiegs) auf der Karte antippen – "
-                "die Tabelle zeigt dann nur diesen Abschnitt"
+                tr(
+                    "Anfang und Ende einer Stelle (z. B. eines Anstiegs) auf der Karte antippen – "
+                    "die Tabelle zeigt dann nur diesen Abschnitt"
+                )
             )
             with self.db.connect() as conn:
                 saved = groups.segments_for_group(conn, self.user.id, self.series_id)
@@ -611,15 +621,15 @@ class GroupDialog:
                 ui.select(
                     options,
                     value=s.saved_id,
-                    label="Gespeicherte Abschnitte",
+                    label=tr("Gespeicherte Abschnitte"),
                     on_change=lambda e: self.apply_saved(e.value),
                 ).props("dense outlined clearable").classes("w-56").mark("segment-saved")
             if s.segment and s.segment.get("b"):
                 if s.saved_id is None:
                     ui.button(
-                        "Als Favorit speichern", icon="star", on_click=self.save_dialog
+                        tr("Als Favorit speichern"), icon="star", on_click=self.save_dialog
                     ).props("flat dense no-caps").mark("segment-save")
-                ui.button("Ganze Touren", icon="close", on_click=self.clear_segment).props(
+                ui.button(tr("Ganze Touren"), icon="close", on_click=self.clear_segment).props(
                     "flat dense no-caps"
                 ).mark("segment-clear")
 
@@ -653,7 +663,7 @@ class GroupDialog:
             s.ref_m = groups.segment_length(conn, s.focus or 0, s.segment["a"], point)
         if s.ref_m < 50:
             ui.notify(
-                "Der Abschnitt ist zu kurz – bitte weiter auseinander tippen.", type="warning"
+                tr("Der Abschnitt ist zu kurz – bitte weiter auseinander tippen."), type="warning"
             )
             s.segment, s.picking = None, None
             self.render()
@@ -684,8 +694,8 @@ class GroupDialog:
 
     def save_dialog(self) -> None:
         with ui.dialog() as dialog, ui.card().classes("w-full max-w-sm p-5 gap-4"):
-            ui.label("Abschnitt als Favorit speichern").classes("text-lg font-medium")
-            name = ui.input("Name", placeholder="z. B. Kirchberg-Anstieg").props("autofocus")
+            ui.label(tr("Abschnitt als Favorit speichern")).classes("text-lg font-medium")
+            name = ui.input("Name", placeholder=tr("z. B. Kirchberg-Anstieg")).props("autofocus")
             name.classes("w-full").mark("segment-name")
 
             def ok() -> None:
@@ -702,10 +712,12 @@ class GroupDialog:
                         self.series_id,
                     )
                 except ValueError as err:
-                    ui.notify(str(err), type="warning")
+                    ui.notify(late(err), type="warning")
                     return
                 dialog.close()
-                ui.notify("Gespeichert – unter „Abschnitte“ in der Seitenleiste.", type="positive")
+                ui.notify(
+                    tr("Gespeichert – unter „Abschnitte“ in der Seitenleiste."), type="positive"
+                )
                 self.render()
                 self.on_changed()
                 # the new favourite joins the hints (and its evaluation the cache)
@@ -713,8 +725,8 @@ class GroupDialog:
 
             name.on("keydown.enter", ok)
             with ui.row().classes("w-full justify-end gap-2"):
-                ui.button("Abbrechen", on_click=dialog.close).props("flat")
-                ui.button("Speichern", on_click=ok).mark("segment-save-ok")
+                ui.button(tr("Abbrechen"), on_click=dialog.close).props("flat")
+                ui.button(tr("Speichern"), on_click=ok).mark("segment-save-ok")
         dialog.on("hide", dialog.delete)
         dialog.open()
 
@@ -722,7 +734,7 @@ class GroupDialog:
         try:
             groups.set_member_visibility(self.db, self.user, self.series_id or 0, show, hide)
         except Forbidden as e:
-            ui.notify(str(e), type="negative")
+            ui.notify(late(e), type="negative")
             return
         with self.db.connect() as conn:
             fresh = {
@@ -751,7 +763,7 @@ class GroupDialog:
             update_series, self.db, self.user, self.series_id, hidden=self.group_hidden
         )
         self.hide_btn.props(f"icon={'visibility' if self.group_hidden else 'visibility_off'}")
-        ui.notify("Gruppe ausgeblendet." if self.group_hidden else "Gruppe eingeblendet.")
+        ui.notify(tr("Gruppe ausgeblendet.") if self.group_hidden else tr("Gruppe eingeblendet."))
         self.on_changed()
 
     def rename(self) -> None:
@@ -764,7 +776,7 @@ class GroupDialog:
             elif self.saved:
                 groups.rename_segment(self.db, self.user, self.saved.id, name)
         except (ValueError, Forbidden) as e:
-            ui.notify(str(e), type="warning")
+            ui.notify(late(e), type="warning")
             return
         self.on_changed()
 
@@ -772,7 +784,7 @@ class GroupDialog:
         if self.saved is None:
             return
         groups.delete_segment(self.db, self.user, self.saved.id)
-        ui.notify("Abschnitt gelöscht.")
+        ui.notify(tr("Abschnitt gelöscht."))
         self.dialog.close()
         self.on_changed()
 
@@ -786,9 +798,9 @@ class GroupDialog:
                 await self.load()  # a new title or type shows in the table
 
         back = (
-            "Zur Gruppe" if self.series_id
-            else "Zur Liste" if self.item_ids is not None
-            else "Zum Abschnitt"
+            tr("Zur Gruppe") if self.series_id
+            else tr("Zur Liste") if self.item_ids is not None
+            else tr("Zum Abschnitt")
         )  # fmt: skip
         with ui.context.client.layout:
             await open_detail(self.user, item_id, saved, back=back, from_group=self.series_id)
@@ -828,6 +840,6 @@ async def open_segment(
     with get_db().connect() as conn:
         seg = groups.get_segment(conn, user.id, segment_id)
     if seg is None:
-        ui.notify("Diesen Abschnitt gibt es nicht mehr.", type="warning")
+        ui.notify(tr("Diesen Abschnitt gibt es nicht mehr."), type="warning")
         return
     await GroupDialog(user, segment=seg, focus=focus, on_open=on_open, on_changed=on_changed).open()

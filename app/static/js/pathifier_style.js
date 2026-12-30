@@ -4,6 +4,7 @@
 // All toggles are client-side; Python only passes the config.
 import * as maplibregl from "/static/vendor/maplibre/maplibre-gl.mjs";
 import { isDark } from "/static/js/pathifier_theme.js";
+import { tr } from "/static/js/pathifier_i18n.js";
 
 export const FALLBACK_STYLE = {
   version: 8,
@@ -182,7 +183,7 @@ function addRelief(map, before) {
 // ------------------------------------------------------------------ routes
 // Signposted hiking / cycling / MTB routes (OSM route relations) as transparent raster overlays,
 // e.g. Waymarked Trails. The browser loads them directly; nothing is fetched by the server.
-export const ROUTE_KINDS = { hiking: "Wanderwege", cycling: "Radrouten", mtb: "MTB-Routen" };
+export const ROUTE_KINDS = { hiking: tr("Wanderwege"), cycling: tr("Radrouten"), mtb: tr("MTB-Routen") };
 
 function addRoutes(map, routes, before) {
   if (!routes?.tiles) return [];

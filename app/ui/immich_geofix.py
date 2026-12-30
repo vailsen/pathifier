@@ -10,6 +10,7 @@ from nicegui import ui
 
 from app.auth.users import User
 from app.config import local_tz
+from app.i18n import dec, late, tr
 from app.integrations import immich_geofix as geofix
 from app.integrations.immich_sync import get_immich_service
 from app.ui import format as fmt
@@ -22,7 +23,7 @@ def _clock(ts: float) -> str:
 
 
 def _km(m: float) -> str:
-    return f"{m / 1000:.1f} km".replace(".", ",") if m >= 1000 else f"{m:.0f} m"
+    return dec(f"{m / 1000:.1f} km") if m >= 1000 else f"{m:.0f} m"
 
 
 def sketch(tour: geofix.TourFix) -> str:
@@ -78,17 +79,19 @@ class GeofixCard:
         with ui.card().classes("w-full p-5 gap-3").props("flat bordered").mark("geofix-card"):
             with ui.row().classes("w-full items-center gap-2 no-wrap"):
                 ui.icon("edit_location_alt", size="sm", color="primary")
-                ui.label("Fotoorte korrigieren").classes("text-lg font-medium")
+                ui.label(tr("Fotoorte korrigieren")).classes("text-lg font-medium")
             ui.label(
-                "Für Kamerafotos ohne GPS, denen du in Immich von Hand einen Ort gegeben hast: "
-                "Liegen mehrere Fotos auf exakt demselben Punkt und wurden sie während einer "
-                "deiner Touren aufgenommen, setzt Pathifier jedes auf die Stelle der Strecke, "
-                "an der du zur Aufnahmezeit warst. Der Probelauf ändert nichts – du siehst "
-                "erst alle Touren und Fotos und bestätigst dann."
+                tr(
+                    "Für Kamerafotos ohne GPS, denen du in Immich von Hand einen Ort gegeben hast: "
+                    "Liegen mehrere Fotos auf exakt demselben Punkt und wurden sie während einer "
+                    "deiner Touren aufgenommen, setzt Pathifier jedes auf die Stelle der Strecke, "
+                    "an der du zur Aufnahmezeit warst. Der Probelauf ändert nichts – du siehst "
+                    "erst alle Touren und Fotos und bestätigst dann."
+                )
             ).classes("text-sm pf-muted")
             with ui.row().classes("w-full justify-end"):
                 self.run_button = (
-                    ui.button("Probelauf starten", icon="manage_search", on_click=self._dry_run)
+                    ui.button(tr("Probelauf starten"), icon="manage_search", on_click=self._dry_run)
                     .props("no-caps outline")
                     .mark("geofix-dry-run")
                 )
@@ -107,7 +110,7 @@ class GeofixCard:
         self.result.clear()
         with self.result, ui.row().classes("items-center gap-2"):
             ui.spinner(size="sm")
-            ui.label("Gleiche mit Immich ab und suche …").classes("text-sm")
+            ui.label(tr("Gleiche mit Immich ab und suche …")).classes("text-sm")
         try:
             self.tours = await geofix.dry_run(self.service, self.user.id)
         finally:
@@ -120,20 +123,24 @@ class GeofixCard:
         self.result.clear()
         with self.result:
             if not self.tours:
-                ui.label("Keine Fotos gefunden, die korrigiert werden müssten.").classes(
+                ui.label(tr("Keine Fotos gefunden, die korrigiert werden müssten.")).classes(
                     "text-sm"
                 ).mark("geofix-none")
                 return
             n = sum(len(t.photos) for t in self.tours)
             ui.label(
-                f"Probelauf: {n} Fotos in {len(self.tours)} Touren würden verschoben. "
-                "Bisher ist nichts geändert. Rotes ×: wo die Fotos jetzt liegen, orange: wo "
-                "sie hinkämen (nummeriert nach Aufnahmezeit)."
+                tr(
+                    "Probelauf: {0} Fotos in {1} Touren würden verschoben. Bisher ist nichts "
+                    "geändert. Rotes ×: wo die Fotos jetzt liegen, orange: wo sie hinkämen "
+                    "(nummeriert nach Aufnahmezeit).",
+                    n,
+                    len(self.tours),
+                )
             ).classes("text-sm font-medium").mark("geofix-summary")
             for tour in self.tours:
                 self._tour(tour)
             with ui.row().classes("w-full justify-end gap-2 items-center"):
-                ui.button("Verwerfen", on_click=self._discard).props("flat no-caps")
+                ui.button(tr("Verwerfen"), on_click=self._discard).props("flat no-caps")
                 self.apply_button = (
                     ui.button(on_click=self._confirm).props("no-caps").mark("geofix-apply")
                 )
@@ -149,15 +156,26 @@ class GeofixCard:
             with ui.row().classes("w-full items-center no-wrap gap-2"):
                 box = ui.checkbox(value=True).mark("geofix-tour")
                 with ui.column().classes("gap-0 min-w-0"):
-                    ui.label(tour.name or "Ohne Titel").classes("text-sm font-medium ellipsis")
+                    ui.label(tour.name or tr("Ohne Titel")).classes("text-sm font-medium ellipsis")
                     spots = ", ".join(f"{lat:.5f}, {lon:.5f}" for lat, lon in tour.spots)
                     moved = [p.moved_m for p in photos]
                     ui.label(
-                        f"{fmt.date(tour.start)}, {_clock(tour.start)}–{_clock(tour.end)} · "
-                        f"{len(photos)} Fotos jetzt bei {spots} · verschoben um "
-                        f"{_km(min(moved))}–{_km(max(moved))}"
+                        tr(
+                            "{0}, {1}–{2} · {3} Fotos jetzt bei {4} · verschoben um {5}–{6}",
+                            fmt.date(tour.start),
+                            _clock(tour.start),
+                            _clock(tour.end),
+                            len(photos),
+                            spots,
+                            _km(min(moved)),
+                            _km(max(moved)),
+                        )
                     ).classes("text-xs pf-muted")
-            with ui.expansion("Fotos und Skizze ansehen").classes("w-full text-sm").props("dense"):
+            with (
+                ui.expansion(tr("Fotos und Skizze ansehen"))
+                .classes("w-full text-sm")
+                .props("dense")
+            ):
                 ui.html(sketch(tour)).classes("w-full")
                 checks = []
                 with ui.row().classes("w-full gap-2"):
@@ -192,7 +210,7 @@ class GeofixCard:
 
     def _update_count(self) -> None:
         n = len(self._selected())
-        self.apply_button.text = f"{n} Fotos in Immich speichern"
+        self.apply_button.text = tr("{0} Fotos in Immich speichern", n)
         self.apply_button.set_enabled(n > 0)
 
     def _discard(self) -> None:
@@ -207,21 +225,25 @@ class GeofixCard:
             return
         tours = len({t for t, _ in chosen})
         with self.dialog_host, ui.dialog() as dialog, ui.card().classes("w-[28rem] max-w-full"):
-            ui.label("Orte in Immich ändern?").classes("text-lg font-medium")
+            ui.label(tr("Orte in Immich ändern?")).classes("text-lg font-medium")
             ui.label(
-                f"{len(chosen)} Fotos aus {tours} Touren bekommen in Immich ihren Ort auf der "
-                "Strecke. Pathifier merkt sich die alten Orte – der Lauf lässt sich unten "
-                "rückgängig machen. Fotos, deren Ort in Immich inzwischen anders ist, bleiben "
-                "unverändert."
+                tr(
+                    "{0} Fotos aus {1} Touren bekommen in Immich ihren Ort auf der Strecke. "
+                    "Pathifier merkt sich die alten Orte – der Lauf lässt sich unten rückgängig "
+                    "machen. Fotos, deren Ort in Immich inzwischen anders ist, bleiben "
+                    "unverändert.",
+                    len(chosen),
+                    tours,
+                )
             ).classes("text-sm")
             with ui.row().classes("w-full justify-end"):
-                ui.button("Abbrechen", on_click=dialog.close).props("flat no-caps")
+                ui.button(tr("Abbrechen"), on_click=dialog.close).props("flat no-caps")
 
                 async def ok() -> None:
                     dialog.close()
                     await self._apply(chosen)
 
-                ui.button("Speichern", on_click=ok).props("no-caps").mark("geofix-apply-ok")
+                ui.button(tr("Speichern"), on_click=ok).props("no-caps").mark("geofix-apply-ok")
         dialog.on("hide", dialog.delete)
         dialog.open()
 
@@ -231,10 +253,10 @@ class GeofixCard:
         self.result.clear()
         with self.result, ui.row().classes("items-center gap-2"):
             ui.spinner(size="sm")
-            status = ui.label("Speichere in Immich …").classes("text-sm")
+            status = ui.label(tr("Speichere in Immich …")).classes("text-sm")
 
         def progress(n: int, total: int) -> None:
-            status.text = f"Speichere in Immich … {n} von {total}"
+            status.text = tr("Speichere in Immich … {0} von {1}", n, total)
 
         try:
             res = await geofix.apply(self.service, self.user.id, chosen, progress)
@@ -242,20 +264,23 @@ class GeofixCard:
             self.busy = False
             self.run_button.enable()
         self.tours, self.chosen = [], {}
-        self._report(res, "gespeichert")
+        self._report(res, tr("gespeichert"))
         self._history()
 
     def _report(self, res: geofix.Result, verb: str) -> None:
         self.result.clear()
-        text = f"{res.done} Fotos {verb}."
+        text = tr("{0} Fotos {1}.", res.done, verb)
         if res.skipped:
-            text += f" {res.skipped} übersprungen (in Immich inzwischen geändert oder gelöscht)."
+            text += tr(
+                " {0} übersprungen (in Immich inzwischen geändert oder gelöscht).",
+                res.skipped,
+            )
         if res.failed:
-            text += f" {res.failed} fehlgeschlagen."
+            text += tr(" {0} fehlgeschlagen.", res.failed)
         with self.result:
             ui.label(text).classes("text-sm").mark("geofix-result")
             if res.message:
-                ui.label(f"⚠ {res.message}").classes("text-sm text-negative")
+                ui.label(f"⚠ {late(res.message)}").classes("text-sm text-negative")
 
     def _history(self) -> None:
         self.past.clear()
@@ -263,27 +288,35 @@ class GeofixCard:
         if not runs:
             return
         with self.past:
-            ui.label("Bisherige Korrekturen").classes("text-sm font-medium mt-2")
+            ui.label(tr("Bisherige Korrekturen")).classes("text-sm font-medium mt-2")
             for run in runs:
                 with ui.row().classes("w-full items-center justify-between no-wrap"):
                     ui.label(
-                        f"{fmt.date_time(run.batch)} · {run.photos} Fotos in {run.tours} Touren"
+                        tr(
+                            "{0} · {1} Fotos in {2} Touren",
+                            fmt.date_time(run.batch),
+                            run.photos,
+                            run.tours,
+                        )
                     ).classes("text-sm")
                     if run.undone:
-                        ui.label("zurückgesetzt").classes("text-xs pf-muted")
+                        ui.label(tr("zurückgesetzt")).classes("text-xs pf-muted")
                     else:
                         ui.button(
-                            "Rückgängig", on_click=lambda run=run: self._confirm_undo(run)
+                            tr("Rückgängig"), on_click=lambda run=run: self._confirm_undo(run)
                         ).props("flat dense no-caps").mark("geofix-undo")
 
     def _confirm_undo(self, run: geofix.Run) -> None:
         with self.dialog_host, ui.dialog() as dialog, ui.card().classes("w-[26rem] max-w-full"):
             ui.label(
-                f"Die {run.photos} Fotos dieser Korrektur wieder an ihren alten Ort setzen? "
-                "Fotos, die du in Immich seitdem selbst verschoben hast, bleiben, wo sie sind."
+                tr(
+                    "Die {0} Fotos dieser Korrektur wieder an ihren alten Ort setzen? Fotos, die "
+                    "du in Immich seitdem selbst verschoben hast, bleiben, wo sie sind.",
+                    run.photos,
+                )
             ).classes("text-sm")
             with ui.row().classes("w-full justify-end"):
-                ui.button("Abbrechen", on_click=dialog.close).props("flat no-caps")
+                ui.button(tr("Abbrechen"), on_click=dialog.close).props("flat no-caps")
 
                 async def ok() -> None:
                     dialog.close()
@@ -294,9 +327,11 @@ class GeofixCard:
                     finally:
                         self.busy = False
                         self.run_button.enable()
-                    self._report(res, "zurückgesetzt")
+                    self._report(res, tr("zurückgesetzt"))
                     self._history()
 
-                ui.button("Rückgängig machen", on_click=ok).props("no-caps").mark("geofix-undo-ok")
+                ui.button(tr("Rückgängig machen"), on_click=ok).props("no-caps").mark(
+                    "geofix-undo-ok"
+                )
         dialog.on("hide", dialog.delete)
         dialog.open()

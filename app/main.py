@@ -25,6 +25,7 @@ from app.backup import get_backup_service
 from app.cache_headers import RevalidateCodeMiddleware
 from app.config import ConfigError, Settings, get_settings
 from app.db import get_db
+from app.i18n import LanguageMiddleware, tr
 from app.integrations.garmin_sync import get_garmin_service
 from app.integrations.geocode import get_geocoder
 from app.integrations.immich_sync import get_immich_service
@@ -95,7 +96,7 @@ def main() -> None:
     try:
         settings = get_settings()
     except ConfigError as e:
-        sys.exit(f"Konfigurationsfehler: {e}")
+        sys.exit(tr("Konfigurationsfehler: {0}", e))
 
     setup_theme()
     health.register(app)
@@ -111,6 +112,7 @@ def main() -> None:
     wellness.register(app)
     activities.register(app)
     routing.register(app)
+    app.add_middleware(LanguageMiddleware, default=settings.language)
     app.add_middleware(ForwardAuthMiddleware)
     app.add_middleware(RevalidateCodeMiddleware)
     app.on_startup(_keep_pings_short)

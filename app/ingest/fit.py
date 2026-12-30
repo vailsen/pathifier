@@ -8,6 +8,7 @@ from typing import Any
 
 import fitdecode
 
+from app.i18n import tr
 from app.ingest.models import ParsedItem, ParseError, track_from_points
 
 NAN = math.nan
@@ -97,11 +98,11 @@ def parse_fit(source: Path | bytes) -> list[ParsedItem]:
                 elif frame.name == "session" and not session:
                     session = {f.name: f.value for f in frame.fields}
     except (fitdecode.FitError, EOFError, OSError, ValueError) as e:
-        raise ParseError(f"Ungültige FIT-Datei: {e}") from e
+        raise ParseError(tr("Ungültige FIT-Datei: {0}", e)) from e
     if points:
         segments.append(points)
     if not session and not any(segments):
-        raise ParseError("Die FIT-Datei enthält keine Aktivität.")
+        raise ParseError(tr("Die FIT-Datei enthält keine Aktivität."))
 
     sport, sub_sport = session.get("sport"), session.get("sub_sport")
     track = track_from_points(

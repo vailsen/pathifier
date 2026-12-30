@@ -17,6 +17,7 @@ from datetime import UTC, date, datetime, timedelta
 import httpx
 
 from app.config import Settings
+from app.i18n import tr
 
 log = logging.getLogger(__name__)
 
@@ -162,7 +163,7 @@ class WeatherClient:
         recent = last > datetime.now(UTC).date() - timedelta(days=ARCHIVE_LAG_DAYS)
         url = self.settings.weather_recent_url if recent else self.settings.weather_url
         if not url:
-            raise WeatherError("Wetter ist abgeschaltet.")
+            raise WeatherError(tr("Wetter ist abgeschaltet."))
         params = {
             "latitude": f"{round(lat / GRID) * GRID:.2f}",
             "longitude": f"{round(lon / GRID) * GRID:.2f}",
@@ -173,15 +174,15 @@ class WeatherClient:
         try:
             res = await self._http.get(url, params=params)
         except httpx.HTTPError as e:
-            raise WeatherError(f"Open-Meteo nicht erreichbar ({type(e).__name__})") from e
+            raise WeatherError(tr("Open-Meteo nicht erreichbar ({0})", type(e).__name__)) from e
         if res.status_code == 429:
-            raise WeatherRateLimited("Open-Meteo: zu viele Anfragen")
+            raise WeatherRateLimited(tr("Open-Meteo: zu viele Anfragen"))
         if res.status_code >= 400:
-            raise WeatherError(f"Open-Meteo antwortet {res.status_code}")
+            raise WeatherError(tr("Open-Meteo antwortet {0}", res.status_code))
         try:
             data = res.json()
         except ValueError as e:
-            raise WeatherError("Open-Meteo: keine gültige Antwort") from e
+            raise WeatherError(tr("Open-Meteo: keine gültige Antwort")) from e
         hourly = data.get("hourly") if isinstance(data, dict) else None
         return hourly if isinstance(hourly, dict) else {}
 
@@ -199,19 +200,19 @@ def _num(v: float) -> str:
 def describe(row) -> tuple[str, str]:
     """(icon, text) for the details: "Regen · 12 °C (9 bis 15 °C) · 6 mm · Wind bis 22 km/h,
     Böen 41 km/h"."""
-    parts = [LABELS.get(row["cat"], "")]
+    parts = [tr(LABELS.get(row["cat"], ""))]
     if row["temp_avg"] is not None:
         temp = f"{_num(row['temp_avg'])} °C"
         if row["temp_min"] is not None and row["temp_max"] - row["temp_min"] >= 2:
-            temp += f" ({_num(row['temp_min'])} bis {_num(row['temp_max'])} °C)"
+            temp += tr(" ({0} bis {1} °C)", _num(row["temp_min"]), _num(row["temp_max"]))
         parts.append(temp)
     if row["snow"]:
-        parts.append(f"{row['snow']:.0f} cm Schnee".replace(".", ","))
+        parts.append(tr("{0:.0f} cm Schnee", row["snow"]))
     elif row["precip"] and row["precip"] >= 0.5:
-        parts.append(f"{row['precip']:.0f} mm Niederschlag")
+        parts.append(tr("{0:.0f} mm Niederschlag", row["precip"]))
     if row["wind_max"] is not None:
-        wind = f"Wind bis {row['wind_max']:.0f} km/h"
+        wind = tr("Wind bis {0:.0f} km/h", row["wind_max"])
         if row["gust_max"] is not None and row["gust_max"] > row["wind_max"] + 10:
-            wind += f", Böen {row['gust_max']:.0f} km/h"
+            wind += tr(", Böen {0:.0f} km/h", row["gust_max"])
         parts.append(wind)
     return ICONS.get(row["cat"], "cloud"), " · ".join(p for p in parts if p)

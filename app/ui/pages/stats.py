@@ -6,6 +6,7 @@ from app import prefs
 from app.auth import session
 from app.auth.users import User
 from app.db import get_db
+from app.i18n import tr
 from app.integrations import garmin_summary, garmin_wellness
 from app.library import organise
 from app.ui.activity_detail import open_activity
@@ -31,7 +32,7 @@ def stats_page(request: Request) -> RedirectResponse | None:
         tab = prefs.stats_tab(conn, user.id) if health else "tours"
         hidden = prefs.hidden_widgets(conn, user.id)
         smooth = prefs.wellness_smooth(conn, user.id)
-    with frame(user, title="Statistik", nav=True) as drawer_slot:
+    with frame(user, title=tr("Statistik"), nav=True) as drawer_slot:
         tabs: ui.tabs | None = None
         if not health:
             _tours(user, folders)
@@ -42,8 +43,8 @@ def stats_page(request: Request) -> RedirectResponse | None:
                 .props("dense no-caps align=left inline-label")
                 .classes("pf-stats-tabs text-grey-8") as tabs
             ):
-                ui.tab("tours", "Touren", icon="route").mark("stats-tab-tours")
-                ui.tab("health", "Gesundheit", icon="favorite").mark("stats-tab-health")
+                ui.tab("tours", tr("Touren"), icon="route").mark("stats-tab-tours")
+                ui.tab("health", tr("Gesundheit"), icon="favorite").mark("stats-tab-health")
 
             def save_tab(e) -> None:
                 with get_db().connect() as conn:

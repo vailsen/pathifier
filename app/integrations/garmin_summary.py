@@ -12,6 +12,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
+from app.i18n import tr
 from app.ingest.types import map_activity_type
 
 # 2: heart rate etc. from the indexed FIT where the summary lacks it; 3: items also by start
@@ -77,7 +78,7 @@ def parse(raw: dict[str, Any] | None) -> dict[str, Any]:
 def effect_name(label: str | None) -> str | None:
     if not label:
         return None
-    return EFFECTS.get(label.upper(), label.replace("_", " ").title())
+    return tr(EFFECTS.get(label.upper(), label.replace("_", " ").title()))
 
 
 def exercise_sets(summary: str | None) -> list[dict[str, Any]]:

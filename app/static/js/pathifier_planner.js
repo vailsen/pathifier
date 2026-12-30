@@ -22,6 +22,7 @@ import { tileBounds, tileX, tileY } from "/static/js/pathifier_explore.js";
 import {
   SCALE, canCopy, canShareFile, compose, copyImage, download, fileName, layoutFor, orientation, paddedBounds, renderMap, shareFile, toBlob,
 } from "/static/js/pathifier_share.js";
+import { DEC, LOCALE, tr, tpl, SHORT_MONTH } from "/static/js/pathifier_i18n.js";
 
 const EMPTY = { type: "FeatureCollection", features: [] };
 function loadStopOpts() {
@@ -40,16 +41,19 @@ const REDUCED = window.matchMedia("(prefers-reduced-motion: reduce)");
 // valleys blue -> hills red (diverging ColorBrewer RdBu: safe for colour-blind eyes)
 const RELIEF = ["#2166AC", "#92C5DE", "#F7F7F7", "#F4A582", "#B2182B"];
 const COARSE = window.matchMedia("(pointer: coarse)");
-const NUM = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 1 });
+const NUM = new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 1 });
 const ERROR_TEXT = {
-  unmapped: "Außerhalb der geladenen Regionen oder kein Weg in der Nähe",
-  no_route: "Kein Weg zwischen den Punkten gefunden",
-  profile: "Profil wird vom Routing-Dienst nicht unterstützt",
-  unavailable: "Routing-Dienst nicht erreichbar",
+  unmapped: tr("Außerhalb der geladenen Regionen oder kein Weg in der Nähe"),
+  no_route: tr("Kein Weg zwischen den Punkten gefunden"),
+  profile: tr("Profil wird vom Routing-Dienst nicht unterstützt"),
+  unavailable: tr("Routing-Dienst nicht erreichbar"),
 };
 
 // places to stop ("Einkehr", OSM via /api/route/stops): [lon, lat, name, kind, opening hours]
 const COMPASS = { N: 0, NO: 45, O: 90, SO: 135, S: 180, SW: 225, W: 270, NW: 315 };
+// [value (as the server knows it), name on the chip]
+const DIRECTIONS = [["egal", tr("egal")], ["N", "N"], ["NO", tr("NO§compass")], ["O", tr("O§compass")],
+                    ["SO", tr("SO§compass")], ["S", "S"], ["SW", "SW"], ["W", "W"], ["NW", "NW"]];
 
 // the places along a line: [{i, km, name, kind, icon, hours, brk, pref, open, at}] - with opening
 // hours, places closed during the whole tour (window [start, end]) are left out: one that is open
@@ -151,7 +155,7 @@ async function api(method, url, body) {
 }
 
 export default {
-  template: `
+  template: tpl(`
   <div class="pf-planner" :class="{ 'pf-planner--narrow': narrow, 'pf-planner--sheet-open': narrow && sheetOpen,
                                     'pf-planner--prof': showProfile, 'pf-planner--prof-closed': !profileOpen }">
     <!-- the overview map in plan mode underneath: own tours + their filter, heatmap and explorer
@@ -422,9 +426,9 @@ export default {
             <template v-if="!gen.end">
               <div class="pf-filter-label q-mt-xs">Richtung</div>
               <div class="pf-planner-compass">
-                <q-chip v-for="d in ['egal', 'N', 'NO', 'O', 'SO', 'S', 'SW', 'W', 'NW']" :key="d" dense clickable
+                <q-chip v-for="[d, name] in directions" :key="d" dense clickable
                         :color="gen.direction === d ? 'primary' : undefined" :text-color="gen.direction === d ? 'white' : undefined"
-                        @click="gen.direction = d">{{ d }}</q-chip>
+                        @click="gen.direction = d">{{ name }}</q-chip>
               </div>
             </template>
             <div class="row items-center no-wrap q-gutter-xs pf-muted text-xs pf-plan-via-info">
@@ -629,7 +633,7 @@ export default {
         <i v-for="(b, k) in band" :key="k" :style="{ left: b.left + '%', width: b.width + '%', background: b.color }"></i>
       </div>
     </div>
-  </div>`,
+  </div>`),
 
   components: { OverviewMap },
 
@@ -673,7 +677,7 @@ export default {
       terrain: null, // the height-map search: {text, busy}
       genJob: null, genProgress: 0, genMessage: "", genResults: [], genHover: null, genPick: 0, rerolling: false, genOptions: null,
       ALT_COLORS: ["#2A78D6", "#EB6834", "#1BAF7A", "#E87BA4", "#1F5F99"],
-      STOP_LEVELS,
+      STOP_LEVELS, directions: DIRECTIONS,
     };
   },
 
@@ -700,7 +704,7 @@ export default {
     paceNow() { return speedToPace(this.speedNow); },
     speedLabel() { return this.sport === "foot" ? fmtPace(this.paceNow) : `${NUM.format(this.speedNow * 3.6)} km/h`; },
     ascStep() { return ascentStep(this.ascMax); },
-    kmLabel() { return `${String(this.gen.km).replace(".", ",")} km`; },
+    kmLabel() { return `${String(this.gen.km).replace(".", DEC)} km`; },
     currentProfile() { return this.profiles.find((p) => p.key === this.profile) || null; },
     // climbing on/off is a routing wish (tab "Route"); suggestions have their own climbing target
     elevationParam() { return this.currentProfile?.params.find((q) => q.var === "consider_elevation") || null; },
@@ -777,16 +781,16 @@ export default {
     summary() {
       const r = this.route;
       if (this.stage === "setup") {
-        if (this.genJob) return this.gen.end ? "Strecken zum Ziel werden gesucht …" : "Rundtour wird gesucht …";
-        if (this.genResults.length) return `${this.genResults.length} Vorschläge – einen wählen`;
-        if (!this.gen.start) return this.coarse ? "Start: lange drücken – oder Kartenmitte" : "Start anklicken – oder Kartenmitte";
-        return this.gen.end ? `Start → Ziel · ${fmtKm(this.setupDistance)} Luftlinie` : "Rundtour ab Start";
+        if (this.genJob) return this.gen.end ? tr("Strecken zum Ziel werden gesucht …") : tr("Rundtour wird gesucht …");
+        if (this.genResults.length) return tr`${this.genResults.length} Vorschläge – einen wählen`;
+        if (!this.gen.start) return this.coarse ? tr("Start: lange drücken – oder Kartenmitte") : tr("Start anklicken – oder Kartenmitte");
+        return this.gen.end ? tr`Start → Ziel · ${fmtKm(this.setupDistance)} Luftlinie` : tr("Rundtour ab Start");
       }
       if (!this.stats) {
-        if (this.busy) return "Route wird berechnet …";
-        if (this.wps.length === 1) return this.loop ? "Start gesetzt" : this.coarse ? "Start gesetzt – Ziel: lange drücken" : "Start gesetzt – Ziel anklicken";
-        if (this.wps.length && this.errors.length) return "Keine Route";
-        return this.wps.length ? "Route wird berechnet …" : "Neue Route";
+        if (this.busy) return tr("Route wird berechnet …");
+        if (this.wps.length === 1) return this.loop ? tr("Start gesetzt") : this.coarse ? tr("Start gesetzt – Ziel: lange drücken") : tr("Start gesetzt – Ziel anklicken");
+        if (this.wps.length && this.errors.length) return tr("Keine Route");
+        return this.wps.length ? tr("Route wird berechnet …") : tr("Neue Route");
       }
       return `${fmtKm(r.total)} · ↑ ${Math.round(r.ascent)} m · ${fmtDuration(this.duration(r))}`;
     },
@@ -837,7 +841,7 @@ export default {
           this.wps = ends;
           this.loop = !this.gen.end;
           this.afterChange();
-          if (this.gen.end) this.say("Direkt von Start zu Ziel – Punkte lassen sich ziehen und einfügen.", "info");
+          if (this.gen.end) this.say(tr("Direkt von Start zu Ziel – Punkte lassen sich ziehen und einfügen."), "info");
         }
         this.setupDirty = false;
         this.setStage("route");
@@ -886,7 +890,7 @@ export default {
       const want = this.profile0 || this.template?.profile;
       this.setProfileQuiet(want && prof.profiles.some((p) => p.key === want) ? want : prof.profile);
     } catch (e) {
-      this.say(`Profile nicht ladbar: ${e.message}`, "bad");
+      this.say(tr`Profile nicht ladbar: ${e.message}`, "bad");
     }
     this.setStage(this.stage);
     if (this.planId) {
@@ -1064,7 +1068,7 @@ export default {
       const ll = [lon, lat];
       if (this.stage === "setup") {
         if (which === "via") {
-          if (this.gen.via.length >= 3) { this.say("Höchstens 3 Zwischenziele", "warning"); return; }
+          if (this.gen.via.length >= 3) { this.say(tr("Höchstens 3 Zwischenziele"), "warning"); return; }
           this.gen.via.push(ll);
           this.drawGenVia();
         } else this.setSetup(which, ll);
@@ -1157,7 +1161,7 @@ export default {
         el.className = `pf-plan-marker pf-plan-setup-marker ${cls}`;
         el.dataset.which = which;
         el.innerHTML = `<span class="material-icons">${icon}</span>`;
-        el.title = which === "start" ? "Start (ziehen verschiebt)" : "Ziel (ziehen verschiebt)";
+        el.title = which === "start" ? tr("Start (ziehen verschiebt)") : tr("Ziel (ziehen verschiebt)");
         const m = new maplibregl.Marker({ element: el, draggable: true, anchor: "center" }).setLngLat(ll).addTo(this.map);
         m.on("dragstart", () => { this.menu = null; this.dragging = true; el.classList.add("pf-plan-marker--drag"); });
         m.on("dragend", () => {
@@ -1178,7 +1182,7 @@ export default {
         const el = document.createElement("div");
         el.className = "pf-plan-gen-pin";
         el.innerHTML = '<span class="material-icons">navigation</span>';
-        el.title = `Zwischenziel ${k + 1} (ziehen verschiebt, anklicken entfernt)`;
+        el.title = tr`Zwischenziel ${k + 1} (ziehen verschiebt, anklicken entfernt)`;
         let moved = false;
         el.addEventListener("click", (e) => {
           e.stopPropagation();
@@ -1211,7 +1215,7 @@ export default {
         this.genJob = null;
         this.rerolling = false;
         this.clearTerrain();
-        this.say(`Vorschlag fehlgeschlagen: ${e.message || e}`, "bad", 8000);
+        this.say(tr`Vorschlag fehlgeschlagen: ${e.message || e}`, "bad", 8000);
       }
     },
     async runGenerate(reroll) {
@@ -1245,12 +1249,12 @@ export default {
       this.showArea(region.bbox, { zoomIn: true, top: 130 });
       let want = 0;
       if (this.gen.stops > 0) { // places to stop in the area the string reaches
-        this.terrain = { busy: true, text: "Einkehrmöglichkeiten suchen …" };
+        this.terrain = { busy: true, text: tr("Einkehrmöglichkeiten suchen …") };
         try {
           await this.loadPlaces(region.bbox);
           want = this.wantStops;
         } catch (e) {
-          this.say(`Einkehr: ${e.message}`, "warning", 5000);
+          this.say(tr`Einkehr: ${e.message}`, "warning", 5000);
         }
         if (token !== this.genToken) return;
         this.terrain = null;
@@ -1276,7 +1280,7 @@ export default {
           want_stops: want, stops: want ? (found ? this.searchStops : this.stopPool()).slice(0, 3000).map((p) => [p[0], p[1]]) : [],
           pins: found?.pins || [],
         });
-        if (this.terrain) this.terrain = { ...this.terrain, busy: true, text: `${this.terrain.found} · auf Wege legen …` };
+        if (this.terrain) this.terrain = { ...this.terrain, busy: true, text: tr`${this.terrain.found} · auf Wege legen …` };
         this.genJob = r.job;
         this.genStart = start;
         this.genStops = want;
@@ -1303,12 +1307,12 @@ export default {
       const region = this.reach(start, end);
       let grid = null;
       if (climb) {
-        this.terrain = { busy: true, text: "Gelände lesen …" };
+        this.terrain = { busy: true, text: tr("Gelände lesen …") };
         grid = await loadHeightGrid(dem, region.bbox);
         if (token !== this.genToken) return null;
         // no elevation data: the shapes still fit length and points
       }
-      this.terrain = { busy: true, text: grid ? "Formen auf dem Höhenmodell prüfen …" : "Formen mit Einkehr prüfen …" };
+      this.terrain = { busy: true, text: grid ? tr("Formen auf dem Höhenmodell prüfen …") : tr("Formen mit Einkehr prüfen …") };
       await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))); // let the text show
       const direction = COMPASS[this.gen.direction] ?? null; // "egal": any
       const run = (list) => searchShapes(grid, { start, end, length, ascent: grid ? this.gen.ascent : 0, via: this.gen.via,
@@ -1323,11 +1327,11 @@ export default {
         if ((all.best[0]?.stops ?? 0) > (res.best[0]?.stops ?? 0)) { res = all; this.searchStops = pool; }
       }
       if (token !== this.genToken) return null;
-      const parts = [res.tried ? `${res.tried.toLocaleString("de-DE")} Formen` : "Keine Form passt in die Länge – der Server sucht trotzdem"];
-      if (grid && res.tried) parts.push(`Gelände ${res.range[0]}–${res.range[1]} hm`);
+      const parts = [res.tried ? tr`${res.tried.toLocaleString(LOCALE)} Formen` : tr("Keine Form passt in die Länge – der Server sucht trotzdem")];
+      if (grid && res.tried) parts.push(tr`Gelände ${res.range[0]}–${res.range[1]} hm`);
       if (want) {
-        const pref = this.preferStops ? ` (${pool.filter(this.isPreferred).length} bevorzugt)` : "";
-        parts.push(`${pool.length} Einkehrmöglichkeiten${pref}`);
+        const pref = this.preferStops ? tr` (${pool.filter(this.isPreferred).length} bevorzugt)` : "";
+        parts.push(tr`${pool.length} Einkehrmöglichkeiten${pref}`);
       }
       const found = parts.join(" · ");
       this.terrain = { busy: false, text: found, found };
@@ -1434,7 +1438,7 @@ export default {
           this.genPick = 0;
           this.clearTerrain(); // the suggestions take over the map
           this.genMessage = d.error || (this.genResults.length
-            ? (this.narrow ? "Vorschläge über der Karte durchblättern." : "Antippen übernimmt eine Runde.") : d.message);
+            ? (this.narrow ? tr("Vorschläge über der Karte durchblättern.") : tr("Antippen übernimmt eine Runde.")) : d.message);
           // phone: close the sheet, the suggestions bar over the map takes over
           if (this.narrow && this.genResults.length) this.sheetOpen = false;
           this.drawAlternatives(true);
@@ -1453,7 +1457,7 @@ export default {
       this.genToken = (this.genToken || 0) + 1; // a height-map search still running: drop it
       this.clearTerrain();
       this.rerolling = false;
-      this.genMessage = "Abgebrochen";
+      this.genMessage = tr("Abgebrochen");
       if (job) try { await api("DELETE", `/api/route/generate/${job}`); } catch (e) { /* gone already */ }
     },
 
@@ -1507,7 +1511,7 @@ export default {
         await this.loadPlaces([w - m, s - m, e + m, n + m]);
         this.drawStops();
       } catch (err) {
-        this.say(`Einkehr: ${err.message}`, "warning", 5000);
+        this.say(tr`Einkehr: ${err.message}`, "warning", 5000);
       } finally {
         this.placesBusy = false;
       }
@@ -1559,7 +1563,7 @@ export default {
       const brk = list.filter((p) => p.brk);
       const shown = brk.length ? brk : list;
       const more = list.length - shown.length;
-      return shown.map((p) => `${p.name} (km ${p.km}${p.at ? ` · ${p.at}` : ""})`).join(" · ") + (more ? ` · +${more} weitere` : "");
+      return shown.map((p) => `${p.name} (km ${p.km}${p.at ? ` · ${p.at}` : ""})`).join(" · ") + (more ? tr` · +${more} weitere` : "");
     },
 
     // Make a bbox visible without the map jumping around: only pans / zooms out if needed,
@@ -1621,7 +1625,7 @@ export default {
         this.options = { ...this.options, ...this.genOptions };
         const p = this.currentProfile;
         if (p) p.options = { ...this.options };
-        this.say("Höhenmeter: „neutral“ – sonst umfährt die Route die gewünschten Anstiege.", "info", 5000);
+        this.say(tr("Höhenmeter: „neutral“ – sonst umfährt die Route die gewünschten Anstiege."), "info", 5000);
       }
       // exactly the suggested line: its legs wait in the server's leg cache under the plain
       // routing options ("Bekannte Wege meiden" would route again, the search had its own wish)
@@ -1652,9 +1656,9 @@ export default {
       const w = this.wps[i];
       if (!w) return "";
       if (w.name) return w.name;
-      if (i === 0) return this.loop ? "Start / Ziel" : "Start";
-      if (i === this.wps.length - 1 && !this.loop) return "Ziel";
-      return `Zwischenpunkt ${i}`;
+      if (i === 0) return this.loop ? tr("Start / Ziel") : "Start";
+      if (i === this.wps.length - 1 && !this.loop) return tr("Ziel");
+      return tr`Zwischenpunkt ${i}`;
     },
 
     drawMarkers() {
@@ -1667,7 +1671,7 @@ export default {
         el.dataset.index = i;
         const icon = i === 0 ? "flag" : i === this.wps.length - 1 && !this.loop ? "sports_score" : "";
         el.innerHTML = icon ? `<span class="material-icons">${icon}</span>` : `<span>${i}</span>`;
-        el.title = this.wpLabel(i) + (this.badPoints.has(i) ? " – kein Weg in der Nähe" : "");
+        el.title = this.wpLabel(i) + (this.badPoints.has(i) ? tr(" – kein Weg in der Nähe") : "");
         // touch: the marker sits above the finger while dragging
         const m = new maplibregl.Marker({ element: el, draggable: true, anchor: "center" })
           .setLngLat([w.lon, w.lat]).addTo(this.map);
@@ -1719,7 +1723,7 @@ export default {
         if (this.stage === "setup") { // 1: the first click is the start, the next one the destination
           // touch: only via the long-press menu - a tap is for the map; a click opens the menu
           // (Start, Ziel, Zwischenziel) - which one it is shows there, not guessed
-          if (COARSE.matches) this.say("Lange drücken: Start, Ziel oder Zwischenziel", "info", 2500);
+          if (COARSE.matches) this.say(tr("Lange drücken: Start, Ziel oder Zwischenziel"), "info", 2500);
           else this.menu = { kind: "map", lngLat: [e.lngLat.lng, e.lngLat.lat], ...this.menuPos(e.point.x + 8, e.point.y - 10) };
           return;
         }
@@ -1738,7 +1742,7 @@ export default {
         // touch: a tap is mostly meant for the map (panning, looking) - points only via the
         // long-press menu ("Am Ende hinzufügen", Start, Ziel)
         if (COARSE.matches) {
-          this.say("Lange drücken: Menü mit „Am Ende hinzufügen“, Start und Ziel", "info", 2500);
+          this.say(tr("Lange drücken: Menü mit „Am Ende hinzufügen“, Start und Ziel"), "info", 2500);
           return;
         }
         this.append(ll);
@@ -1827,7 +1831,7 @@ export default {
     },
     endAt(ll) {
       const w = { lon: ll[0], lat: ll[1] };
-      if (!this.wps.length) { this.wps = [w]; this.endFirst = true; this.hint = "Start antippen – das Ziel ist gesetzt"; return; }
+      if (!this.wps.length) { this.wps = [w]; this.endFirst = true; this.hint = tr("Start antippen – das Ziel ist gesetzt"); return; }
       if (this.loop) this.loop = false;
       this.change(this.wps.length === 1 ? [...this.wps, w] : [...this.wps.slice(0, -1), w]);
     },
@@ -1842,7 +1846,7 @@ export default {
         else if (which === "start") this.startAt(ll);
         else this.endAt(ll);
         this.showArea([ll[0], ll[1], ll[0], ll[1]]);
-        this.say(which === "start" ? "Start: dein Standort" : "Ziel: dein Standort", "good", 2500);
+        this.say(which === "start" ? tr("Start: dein Standort") : tr("Ziel: dein Standort"), "good", 2500);
       } catch (e) {
         this.$q.notify({ message: locateHint(e?.code ?? null), type: "warning", timeout: 9000, multiLine: true, position: "top" });
       } finally {
@@ -1918,22 +1922,22 @@ export default {
         const best = pool[0];
         if (!best) { stuck.push(it.w.name); continue; }
         taken.add(best.name);
-        swapped.push(`${best.name} statt ${it.w.name}`);
+        swapped.push(tr`${best.name} statt ${it.w.name}`);
         it.w = this.stopWaypoint(best, coords);
         it.d = best.d;
       }
-      if (stuck.length) this.say(`${stuck.join(", ")}: während der Tour geschlossen – nichts Offenes in der Nähe`, "warning", 6000);
+      if (stuck.length) this.say(tr`${stuck.join(", ")}: während der Tour geschlossen – nichts Offenes in der Nähe`, "warning", 6000);
       if (!swapped.length) return;
       inner.sort((a, b) => a.d - b.d);
       const end = this.loop ? [] : [this.wps[this.wps.length - 1]];
       this.change([this.wps[0], ...inner.map((it) => it.w), ...end]);
-      this.say(`Einkehr angepasst (Öffnungszeiten): ${swapped.join(", ")}`, "good", 6000);
+      this.say(tr`Einkehr angepasst (Öffnungszeiten): ${swapped.join(", ")}`, "good", 6000);
     },
 
     // ---------------------------------------------------------------- share as a picture
     openShare() {
       const offer = this.$refs.base?.offer || {}; // what the map underneath offers
-      this.shareBases = [{ label: "Karte", value: "map" }, ...(offer.satellite ? [{ label: "Satellit", value: "satellite" }] : [])];
+      this.shareBases = [{ label: tr("Karte"), value: "map" }, ...(offer.satellite ? [{ label: tr("Satellit"), value: "satellite" }] : [])];
       if (this.shareOpts.base === "satellite" && !offer.satellite) this.shareOpts.base = "map";
       this.shareDem = !!offer.dem;
       this.shareTitle = this.name || "Route";
@@ -1972,7 +1976,7 @@ export default {
       } catch (e) {
         if (token !== this.shareToken) return;
         console.error(e);
-        this.shareError = `Bild fehlgeschlagen: ${e.message || e}`;
+        this.shareError = tr`Bild fehlgeschlagen: ${e.message || e}`;
       } finally {
         if (token === this.shareToken) this.shareBusy = false;
       }
@@ -1982,15 +1986,15 @@ export default {
       try {
         await shareFile(this.shareImage.blob, this.shareImage.name, this.name || "Route");
       } catch (e) {
-        if (e?.name !== "AbortError") this.shareError = `Teilen nicht möglich: ${e.message || e}`;
+        if (e?.name !== "AbortError") this.shareError = tr`Teilen nicht möglich: ${e.message || e}`;
       }
     },
     async copyShareImage() {
       try {
         await copyImage(this.shareImage.blob);
-        this.say("Bild in der Zwischenablage", "good");
+        this.say(tr("Bild in der Zwischenablage"), "good");
       } catch (e) {
-        this.shareError = `Kopieren nicht möglich: ${e.message || e}`;
+        this.shareError = tr`Kopieren nicht möglich: ${e.message || e}`;
       }
     },
     // the picture: map (landscape or portrait after the route's shape), figures, profile,
@@ -1999,7 +2003,7 @@ export default {
       const r = this.route, coords = this.routeCoords;
       const marks = r.marks || [];
       const t0 = this.tripStart();
-      const date = t0 ? new Intl.DateTimeFormat("de-DE", { weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(t0) : "";
+      const date = t0 ? new Intl.DateTimeFormat(LOCALE, { weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(t0) : "";
       // points on the map: start, numbered waypoints (places to stop amber), destination
       const n = this.wps.length;
       const points = this.wps.map((w, i) => {
@@ -2018,7 +2022,7 @@ export default {
         stops.push({ n: i, name: w.name || label, kind: label, hours: hoursText(w.stop.hours || ""),
                      open: clock && w.stop.hours ? openAt(w.stop.hours, clock) : null, km: NUM.format(marks[i] / 1000),
                      after: t != null ? fmtDuration(t) : "–",
-                     clock: clock ? `${String(clock.getHours()).padStart(2, "0")}:${String(clock.getMinutes()).padStart(2, "0")} Uhr` : "" });
+                     clock: clock ? tr`${String(clock.getHours()).padStart(2, "0")}:${String(clock.getMinutes()).padStart(2, "0")} Uhr` : "" });
       });
       const layout = layoutFor(orientation(coords), { stops: stops.length, surfaces: this.stats.surfaces.length > 0 });
       const top = layout.kind === "landscape" ? 210 : 230; // the title sits on the map
@@ -2029,21 +2033,21 @@ export default {
         this.hasProfile ? this.profileImage(layout.profile.w, layout.profile.h) : null,
       ]);
       const st = this.stats;
-      const notes = [`Dauer geschätzt (Ø ${this.speedLabel}, Steigung und Wegbelag eingerechnet)`];
-      if (stops.some((s) => s.hours)) notes.push("Öffnungszeiten laut OpenStreetMap – vorher prüfen");
+      const notes = [tr`Dauer geschätzt (Ø ${this.speedLabel}, Steigung und Wegbelag eingerechnet)`];
+      if (stops.some((s) => s.hours)) notes.push(tr("Öffnungszeiten laut OpenStreetMap – vorher prüfen"));
       const canvas = await compose(layout, mapCanvas, {
         title: this.shareTitle.trim() || this.name || "Route",
-        kicker: [this.currentProfile?.label, this.loop ? "Rundtour" : "Strecke"].filter(Boolean).join(" · "),
-        when: t0 ? `${date} · Start ${this.tripTime} Uhr` : "",
+        kicker: [this.currentProfile?.label, this.loop ? tr("Rundtour") : tr("Strecke")].filter(Boolean).join(" · "),
+        when: t0 ? tr`${date} · Start ${this.tripTime} Uhr` : "",
         stats: [
-          { label: "Länge", value: st.length }, { label: "Aufstieg", value: `↑ ${st.ascent}` },
-          { label: "Abstieg", value: `↓ ${st.descent}` }, { label: "Dauer", value: st.duration, note: `Ø ${this.speedLabel}` },
-          { label: "Höchster Punkt", value: st.maxEle }, { label: "Max. Steigung", value: st.maxGrade },
+          { label: tr("Länge"), value: st.length }, { label: tr("Aufstieg"), value: `↑ ${st.ascent}` },
+          { label: tr("Abstieg"), value: `↓ ${st.descent}` }, { label: tr("Dauer"), value: st.duration, note: tr`Ø ${this.speedLabel}` },
+          { label: tr("Höchster Punkt"), value: st.maxEle }, { label: tr("Max. Steigung"), value: st.maxGrade },
         ],
         profile, stops, notes,
         surfaces: st.surfaces.map((s) => ({ label: s.label, color: s.color, pct: s.pct })),
         grades: this.gradeShares(),
-        created: new Intl.DateTimeFormat("de-DE", { day: "numeric", month: "numeric", year: "numeric" }).format(new Date()),
+        created: new Intl.DateTimeFormat(LOCALE, { day: "numeric", month: SHORT_MONTH, year: "numeric" }).format(new Date()),
       });
       return toBlob(canvas);
     },
@@ -2095,7 +2099,7 @@ export default {
       const next = this.wps.slice();
       next.splice(idx, 0, w);
       this.change(next);
-      this.say(`„${p.name}“ als Wegpunkt eingeplant`, "good");
+      this.say(tr`„${p.name}“ als Wegpunkt eingeplant`, "good");
     },
     // a suggestion with Einkehr: its counted breaks become waypoints (named, on the line) -
     // the pins it was built around are replaced by them, the others inserted in order
@@ -2148,7 +2152,7 @@ export default {
     toggleStraight(i) { this.menu = null; this.change(setPoint(this.wps, i, { straight: !this.wps[i].straight })); },
     renamePoint(i) {
       this.menu = null;
-      const name = window.prompt("Name des Punkts", this.wps[i].name || "");
+      const name = window.prompt(tr("Name des Punkts"), this.wps[i].name || "");
       if (name !== null) this.change(setPoint(this.wps, i, { name: name.trim() || undefined }));
     },
     moveUp(i) {
@@ -2219,7 +2223,7 @@ export default {
     },
 
     close() {
-      if (this.dirty && this.wps.length && !window.confirm("Ungespeicherte Änderungen verwerfen?")) return;
+      if (this.dirty && this.wps.length && !window.confirm(tr("Ungespeicherte Änderungen verwerfen?"))) return;
       this.dirty = false;
       this.$emit("close");
     },
@@ -2309,8 +2313,8 @@ export default {
     paceNote() {
       const own = this.paces?.[this.profile];
       const label = this.currentProfile?.label || "";
-      if (this.speedOverride) return `Aus deinem Ø Tempo ${this.speedLabel}`;
-      return own?.tours ? `Dein Tempo beim ${label} (aus ${own.tours} Touren)` : "Schätzung (zu wenige eigene Touren)";
+      if (this.speedOverride) return tr`Aus deinem Ø Tempo ${this.speedLabel}`;
+      return own?.tours ? tr`Dein Tempo beim ${label} (aus ${own.tours} Touren)` : tr("Schätzung (zu wenige eigene Touren)");
     },
     paceToSpeed,
     setSpeed(ms) {
@@ -2359,7 +2363,7 @@ export default {
           this.updateBad();
         }
       } catch (e) {
-        if (token === this.token) this.say(`Routing fehlgeschlagen: ${e.message}`, "bad");
+        if (token === this.token) this.say(tr`Routing fehlgeschlagen: ${e.message}`, "bad");
       } finally {
         if (token === this.token) this.busy = false;
       }
@@ -2378,7 +2382,7 @@ export default {
           for (const f of leg.far || []) bad.add(f === 0 ? a : b);
         }
       });
-      if (this.legs.some((l) => l && l.ok && l.far?.length)) errors.push("Rote Punkte: kein Weg in der Nähe, die Route beginnt am nächsten Weg.");
+      if (this.legs.some((l) => l && l.ok && l.far?.length)) errors.push(tr("Rote Punkte: kein Weg in der Nähe, die Route beginnt am nächsten Weg."));
       this.badPoints = bad;
       this.errors = errors;
       this.drawMarkers();
@@ -2400,7 +2404,7 @@ export default {
         await this.recompute();
         this.dirty = false;
       } catch (e) {
-        this.say(`Route nicht ladbar: ${e.message}`, "bad");
+        this.say(tr`Route nicht ladbar: ${e.message}`, "bad");
       }
     },
 
@@ -2415,10 +2419,10 @@ export default {
         this.name = p.name;
         this.dirty = false;
         history.replaceState(history.state, "", `/plan/${p.id}`);
-        this.say("Gespeichert.", "good");
+        this.say(tr("Gespeichert."), "good");
         this.$emit("saved", { id: p.id });
       } catch (e) {
-        this.say(`Speichern fehlgeschlagen: ${e.message}`, "bad", 6000);
+        this.say(tr`Speichern fehlgeschlagen: ${e.message}`, "bad", 6000);
       } finally {
         this.saving = false;
       }
@@ -2431,13 +2435,13 @@ export default {
       try {
         this.plansList = (await api("GET", "/api/plans")).plans || [];
       } catch (e) {
-        this.say(`Routen nicht ladbar: ${e.message}`, "bad");
+        this.say(tr`Routen nicht ladbar: ${e.message}`, "bad");
       } finally {
         this.plansBusy = false;
       }
     },
     leaveOk() {
-      return !this.dirty || !this.wps.length || window.confirm("Ungespeicherte Änderungen verwerfen?");
+      return !this.dirty || !this.wps.length || window.confirm(tr("Ungespeicherte Änderungen verwerfen?"));
     },
     openPlan(id) {
       if (id === this.planId && !this.dirty) { this.plansOpen = false; return; }
@@ -2449,14 +2453,14 @@ export default {
       window.location.href = "/plan";
     },
     async deletePlan(p) {
-      if (!window.confirm(`„${p.name}“ löschen? Die Route verschwindet auch aus der Bibliothek.`)) return;
+      if (!window.confirm(tr`„${p.name}“ löschen? Die Route verschwindet auch aus der Bibliothek.`)) return;
       try {
         await api("DELETE", `/api/plans/${p.id}`);
         this.plansList = this.plansList.filter((x) => x.id !== p.id);
         if (p.id === this.planId) { this.planId = null; this.dirty = true; history.replaceState(history.state, "", "/plan"); }
-        this.say("Gelöscht.", "good");
+        this.say(tr("Gelöscht."), "good");
       } catch (e) {
-        this.say(`Löschen fehlgeschlagen: ${e.message}`, "bad");
+        this.say(tr`Löschen fehlgeschlagen: ${e.message}`, "bad");
       }
     },
     profileIcon(key) { return this.profiles.find((x) => x.key === key)?.icon || "route"; },
@@ -2464,7 +2468,7 @@ export default {
       const parts = [this.profiles.find((x) => x.key === p.profile)?.label];
       if (p.length_m) parts.push(`${NUM.format(p.length_m / 1000)} km`);
       if (p.ascent_m != null) parts.push(`↑ ${Math.round(p.ascent_m)} m`);
-      if (p.updated_at) parts.push(new Intl.DateTimeFormat("de-DE", { day: "numeric", month: "short", year: "numeric" }).format(p.updated_at * 1000));
+      if (p.updated_at) parts.push(new Intl.DateTimeFormat(LOCALE, { day: "numeric", month: "short", year: "numeric" }).format(p.updated_at * 1000));
       return parts.filter(Boolean).join(" · ");
     },
 
@@ -2543,7 +2547,7 @@ export default {
             const sec = r.sections.find((s) => v[0] * 1000 >= s.from && v[0] * 1000 <= s.to);
             const surf = sec ? ` · ${SURFACES[sec.surface]?.label}` : "";
             const t = this.timeTo(v[0] * 1000);
-            const when = t == null ? "" : `<br>nach ${fmtDuration(t)}${this.clockAt(t)}`;
+            const when = t == null ? "" : tr`<br>nach ${fmtDuration(t)}${this.clockAt(t)}`;
             return `${NUM.format(v[0])} km<br>${Math.round(v[1])} m · <b>${NUM.format(v[2])} %</b>${surf}${when}`;
           },
         },
@@ -2599,7 +2603,7 @@ export default {
       const t0 = this.tripStart();
       if (!t0) return "";
       const t = new Date(t0.getTime() + sec * 1000);
-      return ` · ca. ${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")} Uhr`;
+      return tr` · ca. ${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")} Uhr`;
     },
     // the planned start (date + time) when opening hours count, else null
     tripStart() {

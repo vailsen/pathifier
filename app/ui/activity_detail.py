@@ -14,6 +14,7 @@ from nicegui import run, ui
 from app.auth.users import User
 from app.config import get_settings, local_tz
 from app.db import get_db
+from app.i18n import tr
 from app.ingest.fit import fit_summary
 from app.ingest.types import map_activity_type
 from app.integrations import garmin_gear
@@ -46,7 +47,7 @@ def _zones(zones: list[float]) -> None:
     if total <= 0:
         return
     with ui.column().classes("w-full gap-1"):
-        ui.label("Zeit in Herzfrequenz-Zonen").classes("text-sm font-medium")
+        ui.label(tr("Zeit in Herzfrequenz-Zonen")).classes("text-sm font-medium")
         with ui.element("div").classes("pf-zones").mark("activity-zones"):
             for i, s in enumerate(zones):
                 if s > 0:
@@ -64,13 +65,13 @@ def garmin_metrics(row) -> bool:
     """Training values of one ``garmin_activities`` row; False if there are none."""
     effect = gs.effect_name(row["te_label"])
     te = [
-        f"aerob {fmt.decimal(row['te_aerobic'])}" if row["te_aerobic"] else None,
-        f"anaerob {fmt.decimal(row['te_anaerobic'])}" if row["te_anaerobic"] else None,
+        tr("aerob {0}", fmt.decimal(row["te_aerobic"])) if row["te_aerobic"] else None,
+        tr("anaerob {0}", fmt.decimal(row["te_anaerobic"])) if row["te_anaerobic"] else None,
     ]
     te_text = " · ".join(t for t in te if t)
     minutes = [
-        f"{round(row['intensity_moderate'])} mäßig" if row["intensity_moderate"] else None,
-        f"{round(row['intensity_vigorous'])} intensiv" if row["intensity_vigorous"] else None,
+        tr("{0} mäßig", round(row["intensity_moderate"])) if row["intensity_moderate"] else None,
+        tr("{0} intensiv", round(row["intensity_vigorous"])) if row["intensity_vigorous"] else None,
     ]
     zones = json.loads(row["hr_zones"]) if row["hr_zones"] else []
     sets = gs.exercise_sets(row["summary"])
@@ -79,15 +80,15 @@ def garmin_metrics(row) -> bool:
     with ui.column().classes("w-full gap-3").mark("activity-training"):
         with ui.row().classes("gap-x-8 gap-y-4"):
             if effect or te_text:
-                _stat("Trainingseffekt" + (f" ({te_text})" if te_text and effect else ""),
+                _stat(tr("Trainingseffekt") + (f" ({te_text})" if te_text and effect else ""),
                       effect or te_text)  # fmt: skip
             if row["training_load"]:
-                _stat("Belastung", fmt.decimal(row["training_load"], 0))
+                _stat(tr("Belastung"), fmt.decimal(row["training_load"], 0))
             if any(minutes):
-                _stat("Intensitätsminuten", " · ".join(m for m in minutes if m))
+                _stat(tr("Intensitätsminuten"), " · ".join(m for m in minutes if m))
             if row["sets"]:
-                reps = f" · {row['reps']} Wdh." if row["reps"] else ""
-                _stat("Sätze", f"{row['sets']}{reps}")
+                reps = tr(" · {0} Wdh.", row["reps"]) if row["reps"] else ""
+                _stat(tr("Sätze"), f"{row['sets']}{reps}")
         _zones(zones)
         if sets:
 
@@ -97,7 +98,7 @@ def garmin_metrics(row) -> bool:
 
             with ui.element("table").classes("pf-table pf-sets").mark("activity-sets"):
                 with ui.element("thead"), ui.element("tr"):
-                    for h in ("Übung", "Sätze", "Wdh.", "Volumen"):
+                    for h in (tr("Übung"), tr("Sätze"), tr("Wdh."), tr("Volumen")):
                         cell("th", h)
                 with ui.element("tbody"):
                     for e in sets:
@@ -127,7 +128,7 @@ async def open_activity(user: User, activity_id: int) -> None:
     """An activity without a track: Garmin's summary, no map."""
     row = _row(user.id, activity_id)
     if row is None:
-        ui.notify("Aktivität nicht gefunden.", type="warning")
+        ui.notify(tr("Aktivität nicht gefunden."), type="warning")
         return
     row = await _read_fit(user, row)
     with get_db().connect() as conn:
@@ -136,7 +137,7 @@ async def open_activity(user: User, activity_id: int) -> None:
             (map_activity_type(row["type_key"]),),
         ).fetchone()
     when = (
-        datetime.fromtimestamp(row["start_time"], local_tz()).strftime("%d.%m.%Y, %H:%M Uhr")
+        datetime.fromtimestamp(row["start_time"], local_tz()).strftime(tr("%d.%m.%Y, %H:%M Uhr"))
         if row["start_time"]
         else ""
     )
@@ -151,39 +152,43 @@ async def open_activity(user: User, activity_id: int) -> None:
                 f"color: {t['color'] if t else '#6B7280'}"
             )
             with ui.column().classes("gap-0 flex-1 min-w-0"):
-                ui.label(row["name"] or "Aktivität").classes("text-lg font-medium").mark(
+                ui.label(row["name"] or tr("Aktivität")).classes("text-lg font-medium").mark(
                     "activity-title"
                 )
-                ui.label(f"{t['name'] if t else 'Sonstiges'} · {when}").classes("text-sm pf-muted")
+                ui.label(f"{tr(t['name'] if t else 'Sonstiges')} · {when}").classes(
+                    "text-sm pf-muted"
+                )
             ui.button(icon="close", on_click=dialog.close).props("flat round dense").classes(
                 "text-grey-8"
             )
-        ui.label("Ohne Strecke – nicht auf der Karte, aber in der Statistik.").classes(
+        ui.label(tr("Ohne Strecke – nicht auf der Karte, aber in der Statistik.")).classes(
             "text-xs pf-muted -mt-2"
         )
         with ui.row().classes("gap-x-8 gap-y-4"):
-            _stat("Dauer", fmt.duration(row["duration_s"]))
+            _stat(tr("Dauer"), fmt.duration(row["duration_s"]))
             if row["moving_s"] and row["moving_s"] < (row["duration_s"] or 0) - 30:
-                _stat("in Bewegung", fmt.duration(row["moving_s"]))
+                _stat(tr("in Bewegung"), fmt.duration(row["moving_s"]))
             if row["distance_m"]:
-                _stat("Distanz", fmt.km(row["distance_m"]))
+                _stat(tr("Distanz"), fmt.km(row["distance_m"]))
             if row["ascent_m"]:
-                _stat("Aufstieg", fmt.meters(row["ascent_m"]))
+                _stat(tr("Aufstieg"), fmt.meters(row["ascent_m"]))
             if row["calories"]:
-                _stat("Kalorien", fmt.number(row["calories"], "kcal"))
+                _stat(tr("Kalorien"), fmt.number(row["calories"], "kcal"))
             if row["avg_hr"]:
                 hr = f"{round(row['avg_hr'])} / {fmt.number(row['max_hr'], 'bpm')}"
-                _stat("Ø / max Puls", hr)
+                _stat(tr("Ø / max Puls"), hr)
         with get_db().connect() as conn:
             gear = garmin_gear.for_activity(conn, user.id, activity_id)
         if gear:
             gear_rows(gear)
         if not garmin_metrics(row) and row["calories"] is None and row["avg_hr"] is None:
             ui.label(
-                "Garmin hat zu dieser Aktivität noch keine Werte geliefert (Puls, Kalorien, "
-                "Trainingseffekt) – sie kommen mit dem nächsten Garmin-Sync."
+                tr(
+                    "Garmin hat zu dieser Aktivität noch keine Werte geliefert (Puls, Kalorien, "
+                    "Trainingseffekt) – sie kommen mit dem nächsten Garmin-Sync."
+                )
             ).classes("text-sm pf-muted").mark("activity-no-values")
-        ui.link("In Garmin Connect öffnen", GARMIN_ACTIVITY_URL.format(activity_id),
+        ui.link(tr("In Garmin Connect öffnen"), GARMIN_ACTIVITY_URL.format(activity_id),
                 new_tab=True).classes("text-sm").mark("activity-garmin-link")  # fmt: skip
     dialog.on("hide", dialog.delete)
     dialog.open()

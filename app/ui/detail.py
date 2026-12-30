@@ -12,6 +12,7 @@ from app.api.items import item_file_path, load_item, thumbnail_path
 from app.auth.users import User
 from app.config import get_settings, local_tz
 from app.db import get_db
+from app.i18n import late, tr
 from app.ingest.types import ACTIVITY_TYPES
 from app.integrations import garmin_gear, weather
 from app.integrations.immich_sync import get_immich_service, photos_for_item
@@ -40,27 +41,31 @@ def _stat(label: str, value: str) -> None:
 
 def _stats(item, planned: bool, pace: bool = False) -> None:
     with ui.row().classes("gap-x-8 gap-y-4"):
-        _stat("Distanz", fmt.km(item["distance_m"]))
+        _stat(tr("Distanz"), fmt.km(item["distance_m"]))
         if planned:  # times of a planned route are the planner's guess, not a performance
-            _stat("Aufstieg", fmt.meters(item["ascent_m"]))
-            _stat("Abstieg", fmt.meters(item["descent_m"]))
-            _stat("Höhe min/max", f"{fmt.meters(item['ele_min'])} / {fmt.meters(item['ele_max'])}")
+            _stat(tr("Aufstieg"), fmt.meters(item["ascent_m"]))
+            _stat(tr("Abstieg"), fmt.meters(item["descent_m"]))
+            _stat(
+                tr("Höhe min/max"), f"{fmt.meters(item['ele_min'])} / {fmt.meters(item['ele_max'])}"
+            )
             return
-        _stat("Dauer", fmt.duration(item["duration_s"]))
-        _stat("in Bewegung", fmt.duration(item["moving_s"]))
-        _stat("Aufstieg", fmt.meters(item["ascent_m"]))
-        _stat("Abstieg", fmt.meters(item["descent_m"]))
-        _stat("Höhe min/max", f"{fmt.meters(item['ele_min'])} / {fmt.meters(item['ele_max'])}")
+        _stat(tr("Dauer"), fmt.duration(item["duration_s"]))
+        _stat(tr("in Bewegung"), fmt.duration(item["moving_s"]))
+        _stat(tr("Aufstieg"), fmt.meters(item["ascent_m"]))
+        _stat(tr("Abstieg"), fmt.meters(item["descent_m"]))
+        _stat(tr("Höhe min/max"), f"{fmt.meters(item['ele_min'])} / {fmt.meters(item['ele_max'])}")
         kmh = item["speed_avg"] * 3.6 if item["speed_avg"] else None
-        _stat("Ø Tempo", fmt.tempo(kmh, pace))
+        _stat(tr("Ø Tempo"), fmt.tempo(kmh, pace))
         if item["hr_avg"] is not None:
-            _stat("Ø / max Puls", f"{round(item['hr_avg'])} / {fmt.number(item['hr_max'], 'bpm')}")
+            _stat(
+                tr("Ø / max Puls"), f"{round(item['hr_avg'])} / {fmt.number(item['hr_max'], 'bpm')}"
+            )
         if item["cadence_avg"] is not None:
             _stat(*fmt.cadence(item["cadence_avg"], item["type_key"]))
         if item["power_avg"] is not None:
-            _stat("Ø Leistung", fmt.number(item["power_avg"], "W"))
+            _stat(tr("Ø Leistung"), fmt.number(item["power_avg"], "W"))
         if item["calories"] is not None:
-            _stat("Kalorien", fmt.number(item["calories"], "kcal"))
+            _stat(tr("Kalorien"), fmt.number(item["calories"], "kcal"))
 
 
 def _notes(user: User, item_id: int, writable: bool) -> None:
@@ -72,15 +77,15 @@ def _notes(user: User, item_id: int, writable: bool) -> None:
         box.clear()
         with box:
             with ui.row().classes("w-full items-center"):
-                ui.label("Notizen").classes("text-sm font-medium")
+                ui.label(tr("Notizen")).classes("text-sm font-medium")
                 ui.space()
                 if writable and not state["editing"]:
-                    ui.button("Bearbeiten", icon="edit", on_click=edit).props(
+                    ui.button(tr("Bearbeiten"), icon="edit", on_click=edit).props(
                         "flat dense no-caps size=sm"
                     ).mark("notes-edit")
             if state["editing"]:
                 area = ui.textarea(
-                    value=state["text"], placeholder="Markdown, z. B. **fett**, - Liste"
+                    value=state["text"], placeholder=tr("Markdown, z. B. **fett**, - Liste")
                 )
                 area.props("outlined autogrow autofocus").classes("w-full").mark("notes-input")
 
@@ -88,20 +93,20 @@ def _notes(user: User, item_id: int, writable: bool) -> None:
                     try:
                         await run.io_bound(organise.update_note, db, user, item_id, area.value)
                     except Forbidden as e:
-                        ui.notify(str(e), type="negative")
+                        ui.notify(late(e), type="negative")
                         return
                     state["text"], state["editing"] = area.value, False
                     render()
-                    ui.notify("Notiz gespeichert.", type="positive")
+                    ui.notify(tr("Notiz gespeichert."), type="positive")
 
                 with ui.row().classes("w-full justify-end gap-2"):
-                    ui.button("Abbrechen", on_click=cancel).props("flat")
-                    ui.button("Notiz speichern", on_click=save).mark("notes-save")
+                    ui.button(tr("Abbrechen"), on_click=cancel).props("flat")
+                    ui.button(tr("Notiz speichern"), on_click=save).mark("notes-save")
             elif state["text"].strip():
                 # sanitized by NiceGUI: notes in shared folders come from other people
                 ui.markdown(state["text"]).classes("w-full pf-notes")
             else:
-                ui.label("Noch keine Notizen.").classes("text-sm pf-muted")
+                ui.label(tr("Noch keine Notizen.")).classes("text-sm pf-muted")
 
     def edit() -> None:
         state["editing"] = True
@@ -172,14 +177,14 @@ def _twin(user: User, item) -> tuple[int, str] | None:
     if item["source"] == "library":
         if item["duplicate_of"] is None:
             return None
-        return item["duplicate_of"], "Auch in Garmin Connect"
+        return item["duplicate_of"], tr("Auch in Garmin Connect")
     with get_db().connect() as conn:
         row = conn.execute(
             "SELECT i.id, f.rel_path FROM items i JOIN files f ON f.id = i.file_id "
             "WHERE i.duplicate_of = ? AND i.owner_id = ? ORDER BY i.id LIMIT 1",
             (item["id"], user.id),
         ).fetchone()
-    return (row[0], f"In der Bibliothek: {row[1]}") if row else None
+    return (row[0], tr("In der Bibliothek: {0}", row[1])) if row else None
 
 
 def pace_of(user: User, item) -> bool:
@@ -195,37 +200,57 @@ def _share_info(user: User, item, pace: bool) -> dict:
     when = ""
     if start:
         dt = datetime.fromtimestamp(start, local_tz())
-        days = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
-        months = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August",
-                  "September", "Oktober", "November", "Dezember"]  # fmt: skip
-        when = f"{days[dt.weekday()]}, {dt.day}. {months[dt.month - 1]} {dt.year} · {dt:%H:%M} Uhr"
-    stats = [{"label": "Länge", "value": fmt.km(item["distance_m"])}]
+        days = [
+            tr("Montag"),
+            tr("Dienstag"),
+            tr("Mittwoch"),
+            tr("Donnerstag"),
+            tr("Freitag"),
+            tr("Samstag"),
+            tr("Sonntag"),
+        ]
+        months = [tr("Januar"), tr("Februar"), tr("März"), "April", tr("Mai"), tr("Juni"),
+                  tr("Juli"), "August",
+                  "September", tr("Oktober"), "November", tr("Dezember")]  # fmt: skip
+        when = tr(
+            "{0}, {1}. {2} {3} · {4:%H:%M} Uhr",
+            days[dt.weekday()],
+            dt.day,
+            months[dt.month - 1],
+            dt.year,
+            dt,
+        )
+    stats = [{"label": tr("Länge"), "value": fmt.km(item["distance_m"])}]
     if item["duration_s"] and not planned:
         moving = item["moving_s"]
         note = ""
         if moving and moving < item["duration_s"] - 60:
-            note = f"bewegt {fmt.duration(moving)}"
-        stats.append({"label": "Dauer", "value": fmt.duration(item["duration_s"]), "note": note})
+            note = tr("bewegt {0}", fmt.duration(moving))
+        stats.append(
+            {"label": tr("Dauer"), "value": fmt.duration(item["duration_s"]), "note": note}
+        )
     if item["ascent_m"] is not None:
-        stats.append({"label": "Aufstieg", "value": f"↑ {fmt.meters(item['ascent_m'])}"})
+        stats.append({"label": tr("Aufstieg"), "value": f"↑ {fmt.meters(item['ascent_m'])}"})
     if item["descent_m"] is not None:
-        stats.append({"label": "Abstieg", "value": f"↓ {fmt.meters(item['descent_m'])}"})
+        stats.append({"label": tr("Abstieg"), "value": f"↓ {fmt.meters(item['descent_m'])}"})
     secs = item["moving_s"] or item["duration_s"]
     if item["distance_m"] and secs and not planned:
         kmh = item["distance_m"] / secs * 3.6
-        stats.append({"label": "Ø Tempo", "value": fmt.tempo(kmh, pace)})
+        stats.append({"label": tr("Ø Tempo"), "value": fmt.tempo(kmh, pace)})
     if item["hr_avg"]:
-        hr_max = f"max {fmt.number(item['hr_max'], 'bpm')}" if item["hr_max"] else ""
+        hr_max = tr("max {0}", fmt.number(item["hr_max"], "bpm")) if item["hr_max"] else ""
         stats.append(
-            {"label": "Ø Puls", "value": fmt.number(item["hr_avg"], "bpm"), "note": hr_max}
+            {"label": tr("Ø Puls"), "value": fmt.number(item["hr_avg"], "bpm"), "note": hr_max}
         )
     if item["ele_max"] is not None:
-        low = f"tiefster {fmt.meters(item['ele_min'])}" if item["ele_min"] is not None else ""
-        stats.append({"label": "Höchster Punkt", "value": fmt.meters(item["ele_max"]), "note": low})
+        low = tr("tiefster {0}", fmt.meters(item["ele_min"])) if item["ele_min"] is not None else ""
+        stats.append(
+            {"label": tr("Höchster Punkt"), "value": fmt.meters(item["ele_max"]), "note": low}
+        )
     if item["power_avg"] and not planned:
-        stats.append({"label": "Ø Leistung", "value": fmt.number(item["power_avg"], "W")})
+        stats.append({"label": tr("Ø Leistung"), "value": fmt.number(item["power_avg"], "W")})
     if item["calories"] and not planned:
-        stats.append({"label": "Energie", "value": fmt.number(item["calories"], "kcal")})
+        stats.append({"label": tr("Energie"), "value": fmt.number(item["calories"], "kcal")})
     notes = []
     with get_db().connect() as conn:
         wx = conn.execute(
@@ -235,21 +260,23 @@ def _share_info(user: User, item, pace: bool) -> dict:
         gear = garmin_gear.for_item(conn, user.id, item["id"]) if own else []
     if wx and not planned and wx["temp_avg"] is not None:
         # the icon shows the sky, the value the temperature; words and wind below
-        wind = f"Wind bis {wx['wind_max']:.0f} km/h" if wx["wind_max"] is not None else ""
+        wind = tr("Wind bis {0:.0f} km/h", wx["wind_max"]) if wx["wind_max"] is not None else ""
         temp = f"{wx['temp_avg']:.0f}".replace("-", "−")
-        note = " · ".join(x for x in (weather.LABELS.get(wx["cat"], ""), wind) if x)
-        cell = {"label": "Wetter", "value": f"{temp} °C", "note": note,
+        note = " · ".join(x for x in (tr(weather.LABELS.get(wx["cat"], "")), wind) if x)
+        cell = {"label": tr("Wetter"), "value": f"{temp} °C", "note": note,
                 "icon": weather.ICONS.get(wx["cat"]), "tone": wx["cat"]}  # fmt: skip
         stats.insert(min(len(stats), 6), cell)
-        notes.append("Wetter: Open-Meteo")
+        notes.append(tr("Wetter: Open-Meteo"))
     return {
         "title": item["name"] or "Tour",
-        "kicker": " · ".join(x for x in (item["type_name"], "Geplant" if planned else "") if x),
+        "kicker": " · ".join(
+            x for x in (tr(item["type_name"] or ""), tr("Geplant") if planned else "") if x
+        ),
         "when": when,
         "stats": stats[:9],
         "notes": notes,
         "gear": [{"name": g["name"], "label": g["label"], "icon": g["icon"]} for g in gear],
-        "created": datetime.now(local_tz()).strftime("%d.%m.%Y"),
+        "created": datetime.now(local_tz()).strftime(tr("%d.%m.%Y")),
     }
 
 
@@ -266,7 +293,7 @@ async def open_detail(
     "Gruppe …" link is left out, it would open the group a second time)."""
     found = load_item(user, item_id)
     if found is None:
-        ui.notify("Element nicht gefunden.", type="warning")
+        ui.notify(tr("Element nicht gefunden."), type="warning")
         return
     item, perm = found
     writable = can_write(perm)
@@ -292,13 +319,13 @@ async def open_detail(
             ui.icon(icon or "route", size="sm").style(f"color: {color}")
             title = ui.input(value=item["name"] or "").props("borderless dense")
             title.props(remove="outlined")  # the global input default; the title stays borderless
-            title.props("placeholder='Ohne Titel' input-class='text-xl font-semibold'")
+            title.props(f"placeholder='{tr('Ohne Titel')}' input-class='text-xl font-semibold'")
             title.classes("flex-1 text-xl font-semibold").mark("detail-title")
             if not editable_file:
                 title.props("readonly").tooltip(
-                    "Der Titel kommt aus Garmin Connect"
+                    tr("Der Titel kommt aus Garmin Connect")
                     if item["source"] == "garmin"
-                    else "Titel lassen sich nur in GPX-Dateien mit Schreibrecht ändern"
+                    else tr("Titel lassen sich nur in GPX-Dateien mit Schreibrecht ändern")
                 )
             if back:  # on top of a group (segment, list): closing goes back to it
                 ui.button(back, icon="arrow_back", on_click=dialog.close).props(
@@ -313,27 +340,32 @@ async def open_detail(
             with ui.row().classes("items-center gap-2 text-sm pf-muted -mt-1"):
                 if is_track:
                     if planned:
-                        ui.badge("Geplant").props("outline color=grey-8").classes(
+                        ui.badge(tr("Geplant")).props("outline color=grey-8").classes(
                             "pf-kind-badge"
-                        ).tooltip("Geplante Route ohne Aufzeichnung").mark("detail-planned")
+                        ).tooltip(tr("Geplante Route ohne Aufzeichnung")).mark("detail-planned")
                     else:
-                        ui.badge("Aufgezeichnet").props("outline color=primary").classes(
+                        ui.badge(tr("Aufgezeichnet")).props("outline color=primary").classes(
                             "pf-kind-badge"
                         ).mark("detail-recorded")
-                    ui.label(item["type_name"] or "")
+                    ui.label(tr(item["type_name"] or ""))
                     ui.label("·")
                 if not planned:
                     ui.label(fmt.date_time(item["start_time"]))
                     ui.label("·")
                 if item["source"] == "garmin" and item["owner_id"] != user.id:
-                    ui.label(f"{item['owner_name']}: Garmin-Aktivität (freigegebener Ordner)")
+                    ui.label(tr("{0}: Garmin-Aktivität (freigegebener Ordner)", item["owner_name"]))
                 elif item["source"] == "garmin":
-                    ui.label(f"Garmin Connect · Aktivität {item['rel_path'].removesuffix('.fit')}")
+                    ui.label(
+                        tr(
+                            "Garmin Connect · Aktivität {0}",
+                            item["rel_path"].removesuffix(".fit"),
+                        )
+                    )
                 else:
                     owner = "" if item["owner_id"] == user.id else f"{item['owner_name']}: "
                     ui.label(f"{owner}{item['rel_path']}").classes("truncate")
                 if perm == "r":
-                    ui.badge("nur lesen").props("color=grey-6")
+                    ui.badge(tr("nur lesen")).props("color=grey-6")
                 if garmin_url := _garmin_url(user, item):
                     ui.label("·")
                     with (
@@ -342,7 +374,7 @@ async def open_detail(
                         .mark("detail-garmin-link")
                     ):
                         ui.icon("open_in_new", size="xs")
-                        ui.label("In Garmin Connect öffnen")
+                        ui.label(tr("In Garmin Connect öffnen"))
             if is_track and not planned:
                 with db.connect() as conn:
                     wx = conn.execute(
@@ -355,8 +387,10 @@ async def open_detail(
                         ui.icon(wx_icon, size="xs").classes("pf-muted")
                         ui.label(wx_text).mark("detail-weather")
                         ui.label("· Open-Meteo").classes("pf-muted text-xs").tooltip(
-                            "Stündliche Modellwerte während der Tour, Mitte der Strecke "
-                            "(~10-km-Raster)"
+                            tr(
+                                "Stündliche Modellwerte während der Tour, Mitte der Strecke "
+                                "(~10-km-Raster)"
+                            )
                         )
             if is_track and item["owner_id"] == user.id:  # equipment (Garmin, private)
                 with db.connect() as conn:
@@ -370,7 +404,7 @@ async def open_detail(
                 if copies:
                     with ui.row().classes("items-center gap-1 no-wrap -mt-3 pf-dupe-row"):
                         ui.icon("warning", size="xs").classes("pf-dupe-icon")
-                        ui.label("Duplikat – auch in:").classes("text-sm pf-node-dupe")
+                        ui.label(tr("Duplikat – auch in:")).classes("text-sm pf-node-dupe")
                         for d in copies[:3]:
 
                             async def open_copy(copy_id: int = d.item_id) -> None:
@@ -403,14 +437,16 @@ async def open_detail(
                                          on_changed=changed)  # fmt: skip
 
                 ui.button(
-                    f"Gruppe „{group.name}“ · {group.count} ähnliche Touren",
+                    tr("Gruppe „{0}“ · {1} ähnliche Touren", group.name, group.count),
                     icon="repeat",
                     on_click=show_group,
                 ).props("flat dense no-caps size=sm").classes(
                     "self-start -mt-4 text-primary"
                 ).tooltip(
-                    "Alle Touren dieser Strecke vergleichen, einzelne ein-/ausblenden, "
-                    "Abschnitte auswerten"
+                    tr(
+                        "Alle Touren dieser Strecke vergleichen, einzelne ein-/ausblenden, "
+                        "Abschnitte auswerten"
+                    )
                 ).mark("detail-group")
             twin = _twin(user, item)
             if twin:
@@ -424,7 +460,7 @@ async def open_detail(
                 ui.button(twin[1], icon=icon, on_click=open_twin).props(
                     "flat dense no-caps size=sm"
                 ).classes("self-start -mt-4 text-grey-8").tooltip(
-                    "Dieselbe Tour – gezeigt und gezählt wird die Kopie in der Bibliothek"
+                    tr("Dieselbe Tour – gezeigt und gezählt wird die Kopie in der Bibliothek")
                 ).mark("detail-twin")
 
             with ui.row().classes("w-full no-wrap gap-3 items-start"):
@@ -548,34 +584,39 @@ async def open_detail(
                 # passing the tour on: file, picture (made in the browser), template for a plan
                 with ui.row().classes("gap-1 -mt-2 pf-detail-exports"):
                     ui.button(
-                        "Herunterladen", icon="download", on_click=lambda: download_dialog(item_id)
+                        tr("Herunterladen"),
+                        icon="download",
+                        on_click=lambda: download_dialog(item_id),
                     ).props("flat dense no-caps").tooltip(
-                        "Als GPX oder als Garmin-Strecke (FIT)"
+                        tr("Als GPX oder als Garmin-Strecke (FIT)")
                     ).mark("detail-course")
                     ui.button(
-                        "Als Bild teilen", icon="image",
+                        tr("Als Bild teilen"), icon="image",
                         on_click=lambda: view.run_method(
                             "openShare", _share_info(user, item, pace_of(user, item))
                         ),
                     ).props("flat dense no-caps").tooltip(
-                        "Ein Bild mit Karte, Kennzahlen und Höhenprofil"
+                        tr("Ein Bild mit Karte, Kennzahlen und Höhenprofil")
                     ).mark("detail-share")  # fmt: skip
                     if plan_id is not None:  # a saved route: back into the planner
                         ui.button(
-                            "Im Planer bearbeiten", icon="edit_road",
+                            tr("Im Planer bearbeiten"), icon="edit_road",
                             on_click=lambda: ui.navigate.to(f"/plan/{plan_id}"),
                         ).props("flat dense no-caps").tooltip(
-                            "Die gespeicherte Route im Planer öffnen"
+                            tr("Die gespeicherte Route im Planer öffnen")
                         ).mark("detail-edit-plan")  # fmt: skip
                     elif get_routing_service().enabled():
                         ui.button(
-                            "Als Vorlage planen", icon="alt_route",
+                            tr("Als Vorlage planen"), icon="alt_route",
                             on_click=lambda: ui.navigate.to(f"/plan?item={item_id}"),
                         ).props("flat dense no-caps").tooltip(
-                            "Eine neue Route nach dieser Tour planen"
+                            tr("Eine neue Route nach dieser Tour planen")
                         ).mark("detail-plan")  # fmt: skip
                 if writable:
-                    options = {"": "aus der Datei", **{t.key: t.name for t in ACTIVITY_TYPES}}
+                    options = {
+                        "": tr("aus der Datei"),
+                        **{t.key: tr(t.name) for t in ACTIVITY_TYPES},
+                    }
                     current = item["type_key"] if item["type_override"] else ""
 
                     async def change_type(e) -> None:
@@ -584,13 +625,13 @@ async def open_detail(
                                 organise.update_type, db, user, item_id, e.value or None
                             )
                         except Forbidden as err:
-                            ui.notify(str(err), type="negative")
+                            ui.notify(late(err), type="negative")
                             return
-                        ui.notify("Typ geändert.", type="positive")
+                        ui.notify(tr("Typ geändert."), type="positive")
 
-                    auto = "geplant" if item["recorded"] == 0 else "aufgezeichnet"
-                    kinds = {"": f"automatisch ({auto})", "recorded": "Aufgezeichnet",
-                             "planned": "Geplante Route"}  # fmt: skip
+                    auto = tr("geplant") if item["recorded"] == 0 else tr("aufgezeichnet")
+                    kinds = {"": tr("automatisch ({0})", auto), "recorded": tr("Aufgezeichnet"),
+                             "planned": tr("Geplante Route")}  # fmt: skip
                     override = item["recorded_override"]
                     kind_now = "" if override is None else ("recorded" if override else "planned")
 
@@ -599,22 +640,22 @@ async def open_detail(
                         try:
                             await run.io_bound(organise.update_recorded, db, user, item_id, value)
                         except Forbidden as err:
-                            ui.notify(str(err), type="negative")
+                            ui.notify(late(err), type="negative")
                             return
-                        ui.notify("Gespeichert.", type="positive")
+                        ui.notify(tr("Gespeichert."), type="positive")
 
                     with ui.row().classes("gap-3"):
                         ui.select(
-                            options, value=current, label="Aktivitätstyp", on_change=change_type
+                            options, value=current, label=tr("Aktivitätstyp"), on_change=change_type
                         ).classes("w-64").mark("detail-type")
                         kind_select = ui.select(
-                            kinds, value=kind_now, label="Art", on_change=change_kind
+                            kinds, value=kind_now, label=tr("Art"), on_change=change_kind
                         )
                         kind_select.classes("w-64").mark("detail-kind")
             elif item["ele_min"] is not None:
-                _stat("Höhe", fmt.meters(item["ele_min"]))
+                _stat(tr("Höhe"), fmt.meters(item["ele_min"]))
 
-            description = ui.textarea("Beschreibung", value=item["description"] or "")
+            description = ui.textarea(tr("Beschreibung"), value=item["description"] or "")
             description.props("outlined autogrow").classes("w-full")
             if not editable_file:
                 description.props("readonly")
@@ -629,14 +670,14 @@ async def open_detail(
                         description.value,
                     )
                 except (ops.OpsError, OSError) as e:
-                    ui.notify(f"Speichern fehlgeschlagen: {e}", type="negative")
+                    ui.notify(tr("Speichern fehlgeschlagen: {0}", e), type="negative")
                     return
                 renamed = await _rename_with_title(item, title.value)
                 await get_library_service().scan(item["owner_id"])
                 ui.notify(
-                    f"Gespeichert – auch in der GPX-Datei, jetzt „{renamed}“."
+                    tr("Gespeichert – auch in der GPX-Datei, jetzt „{0}“.", renamed)
                     if renamed
-                    else "Gespeichert – auch in der GPX-Datei.",
+                    else tr("Gespeichert – auch in der GPX-Datei."),
                     type="positive",
                 )
                 dialog.close()
@@ -646,9 +687,9 @@ async def open_detail(
 
             if editable_file:
                 with ui.row().classes("w-full justify-end gap-2 -mt-2"):
-                    ui.button("Titel & Beschreibung speichern", icon="save", on_click=save).props(
-                        "flat"
-                    ).mark("detail-save")
+                    ui.button(
+                        tr("Titel & Beschreibung speichern"), icon="save", on_click=save
+                    ).props("flat").mark("detail-save")
 
             ui.separator()
             _notes(user, item_id, writable)

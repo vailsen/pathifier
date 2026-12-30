@@ -2,6 +2,7 @@ from pathlib import Path
 
 from lxml import etree
 
+from app.i18n import tr
 from app.ingest.models import ParseError
 
 # user files: no entity expansion, no network, no DTD loading
@@ -16,7 +17,7 @@ def parse_xml(source: Path | bytes) -> etree._Element:
             return etree.fromstring(source, PARSER)
         return etree.parse(str(source), PARSER).getroot()
     except etree.XMLSyntaxError as e:
-        raise ParseError(f"Ungültiges XML: {e}") from e
+        raise ParseError(tr("Ungültiges XML: {0}", e)) from e
 
 
 def local(tag: object) -> str:

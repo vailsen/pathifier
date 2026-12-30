@@ -8,6 +8,7 @@ import {
 } from "/static/js/pathifier_welldata.js";
 import { EFFECTS, effectOf, hrProfile, loadOf, recovery } from "/static/js/pathifier_load.js";
 import { onThemeChange, palette } from "/static/js/pathifier_theme.js";
+import { DEC, LOCALE, tr, tpl } from "/static/js/pathifier_i18n.js";
 
 const ORANGE = "#E08A2E";
 // colours of the current light/dark palette (pathifier_theme.js), refreshed per drawing
@@ -24,63 +25,63 @@ const BODY_KEY = "pf-wellness-body";
 // the weight widget's views: a smart scale also measures these (one at a time - 75 kg weight
 // and 3 kg bone mass on one axis would flatten both)
 const BODY = [
-  { value: "weight", label: "Gewicht", name: "Gewicht", unit: "kg" },
-  { value: "body_fat", label: "Körperfett", name: "Körperfett", unit: "%" },
-  { value: "muscle", label: "Muskeln", name: "Muskelmasse", unit: "kg" },
-  { value: "bone", label: "Knochen", name: "Knochenmasse", unit: "kg" },
-  { value: "body_water", label: "Wasser", name: "Körperwasser", unit: "%" },
+  { value: "weight", label: tr("Gewicht"), name: tr("Gewicht"), unit: "kg" },
+  { value: "body_fat", label: tr("Körperfett"), name: tr("Körperfett"), unit: "%" },
+  { value: "muscle", label: tr("Muskeln"), name: tr("Muskelmasse"), unit: "kg" },
+  { value: "bone", label: tr("Knochen"), name: tr("Knochenmasse"), unit: "kg" },
+  { value: "body_water", label: tr("Wasser"), name: tr("Körperwasser"), unit: "%" },
   { value: "bmi", label: "BMI", name: "BMI", unit: "" },
 ];
 
-const NUM = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 0 });
-const NUM1 = new Intl.NumberFormat("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-const DAY = new Intl.DateTimeFormat("de-DE", { weekday: "short", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
-const SHORT = new Intl.DateTimeFormat("de-DE", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
-const MONTH = new Intl.DateTimeFormat("de-DE", { month: "long", year: "numeric", timeZone: "UTC" });
-const TICK_DAY = new Intl.DateTimeFormat("de-DE", { day: "numeric", month: "short", timeZone: "UTC" });
-const TICK_MONTH = new Intl.DateTimeFormat("de-DE", { month: "short", year: "2-digit", timeZone: "UTC" });
+const NUM = new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 0 });
+const NUM1 = new Intl.NumberFormat(LOCALE, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const DAY = new Intl.DateTimeFormat(LOCALE, { weekday: "short", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+const SHORT = new Intl.DateTimeFormat(LOCALE, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+const MONTH = new Intl.DateTimeFormat(LOCALE, { month: "long", year: "numeric", timeZone: "UTC" });
+const TICK_DAY = new Intl.DateTimeFormat(LOCALE, { day: "numeric", month: "short", timeZone: "UTC" });
+const TICK_MONTH = new Intl.DateTimeFormat(LOCALE, { month: "short", year: "2-digit", timeZone: "UTC" });
 
 const WIDGETS = [
-  { key: "hr", label: "Ruhepuls", icon: "favorite", metrics: ["rhr"],
-    empty: "Noch keine Pulswerte von Garmin." },
+  { key: "hr", label: tr("Ruhepuls"), icon: "favorite", metrics: ["rhr"],
+    empty: tr("Noch keine Pulswerte von Garmin.") },
   // only shown when there are values: HRV status needs a newer watch (2022 on)
-  { key: "hrv", label: "HRV (Herzfrequenzvariabilität)", icon: "show_chart", metrics: ["hrv"], optional: true,
-    empty: "Keine HRV-Werte im Zeitraum." },
-  { key: "weight", label: "Gewicht & Körper", icon: "monitor_weight", metrics: BODY.map((b) => b.value),
-    empty: "Keine Gewichtswerte – sie kommen von einer Garmin-Waage oder aus Garmin Connect (manuell eingetragen)." },
+  { key: "hrv", label: tr("HRV (Herzfrequenzvariabilität)"), icon: "show_chart", metrics: ["hrv"], optional: true,
+    empty: tr("Keine HRV-Werte im Zeitraum.") },
+  { key: "weight", label: tr("Gewicht & Körper"), icon: "monitor_weight", metrics: BODY.map((b) => b.value),
+    empty: tr("Keine Gewichtswerte – sie kommen von einer Garmin-Waage oder aus Garmin Connect (manuell eingetragen).") },
   { key: "vo2max", label: "VO2max", icon: "speed", metrics: ["vo2max", "vo2max_bike"],
-    empty: "Noch kein VO2max – die Uhr schätzt ihn nach Läufen oder Radfahrten mit Puls." },
-  { key: "sleep", label: "Schlaf-Score", icon: "bedtime", metrics: ["sleep"],
-    empty: "Keine Schlafwerte – dafür die Uhr nachts tragen." },
-  { key: "bp", label: "Blutdruck", icon: "monitor_heart", metrics: ["bp_sys", "bp_dia"],
-    empty: "Keine Blutdruckwerte – Garmin hat sie nur von Index BPM oder manuell eingetragen." },
-  { key: "steps", label: "Schritte", icon: "directions_walk", metrics: ["steps"],
-    empty: "Noch keine Schrittzahlen von Garmin." },
+    empty: tr("Noch kein VO2max – die Uhr schätzt ihn nach Läufen oder Radfahrten mit Puls.") },
+  { key: "sleep", label: tr("Schlaf-Score"), icon: "bedtime", metrics: ["sleep"],
+    empty: tr("Keine Schlafwerte – dafür die Uhr nachts tragen.") },
+  { key: "bp", label: tr("Blutdruck"), icon: "monitor_heart", metrics: ["bp_sys", "bp_dia"],
+    empty: tr("Keine Blutdruckwerte – Garmin hat sie nur von Index BPM oder manuell eingetragen.") },
+  { key: "steps", label: tr("Schritte"), icon: "directions_walk", metrics: ["steps"],
+    empty: tr("Noch keine Schrittzahlen von Garmin.") },
   // training (Garmin's activity summaries) against the next morning's values; no chart
-  { key: "recovery", label: "Erholung nach Training", icon: "battery_charging_full",
+  { key: "recovery", label: tr("Erholung nach Training"), icon: "battery_charging_full",
     metrics: ["hrv", "rhr", "sleep"], table: true,
-    empty: "Zu wenige Trainingstage mit Werten am Morgen danach im Zeitraum.",
+    empty: tr("Zu wenige Trainingstage mit Werten am Morgen danach im Zeitraum."),
     info: [
-      ["Was es zeigt", "Wie dein Körper am Morgen nach einem Tag dasteht – verglichen mit deinem normalen "
-        + "Niveau, dem Median der 14 Tage davor. So wird sichtbar, was Training dich an Erholung kostet."],
-      ["Die Zeilen", "Oben nach der Belastung des Vortags (alle Einheiten des Tages zusammen; Garmins Wert, "
-        + "sonst aus den Pulszonen bzw. Ø-Puls und Dauer geschätzt). Leicht, mittel und hart sind die Drittel "
-        + "deiner eigenen Trainingstage – die Grenzen stehen in Klammern. Unten dieselbe Auswertung nach Garmins "
-        + "Trainingseffekt (locker, intensiv aerob, anaerob, Kraft)."],
-      ["Die Spalten", "HRV in % (höher = besser erholt), Ruhepuls in bpm (niedriger = besser), Schlaf-Score in "
-        + "Punkten (höher = besser). Grün: besser als normal, orange: schlechter. „Tage“: wie viele Morgen in "
-        + "die Zeile eingehen – Zeilen mit wenigen Tagen sind unsicher."],
-      ["So liest du es", "Vergleiche jede Zeile mit „Ruhetag“ – das ist deine eigentliche Null (auch nach "
-        + "Ruhetagen liegen die Werte selten genau bei 0). Ein deutlich schlechteres „Hart“ heißt: harte Tage "
-        + "kosten dich Erholung. Zeigt sich das vor allem im Schlaf, lohnt ein Blick unter „Touren“ → „Wann "
-        + "trainierst du?“, ob die harten Einheiten abends liegen; danach eher einen leichten Tag einplanen."],
-      ["HRV wieder normal", "Nach harten Tagen: die Zahl der Morgen, bis die HRV wieder höchstens 3 % unter "
-        + "normal liegt (gezählt bis 5 Tage). Ohne HRV-Messung der Uhr fällt das und die HRV-Spalte weg."],
+      [tr("Was es zeigt"), tr("Wie dein Körper am Morgen nach einem Tag dasteht – verglichen mit deinem normalen ")
+        + tr("Niveau, dem Median der 14 Tage davor. So wird sichtbar, was Training dich an Erholung kostet.")],
+      [tr("Die Zeilen"), tr("Oben nach der Belastung des Vortags (alle Einheiten des Tages zusammen; Garmins Wert, ")
+        + tr("sonst aus den Pulszonen bzw. Ø-Puls und Dauer geschätzt). Leicht, mittel und hart sind die Drittel ")
+        + tr("deiner eigenen Trainingstage – die Grenzen stehen in Klammern. Unten dieselbe Auswertung nach Garmins ")
+        + tr("Trainingseffekt (locker, intensiv aerob, anaerob, Kraft).")],
+      [tr("Die Spalten"), tr("HRV in % (höher = besser erholt), Ruhepuls in bpm (niedriger = besser), Schlaf-Score in ")
+        + tr("Punkten (höher = besser). Grün: besser als normal, orange: schlechter. „Tage“: wie viele Morgen in ")
+        + tr("die Zeile eingehen – Zeilen mit wenigen Tagen sind unsicher.")],
+      [tr("So liest du es"), tr("Vergleiche jede Zeile mit „Ruhetag“ – das ist deine eigentliche Null (auch nach ")
+        + tr("Ruhetagen liegen die Werte selten genau bei 0). Ein deutlich schlechteres „Hart“ heißt: harte Tage ")
+        + tr("kosten dich Erholung. Zeigt sich das vor allem im Schlaf, lohnt ein Blick unter „Touren“ → „Wann ")
+        + tr("trainierst du?“, ob die harten Einheiten abends liegen; danach eher einen leichten Tag einplanen.")],
+      [tr("HRV wieder normal"), tr("Nach harten Tagen: die Zahl der Morgen, bis die HRV wieder höchstens 3 % unter ")
+        + tr("normal liegt (gezählt bis 5 Tage). Ohne HRV-Messung der Uhr fällt das und die HRV-Spalte weg.")],
     ] },
 ];
 const LEVELS = [
-  { key: "rest", label: "Ruhetag" }, { key: "light", label: "Leicht" },
-  { key: "medium", label: "Mittel" }, { key: "hard", label: "Hart" },
+  { key: "rest", label: tr("Ruhetag") }, { key: "light", label: tr("Leicht") },
+  { key: "medium", label: tr("Mittel") }, { key: "hard", label: tr("Hart") },
 ];
 
 let echartsPromise = null;
@@ -98,15 +99,15 @@ function loadEcharts() {
 
 // metric names for the "still loading" hint
 const METRIC_NAMES = {
-  rhr: "Ruhepuls", hrv: "HRV", weight: "Gewicht", vo2max: "VO2max", vo2max_bike: "VO2max Rad",
-  sleep: "Schlaf-Score", bp_sys: "Blutdruck", steps: "Schritte",
+  rhr: tr("Ruhepuls"), hrv: "HRV", weight: tr("Gewicht"), vo2max: "VO2max", vo2max_bike: tr("VO2max Rad"),
+  sleep: tr("Schlaf-Score"), bp_sys: tr("Blutdruck"), steps: tr("Schritte"),
 };
 
 const fmt = (v, digits = 0) => (v == null ? "–" : (digits ? NUM1 : NUM).format(v));
 const signed = (v, digits = 1) => (v == null ? "–" : (v > 0 ? "+" : v < 0 ? "−" : "±") + fmt(Math.abs(v), digits));
 
 export default {
-  template: `
+  template: tpl(`
   <div class="pf-stats pf-well">
     <div class="pf-stats-filters">
       <q-btn-toggle v-model="range" :options="ranges" no-caps unelevated dense rounded size="sm"
@@ -229,7 +230,7 @@ export default {
         </div>
       </section>
     </div>
-  </div>`,
+  </div>`),
 
   props: {
     dataUrl: { type: String, default: "/api/garmin/wellness" },
@@ -295,8 +296,8 @@ export default {
     scrubLabel() {
       const { min, max } = this.scrubModel;
       const n = max - min + 1;
-      const span = n >= 730 ? `${(n / 365.25).toFixed(1).replace(".", ",")} Jahre`
-        : n >= 60 ? `${Math.round(n / 30.4)} Monate` : `${n} Tage`;
+      const span = n >= 730 ? tr`${(n / 365.25).toFixed(1).replace(".", DEC)} Jahre`
+        : n >= 60 ? tr`${Math.round(n / 30.4)} Monate` : tr`${n} Tage`;
       return { from: SHORT.format(this.dayMs(min)), to: SHORT.format(this.dayMs(max)), span };
     },
     lastDay() {
@@ -422,7 +423,7 @@ export default {
         this.startMs = this.data.start ? parseDay(this.data.start) : 0;
         this.error = "";
       } catch {
-        this.error = "Die Gesundheitswerte konnten nicht geladen werden.";
+        this.error = tr("Die Gesundheitswerte konnten nicht geladen werden.");
       }
       this.loading = false;
       this.version++;
@@ -501,70 +502,70 @@ export default {
       const kpi = (label, value, unit, sub = "") => ({ label, value, unit, sub });
       const avgSub = (m, unit, digits = 0) => {
         const v = mean(s(m), from, to);
-        return v == null ? "" : `Ø ${fmt(v, digits)} ${unit} im Zeitraum`;
+        return v == null ? "" : tr`Ø ${fmt(v, digits)} ${unit} im Zeitraum`;
       };
       let kpis = [], legend = [];
       if (w.key === "hr") {
         const rhr = lastValue(s("rhr"), from, to), first = firstValue(s("rhr"), from, to);
         kpis = [
-          kpi("Zuletzt", fmt(rhr?.v), "bpm", [when(rhr), avgSub("rhr", "bpm")].filter(Boolean).join(" · ")),
-          kpi("Veränderung", signed(rhr && first ? rhr.v - first.v : null, 0), "bpm",
-              first ? `seit ${when(first)}` : ""),
+          kpi(tr("Zuletzt"), fmt(rhr?.v), "bpm", [when(rhr), avgSub("rhr", "bpm")].filter(Boolean).join(" · ")),
+          kpi(tr("Veränderung"), signed(rhr && first ? rhr.v - first.v : null, 0), "bpm",
+              first ? tr`seit ${when(first)}` : ""),
         ];
       } else if (w.key === "hrv") {
         const night = lastValue(s("hrv"), from, to), week = lastValue(s("hrv_week"), from, to);
         const lo = week ? s("hrv_low")?.[week.i] : null, hi = week ? s("hrv_high")?.[week.i] : null;
         const where = !week || lo == null || hi == null ? ""
-          : week.v < lo ? "unter dem Normalbereich" : week.v > hi ? "über dem Normalbereich" : "im Normalbereich";
+          : week.v < lo ? tr("unter dem Normalbereich") : week.v > hi ? tr("über dem Normalbereich") : tr("im Normalbereich");
         kpis = [
-          kpi("Letzte Nacht", fmt(night?.v), "ms", when(night)),
-          kpi("7-Tage-Ø", fmt(week?.v), "ms", [where, lo != null && hi != null ? `${fmt(lo)}–${fmt(hi)} ms` : ""]
+          kpi(tr("Letzte Nacht"), fmt(night?.v), "ms", when(night)),
+          kpi(tr("7-Tage-Ø"), fmt(week?.v), "ms", [where, lo != null && hi != null ? `${fmt(lo)}–${fmt(hi)} ms` : ""]
             .filter(Boolean).join(" · ")),
         ];
-        legend = [{ name: "Nacht", color: ORANGE }, { name: "7-Tage-Ø", color: GREEN },
-                  { name: "Normalbereich", color: "rgba(47, 107, 79, 0.25)" }];
+        legend = [{ name: tr("Nacht"), color: ORANGE }, { name: tr("7-Tage-Ø"), color: GREEN },
+                  { name: tr("Normalbereich"), color: "rgba(47, 107, 79, 0.25)" }];
       } else if (w.key === "weight") {
         const b = this.body; // weight, body fat, muscle or bone mass
         const last = lastValue(s(b.value), from, to), first = firstValue(s(b.value), from, to);
         kpis = [
-          kpi(b.value === "weight" ? "Zuletzt" : `${b.name} zuletzt`, fmt(last?.v, 1), b.unit, when(last)),
-          kpi("Veränderung", signed(last && first ? last.v - first.v : null), b.unit === "%" ? "%-Punkte" : b.unit,
-              first ? `seit ${when(first)}` : ""),
+          kpi(b.value === "weight" ? tr("Zuletzt") : tr`${b.name} zuletzt`, fmt(last?.v, 1), b.unit, when(last)),
+          kpi(tr("Veränderung"), signed(last && first ? last.v - first.v : null), b.unit === "%" ? tr("%-Punkte") : b.unit,
+              first ? tr`seit ${when(first)}` : ""),
         ];
       } else if (w.key === "vo2max") {
         const run = lastValue(s("vo2max"), from, to), bike = lastValue(s("vo2max_bike"), from, to);
         const first = firstValue(s("vo2max"), from, to);
-        kpis = [kpi("Aktuell", fmt(run?.v, 1), "", when(run))];
-        if (bike) kpis.push(kpi("Rad", fmt(bike.v, 1), "", when(bike)));
-        else kpis.push(kpi("Veränderung", signed(run && first ? run.v - first.v : null), "",
-                           first ? `seit ${when(first)}` : ""));
-        if (bike) legend = [{ name: "Allgemein (Laufen)", color: GREEN }, { name: "Rad", color: ORANGE }];
+        kpis = [kpi(tr("Aktuell"), fmt(run?.v, 1), "", when(run))];
+        if (bike) kpis.push(kpi(tr("Rad"), fmt(bike.v, 1), "", when(bike)));
+        else kpis.push(kpi(tr("Veränderung"), signed(run && first ? run.v - first.v : null), "",
+                           first ? tr`seit ${when(first)}` : ""));
+        if (bike) legend = [{ name: tr("Allgemein (Laufen)"), color: GREEN }, { name: tr("Rad"), color: ORANGE }];
       } else if (w.key === "sleep") {
         const last = lastValue(s("sleep"), from, to);
         const hours = last ? s("sleep_h")?.[last.i] : null;
         kpis = [
-          kpi("Letzte Nacht", fmt(last?.v), "", [when(last), hours != null ? `${fmt(hours, 1)} h` : ""].filter(Boolean).join(" · ")),
-          kpi("Durchschnitt", fmt(mean(s("sleep"), from, to)), "", avgSub("sleep_h", "h Schlaf", 1)),
+          kpi(tr("Letzte Nacht"), fmt(last?.v), "", [when(last), hours != null ? `${fmt(hours, 1)} h` : ""].filter(Boolean).join(" · ")),
+          kpi(tr("Durchschnitt"), fmt(mean(s("sleep"), from, to)), "", avgSub("sleep_h", tr("h Schlaf"), 1)),
         ];
       } else if (w.key === "bp") {
         const sys = lastValue(s("bp_sys"), from, to);
         const dia = sys ? s("bp_dia")?.[sys.i] : null, pulse = sys ? s("bp_pulse")?.[sys.i] : null;
         const msys = mean(s("bp_sys"), from, to), mdia = mean(s("bp_dia"), from, to);
         kpis = [
-          kpi("Zuletzt", sys ? `${fmt(sys.v)}/${fmt(dia)}` : "–", "mmHg",
-              [when(sys), pulse != null ? `Puls ${fmt(pulse)}` : ""].filter(Boolean).join(" · ")),
-          kpi("Durchschnitt", msys != null ? `${fmt(msys)}/${fmt(mdia)}` : "–", "mmHg", "im Zeitraum"),
+          kpi(tr("Zuletzt"), sys ? `${fmt(sys.v)}/${fmt(dia)}` : "–", "mmHg",
+              [when(sys), pulse != null ? tr`Puls ${fmt(pulse)}` : ""].filter(Boolean).join(" · ")),
+          kpi(tr("Durchschnitt"), msys != null ? `${fmt(msys)}/${fmt(mdia)}` : "–", "mmHg", tr("im Zeitraum")),
         ];
-        legend = [{ name: "Systolisch", color: ORANGE }, { name: "Diastolisch", color: GREEN }];
+        legend = [{ name: tr("Systolisch"), color: ORANGE }, { name: tr("Diastolisch"), color: GREEN }];
       } else if (w.key === "steps") {
         const last = lastValue(s("steps"), from, to);
         const share = goalShare(s("steps"), s("step_goal"), from, to);
         kpis = [
-          kpi("Ø pro Tag", fmt(mean(s("steps"), from, to)), "",
-              share != null ? `Ziel an ${fmt(share * 100)} % der Tage erreicht` : ""),
-          kpi("Zuletzt", fmt(last?.v), "", when(last)),
+          kpi(tr("Ø pro Tag"), fmt(mean(s("steps"), from, to)), "",
+              share != null ? tr`Ziel an ${fmt(share * 100)} % der Tage erreicht` : ""),
+          kpi(tr("Zuletzt"), fmt(last?.v), "", when(last)),
         ];
-        legend = [{ name: "Schritte", color: GREEN }, { name: "Ziel", color: GOAL }];
+        legend = [{ name: tr("Schritte"), color: GREEN }, { name: tr("Ziel§goal"), color: GOAL }];
       }
       if (w.key === "recovery") return this.recoveryCard(w, from, to);
       return { kpis, legend: empty ? [] : legend, empty, pending: this.pendingNote(w) };
@@ -591,12 +592,12 @@ export default {
         // the headline: HRV if measured, else the sleep score, else the resting pulse
         const parts = [
           { m: "hrv", name: "HRV", unit: "% HRV", text: (v) => this.signedPct(v) },
-          { m: "sleep", name: "Schlaf", unit: "Schlaf", text: (v) => this.signedNum(v) },
-          { m: "rhr", name: "Ruhepuls", unit: "bpm Ruhepuls", text: (v) => `${this.signedNum(v)} bpm` },
+          { m: "sleep", name: tr("Schlaf"), unit: tr("Schlaf"), text: (v) => this.signedNum(v) },
+          { m: "rhr", name: tr("Ruhepuls"), unit: tr("bpm Ruhepuls"), text: (v) => `${this.signedNum(v)} bpm` },
         ].filter((p) => hard[p.m] != null);
         if (parts.length) {
           const [main, ...rest] = parts;
-          kpis.push({ label: g.hard ? "Nach harten Tagen" : "Nach mittleren Tagen",
+          kpis.push({ label: g.hard ? tr("Nach harten Tagen") : tr("Nach mittleren Tagen"),
                       value: main.m === "rhr" ? this.signedNum(hard.rhr) : main.m === "hrv"
                         ? signed(hard.hrv, 0) : this.signedNum(hard.sleep),
                       unit: main.unit,
@@ -604,8 +605,8 @@ export default {
         }
       }
       if (rec.bounce != null) {
-        kpis.push({ label: "HRV wieder normal", value: fmt(rec.bounce, 1), unit: "Tage",
-                    sub: `im Schnitt nach harten Tagen (${rec.bounceN}×)` });
+        kpis.push({ label: tr("HRV wieder normal"), value: fmt(rec.bounce, 1), unit: tr("Tage"),
+                    sub: tr`im Schnitt nach harten Tagen (${rec.bounceN}×)` });
       }
       return { kpis, legend: [], empty: false, pending: "", rows, cols };
     },
@@ -636,7 +637,7 @@ export default {
         day = day == null ? ms : Math.max(day, ms);
       }
       if (!names.length) return "";
-      return `${names.join(", ")} bisher ab ${SHORT.format(day)} – ältere Werte lädt jeder Garmin-Sync nach.`;
+      return tr`${names.join(", ")} bisher ab ${SHORT.format(day)} – ältere Werte lädt jeder Garmin-Sync nach.`;
     },
 
     drawSoon() {
@@ -680,7 +681,7 @@ export default {
         const data = points(avg, this.startMs, from, to, grain);
         if (data.length) {
           out.push({
-            name: `${sr.name} (Ø ${this.smoothMonths} M.)`, type: "line", data, color: sr.color,
+            name: tr`${sr.name} (Ø ${this.smoothMonths} M.)`, type: "line", data, color: sr.color,
             unit: sr.unit, digits: sr.digits, smooth: true, showSymbol: false, // smooth: also the flag
             connectNulls: true, lineStyle: { width: 2.5 }, z: 3, emphasis: { focus: "none" },
           });
@@ -704,38 +705,38 @@ export default {
       };
       let series = [], yAxis = { scale: true };
       if (w.key === "hr") {
-        series = [line("Ruhepuls", "rhr", GREEN, "bpm")];
+        series = [line(tr("Ruhepuls"), "rhr", GREEN, "bpm")];
       } else if (w.key === "hrv") {
         // the personal normal range as a band: stacked lower edge (invisible) + width
         const low = pts("hrv_low"), high = new Map(pts("hrv_high"));
         const width = low.filter(([t]) => high.has(t)).map(([t, v]) => [t, high.get(t) - v]);
         const base = low.filter(([t]) => high.has(t));
         series = [
-          { name: "Normalbereich unten", type: "line", data: base, stack: "band", band: true,
+          { name: tr("Normalbereich unten"), type: "line", data: base, stack: "band", band: true,
             symbol: "none", lineStyle: { opacity: 0 }, silent: true, emphasis: { disabled: true } },
-          { name: "Normalbereich", type: "line", data: width, stack: "band", band: true,
+          { name: tr("Normalbereich"), type: "line", data: width, stack: "band", band: true,
             symbol: "none", lineStyle: { opacity: 0 }, silent: true, emphasis: { disabled: true },
             areaStyle: { color: GREEN, opacity: 0.12 } },
-          { ...line("Nacht", "hrv", ORANGE, "ms"), lineStyle: { width: 1.5 } },
-          { ...line("7-Tage-Ø", "hrv_week", GREEN, "ms"), showSymbol: false, noSmooth: true },
+          { ...line(tr("Nacht"), "hrv", ORANGE, "ms"), lineStyle: { width: 1.5 } },
+          { ...line(tr("7-Tage-Ø"), "hrv_week", GREEN, "ms"), showSymbol: false, noSmooth: true },
         ];
         this.bandRange = { low: new Map(base), high };
       } else if (w.key === "weight") {
         const b = this.body;
         series = [line(b.name, b.value, GREEN, b.unit, 1)];
       } else if (w.key === "vo2max") {
-        series = [line("VO2max", "vo2max", GREEN, "", 1), line("Rad", "vo2max_bike", ORANGE, "", 1)];
+        series = [line("VO2max", "vo2max", GREEN, "", 1), line(tr("Rad"), "vo2max_bike", ORANGE, "", 1)];
       } else if (w.key === "sleep") {
-        series = [{ ...line("Schlaf-Score", "sleep", GREEN, ""), areaStyle: { color: GREEN, opacity: 0.08 } }];
+        series = [{ ...line(tr("Schlaf-Score"), "sleep", GREEN, ""), areaStyle: { color: GREEN, opacity: 0.08 } }];
         yAxis = { min: 0, max: 100 };
       } else if (w.key === "bp") {
-        series = [line("Systolisch", "bp_sys", ORANGE, "mmHg"), line("Diastolisch", "bp_dia", GREEN, "mmHg")];
+        series = [line(tr("Systolisch"), "bp_sys", ORANGE, "mmHg"), line(tr("Diastolisch"), "bp_dia", GREEN, "mmHg")];
         for (const sr of series) sr.showSymbol = true;
       } else if (w.key === "steps") {
         series = [
-          { name: "Schritte", type: "bar", data: pts("steps"), color: GREEN, metric: "steps",
+          { name: tr("Schritte"), type: "bar", data: pts("steps"), color: GREEN, metric: "steps",
             unit: "", barMaxWidth: 14, itemStyle: { borderRadius: [3, 3, 0, 0] } },
-          { ...line("Ziel", "step_goal", GOAL, ""), showSymbol: false, step: "end",
+          { ...line(tr("Ziel§goal"), "step_goal", GOAL, ""), showSymbol: false, step: "end",
             lineStyle: { width: 1.5, type: "dashed" } },
         ];
         yAxis = { min: 0 };
@@ -743,7 +744,7 @@ export default {
       series = series.filter((sr) => sr.data.length);
       if (this.smoothOn) series = this.smoothed(series, grain);
       const label = (ms) => grain === "day" ? DAY.format(ms)
-        : grain === "week" ? `Woche ab ${SHORT.format(ms)}` : MONTH.format(ms);
+        : grain === "week" ? tr`Woche ab ${SHORT.format(ms)}` : MONTH.format(ms);
       return {
         animation: false,
         useUTC: true, // the points are calendar days at 00:00 UTC
@@ -773,7 +774,7 @@ export default {
             });
             if (w.key === "hrv") {
               const t = params[0].value[0], lo = this.bandRange?.low.get(t), hi = this.bandRange?.high.get(t);
-              if (lo != null && hi != null) rows.push(`<span style="color:${MUTED}">Normalbereich: ${fmt(lo)}–${fmt(hi)} ms</span>`);
+              if (lo != null && hi != null) rows.push(tr`<span style="color:${MUTED}">Normalbereich: ${fmt(lo)}–${fmt(hi)} ms</span>`);
             }
             return `${label(params[0].value[0])}<br>${rows.join("<br>")}`;
           },

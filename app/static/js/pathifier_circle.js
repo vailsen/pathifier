@@ -2,6 +2,8 @@
 // functions (tests: tests/js/circle_test.mjs); pathifier_map.js draws the circle, moves it
 // and filters the map with the result - all in the browser.
 
+import { DEC } from "/static/js/pathifier_i18n.js";
+
 export const MIN_DIAMETER = 20; // m: one street crossing, e.g. the commute
 export const MAX_DIAMETER = 50000;
 export const DEFAULT_DIAMETER = 1000;
@@ -31,7 +33,7 @@ export function roundDiameter(d) {
 export function formatDiameter(d) {
   if (d < 1000) return `${Math.round(d)} m`;
   const km = d / 1000;
-  return `${(km < 10 ? km.toFixed(1) : String(Math.round(km))).replace(".", ",")} km`;
+  return `${(km < 10 ? km.toFixed(1) : String(Math.round(km))).replace(".", DEC)} km`;
 }
 
 // metres east/north of the centre (equirectangular: exact enough within a few dozen km)

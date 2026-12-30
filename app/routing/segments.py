@@ -16,6 +16,8 @@ from pathlib import Path
 
 import httpx
 
+from app.i18n import tr
+
 TIMEOUT = httpx.Timeout(60.0, connect=10.0)
 CATALOGUE_TTL_S = 24 * 3600
 CHUNK = 1 << 20
@@ -126,7 +128,7 @@ class SegmentStore:
 
     def delete(self, name: str) -> bool:
         if not valid_name(name):
-            raise SegmentError(f"Ungültiger Kachelname: {name!r}")
+            raise SegmentError(tr("Ungültiger Kachelname: {0!r}", name))
         path = self.folder / f"{name}.rd5"
         if not path.exists():
             return False
@@ -144,10 +146,10 @@ class SegmentStore:
                 resp = await http.get(self.source_url)
                 resp.raise_for_status()
             except httpx.HTTPError as e:
-                raise SegmentError(f"Kachelliste nicht abrufbar ({e})") from e
+                raise SegmentError(tr("Kachelliste nicht abrufbar ({0})", e)) from e
         tiles = parse_listing(resp.text)
         if not tiles:
-            raise SegmentError("Kachelliste leer oder unbekanntes Format.")
+            raise SegmentError(tr("Kachelliste leer oder unbekanntes Format."))
         self._catalogue = (time.time(), tiles)
         return tiles
 
@@ -156,9 +158,9 @@ class SegmentStore:
             try:
                 resp = await http.head(f"{self.source_url}{name}.rd5")
             except httpx.HTTPError as e:
-                raise SegmentError(f"{name}: nicht erreichbar ({e})") from e
+                raise SegmentError(tr("{0}: nicht erreichbar ({1})", name, e)) from e
         if resp.status_code == 404:
-            raise SegmentError(f"{name}: gibt es auf dem Server nicht")
+            raise SegmentError(tr("{0}: gibt es auf dem Server nicht", name))
         if resp.status_code != 200:
             raise SegmentError(f"{name}: HTTP {resp.status_code}")
         size = resp.headers.get("content-length")
@@ -170,7 +172,7 @@ class SegmentStore:
     ) -> Remote:
         """Load one tile to ``<name>.rd5.part``, then rename it into place."""
         if not valid_name(name):
-            raise SegmentError(f"Ungültiger Kachelname: {name!r}")
+            raise SegmentError(tr("Ungültiger Kachelname: {0!r}", name))
         self.folder.mkdir(parents=True, exist_ok=True)
         part = self.folder / f"{name}.rd5.part"
         done = 0
@@ -192,11 +194,18 @@ class SegmentStore:
                             if r is not None:
                                 await r
                 if total_n is not None and done != total_n:
-                    raise SegmentError(f"{name}: unvollständig ({done} von {total_n} Bytes)")
+                    raise SegmentError(
+                        tr(
+                            "{0}: unvollständig ({1} von {2} Bytes)",
+                            name,
+                            done,
+                            total_n,
+                        )
+                    )
                 meta = Remote(done, resp.headers.get("last-modified"), resp.headers.get("etag"))
             os.replace(part, self.folder / f"{name}.rd5")
         except httpx.HTTPError as e:
-            raise SegmentError(f"{name}: Download abgebrochen ({e})") from e
+            raise SegmentError(tr("{0}: Download abgebrochen ({1})", name, e)) from e
         finally:
             with contextlib.suppress(FileNotFoundError):
                 part.unlink()

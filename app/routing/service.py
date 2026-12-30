@@ -19,6 +19,7 @@ from nicegui import background_tasks
 
 from app.config import Settings, get_settings
 from app.db import Database, get_db
+from app.i18n import tr
 from app.integrations.overpass import get_stops_client
 from app.jobs import jobs
 from app.routing import brouter, codec, profiles, segments
@@ -143,28 +144,28 @@ class RoutingService:
         """Why the feature cannot be unlocked yet (None = it can)."""
         cfg = self.config()
         if not cfg.brouter_url:
-            return "Erst die BRouter-Adresse eintragen."
+            return tr("Erst die BRouter-Adresse eintragen.")
         if self.health is None or not self.health.ok:
-            return "Erst die Verbindung erfolgreich prüfen."
+            return tr("Erst die Verbindung erfolgreich prüfen.")
         if self.store.writable():
             if not self.store.local():
-                return "Erst mindestens eine Region laden."
+                return tr("Erst mindestens eine Region laden.")
         elif self.health.version is None:  # BRouter elsewhere: a test route must succeed
-            return "BRouter antwortet, hat aber keine Kartendaten für die Testroute."
+            return tr("BRouter antwortet, hat aber keine Kartendaten für die Testroute.")
         return None
 
     def set_enabled(self, on: bool) -> None:
         if on and (why := self.can_enable()):
             raise RoutingConfigError(why)
         self._update(enabled=int(on))
-        log.info("Routenplaner %s", "freigeschaltet" if on else "abgeschaltet")
+        log.info("Routenplaner %s", tr("freigeschaltet") if on else tr("abgeschaltet"))
 
     # ------------------------------------------------------------------ BRouter
 
     def client(self) -> BRouterClient:
         url = self.config().brouter_url
         if not url:
-            raise RouteError("unavailable", "Keine BRouter-Adresse eingetragen.")
+            raise RouteError("unavailable", tr("Keine BRouter-Adresse eingetragen."))
         if self._client is None or self._client.base_url != url:
             self._client = BRouterClient(url, concurrency=BROUTER_THREADS)
         return self._client
@@ -173,7 +174,7 @@ class RoutingService:
         """Test route in the first loaded (or selected) tile; result kept for the UI."""
         cfg = self.config()
         if not cfg.brouter_url:
-            self.health = Health(False, "Keine Adresse eingetragen.", checked_at=time.time())
+            self.health = Health(False, tr("Keine Adresse eingetragen."), checked_at=time.time())
             return self.health
         local = sorted(self.store.local())
         tile = (local or list(cfg.tiles) or [None])[0]
@@ -184,11 +185,13 @@ class RoutingService:
         """(state, text) for the system page: off | ok | error."""
         cfg = self.config()
         if not cfg.enabled:
-            return "off", "nicht freigeschaltet" if cfg.brouter_url else "nicht eingerichtet"
+            return "off", tr("nicht freigeschaltet") if cfg.brouter_url else tr(
+                "nicht eingerichtet"
+            )
         if self.health is not None and not self.health.ok:
             return "error", self.health.message
         n = len(self.store.local())
-        return "ok", f"freigeschaltet · {n} {'Region' if n == 1 else 'Regionen'}"
+        return "ok", tr("freigeschaltet · {0} {1}", n, tr("Region") if n == 1 else tr("Regionen"))
 
     # ------------------------------------------------------------------ legs
 
@@ -213,7 +216,7 @@ class RoutingService:
         """Route each leg (a -> b; ``straight`` = beeline). Failed legs come back as
         ``{"ok": False, "error": kind, "message": …, "index": 0|1|None}``. Cached per leg."""
         if len(legs) > MAX_LEGS:
-            raise RoutingConfigError(f"Höchstens {MAX_LEGS} Abschnitte.")
+            raise RoutingConfigError(tr("Höchstens {0} Abschnitte.", MAX_LEGS))
         prof = profiles.get(profile)
         name, params, extra, stamp = self._leg_key_base(profile, options, polylines, weight)
 
@@ -392,7 +395,7 @@ class RoutingService:
                 return 0, 0
             self.queue = list(todo)
             loaded = failed = 0
-            label = "Kartendaten aktualisieren" if check_updates else "Kartendaten laden"
+            label = tr("Kartendaten aktualisieren") if check_updates else tr("Kartendaten laden")
             with jobs.track("routing", label) as job:
                 for name in todo:
                     self.queue.remove(name)
@@ -414,7 +417,9 @@ class RoutingService:
                         loaded += 1
                     finally:
                         self.progress.pop(name, None)
-                job.message = f"{loaded} geladen" + (f", {failed} fehlgeschlagen" if failed else "")
+                job.message = tr("{0} geladen", loaded) + (
+                    tr(", {0} fehlgeschlagen", failed) if failed else ""
+                )
                 job.ok = failed == 0
             self.queue = []
             return loaded, failed
@@ -441,14 +446,14 @@ class RoutingService:
             return 0, 0
         loaded = failed = 0
         async with self._stops_lock:
-            with jobs.track("overpass", "Einkehr für die Routing-Gebiete laden") as job:
+            with jobs.track("overpass", tr("Einkehr für die Routing-Gebiete laden")) as job:
                 for name in names:
                     if (area := segments.bounds_of(name)) is None:
                         continue
                     a, b = await client.prefetch(area, job)
                     loaded, failed = loaded + a, failed + b
-                failures = f", {failed} fehlgeschlagen" if failed else ""
-                job.message = f"{loaded} Bereiche geladen{failures}"
+                failures = tr(", {0} fehlgeschlagen", failed) if failed else ""
+                job.message = tr("{0} Bereiche geladen{1}", loaded, failures)
                 job.ok = failed == 0
         return loaded, failed
 

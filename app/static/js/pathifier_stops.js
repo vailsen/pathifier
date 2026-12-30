@@ -3,10 +3,11 @@
 // and the planner (suggestions with stops). OSM text only ever as text, links only http(s).
 import * as maplibregl from "/static/vendor/maplibre/maplibre-gl.mjs";
 import { hoursText } from "/static/js/pathifier_hours.js";
+import { tr } from "/static/js/pathifier_i18n.js";
 
 export const STOP_KINDS = {
-  inn: ["Gasthaus", "restaurant"], besen: ["Besen", "wine_bar"], hut: ["Hütte", "cottage"],
-  beergarden: ["Biergarten", "sports_bar"], cafe: ["Café", "local_cafe"], pub: ["Kneipe", "local_bar"],
+  inn: [tr("Gasthaus"), "restaurant"], besen: [tr("Besen"), "wine_bar"], hut: [tr("Hütte"), "cottage"],
+  beergarden: [tr("Biergarten"), "sports_bar"], cafe: ["Café", "local_cafe"], pub: [tr("Kneipe"), "local_bar"],
 };
 export const STOP_COLOR = "#B45309"; // amber: not a type colour, readable on light and dark maps
 export const MIN_ZOOM = 11.5; // the map layer loads places only this close (Overpass load)
@@ -44,7 +45,7 @@ export function popupContent(p, pref = false) {
     const star = head.appendChild(document.createElement("i"));
     star.className = "material-icons pf-stop-pop-pref";
     star.textContent = "star";
-    star.title = "Bevorzugt (Begriff aus deinen Einstellungen)";
+    star.title = tr("Bevorzugt (Begriff aus deinen Einstellungen)");
   }
   el.appendChild(document.createElement("div")).textContent = label;
   if (p[4]) {
@@ -133,7 +134,7 @@ export class StopsLayer {
     if (!this.on) return;
     if (this.busy) { this.again = true; return; } // moved meanwhile: once more afterwards
     if (this.map.getZoom() < MIN_ZOOM) {
-      if (!this.places.size) this.note?.("Einkehr: näher heranzoomen");
+      if (!this.places.size) this.note?.(tr("Einkehr: näher heranzoomen"));
       return;
     }
     const b = this.map.getBounds();
@@ -144,14 +145,14 @@ export class StopsLayer {
     const view = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()];
     if (this.boxes.some((k) => k[0] <= view[0] && k[1] <= view[1] && k[2] >= view[2] && k[3] >= view[3])) return;
     this.busy = true;
-    const slow = setTimeout(() => this.note?.("Einkehr wird geladen …", 30000), 600);
+    const slow = setTimeout(() => this.note?.(tr("Einkehr wird geladen …"), 30000), 600);
     try {
       for (const p of await fetchStops(box)) this.places.set(`${p[0]},${p[1]},${p[2]}`, Object.freeze(p));
       this.boxes.push(box);
       this.draw();
       this.note?.("");
     } catch (e) {
-      this.note?.(`Einkehr: ${e.message}`);
+      this.note?.(tr`Einkehr: ${e.message}`);
     } finally {
       clearTimeout(slow);
       this.busy = false;

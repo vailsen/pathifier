@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from app.db import get_db
+from app.i18n import tr
 from app.integrations.immich import ImmichAuthError, ImmichError, ImmichNotFound
 from app.integrations.immich_sync import ImmichService
 from app.integrations.track_points import load_points, position_at
@@ -138,7 +139,7 @@ async def dry_run(service: ImmichService, user_id: int) -> list[TourFix]:
     The index is brought up to date first: the list must show what Immich has now."""
     loop = asyncio.get_running_loop()
     await service.sync(user_id, wait=True)
-    with jobs.track("immich-geofix", "Fotoorte prüfen", user_id) as job:
+    with jobs.track("immich-geofix", tr("Fotoorte prüfen"), user_id) as job:
         tours, chosen = await loop.run_in_executor(None, _candidates, user_id)
         out: list[TourFix] = []
         for item_id, photos in chosen.items():
@@ -161,7 +162,7 @@ async def dry_run(service: ImmichService, user_id: int) -> list[TourFix]:
             if fix.photos:
                 out.append(fix)
         out.sort(key=lambda f: f.start, reverse=True)
-        job.message = f"{sum(len(f.photos) for f in out)} Fotos in {len(out)} Touren"
+        job.message = tr("{0} Fotos in {1} Touren", sum(len(f.photos) for f in out), len(out))
     return out
 
 
@@ -191,11 +192,11 @@ async def apply(
     old position - and log them as one run."""
     creds = service.credentials(user_id)
     if creds is None:
-        return Result(message="Immich ist nicht verbunden.")
+        return Result(message=tr("Immich ist nicht verbunden."))
     url, key = creds
     batch = time.time()
     res = Result()
-    with jobs.track("immich-geofix", "Fotoorte in Immich speichern", user_id) as job:
+    with jobs.track("immich-geofix", tr("Fotoorte in Immich speichern"), user_id) as job:
         for n, (item_id, f) in enumerate(fixes):
             if progress:
                 progress(n, len(fixes))
@@ -248,11 +249,16 @@ def _changed(service: ImmichService, user_id: int, n: int) -> None:
 
 
 def _summary(res: Result) -> str:
-    parts = [f"{res.done} Fotos gespeichert"]
+    parts = [tr("{0} Fotos gespeichert", res.done)]
     if res.skipped:
-        parts.append(f"{res.skipped} übersprungen (in Immich inzwischen geändert oder gelöscht)")
+        parts.append(
+            tr(
+                "{0} übersprungen (in Immich inzwischen geändert oder gelöscht)",
+                res.skipped,
+            )
+        )
     if res.failed:
-        parts.append(f"{res.failed} fehlgeschlagen")
+        parts.append(tr("{0} fehlgeschlagen", res.failed))
     return ", ".join(parts)
 
 
@@ -279,7 +285,7 @@ async def undo(service: ImmichService, user_id: int, batch: float) -> Result:
     position Pathifier wrote."""
     creds = service.credentials(user_id)
     if creds is None:
-        return Result(message="Immich ist nicht verbunden.")
+        return Result(message=tr("Immich ist nicht verbunden."))
     url, key = creds
     with get_db().connect() as conn:
         rows = conn.execute(
@@ -288,7 +294,7 @@ async def undo(service: ImmichService, user_id: int, batch: float) -> Result:
             (user_id, batch),
         ).fetchall()
     res = Result()
-    with jobs.track("immich-geofix", "Fotoorte zurücksetzen", user_id) as job:
+    with jobs.track("immich-geofix", tr("Fotoorte zurücksetzen"), user_id) as job:
         for r in rows:
             try:
                 if not _same(await service.client.location(url, key, r["asset_id"]),
@@ -319,7 +325,7 @@ async def undo(service: ImmichService, user_id: int, batch: float) -> Result:
             _mark_undone(r["id"])
             res.done += 1
         _changed(service, user_id, res.done)
-        job.message = _summary(res).replace("gespeichert", "zurückgesetzt")
+        job.message = _summary(res).replace(tr("gespeichert"), tr("zurückgesetzt"))
     return res
 
 

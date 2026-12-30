@@ -5,6 +5,7 @@ from nicegui import events, ui
 from app.auth.groups import list_groups
 from app.auth.users import User, list_users
 from app.db import Database
+from app.i18n import late, tr
 from app.library import organise
 from app.library.organise import Forbidden
 
@@ -16,7 +17,7 @@ def garmin_share_dialog(db: Database, user: User, item_ids: list[int], what: str
         if u.id != user.id and u.is_active:
             grantees[f"user:{u.id}"] = u.username
     for g in list_groups(db):
-        grantees[f"group:{g.id}"] = f"Gruppe: {g.name}"
+        grantees[f"group:{g.id}"] = tr("Gruppe: {0}", g.name)
 
     # under the layout: the panel that opens it re-renders its action bar
     with (
@@ -24,10 +25,13 @@ def garmin_share_dialog(db: Database, user: User, item_ids: list[int], what: str
         ui.dialog() as dialog,
         ui.card().classes("w-full max-w-md p-5 gap-4"),
     ):
-        ui.label("Freigeben").classes("text-lg font-medium")
+        ui.label(tr("Freigeben")).classes("text-lg font-medium")
         ui.label(
-            f"„{what}“ für andere freigeben – nur zum Ansehen. Es erscheint bei ihnen unter "
-            "„Geteilt“; deine übrigen Garmin-Daten bleiben privat."
+            tr(
+                "„{0}“ für andere freigeben – nur zum Ansehen. Es erscheint bei ihnen unter "
+                "„Geteilt“; deine übrigen Garmin-Daten bleiben privat.",
+                what,
+            )
         ).classes("text-sm pf-muted -mt-2")
         entries = ui.column().classes("w-full gap-1")
 
@@ -36,7 +40,7 @@ def garmin_share_dialog(db: Database, user: User, item_ids: list[int], what: str
             try:
                 organise.set_garmin_share(db, user, item_ids, gkind, int(gid), on)
             except (Forbidden, ValueError) as e:
-                ui.notify(str(e), type="negative")
+                ui.notify(late(e), type="negative")
                 return False
             render()
             return True
@@ -51,16 +55,18 @@ def garmin_share_dialog(db: Database, user: User, item_ids: list[int], what: str
                     seen[key] = (sh, seen.get(key, (sh, 0))[1] + 1)
             with entries:
                 if not seen:
-                    ui.label("Noch nicht freigegeben.").classes("text-sm pf-muted")
+                    ui.label(tr("Noch nicht freigegeben.")).classes("text-sm pf-muted")
                 for key, (sh, count) in seen.items():
                     with ui.row().classes("w-full items-center no-wrap gap-2"):
                         ui.icon("group" if sh.grantee_kind == "group" else "person", size="xs")
                         ui.label(sh.name).classes("flex-1 truncate")
                         if len(item_ids) > 1 and count < len(item_ids):
-                            ui.label(f"{count} von {len(item_ids)}").classes("text-xs pf-muted")
+                            ui.label(tr("{0} von {1}", count, len(item_ids))).classes(
+                                "text-xs pf-muted"
+                            )
                         ui.button(icon="close", on_click=lambda k=key: change(k, False)).props(
                             "flat round dense size=sm"
-                        ).classes("text-grey-8").tooltip("Freigabe entfernen").mark(
+                        ).classes("text-grey-8").tooltip(tr("Freigabe entfernen")).mark(
                             "garmin-share-remove"
                         )
 
@@ -71,14 +77,16 @@ def garmin_share_dialog(db: Database, user: User, item_ids: list[int], what: str
                 if not e.value:
                     return
                 if change(e.value, True):
-                    ui.notify(f"Freigegeben für {grantees.get(e.value, '?')}.", type="positive")
+                    ui.notify(
+                        tr("Freigegeben für {0}.", grantees.get(e.value, "?")), type="positive"
+                    )
                 who.set_value(None)
 
-            who = ui.select(grantees, label="Freigeben für …", with_input=True, on_change=pick)
+            who = ui.select(grantees, label=tr("Freigeben für …"), with_input=True, on_change=pick)
             who.classes("w-full").mark("garmin-share-grantee")
         else:
-            ui.label("Es gibt noch keine anderen Benutzer.").classes("text-sm pf-muted")
+            ui.label(tr("Es gibt noch keine anderen Benutzer.")).classes("text-sm pf-muted")
         with ui.row().classes("w-full justify-end"):
-            ui.button("Fertig", on_click=dialog.close).props("flat").mark("garmin-share-done")
+            ui.button(tr("Fertig"), on_click=dialog.close).props("flat").mark("garmin-share-done")
     dialog.on("hide", dialog.delete)
     dialog.open()

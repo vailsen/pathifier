@@ -13,6 +13,7 @@ from app.api.common import compress, encoded_response, not_modified, require_use
 from app.auth.users import User
 from app.config import get_settings
 from app.db import get_db
+from app.i18n import tr
 from app.ingest.models import ParseError
 from app.ingest.pipeline import item_streams
 from app.library import repo
@@ -43,9 +44,9 @@ def load_item(user: User, item_id: int) -> tuple[sqlite3.Row, Perm] | None:
 def _load_item(user: User, item_id: int, *, write: bool = False) -> sqlite3.Row:
     found = load_item(user, item_id)
     if found is None:
-        raise HTTPException(status_code=404, detail="Nicht gefunden")
+        raise HTTPException(status_code=404, detail=tr("Nicht gefunden"))
     if write and not can_write(found[1]):
-        raise HTTPException(status_code=403, detail="Nur lesender Zugriff")
+        raise HTTPException(status_code=403, detail=tr("Nur lesender Zugriff"))
     return found[0]
 
 
@@ -82,7 +83,7 @@ def register(app: FastAPI) -> None:
                 get_library_service().pool, item_streams, str(path), item["idx_in_file"]
             )
         except (ParseError, OSError) as e:
-            raise HTTPException(status_code=409, detail="Datei nicht lesbar") from e
+            raise HTTPException(status_code=409, detail=tr("Datei nicht lesbar")) from e
         raw = json.dumps(streams, separators=(",", ":")).encode()
         br, gz = await loop.run_in_executor(None, compress, raw)
         return encoded_response(
@@ -94,7 +95,7 @@ def register(app: FastAPI) -> None:
         user = require_user()
         path = thumbnail_path(_load_item(user, item_id))
         if not path.is_file():
-            raise HTTPException(status_code=404, detail="Kein Vorschaubild")
+            raise HTTPException(status_code=404, detail=tr("Kein Vorschaubild"))
         media_type = _sniff_image(path.read_bytes()[:16]) or "application/octet-stream"
         # the URL carries no version, so revalidate; the ETag makes that a cheap 304
         return FileResponse(
@@ -107,9 +108,9 @@ def register(app: FastAPI) -> None:
         item = _load_item(user, item_id)  # read access suffices: the screenshot is derived data
         data = await request.body()
         if len(data) > MAX_THUMBNAIL_BYTES:
-            raise HTTPException(status_code=413, detail="Bild zu groß")
+            raise HTTPException(status_code=413, detail=tr("Bild zu groß"))
         if _sniff_image(data) is None:
-            raise HTTPException(status_code=415, detail="Nur WebP, PNG oder JPEG")
+            raise HTTPException(status_code=415, detail=tr("Nur WebP, PNG oder JPEG"))
         path = thumbnail_path(item)
         path.parent.mkdir(parents=True, exist_ok=True)
         for old in path.parent.glob(f"{item['id']}-*.img"):

@@ -16,6 +16,7 @@ from pathlib import Path, PurePosixPath
 
 from lxml import etree
 
+from app.i18n import tr
 from app.ingest.gpx import iter_items
 from app.ingest.models import ParseError
 from app.ingest.pipeline import file_format
@@ -55,7 +56,7 @@ class OpsError(ValueError):
 def sanitize_name(name: str) -> str:
     """Make an uploaded file name safe instead of rejecting it."""
     name = _UNSAFE_CHARS.sub("_", PurePosixPath(name.replace("\\", "/")).name).strip()
-    name = name.lstrip(".") or "Datei"
+    name = name.lstrip(".") or tr("Datei")
     stem, dot, suffix = name.rpartition(".")
     if dot and len(name.encode()) > 150:
         name = stem.encode()[:140].decode(errors="ignore") + "." + suffix
@@ -93,10 +94,10 @@ def _rel(root: Path, path: Path) -> str:
 def create_folder(root: Path, parent: str, name: str) -> str:
     folder = resolve_rel(root, parent)
     if not folder.is_dir():
-        raise OpsError("Der übergeordnete Ordner existiert nicht.")
+        raise OpsError(tr("Der übergeordnete Ordner existiert nicht."))
     target = folder / validate_name(name)
     if target.exists():
-        raise OpsError(f"„{target.name}“ existiert bereits.")
+        raise OpsError(tr("„{0}“ existiert bereits.", target.name))
     target.mkdir()
     return _rel(root, target)
 
@@ -104,7 +105,7 @@ def create_folder(root: Path, parent: str, name: str) -> str:
 def rename(root: Path, rel: str, new_name: str) -> str:
     source = resolve_rel(root, rel)
     if not source.exists() or source == root.resolve():
-        raise OpsError("Nicht gefunden.")
+        raise OpsError(tr("Nicht gefunden."))
     new_name = validate_name(new_name)
     if source.is_file():
         suffix = source.suffix
@@ -112,7 +113,7 @@ def rename(root: Path, rel: str, new_name: str) -> str:
             new_name += suffix  # the format is defined by the extension; keep it
     target = source.parent / new_name
     if target.exists() and target != source:
-        raise OpsError(f"„{new_name}“ existiert bereits.")
+        raise OpsError(tr("„{0}“ existiert bereits.", new_name))
     source.rename(target)
     return _rel(root, target)
 
@@ -120,17 +121,17 @@ def rename(root: Path, rel: str, new_name: str) -> str:
 def move(root: Path, rels: list[str], target_folder: str) -> list[str]:
     folder = resolve_rel(root, target_folder)
     if not folder.is_dir():
-        raise OpsError("Zielordner existiert nicht.")
+        raise OpsError(tr("Zielordner existiert nicht."))
     sources = [resolve_rel(root, r) for r in rels]
     for src in sources:
         if not src.exists():
-            raise OpsError(f"„{src.name}“ nicht gefunden.")
+            raise OpsError(tr("„{0}“ nicht gefunden.", src.name))
         if src.is_dir() and (folder == src or src in folder.parents):
-            raise OpsError("Ein Ordner kann nicht in sich selbst verschoben werden.")
+            raise OpsError(tr("Ein Ordner kann nicht in sich selbst verschoben werden."))
         if src.parent == folder:
             continue
         if (folder / src.name).exists():
-            raise OpsError(f"Im Ziel gibt es „{src.name}“ bereits.")
+            raise OpsError(tr("Im Ziel gibt es „{0}“ bereits.", src.name))
     moved = []
     for src in sources:
         if src.parent != folder:
@@ -147,13 +148,13 @@ def copy(
     folder, so notes and styles can follow. Syncthing artefacts and conflicts stay behind."""
     folder = resolve_rel(dst_root, target_folder)
     if not folder.is_dir():
-        raise OpsError("Zielordner existiert nicht.")
+        raise OpsError(tr("Zielordner existiert nicht."))
     sources = [resolve_rel(src_root, r) for r in rels]
     for src in sources:
         if not src.exists() or src == src_root.resolve():
-            raise OpsError(f"„{src.name}“ nicht gefunden.")
+            raise OpsError(tr("„{0}“ nicht gefunden.", src.name))
         if src.is_dir() and (folder == src or src in folder.parents):
-            raise OpsError("Ein Ordner kann nicht in sich selbst kopiert werden.")
+            raise OpsError(tr("Ein Ordner kann nicht in sich selbst kopiert werden."))
     pairs: list[tuple[str, str]] = []
     for src in sources:
         target = unique_path(folder, src.name)
@@ -184,7 +185,7 @@ def delete(root: Path, rels: list[str]) -> None:
     for rel in rels:
         path = resolve_rel(root, rel)
         if path == root.resolve():
-            raise OpsError("Die Bibliothek selbst kann nicht gelöscht werden.")
+            raise OpsError(tr("Die Bibliothek selbst kann nicht gelöscht werden."))
         if path.is_dir():
             shutil.rmtree(path)
         elif path.exists():
@@ -195,12 +196,12 @@ def save_upload(root: Path, folder_rel: str, filename: str, data: bytes) -> list
     """Store one uploaded file; ZIPs are extracted with their folder structure."""
     folder = resolve_rel(root, folder_rel)
     if not folder.is_dir():
-        raise OpsError("Zielordner existiert nicht.")
+        raise OpsError(tr("Zielordner existiert nicht."))
     name = sanitize_name(filename)
     if name.lower().endswith(".zip"):
         return import_zip(root, folder_rel, data)
     if file_format(name) is None:
-        raise OpsError(f"„{name}“: nur GPX, KML, KMZ, GeoJSON oder ZIP.")
+        raise OpsError(tr("„{0}“: nur GPX, KML, KMZ, GeoJSON oder ZIP.", name))
     target = unique_path(folder, name)
     _atomic_write(target, data)
     return [_rel(root, target)]
@@ -212,13 +213,13 @@ def import_zip(root: Path, folder_rel: str, data: bytes | Path) -> list[str]:
     try:
         zf = zipfile.ZipFile(data if isinstance(data, Path) else io.BytesIO(data))
     except (zipfile.BadZipFile, OSError) as e:
-        raise OpsError("Ungültige ZIP-Datei.") from e
+        raise OpsError(tr("Ungültige ZIP-Datei.")) from e
     with zf:
         infos = [i for i in zf.infolist() if not i.is_dir()]
         if len(infos) > MAX_ZIP_FILES:
-            raise OpsError(f"ZIP enthält mehr als {MAX_ZIP_FILES} Dateien.")
+            raise OpsError(tr("ZIP enthält mehr als {0} Dateien.", MAX_ZIP_FILES))
         if sum(i.file_size for i in infos) > MAX_ZIP_BYTES:
-            raise OpsError("ZIP ist entpackt zu groß.")
+            raise OpsError(tr("ZIP ist entpackt zu groß."))
         written: list[str] = []
         budget = MAX_ZIP_BYTES
         for info in infos:
@@ -236,13 +237,13 @@ def import_zip(root: Path, folder_rel: str, data: bytes | Path) -> list[str]:
             with zf.open(info) as fh:
                 content = fh.read(min(budget, info.file_size) + 1)
             if len(content) > info.file_size or len(content) > budget:
-                raise OpsError("ZIP ist entpackt zu groß.")  # header lied about the size
+                raise OpsError(tr("ZIP ist entpackt zu groß."))  # header lied about the size
             budget -= len(content)
             target = unique_path(target_folder, safe[-1])
             _atomic_write(target, content)
             written.append(_rel(root, target))
     if not written:
-        raise OpsError("Die ZIP-Datei enthält keine GPX/KML/KMZ/GeoJSON-Dateien.")
+        raise OpsError(tr("Die ZIP-Datei enthält keine GPX/KML/KMZ/GeoJSON-Dateien."))
     return written
 
 
@@ -274,16 +275,16 @@ def write_gpx_metadata(path: Path, idx: int, name: str | None, description: str 
     try:
         tree = etree.parse(str(path), _WRITE_PARSER)
     except etree.XMLSyntaxError as e:
-        raise OpsError("Die GPX-Datei ist nicht lesbar.") from e
+        raise OpsError(tr("Die GPX-Datei ist nicht lesbar.")) from e
     root = tree.getroot()
     if local(root.tag) != "gpx":
-        raise OpsError("Keine GPX-Datei.")
+        raise OpsError(tr("Keine GPX-Datei."))
     try:
         target = next((el for i, (el, _) in enumerate(iter_items(root)) if i == idx), None)
     except ParseError as e:
         raise OpsError(str(e)) from e
     if target is None:
-        raise OpsError("Das Element ist nicht mehr in der Datei.")
+        raise OpsError(tr("Das Element ist nicht mehr in der Datei."))
     _set_child(target, "name", (name or "").strip() or None)
     _set_child(target, "desc", (description or "").strip() or None)
     data = etree.tostring(tree, xml_declaration=True, encoding="UTF-8")
@@ -294,20 +295,20 @@ def remove_gpx_item(root: Path, rel: str, idx: int) -> None:
     """Remove item ``idx`` (a waypoint, track or route) from a GPX file with several items."""
     path = resolve_rel(root, rel)
     if not path.is_file() or path.suffix.lower() != ".gpx":
-        raise OpsError("Einzelne Elemente lassen sich nur aus GPX-Dateien löschen.")
+        raise OpsError(tr("Einzelne Elemente lassen sich nur aus GPX-Dateien löschen."))
     try:
         tree = etree.parse(str(path), _WRITE_PARSER)
     except etree.XMLSyntaxError as e:
-        raise OpsError("Die GPX-Datei ist nicht lesbar.") from e
+        raise OpsError(tr("Die GPX-Datei ist nicht lesbar.")) from e
     gpx = tree.getroot()
     if local(gpx.tag) != "gpx":
-        raise OpsError("Keine GPX-Datei.")
+        raise OpsError(tr("Keine GPX-Datei."))
     try:
         target = next((el for i, (el, _) in enumerate(iter_items(gpx)) if i == idx), None)
     except ParseError as e:
         raise OpsError(str(e)) from e
     if target is None:
-        raise OpsError("Das Element ist nicht mehr in der Datei.")
+        raise OpsError(tr("Das Element ist nicht mehr in der Datei."))
     gpx.remove(target)
     _atomic_write(path, etree.tostring(tree, xml_declaration=True, encoding="UTF-8"))
 
@@ -318,23 +319,23 @@ def extract_gpx_item(root: Path, rel: str, idx: int, folder_rel: str) -> str:
     Returns the new file's path relative to ``root``."""
     path = resolve_rel(root, rel)
     if not path.is_file() or path.suffix.lower() != ".gpx":
-        raise OpsError("Einzelne Elemente lassen sich nur aus GPX-Dateien herauslösen.")
+        raise OpsError(tr("Einzelne Elemente lassen sich nur aus GPX-Dateien herauslösen."))
     folder = resolve_rel(root, folder_rel)
     if not folder.is_dir():
-        raise OpsError("Zielordner existiert nicht.")
+        raise OpsError(tr("Zielordner existiert nicht."))
     try:
         tree = etree.parse(str(path), _WRITE_PARSER)
     except etree.XMLSyntaxError as e:
-        raise OpsError("Die GPX-Datei ist nicht lesbar.") from e
+        raise OpsError(tr("Die GPX-Datei ist nicht lesbar.")) from e
     gpx = tree.getroot()
     if local(gpx.tag) != "gpx":
-        raise OpsError("Keine GPX-Datei.")
+        raise OpsError(tr("Keine GPX-Datei."))
     try:
         target = next((el for i, (el, _) in enumerate(iter_items(gpx)) if i == idx), None)
     except ParseError as e:
         raise OpsError(str(e)) from e
     if target is None:
-        raise OpsError("Das Element ist nicht mehr in der Datei.")
+        raise OpsError(tr("Das Element ist nicht mehr in der Datei."))
     # a new document with the same root (namespaces, version, creator) and only this element
     out = etree.Element(gpx.tag, nsmap=gpx.nsmap)
     for k, v in gpx.attrib.items():
@@ -355,22 +356,22 @@ def add_waypoint(
 ) -> str:  # fmt: skip
     """Add a waypoint (POI) to an existing GPX file (``file_rel``) or to a new one named after
     the POI in ``folder_rel``. Returns the file's path relative to ``root``."""
-    name = (name or "").strip() or "Punkt"
+    name = (name or "").strip() or tr("Punkt")
     if file_rel:
         path = resolve_rel(root, file_rel)
         if not path.is_file() or path.suffix.lower() != ".gpx":
-            raise OpsError("Die Zieldatei ist keine GPX-Datei.")
+            raise OpsError(tr("Die Zieldatei ist keine GPX-Datei."))
         try:
             tree = etree.parse(str(path), _WRITE_PARSER)
         except etree.XMLSyntaxError as e:
-            raise OpsError("Die GPX-Datei ist nicht lesbar.") from e
+            raise OpsError(tr("Die GPX-Datei ist nicht lesbar.")) from e
         gpx = tree.getroot()
         if local(gpx.tag) != "gpx":
-            raise OpsError("Keine GPX-Datei.")
+            raise OpsError(tr("Keine GPX-Datei."))
     else:
         folder = resolve_rel(root, folder_rel)
         if not folder.is_dir():
-            raise OpsError("Zielordner existiert nicht.")
+            raise OpsError(tr("Zielordner existiert nicht."))
         path = unique_path(folder, sanitize_name(f"{name[:80]}.gpx"))
         gpx = etree.Element(f"{{{GPX_NS}}}gpx", nsmap={None: GPX_NS})
         gpx.set("version", "1.1")
@@ -396,7 +397,7 @@ def keep_conflict(root: Path, rel: str) -> str:
     """Turn a Syncthing conflict copy into a regular file next to the original."""
     path = resolve_rel(root, rel)
     if not path.is_file() or not is_conflict(path.name):
-        raise OpsError("Keine Konfliktdatei.")
+        raise OpsError(tr("Keine Konfliktdatei."))
     match = _CONFLICT_PART.search(path.name)
     assert match is not None
     stem = path.name[: match.start()]
