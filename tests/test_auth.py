@@ -213,3 +213,29 @@ def test_no_reset_link_for_sso_accounts(db: Database) -> None:
     sso = next(u for u in users.list_users(db) if u.username == "sso")
     with pytest.raises(UserError):
         users.create_reset_link(db, sso.id)
+
+
+def test_first_start_mistakes_are_one_readable_line(tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    from app.auth.bootstrap import check_first_start
+    from app.config import ConfigError
+    from app.db import Database
+    from app.i18n import in_language
+
+    db = Database(tmp_path / "index.sqlite")
+    ok = replace(
+        get_settings(), data_dir=tmp_path, admin_user="admin", admin_password="long-enough-1"
+    )
+    check_first_start(db, ok)
+    short = replace(ok, admin_password="short")
+    with pytest.raises(ConfigError, match=r"PATHIFIER_ADMIN_PASSWORD.*at least 10"):
+        in_language("en", check_first_start, db, short)
+    db.init()
+    with pytest.raises(ConfigError):  # tables there, still nobody in them
+        check_first_start(db, short)
+    bootstrap_admin(db, ok)
+    check_first_start(db, short)  # an account exists: the variable no longer matters
+    monkeypatch.setattr("os.access", lambda *_: False)
+    with pytest.raises(ConfigError, match="No write access"):
+        in_language("en", check_first_start, db, ok)

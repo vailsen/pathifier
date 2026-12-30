@@ -1,6 +1,7 @@
 """Entry point: ``uv run python -m app.main``."""
 
 import logging
+import os
 import sys
 
 from nicegui import app, core, ui
@@ -19,13 +20,13 @@ from app.api import (
     wellness,
 )
 from app.auth import routes as auth_routes
-from app.auth.bootstrap import bootstrap_admin
+from app.auth.bootstrap import bootstrap_admin, check_first_start
 from app.auth.forward import ForwardAuthMiddleware
 from app.backup import get_backup_service
 from app.cache_headers import RevalidateCodeMiddleware
 from app.config import ConfigError, Settings, get_settings
 from app.db import get_db
-from app.i18n import LanguageMiddleware, tr
+from app.i18n import LanguageMiddleware, in_language, tr
 from app.integrations.garmin_sync import get_garmin_service
 from app.integrations.geocode import get_geocoder
 from app.integrations.immich_sync import get_immich_service
@@ -88,15 +89,28 @@ async def shutdown() -> None:
     await get_routing_service().close()
 
 
+def _checked_settings() -> Settings:
+    """The settings, or an exit with one readable line. Whoever sets this up reads it in the
+    container log, where no browser tells a language: English unless German is configured."""
+
+    def check() -> Settings:
+        settings = get_settings()
+        check_first_start(get_db(), settings)
+        return settings
+
+    lang = "de" if os.environ.get("PATHIFIER_LANGUAGE", "").strip().lower() == "de" else "en"
+    try:
+        return in_language(lang, check)
+    except ConfigError as e:
+        sys.exit(in_language(lang, tr, "Konfigurationsfehler: {0}", e))
+
+
 def main() -> None:
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
     logging.getLogger("httpx").setLevel(logging.WARNING)  # one line per Immich thumbnail
-    try:
-        settings = get_settings()
-    except ConfigError as e:
-        sys.exit(tr("Konfigurationsfehler: {0}", e))
+    settings = _checked_settings()
 
     setup_theme()
     health.register(app)

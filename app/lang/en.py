@@ -328,6 +328,7 @@ TEXTS: dict[str, str] = {
     "Erstellt, älteste zuerst": "Created, oldest first",
     "Duplikat – auch in: ": "Duplicate – also in: ",
     "Konfigurationsfehler: {0}": "Configuration error: {0}",
+    "Kein Schreibzugriff auf {0}. Der Ordner muss dem Benutzer mit UID {1} gehören, z. B.: sudo chown {1}:{2} data": "No write access to {0}. The folder must belong to the user with UID {1}, e.g.: sudo chown {1}:{2} data",
     "Online-Karte": "Online map",
     "Lokale Karte (PMTiles)": "Local map (PMTiles)",
     "BRouter lieferte eine leere Route.": "BRouter returned an empty route.",

@@ -134,36 +134,60 @@ Pick one and drag it into shape. You see the elevation profile, the surface and 
 
 ## Installation
 
-You need a current Docker with Compose and Buildx (both come with Docker Desktop and the official packages).
+You need Docker with Compose and Buildx (both come with Docker Desktop and Docker's official packages), on a PC, a NAS or a small server.
+
+**1. Get the code**
 
 ```bash
 git clone https://github.com/vailsen/pathifier.git
 cd pathifier
 cp .env.example .env
+mkdir -p data
 ```
 
-Enter a key and your admin password in `.env`:
+**2. Fill in `.env`**
 
 ```bash
-PATHIFIER_SECRET_KEY=   # openssl rand -base64 48
+PATHIFIER_SECRET_KEY=        # paste the output of: openssl rand -base64 48
 PATHIFIER_ADMIN_USER=admin
-PATHIFIER_ADMIN_PASSWORD=
+PATHIFIER_ADMIN_PASSWORD=    # at least 10 characters, without $ or #
 ```
 
+Keep the key: it encrypts the stored Garmin and Immich access.
+
+**3. Start**
+
 ```bash
-mkdir -p data            # must belong to the user with UID 1000
 docker compose up -d --build
 ```
 
-Pathifier now runs at `http://localhost:8080`. Connect Garmin and Immich under **Account**.
+Open `http://localhost:8080` (or your server's address with port 8080) and sign in.
 
-**With the route planner** (about 1 GB of additional RAM):
+**4. Add your tours**, one way or all of them:
+
+- **Garmin:** *Account → Garmin Connect*. The first sync downloads about one activity per second.
+- **Files:** upload GPX, KML, GeoJSON or a whole ZIP with ⤒ in the sidebar.
+- **Garmin export:** import the ZIP that Garmin sends you, see the [manual](docs/MANUAL.md#garmin).
+
+**Photos:** connect your server under *Account → Immich*.
+
+### Route planner (optional)
+
+It runs as a second container and needs about 1 GB of additional RAM:
 
 ```bash
 docker compose --profile routing up -d --build
 ```
 
-Then set it up in the user menu under **Route planner**. All settings, reverse proxy, single sign-on and backups are explained in the [manual](docs/MANUAL.md).
+Then open **Route planner** in the user menu, enter `http://brouter:17777`, load the regions you need and enable the planner.
+
+### Good to know when running it
+
+- **It does not start?** `docker compose logs pathifier` tells you why. On Linux, `data` must belong to UID 1000: `sudo chown 1000:1000 data`.
+- **Update:** `git pull && docker compose up -d --build`
+- **From the internet or as a phone app:** put it behind a reverse proxy with HTTPS and WebSocket support. "My location" and installing the app only work with HTTPS.
+
+All settings, single sign-on and backups are explained in the [manual](docs/MANUAL.md).
 
 ## Your data
 

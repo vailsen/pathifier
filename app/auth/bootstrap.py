@@ -1,10 +1,52 @@
 import logging
+import os
+import sqlite3
 
-from app.auth.users import UserError, count_users, create_user, normalize_username
-from app.config import Settings
+from app.auth.users import (
+    UserError,
+    check_password_policy,
+    count_users,
+    create_user,
+    normalize_username,
+)
+from app.config import ConfigError, Settings
 from app.db import Database
+from app.i18n import tr
 
 log = logging.getLogger(__name__)
+
+
+def check_first_start(db: Database, settings: Settings) -> None:
+    """Catch the usual mistakes of a first installation before the server starts, as a
+    ``ConfigError`` with one readable line instead of a traceback."""
+    folder = settings.data_dir
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        writable = os.access(folder, os.W_OK | os.X_OK)
+    except OSError:
+        writable = False
+    if not writable:
+        raise ConfigError(
+            tr(
+                "Kein Schreibzugriff auf {0}. Der Ordner muss dem Benutzer mit UID {1} gehören, "
+                "z. B.: sudo chown {1}:{2} data",
+                folder,
+                os.getuid(),
+                os.getgid(),
+            )
+        )
+    if not settings.admin_user or not settings.admin_password:
+        return
+    try:
+        first = not db.path.exists() or count_users(db) == 0
+    except sqlite3.OperationalError:  # no user table yet
+        first = True
+    if first:
+        try:
+            normalize_username(settings.admin_user)
+            check_password_policy(settings.admin_password)
+        except UserError as e:
+            raise ConfigError(f"PATHIFIER_ADMIN_USER / PATHIFIER_ADMIN_PASSWORD: {e}") from e
 
 
 def env_admin_name(settings: Settings) -> str | None:
