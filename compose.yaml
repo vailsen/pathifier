@@ -1,7 +1,9 @@
 services:
   pathifier:
+    # Ready-made image. PATHIFIER_TAG in .env: latest (newest release), a version such as
+    # 1.0.0, or edge (every change on main). From source: docker compose up -d --build
+    image: ghcr.io/vailsen/pathifier:${PATHIFIER_TAG:-latest}
     build: .
-    image: pathifier:latest
     container_name: pathifier
     restart: unless-stopped
     env_file: .env
@@ -16,8 +18,8 @@ services:
   # Map data and profiles live under ./data/routing and are written by Pathifier.
   brouter:
     profiles: ["routing"]
+    image: ghcr.io/vailsen/pathifier-brouter:1.7.10
     build: ./docker/brouter
-    image: pathifier-brouter:1.7.10
     container_name: pathifier-brouter
     restart: unless-stopped
     environment:

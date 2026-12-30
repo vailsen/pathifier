@@ -14,6 +14,7 @@ Everything is set with environment variables (`.env` with Docker Compose). After
 |---|---|---|
 | `PATHIFIER_SECRET_KEY` | – (required, at least 32 characters) | Root key for sessions and stored tokens. Do not change it later: Garmin and Immich would have to be connected again. |
 | `PATHIFIER_ADMIN_USER` / `PATHIFIER_ADMIN_PASSWORD` | – | Creates the admin on the **first** start (empty user table). Remove afterwards. |
+| `PATHIFIER_TAG` | `latest` | Docker only: which image to run – `latest` (newest release), a version such as `1.0.0`, or `edge` (every change on `main`) |
 | `PATHIFIER_LANGUAGE` | `auto` | Interface language for users who have not picked one: `auto` (the browser's), `en` or `de` |
 | `PATHIFIER_DATA_DIR` | `./data` (container: `/data`) | SQLite index, user folders, caches |
 | `PATHIFIER_TIMEZONE` | `TZ`, else `Europe/Berlin` | Time zone for dates and times the server shows (tree, details, sync times). Map and charts use the browser's. |
@@ -93,10 +94,11 @@ Everything is set with environment variables (`.env` with Docker Compose). After
 
 ```bash
 cp .env.example .env               # enter key and admin
-docker compose up -d --build
+docker compose up -d
 ```
 
 - The container runs as UID/GID 1000. If `./data` belongs to someone else, adjust the build arguments `UID`/`GID` or `user:` in `compose.yaml` (important with NFS).
+- Building the image yourself: `docker compose up -d --build` in a clone of the repository (the build arguments need this).
 - Health check: `GET /healthz`.
 - Behind a reverse proxy, turn on **WebSocket support** (Nginx Proxy Manager: "Websockets Support").
 
@@ -107,7 +109,7 @@ docker compose up -d --build
 The planner uses [BRouter](https://github.com/abrensch/brouter), which runs as a second container, reachable only inside the Docker network:
 
 ```bash
-docker compose --profile routing up -d --build
+docker compose --profile routing up -d
 ```
 
 Then, as admin, open **Route planner** in the user menu:

@@ -134,36 +134,60 @@ Pathifier schlägt dir mehrere Rundtouren vor:
 
 ## Installation
 
-Du brauchst ein aktuelles Docker mit Compose und Buildx (beides ist in Docker Desktop und den offiziellen Paketen dabei).
+Du brauchst Docker mit Compose, auf einem PC, einem NAS oder einem kleinen Server. Die Images laufen auf Intel/AMD und ARM (z. B. Raspberry Pi mit 64-Bit-System).
+
+**1. Ordner mit zwei Dateien anlegen**
 
 ```bash
-git clone https://github.com/vailsen/pathifier.git
-cd pathifier
-cp .env.example .env
+mkdir -p pathifier/data && cd pathifier
+curl -fO https://raw.githubusercontent.com/vailsen/pathifier/main/compose.yaml
+curl -fo .env https://raw.githubusercontent.com/vailsen/pathifier/main/.env.example
 ```
 
-Trag in `.env` einen Schlüssel und dein Admin-Passwort ein:
+**2. `.env` ausfüllen**
 
 ```bash
-PATHIFIER_SECRET_KEY=   # openssl rand -base64 48
+PATHIFIER_SECRET_KEY=        # Ausgabe einfügen von: openssl rand -base64 48
 PATHIFIER_ADMIN_USER=admin
-PATHIFIER_ADMIN_PASSWORD=
+PATHIFIER_ADMIN_PASSWORD=    # mindestens 10 Zeichen, ohne $ und #
 ```
+
+Heb den Schlüssel auf: Er verschlüsselt die gespeicherten Zugänge zu Garmin und Immich.
+
+**3. Starten**
 
 ```bash
-mkdir -p data            # muss dem Benutzer mit UID 1000 gehören
-docker compose up -d --build
+docker compose up -d
 ```
 
-Pathifier läuft jetzt auf `http://localhost:8080`. Garmin und Immich verbindest du unter **Konto**.
+Öffne `http://localhost:8080` (oder die Adresse deines Servers mit Port 8080) und melde dich an.
 
-**Mit Routenplaner** (etwa 1 GB RAM zusätzlich):
+**4. Touren hineinholen**, auf einem Weg oder auf allen:
+
+- **Garmin:** *Konto → Garmin Connect*. Der erste Sync lädt etwa eine Aktivität pro Sekunde.
+- **Dateien:** GPX, KML, GeoJSON oder ein ganzes ZIP mit ⤒ in der Seitenleiste hochladen.
+- **Garmin-Export:** das ZIP importieren, das Garmin dir schickt, siehe [Handbuch](docs/HANDBUCH.md#garmin).
+
+**Fotos:** Verbinde deinen Server unter *Konto → Immich*.
+
+### Routenplaner (optional)
+
+Er läuft als zweiter Container und braucht etwa 1 GB RAM zusätzlich:
 
 ```bash
-docker compose --profile routing up -d --build
+docker compose --profile routing up -d
 ```
 
-Danach richtest du ihn im Benutzermenü unter **Routenplaner** ein. Alle Einstellungen, Reverse Proxy, Single Sign-on und Backups erklärt das [Handbuch](docs/HANDBUCH.md).
+Öffne danach **Routenplaner** im Benutzermenü, trag `http://brouter:17777` ein, lade die Regionen, die du brauchst, und schalte den Planer frei.
+
+### Gut zu wissen für den Betrieb
+
+- **Startet nicht?** `docker compose logs pathifier` nennt den Grund. Unter Linux muss `data` der UID 1000 gehören: `sudo chown 1000:1000 data`.
+- **Aktualisieren:** `docker compose pull && docker compose up -d`. Mit Routenplaner beide Male `docker compose --profile routing` schreiben.
+- **Selbst bauen:** Repository klonen und mit `docker compose up -d --build` starten (braucht Buildx).
+- **Aus dem Internet oder als App am Handy:** hinter einen Reverse Proxy mit HTTPS und WebSocket-Unterstützung stellen. „Mein Standort“ und die App-Installation gehen nur mit HTTPS.
+
+Alle Einstellungen, Single Sign-on und Backups erklärt das [Handbuch](docs/HANDBUCH.md).
 
 ## Deine Daten
 

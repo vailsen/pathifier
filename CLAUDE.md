@@ -92,6 +92,10 @@ docker compose up --build        # lokal als Container
 uv run python -m tests.synth --out ./data   # synthetische Testdaten (1000/5000/500)
 ```
 
+## Veröffentlichen
+
+- Fertige Images (`ghcr.io/vailsen/pathifier`, `…-brouter`, amd64 + arm64) baut `.github/workflows/release.yml` bei einem Tag `vX.Y.Z`; `latest` = letztes Release. Jeder Push auf `main` veröffentlicht zusätzlich `edge`; das läuft auf dem eigenen Server (`PATHIFIER_TAG=edge` in `.env`, der Timer `pathifier-autodeploy` spielt es ein, sobald das Image zum neuesten Commit da ist). Neue BRouter-Version: Dockerfile und Tag in `compose.yaml` zusammen ändern.
+
 ## Bekannte Stolpersteine
 
 - **NFS:** inotify greift auf NFS-Mounts nicht. Deshalb ist der Polling-Rescan Pflicht und kein bloßer Fallback.
