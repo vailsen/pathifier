@@ -134,15 +134,14 @@ Pathifier schlägt dir mehrere Rundtouren vor:
 
 ## Installation
 
-Du brauchst Docker mit Compose und Buildx (beides ist in Docker Desktop und den offiziellen Docker-Paketen dabei), auf einem PC, einem NAS oder einem kleinen Server.
+Du brauchst Docker mit Compose, auf einem PC, einem NAS oder einem kleinen Server. Die Images laufen auf Intel/AMD und ARM (z. B. Raspberry Pi mit 64-Bit-System).
 
-**1. Code holen**
+**1. Ordner mit zwei Dateien anlegen**
 
 ```bash
-git clone https://github.com/vailsen/pathifier.git
-cd pathifier
-cp .env.example .env
-mkdir -p data
+mkdir -p pathifier/data && cd pathifier
+curl -fO https://raw.githubusercontent.com/vailsen/pathifier/main/compose.yaml
+curl -fo .env https://raw.githubusercontent.com/vailsen/pathifier/main/.env.example
 ```
 
 **2. `.env` ausfüllen**
@@ -158,7 +157,7 @@ Heb den Schlüssel auf: Er verschlüsselt die gespeicherten Zugänge zu Garmin u
 **3. Starten**
 
 ```bash
-docker compose up -d --build
+docker compose up -d
 ```
 
 Öffne `http://localhost:8080` (oder die Adresse deines Servers mit Port 8080) und melde dich an.
@@ -176,7 +175,7 @@ docker compose up -d --build
 Er läuft als zweiter Container und braucht etwa 1 GB RAM zusätzlich:
 
 ```bash
-docker compose --profile routing up -d --build
+docker compose --profile routing up -d
 ```
 
 Öffne danach **Routenplaner** im Benutzermenü, trag `http://brouter:17777` ein, lade die Regionen, die du brauchst, und schalte den Planer frei.
@@ -184,7 +183,8 @@ docker compose --profile routing up -d --build
 ### Gut zu wissen für den Betrieb
 
 - **Startet nicht?** `docker compose logs pathifier` nennt den Grund. Unter Linux muss `data` der UID 1000 gehören: `sudo chown 1000:1000 data`.
-- **Aktualisieren:** `git pull && docker compose up -d --build`
+- **Aktualisieren:** `docker compose pull && docker compose up -d`. Mit Routenplaner beide Male `docker compose --profile routing` schreiben.
+- **Selbst bauen:** Repository klonen und mit `docker compose up -d --build` starten (braucht Buildx).
 - **Aus dem Internet oder als App am Handy:** hinter einen Reverse Proxy mit HTTPS und WebSocket-Unterstützung stellen. „Mein Standort“ und die App-Installation gehen nur mit HTTPS.
 
 Alle Einstellungen, Single Sign-on und Backups erklärt das [Handbuch](docs/HANDBUCH.md).

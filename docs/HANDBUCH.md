@@ -73,7 +73,7 @@ uv run ruff check . && uv run ruff format .
 
 ```bash
 cp .env.example .env               # Schlüssel und Admin eintragen
-docker compose up --build
+docker compose up -d
 ```
 
 Healthcheck: `GET /healthz`. Im Nginx Proxy Manager Websocket-Support aktivieren.
@@ -98,7 +98,7 @@ Der Routenplaner nutzt [BRouter](https://github.com/abrensch/brouter) als Routin
 eigener Container im compose-Profil `routing`, nur im internen Docker-Netz (kein veröffentlichter Port):
 
 ```bash
-docker compose --profile routing up -d --build
+docker compose --profile routing up -d
 ```
 
 Danach als Admin im Benutzermenü **Routenplaner** öffnen:

@@ -134,15 +134,14 @@ Pick one and drag it into shape. You see the elevation profile, the surface and 
 
 ## Installation
 
-You need Docker with Compose and Buildx (both come with Docker Desktop and Docker's official packages), on a PC, a NAS or a small server.
+You need Docker with Compose, on a PC, a NAS or a small server. The images run on Intel/AMD and ARM (e.g. a Raspberry Pi with a 64-bit system).
 
-**1. Get the code**
+**1. Create a folder with two files**
 
 ```bash
-git clone https://github.com/vailsen/pathifier.git
-cd pathifier
-cp .env.example .env
-mkdir -p data
+mkdir -p pathifier/data && cd pathifier
+curl -fO https://raw.githubusercontent.com/vailsen/pathifier/main/compose.yaml
+curl -fo .env https://raw.githubusercontent.com/vailsen/pathifier/main/.env.example
 ```
 
 **2. Fill in `.env`**
@@ -158,7 +157,7 @@ Keep the key: it encrypts the stored Garmin and Immich access.
 **3. Start**
 
 ```bash
-docker compose up -d --build
+docker compose up -d
 ```
 
 Open `http://localhost:8080` (or your server's address with port 8080) and sign in.
@@ -176,7 +175,7 @@ Open `http://localhost:8080` (or your server's address with port 8080) and sign 
 It runs as a second container and needs about 1 GB of additional RAM:
 
 ```bash
-docker compose --profile routing up -d --build
+docker compose --profile routing up -d
 ```
 
 Then open **Route planner** in the user menu, enter `http://brouter:17777`, load the regions you need and enable the planner.
@@ -184,7 +183,8 @@ Then open **Route planner** in the user menu, enter `http://brouter:17777`, load
 ### Good to know when running it
 
 - **It does not start?** `docker compose logs pathifier` tells you why. On Linux, `data` must belong to UID 1000: `sudo chown 1000:1000 data`.
-- **Update:** `git pull && docker compose up -d --build`
+- **Update:** `docker compose pull && docker compose up -d`. With the route planner, write `docker compose --profile routing` both times.
+- **Build it yourself:** clone the repository and start with `docker compose up -d --build` (needs Buildx).
 - **From the internet or as a phone app:** put it behind a reverse proxy with HTTPS and WebSocket support. "My location" and installing the app only work with HTTPS.
 
 All settings, single sign-on and backups are explained in the [manual](docs/MANUAL.md).

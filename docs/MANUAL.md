@@ -93,10 +93,11 @@ Everything is set with environment variables (`.env` with Docker Compose). After
 
 ```bash
 cp .env.example .env               # enter key and admin
-docker compose up -d --build
+docker compose up -d
 ```
 
 - The container runs as UID/GID 1000. If `./data` belongs to someone else, adjust the build arguments `UID`/`GID` or `user:` in `compose.yaml` (important with NFS).
+- Building the image yourself: `docker compose up -d --build` in a clone of the repository (the build arguments need this).
 - Health check: `GET /healthz`.
 - Behind a reverse proxy, turn on **WebSocket support** (Nginx Proxy Manager: "Websockets Support").
 
@@ -107,7 +108,7 @@ docker compose up -d --build
 The planner uses [BRouter](https://github.com/abrensch/brouter), which runs as a second container, reachable only inside the Docker network:
 
 ```bash
-docker compose --profile routing up -d --build
+docker compose --profile routing up -d
 ```
 
 Then, as admin, open **Route planner** in the user menu:
