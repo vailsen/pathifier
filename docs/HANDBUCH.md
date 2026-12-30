@@ -19,6 +19,7 @@ uv run ruff check . && uv run ruff format .
 |---|---|---|
 | `PATHIFIER_SECRET_KEY` | – (Pflicht, ≥ 32 Zeichen) | Wurzelschlüssel für Sessions und später Token-Verschlüsselung. Nach Inbetriebnahme nicht mehr ändern. |
 | `PATHIFIER_ADMIN_USER` / `PATHIFIER_ADMIN_PASSWORD` | – | Legt beim **ersten** Start (leere Benutzertabelle) den Admin an. Danach entfernen. |
+| `PATHIFIER_TAG` | `latest` | Nur Docker: welches Image läuft – `latest` (neuestes Release), eine Version wie `1.0.0` oder `edge` (jede Änderung auf `main`) |
 | `PATHIFIER_LANGUAGE` | `auto` | Sprache der Oberfläche für alle, die unter Konto → Darstellung keine gewählt haben: `auto` (die des Browsers), `de` oder `en` |
 | `PATHIFIER_DATA_DIR` | `./data` (Container: `/data`) | SQLite-Index, Benutzerordner, Caches |
 | `PATHIFIER_TIMEZONE` | `TZ`, sonst `Europe/Berlin` | Zeitzone für Datum/Uhrzeit, die der Server anzeigt (Baum, Details, Titel, Sync-Zeitpunkt). Karte und Diagramme nutzen die Zeitzone des Browsers. |

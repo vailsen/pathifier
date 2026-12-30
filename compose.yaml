@@ -1,7 +1,9 @@
 services:
   pathifier:
-    image: ghcr.io/vailsen/pathifier:latest   # ready-made; or a fixed version, e.g. :1.0.0
-    build: .                                  # from source: docker compose up -d --build
+    # Ready-made image. PATHIFIER_TAG in .env: latest (newest release), a version such as
+    # 1.0.0, or edge (every change on main). From source: docker compose up -d --build
+    image: ghcr.io/vailsen/pathifier:${PATHIFIER_TAG:-latest}
+    build: .
     container_name: pathifier
     restart: unless-stopped
     env_file: .env

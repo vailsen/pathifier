@@ -14,6 +14,7 @@ Everything is set with environment variables (`.env` with Docker Compose). After
 |---|---|---|
 | `PATHIFIER_SECRET_KEY` | – (required, at least 32 characters) | Root key for sessions and stored tokens. Do not change it later: Garmin and Immich would have to be connected again. |
 | `PATHIFIER_ADMIN_USER` / `PATHIFIER_ADMIN_PASSWORD` | – | Creates the admin on the **first** start (empty user table). Remove afterwards. |
+| `PATHIFIER_TAG` | `latest` | Docker only: which image to run – `latest` (newest release), a version such as `1.0.0`, or `edge` (every change on `main`) |
 | `PATHIFIER_LANGUAGE` | `auto` | Interface language for users who have not picked one: `auto` (the browser's), `en` or `de` |
 | `PATHIFIER_DATA_DIR` | `./data` (container: `/data`) | SQLite index, user folders, caches |
 | `PATHIFIER_TIMEZONE` | `TZ`, else `Europe/Berlin` | Time zone for dates and times the server shows (tree, details, sync times). Map and charts use the browser's. |

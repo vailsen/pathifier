@@ -1,13 +1,16 @@
-# Publishes the ready-made Docker images to the GitHub Container Registry when a version is
-# tagged (git tag v1.2.3 && git push origin v1.2.3), then creates the GitHub release:
-#   ghcr.io/vailsen/pathifier          latest, 1.2.3, 1.2
-#   ghcr.io/vailsen/pathifier-brouter  latest, <BRouter version>
+# Publishes the ready-made Docker images to the GitHub Container Registry:
+#   version tag (git tag v1.2.3 && git push origin v1.2.3), followed by the GitHub release:
+#     ghcr.io/vailsen/pathifier          latest, 1.2.3, 1.2
+#     ghcr.io/vailsen/pathifier-brouter  latest, <BRouter version>
+#   every push to main:
+#     ghcr.io/vailsen/pathifier          edge
 # Pull requests that touch the images build them without publishing.
 
 name: Docker images
 
 on:
   push:
+    branches: [main]
     tags: ["v*"]
   pull_request:
     paths:
@@ -20,7 +23,7 @@ on:
 
 concurrency:
   group: images-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 permissions:
   contents: read
@@ -67,9 +70,10 @@ jobs:
           tags: |
             type=semver,pattern={{version}},enable=${{ matrix.image == 'pathifier' }}
             type=semver,pattern={{major}}.{{minor}},enable=${{ matrix.image == 'pathifier' }}
+            type=edge,branch=main,enable=${{ matrix.image == 'pathifier' }}
             type=raw,value=${{ steps.brouter.outputs.version }},enable=${{ matrix.image == 'pathifier-brouter' }}
           flavor: |
-            latest=${{ github.event_name == 'push' }}
+            latest=${{ startsWith(github.ref, 'refs/tags/') }}
 
       - name: Build
         uses: docker/build-push-action@v7
@@ -83,7 +87,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=${{ matrix.image }}
 
   release:
-    if: github.event_name == 'push'
+    if: startsWith(github.ref, 'refs/tags/')
     needs: images
     runs-on: ubuntu-latest
     permissions:
