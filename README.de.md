@@ -96,7 +96,7 @@ Oder du trittst im **Rennen** gegen dich selbst an: Touren ankreuzen, und alle s
 
 ## Deine Immich-Fotos auf der Karte
 
-![Karte der Dolomiten mit Fotos entlang der Touren](docs/screenshots/immich-photos.webp)
+![Karte rund um Innsbruck mit Fotos entlang der Touren](docs/screenshots/immich-photos.webp)
 
 Verbinde dein [Immich](https://immich.app), und deine Fotos erscheinen dort, wo du sie gemacht hast, und in den Details der passenden Tour. Fotos ohne GPS setzt Pathifier anhand der Aufnahmezeit auf die Strecke. Such nach „Gipfelkreuz“ oder „Schnee“, und du siehst die Bilder samt den Touren, auf denen sie entstanden sind.
 

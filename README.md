@@ -96,7 +96,7 @@ Or **race** against yourself: tick a few tours and they all start at the same ti
 
 ## Your Immich photos on the map
 
-![Map of the Dolomites with photos along the tours](docs/screenshots/immich-photos.webp)
+![Map around Innsbruck with photos along the tours](docs/screenshots/immich-photos.webp)
 
 Connect your [Immich](https://immich.app), and your photos appear where you took them and in the details of the matching tour. Photos without GPS are placed on the track by the time they were taken. Search for "summit cross" or "snow" to see the pictures together with the tours they come from.
 
